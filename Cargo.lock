@@ -1625,6 +1625,9 @@ dependencies = [
  "image",
  "serde_json",
  "trybuild",
+ "ttf-parser",
+ "unicode-linebreak",
+ "unicode-segmentation",
 ]
 
 [[package]]
