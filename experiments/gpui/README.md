@@ -11,7 +11,7 @@
 ## 版本与工具链（重要）
 
 - `gpui = "=0.3.0"`（crates.io，Apache-2.0，2026-12-09 发布）。`gpui` 只含框架本体，Windows 上真实开窗/输入/无障碍/渲染必须再加 `gpui_platform = "=0.3.0"`，它会在 Windows 选择 `gpui_platform_windows` 0.3.0 与 `gpui_renderer_d3d11` 0.3.0（D3D11）。
-- **仓库根 `rust-toolchain.toml` 固定的 Rust 1.99.0 编译不了 GPUI 0.3.0**：`gpui-macros 0.3.0` 使用了 `str::trim_prefix_suffix`，在 1.99.0 上仍是不稳定特性（E0658，见 `evidence/logs/03-build-smoke.log`）。本目录的 `rust-toolchain.toml` 单独固定 `1.101.0`（2026-12-22），构建与探针均在该工具链下完成；它只影响在本目录内执行的 cargo 命令。若 M3 选定 GPUI，需要 lead 决定是否把仓库根工具链抬到 1.101.0（共享文件，由 lead 改）。
+- **仓库根工具链已随 M3 底座决定升到 Rust 1.101.0**（GPUI 0.3.0 的 `gpui-macros` 需要 `str::trim_prefix_suffix`，1.99.0 上为 E0658，见 `evidence/logs/03-build-smoke.log`）。本目录的 `rust-toolchain.toml` 继续固定 `1.101.0` 以保持实验隔离；构建与探针均在该工具链下完成。
 - Windows 上编译 D3D11 渲染器需要 Windows SDK 的 `fxc.exe`（本机为 Windows SDK 10.0.26100.0）。GPUI 的 `build.rs` 会查找它，或读取 `GPUI_FXC_PATH`。
 - 固定字体：探针从 `C:/Windows/Fonts/NotoSansSC-VF.ttf`（OFL，Noto Sans SC 可变字体，SHA-256=`763146584cf0710223441356b4395e279021b0806c196614377a7a0174ae074a`）读入进程注册，不安装到系统，也不把字体文件复制进仓库。换机器复现需要该文件或替换 `precheck/src/lib.rs::FIXED_FONT_PATH`。
 

@@ -6,7 +6,7 @@
 
 ## 已经做完
 
-- [x] 固定工具链（Rust 1.99.0，clippy / rustfmt / rust-analyzer / llvm-tools / rust-src）、workspace lints、`deny.toml`
+- [x] 固定工具链（Rust 1.101.0，clippy / rustfmt / rust-analyzer / llvm-tools / rust-src）、workspace lints、`deny.toml`
 - [x] 根 workspace：`Cargo.toml` 是 `Liyunian` 入口包与 workspace 根，成员 `gelv/*`；`.gitignore` 忽略任意层级 `target/`
 - [x] `gelv/token/` Token 核的标量部分：key 语法、`RawValue`/`KvBatch`/诊断、JSON 与 TOML adapter、`SourceToken`、`Token<T>`、引用解析、`TokenStore`、`ThemeSnapshot`、`DemandSet`、错误模型
 - [x] 七种标量转换器：Color、Length、Number、Duration、Easing、FontWeight、FontFamily
@@ -72,7 +72,12 @@ theme-metrics §7.5 的截图验收与 §9 中依赖渲染的缩放、组件条�
 
 ## 接着（第一波之后）
 
-- [ ] M3：用 M1.5 的 Token 核与能跑的主题开擂台，产出带截图、数字和结论的选型报告并选定底座（两侧擂台与选型报告已完成、GPUI 0.3.0 已选定；verifier 独立验收进行中）；原型放 `experiments/`，不保留为产品代码
+- [x] M3：用 M1.5 的 Token 核与能跑的主题开擂台，产出带截图、数字和结论的选型报告并选定底座（两侧擂台、选型报告、设计同步与独立验收通过；GPUI 0.3.0 已选定）；原型放 `experiments/`，不保留为产品代码
+
+## M4 · 基座原语（进行中）
+
+- [ ] 适配层边界、API 封口与确定性测试环境：`gelv/ui` 私有 GPUI 适配层、导出检查/禁止裸样式 compile-fail、固定字体/UiScale 的截图与几何基线、统一输入脚本、可控时钟、第一个 Box 绘制原语基线；用 GPUI 实际底座冻结组件 API 精确签名并用 component-api §8 五段样例验证；建立 release 性能基线测量与预算配置（M5 前冻结）
+- [ ] 其余子系统：度量与颜色、Box 核心、排版、布局、焦点/键盘/指针、无障碍语义树与 UIA、文本输入、状态层与动效、抬升与阴影、浮层、滚动与虚拟化（待适配层接口）
 - M4 按原语子系统分线并行，M5 按四批做，步骤与出口见路线图。
 
 ## 先不做
