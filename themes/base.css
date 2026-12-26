@@ -7,7 +7,7 @@
  *
  * 标量数值取自 theme-metrics.md §5、motion.md §2、overlays.md §3.1 与
  * layout-responsive.md §8.2 的初版刻度，未改动任何初值。颜色在各 profile
- * 文件中定义；font.* 由后续字体任务补入，type.* 排版角色见文件末尾。border.hairline 由渲染适配层
+ * 文件中定义；elevation.*、type.* 与 font.* 见文件末尾。border.hairline 由渲染适配层
  * 按 1 物理像素解释，是保留语义，不写进主题文件。
  *
  * elevation.* 四级配方按 elevation.md §2–§4 写成复合值：阴影
@@ -124,7 +124,7 @@
      * 排版角色（typography.md §3）：七个 TextStyle 复合值，四个 profile 共用。
      * 字号、行高与字重按文档初版刻度，tracking 统一为 0dp。
      * font_family 引用 font.* 字体角色：code 用 font.mono，其余用 font.ui；
-     * font.ui 与 font.mono 由后续字体任务写入本文件，二者落盘前主题不能完整 prepare。
+     * font.* 角色定义在文件末尾的字体角色区。
      */
     --type-heading: text-style(
         font_family: var(--font-ui),
@@ -175,4 +175,18 @@
         line_height: 20dp,
         tracking: 0dp
     );
+
+    /*
+     * 字体角色（typography.md §2.1–§2.2）：三个有序 FontStack，列表顺序就是逐字形回退顺序；
+     * 值与条目顺序按字体选型记录 docs/notes/2026-12-26-font-selection.md §9 精确落盘。
+     * 链前段是随应用打包的 OFL 字体，系统字体（Segoe UI Symbol / Segoe UI Emoji /
+     * Microsoft YaHei UI / SimSun-ExtB / Consolas）只在打包字体缺字时兜底，通用族放在末尾；
+     * 主字体加载失败必须报错，不得因为链里有系统字体就默默替换。
+     * type.* 的 font_family 只引用 font.ui 或 font.mono；font.emoji 不由七个 type.*
+     * 角色直接引用，而由排版层把 emoji 呈现序列（Emoji_Presentation、U+FE0F、keycap、
+     * 区域指示符对、肤色修饰符与 ZWJ 序列）优先路由到该字体角色，见选型记录 §10。
+     */
+    --font-ui: ["Inter", "Noto Sans SC", "Noto Sans Math", "Noto Sans Symbols 2", "Noto Color Emoji", "Noto Emoji", "Segoe UI Symbol", "Segoe UI Emoji", "Microsoft YaHei UI", "SimSun-ExtB", "sans-serif"];
+    --font-mono: ["JetBrains Mono", "Noto Sans SC", "Noto Sans Math", "Noto Sans Symbols 2", "Noto Color Emoji", "Noto Emoji", "Consolas", "Segoe UI Symbol", "Segoe UI Emoji", "Microsoft YaHei UI", "SimSun-ExtB", "monospace"];
+    --font-emoji: ["Noto Color Emoji", "Noto Emoji", "Noto Sans Symbols 2", "Noto Sans Math", "Noto Sans SC", "Segoe UI Emoji", "Segoe UI Symbol", "Microsoft YaHei UI", "sans-serif"];
 }
