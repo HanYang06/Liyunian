@@ -112,11 +112,11 @@
 
 - 未发现实现与设计文档的冲突。以下为不阻塞验收的文档观察：
   1. `color-surfaces.md` §3.1/§3.2 以组通配描述颜色角色（如 `color.warning.*`/`color.selection.*`/`color.state.*`），42 个具体键名与 `color.bg.disabled`、`color.text.danger` 等展开由 `gelv/theme/README.md`、`lib.rs` 清单与 `themes/*.css` 固化；设计文档本身未逐键列全 42 个。建议后续在设计文档补全或以清单为单一来源，避免新增角色时两处对照。
-  2. `docs/todo.md` 的 M2 条目仍为未勾选，`docs/roadmap.md` “现在在哪”仍保留“复合值还进不了主题文件 / 规范主题文件还读不了 / 主题数据还没有”等早期状态；这些是 lead 手改共享文件，verifier 未修改，关闭 M2 gate 时需同步。`AGENTS.md` 的 Current state 已更新到 M2 完成状态。
+  2. 验收期间 main 增加了 lead 的 `f8bf26e`（docs(plan): 关闭 M1.5 并更新当前状态）：`docs/todo.md` 的 M2 条目已勾选、`docs/roadmap.md` 与 `AGENTS.md` 的当前状态已写到“M2 数据与工具已齐备、独立验收进行中”。本分支已用 `git merge main` 合入该提交（merge `8dd9295`）；验收完成后由 lead 在关闭 M2 gate 时把“M2 独立验收进行中”改成已关闭即可。verifier 未修改这些共享文件。
   3. 字体许可证文件的磁盘字节数与 SHA-256 记录不同仅因 Windows 检出 CRLF（blob 内容哈希一致）；若以后用行尾敏感方式核对，需要在干净 LF 检出或用 git blob 哈希。
 - 遗留风险：本 gate 未覆盖 `theme-metrics.md` §7.5 截图验收与依赖渲染的缩放/组件条款（路线图明确留给 M4）；`ContrastReport` 的填充色分支按“填充色不透明”走角色背景（真实四 profile 均验证为不透明），若未来主题引入半透明填充色，矩阵会把该填充叠到六个表面上分别检查（实现已有此分支，但本次真实主题未触发）；调色板中的引用只在被 demand 时由 TokenStore 校验（本次 palette 别名指向已登记角色且不计入清单），未被 demand 的 palette 内部断链不会让 prepare 失败——这是“引用合法性只由 TokenStore 按需求判定、调色板原料不外泄”的设计结果，记录供后续主题作者留意。
 
 ## 交付
 
-- 分支 `task/m2-accept`（自 `b45dc26` 切出），提交：`test(theme): M2 独立验收测试与记录`（仅 `gelv/theme/tests/m2_acceptance*` 与 `docs/notes/2026-12-26-m2-acceptance.md`）。未 push、未自行合并 main，等 lead 审查与合并指示。
+- 分支 `task/m2-accept`（自 `b45dc26` 切出）：`6e2603f` 验收测试与记录 → `8dd9295` 将 main（含 lead 的 `f8bf26e` 计划更新）合入本分支（无冲突）→ 本记录更新提交。改动仅 `gelv/theme/tests/m2_acceptance*` 与 `docs/notes/2026-12-26-m2-acceptance.md`。未 push、未自行合并 main，等 lead 审查与合并指示。
 - 复跑命令：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`、`cargo test --workspace --locked`、`cargo deny check`；独立验收定向：`cargo test -p gelv-theme --locked --test m2_acceptance_real --test m2_acceptance_values --test m2_acceptance_contrast --test m2_acceptance_manifest --test m2_acceptance_failures`。
