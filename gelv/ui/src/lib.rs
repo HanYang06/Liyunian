@@ -12,6 +12,8 @@
 //! - [`metrics`]：单一有效缩放 [`UiScale`]（系统 DPI × 应用缩放）；
 //! - [`geometry`]：平台无关的 dp 几何值（[`Point`](geometry::Point)、[`Size`](geometry::Size)、[`Rect`](geometry::Rect)）；
 //! - [`time`]：可注入的 [`Clock`] 抽象、[`SystemClock`] 与测试用 [`ManualClock`]；
+//! - [`motion`]：动效运行时 [`TransitionRuntime`]（时间只来自注入时钟、时长/缓动只来自主题 token、
+//!   中断重定向、完成事件拉取、减少动态效果）与标准过渡目录 [`StandardTransition`]；
 //! - [`box_model`]：第一个公开绘制原语 [`Box`]（背景、边框、圆角、矩形裁剪、固定尺寸与偏移）；
 //! - [`testing`]（仅 `test-support` 特性）：真实窗口截图与几何读取、统一输入脚本、驻留测量；
 //! - [`Host`]：宿主入口，把显式主题与场景放进真实窗口运行。
@@ -65,6 +67,7 @@ mod host;
 pub mod box_model;
 pub mod geometry;
 pub mod metrics;
+pub mod motion;
 #[cfg(feature = "test-support")]
 pub mod testing;
 pub mod theme;
@@ -75,5 +78,8 @@ pub use box_model::{Box, SizeRule};
 pub use error::UiError;
 pub use host::Host;
 pub use metrics::UiScale;
+pub use motion::{CompletedTransition, DurationRole, EasingCurve, EasingRole, Interpolate};
+pub use motion::{ReducedMotion, StandardTransition, Track, TransitionRuntime};
+pub use motion::{TransitionStatus, TransitionTiming, TransitionTokens, TransitionView};
 pub use theme::Theme;
 pub use time::{Clock, ManualClock, SystemClock};
