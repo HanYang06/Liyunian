@@ -4,6 +4,9 @@
 //! 缓存在主题快照里的类型化对象。转换器会校验完整的字面量
 //! 格式；没有回退，也不做夹取。
 
+use std::collections::HashSet;
+
+use crate::context::ParseContext;
 use crate::error::TokenValueError;
 use crate::raw::RawValue;
 
@@ -14,11 +17,14 @@ pub trait TokenValue: Clone + Send + Sync + 'static {
 
     /// 解析并校验一个原始 token 值。
     ///
+    /// 标量转换器不需要引用解析，可以忽略上下文；复合值转换器通过
+    /// [`ParseContext`] 解析字段与列表里的引用，并构造字段路径。
+    ///
     /// # Errors
     ///
     /// 当字面量形状不对，或值对该类型非法时，
     /// 返回 [`TokenValueError`]。
-    fn from_raw(raw: &RawValue) -> Result<Self, TokenValueError>;
+    fn from_raw(raw: &RawValue, ctx: &ParseContext<'_>) -> Result<Self, TokenValueError>;
 }
 
 /// 要求原始值是字符串，否则给出“期望字符串”的转换错误。
@@ -71,7 +77,7 @@ impl Number {
 impl TokenValue for Number {
     const TYPE_NAME: &'static str = "Number";
 
-    fn from_raw(raw: &RawValue) -> Result<Self, TokenValueError> {
+    fn from_raw(raw: &RawValue, _ctx: &ParseContext<'_>) -> Result<Self, TokenValueError> {
         match raw {
             RawValue::Number(value) if value.is_finite() => Ok(Self(*value)),
             RawValue::Number(_) => Err(TokenValueError::new("number must be finite")),
@@ -113,9 +119,33 @@ impl Length {
 impl TokenValue for Length {
     const TYPE_NAME: &'static str = "Length";
 
-    fn from_raw(raw: &RawValue) -> Result<Self, TokenValueError> {
+    fn from_raw(raw: &RawValue, _ctx: &ParseContext<'_>) -> Result<Self, TokenValueError> {
         let text = expect_string(raw, "8dp")?;
         Ok(Self(parse_length(text, false)?))
+    }
+}
+
+/// 可带负号的逻辑长度，供阴影偏移、`spread` 与字距使用。
+///
+/// 它与 [`Length`] 并列而不是同一类型：普通长度仍拒绝负值，
+/// 只有明确声明允许负号的字段才接收带负号的 `dp` 字面量。
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub struct SignedLength(f64);
+
+impl SignedLength {
+    /// 以 `dp` 为单位的长度值。
+    #[must_use]
+    pub const fn dp(self) -> f64 {
+        self.0
+    }
+}
+
+impl TokenValue for SignedLength {
+    const TYPE_NAME: &'static str = "SignedLength";
+
+    fn from_raw(raw: &RawValue, _ctx: &ParseContext<'_>) -> Result<Self, TokenValueError> {
+        let text = expect_string(raw, "-2dp")?;
+        Ok(Self(parse_length(text, true)?))
     }
 }
 
@@ -134,7 +164,7 @@ impl Duration {
 impl TokenValue for Duration {
     const TYPE_NAME: &'static str = "Duration";
 
-    fn from_raw(raw: &RawValue) -> Result<Self, TokenValueError> {
+    fn from_raw(raw: &RawValue, _ctx: &ParseContext<'_>) -> Result<Self, TokenValueError> {
         let text = expect_string(raw, "90ms")?;
         let Some(number) = text.strip_suffix("ms") else {
             return Err(TokenValueError::new(format!(
@@ -219,7 +249,7 @@ impl Color {
 impl TokenValue for Color {
     const TYPE_NAME: &'static str = "Color";
 
-    fn from_raw(raw: &RawValue) -> Result<Self, TokenValueError> {
+    fn from_raw(raw: &RawValue, _ctx: &ParseContext<'_>) -> Result<Self, TokenValueError> {
         match raw {
             RawValue::String(text) => Self::from_hex(text),
             other => Err(TokenValueError::new(format!(
@@ -264,7 +294,7 @@ impl TokenValue for FontWeight {
     const TYPE_NAME: &'static str = "FontWeight";
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    fn from_raw(raw: &RawValue) -> Result<Self, TokenValueError> {
+    fn from_raw(raw: &RawValue, _ctx: &ParseContext<'_>) -> Result<Self, TokenValueError> {
         match raw {
             RawValue::Number(value)
                 if value.is_finite()
@@ -300,7 +330,7 @@ impl FontFamily {
 impl TokenValue for FontFamily {
     const TYPE_NAME: &'static str = "FontFamily";
 
-    fn from_raw(raw: &RawValue) -> Result<Self, TokenValueError> {
+    fn from_raw(raw: &RawValue, _ctx: &ParseContext<'_>) -> Result<Self, TokenValueError> {
         match raw {
             RawValue::String(name) if !name.trim().is_empty() => Ok(Self(name.clone())),
             RawValue::String(_) => Err(TokenValueError::new("font family name must not be empty")),
@@ -309,6 +339,56 @@ impl TokenValue for FontFamily {
                 other.summary()
             ))),
         }
+    }
+}
+
+/// 有序的字体族回退链，承载字体角色（`font.ui`、`font.mono`、`font.emoji`）。
+///
+/// 一个 `FontStack` 是非空、有序、无重复的字体族名列表；列表顺序就是
+/// 回退顺序，通用族名（如 `sans-serif`）作为普通字符串写在末尾。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FontStack(Vec<FontFamily>);
+
+impl FontStack {
+    /// 按回退顺序排列的字体族名。
+    #[must_use]
+    pub fn families(&self) -> &[FontFamily] {
+        &self.0
+    }
+}
+
+impl TokenValue for FontStack {
+    const TYPE_NAME: &'static str = "FontStack";
+
+    fn from_raw(raw: &RawValue, ctx: &ParseContext<'_>) -> Result<Self, TokenValueError> {
+        let RawValue::List(items) = raw else {
+            return Err(ctx.error(format!(
+                "expected an ordered list of font family names (FontStack), got {}",
+                raw.summary()
+            )));
+        };
+        if items.is_empty() {
+            return Err(ctx.error("font stack must contain at least one font family"));
+        }
+        let mut families = Vec::with_capacity(items.len());
+        let mut seen: HashSet<&str> = HashSet::with_capacity(items.len());
+        for (index, item) in items.iter().enumerate() {
+            let item_ctx = ctx.item(index);
+            let RawValue::String(name) = item else {
+                return Err(item_ctx.error(format!(
+                    "font stack entries must be font family name strings, got {}",
+                    item.summary()
+                )));
+            };
+            if name.trim().is_empty() {
+                return Err(item_ctx.error("font family name must not be empty"));
+            }
+            if !seen.insert(name.as_str()) {
+                return Err(item_ctx.error(format!("duplicate font family `{name}` in font stack")));
+            }
+            families.push(FontFamily(name.clone()));
+        }
+        Ok(Self(families))
     }
 }
 
@@ -391,7 +471,7 @@ impl Easing {
 impl TokenValue for Easing {
     const TYPE_NAME: &'static str = "Easing";
 
-    fn from_raw(raw: &RawValue) -> Result<Self, TokenValueError> {
+    fn from_raw(raw: &RawValue, _ctx: &ParseContext<'_>) -> Result<Self, TokenValueError> {
         match raw {
             RawValue::String(text) => Self::from_css(text),
             other => Err(TokenValueError::new(format!(

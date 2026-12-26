@@ -1,0 +1,5 @@
+---
+source: gelv/token/tests/diagnostics.rs
+expression: error.to_string()
+---
+[read] the CSS function `calc()` is not supported in this dialect (source: theme) (at: line 2, column 14)

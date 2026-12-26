@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gelv_token::{
     AdapterError, Color, DemandSet, Duration, Easing, FontFamily, FontWeight, KvAdapter, KvBatch,
-    KvEntry, Length, Number, RawValue, SourceLocation, SourceToken, Stage, Token, TokenStore,
-    TokenValue, TokenValueError,
+    KvEntry, Length, Number, ParseContext, RawValue, SourceLocation, SourceToken, Stage, Token,
+    TokenStore, TokenValue, TokenValueError,
 };
 
 const BG: Token<Color> = Token::new("color.bg.canvas");
@@ -227,9 +227,15 @@ fn missing_reference_target_is_a_merge_error() {
         .prepare()
         .unwrap_err();
     assert_eq!(err.stage(), Stage::Merge);
-    assert_eq!(err.key(), Some("no.such.key"));
+    assert_eq!(err.key(), Some("ref.missing"));
     assert_eq!(err.expected_type(), Some("Color"));
+    assert!(
+        err.message()
+            .contains("reference target `no.such.key` is missing")
+    );
     assert!(err.message().contains("reached from `ref.missing`"));
+    assert_eq!(err.raw_summary(), Some("reference \"no.such.key\""));
+    assert_eq!(err.source(), Some("base"));
 }
 
 /// 需求里的 key 在源中缺失时预热失败。
@@ -255,7 +261,7 @@ fn reference_cycles_fail_preparation() {
         .require(CYCLE_A)
         .prepare()
         .unwrap_err();
-    assert_eq!(err.stage(), Stage::Prepare);
+    assert_eq!(err.stage(), Stage::Merge);
     assert_eq!(err.key(), Some("cycle.a"));
     assert!(err.message().contains("reference cycle"));
     assert!(err.message().contains("cycle.a -> cycle.b -> cycle.a"));
@@ -351,7 +357,7 @@ impl TokenValue for Counted {
     const TYPE_NAME: &'static str = "Counted";
 
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    fn from_raw(raw: &RawValue) -> Result<Self, TokenValueError> {
+    fn from_raw(raw: &RawValue, _ctx: &ParseContext<'_>) -> Result<Self, TokenValueError> {
         CONVERSIONS.fetch_add(1, Ordering::SeqCst);
         match raw {
             RawValue::Number(value) => Ok(Self(*value as u64)),
@@ -470,11 +476,11 @@ struct LengthList(Vec<Length>);
 impl TokenValue for LengthList {
     const TYPE_NAME: &'static str = "LengthList";
 
-    fn from_raw(raw: &RawValue) -> Result<Self, TokenValueError> {
+    fn from_raw(raw: &RawValue, ctx: &ParseContext<'_>) -> Result<Self, TokenValueError> {
         match raw {
             RawValue::List(items) => items
                 .iter()
-                .map(Length::from_raw)
+                .map(|item| ctx.parse::<Length>(item))
                 .collect::<Result<Vec<_>, _>>()
                 .map(Self),
             other => Err(TokenValueError::new(format!(
