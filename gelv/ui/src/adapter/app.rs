@@ -15,13 +15,14 @@ use gpui_platform::application;
 
 use crate::UiError;
 use crate::box_model::{Box, LaidOutBox};
-use crate::contract::RenderContext;
+use crate::contract::{Node, RenderContext, TextNode};
 use crate::geometry::Size as GeometrySize;
 use crate::metrics::UiScale;
 use crate::theme::Theme;
 
 use super::fonts;
 use super::paint;
+use super::text::{self, ShapedTextInfo, TextShaper};
 
 /// 测试与宿主窗口的固定逻辑视口宽度（dp 换算前的窗口逻辑像素）。
 pub(crate) const VIEWPORT_WIDTH: f32 = 1280.0;
@@ -46,6 +47,12 @@ pub(crate) struct RootState {
 pub(crate) struct UiRoot {
     state: Option<RootState>,
     last_layout: Option<LaidOutBox>,
+    /// 文本节点（可重复塑形的数据）；当前切片没有把 Text 接进 Box 子项，见 README §6。
+    text: Option<TextNode>,
+    /// 最近一次渲染的文本测量信息（截图/测量读回用）。
+    last_text: Option<ShapedTextInfo>,
+    /// 最近一次文本塑形失败的信息（设置节点时已校验；正常输入不会出现）。
+    last_text_error: Option<String>,
     focus_handle: FocusHandle,
     #[cfg(feature = "test-support")]
     probe_log: Option<Rc<RefCell<Vec<String>>>>,
@@ -63,6 +70,9 @@ impl UiRoot {
         Self {
             state,
             last_layout: None,
+            text: None,
+            last_text: None,
+            last_text_error: None,
             focus_handle,
             #[cfg(feature = "test-support")]
             probe_log: None,
@@ -105,6 +115,45 @@ impl UiRoot {
         let state = self.state.as_ref()?;
         let layout = self.last_layout.clone()?;
         Some((layout, state.theme.clone(), state.ui_scale))
+    }
+
+    /// 设置（或清除）文本节点：校验请求不变量、清空上次测量并请求一帧。
+    ///
+    /// 文本节点本轮是独立于 Box 子项的渲染节点（`box_model.rs` 归 Box 核心任务，未扩展子项类型）；
+    /// 塑形发生在每帧渲染阶段，用当前窗口文本系统与当前 `RenderContext` 取色/换算。
+    ///
+    /// # Errors
+    ///
+    /// 文本请求不变量不合法（run 含换行、字重越界、字号/行高非正等）时返回 [`UiError`]。
+    #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+    pub(crate) fn set_text_state(
+        &mut self,
+        text: Option<TextNode>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), UiError> {
+        if let Some(node) = &text {
+            text::validate_request(&node.request)?;
+        }
+        self.text = text;
+        self.last_text = None;
+        self.last_text_error = None;
+        cx.notify();
+        window.refresh();
+        Ok(())
+    }
+
+    /// 最近一次渲染的文本测量信息（没有文本节点时为 `None`）。
+    ///
+    /// # Errors
+    ///
+    /// 最近一次渲染的文本塑形失败时返回该错误信息。
+    #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+    pub(crate) fn capture_text_info(&self) -> Result<Option<ShapedTextInfo>, UiError> {
+        if let Some(error) = &self.last_text_error {
+            return Err(UiError::new(error.clone()));
+        }
+        Ok(self.last_text.clone())
     }
 
     /// 根视图的焦点句柄克隆。
@@ -205,14 +254,36 @@ impl Render for UiRoot {
                 RenderContext::new(&state.theme, state.ui_scale, system_scale, viewport_logical);
             let laid = render.layout(&state.scene);
             let painted = paint::paint_scene(&laid, &render);
-            (laid, painted)
-        });
-        match rendered {
-            Some((laid, painted)) => {
-                self.last_layout = Some(laid);
-                root = root.child(painted);
+            // 文本节点：每帧用当前窗口文本系统塑形，再交给 `paint::paint_text` 绘制（与 Box 同一坐标系）。
+            let mut text_element = None;
+            let mut text_summary = None;
+            let mut text_error = None;
+            if let Some(node) = self.text.clone().map(Node::from_text)
+                && let Some(text_node) = node.as_text()
+            {
+                let text_shaper = TextShaper::from_window(window);
+                match text_shaper.shape(&text_node.request, &render) {
+                    Ok(shaped_text) => {
+                        text_summary = Some(shaped_text.info.clone());
+                        text_element = Some(paint::paint_text(text_node, &shaped_text, &render));
+                    }
+                    Err(error) => text_error = Some(error.to_string()),
+                }
             }
-            None => self.last_layout = None,
+            (laid, painted, text_element, text_summary, text_error)
+        });
+        if let Some((laid, painted, text_element, text_summary, text_error)) = rendered {
+            self.last_layout = Some(laid);
+            self.last_text = text_summary;
+            self.last_text_error = text_error;
+            root = root.child(painted);
+            if let Some(element) = text_element {
+                root = root.child(element);
+            }
+        } else {
+            self.last_layout = None;
+            self.last_text = None;
+            self.last_text_error = None;
         }
         root = root.track_focus(&self.focus_handle);
         #[cfg(feature = "test-support")]
