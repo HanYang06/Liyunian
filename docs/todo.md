@@ -24,13 +24,13 @@
 
 ### M1.5 契约（先定，定完下面的实现才开工）
 
-- [ ] 定 CSS 规范写法：`--token-name` 与 key 的映射、`var()` 引用、`:root` 规则、注释；禁止选择器、级联、继承、`calc()` 与 `var()` 回退
-- [ ] 定复合 token 的写法：CSS 的带类型值形式，JSON/TOML 的带 `$type` 等价映射；普通嵌套对象仍展平成点分 key
-- [ ] 统一排版角色 key 的合法命名（`type.bodyStrong` 目前不符合仅小写的 key 语法），同步 typography.md 与 kernel-components.md
-- [ ] 定转换器拿到的解析上下文接口；`Map`/`List` 里的 `$ref` 按顶层规则追链、查环、查类型
-- [ ] 定有符号长度类型，供阴影偏移、`spread`、字距使用；普通 `Length` 仍拒绝负值
-- [ ] 定 Shadow、TextStyle 与 elevation 的 surface/border 配对类型（字段按 elevation.md §3、typography.md §3），统一 `elevation.overlay` 与 `elevation.popover` 的命名
-- [ ] 把以上写进 tokens.md，并同步 ui-foundation.md 里内置适配器与验收的表述：CSS 规范写法、复合值写法、嵌套引用、错误规则
+- [x] 定 CSS 规范写法：`--token-name` 与 key 的映射、`var()` 引用、`:root` 规则、注释；禁止选择器、级联、继承、`calc()` 与 `var()` 回退
+- [x] 定复合 token 的写法：CSS 的带类型值形式，JSON/TOML 的带 `$type` 等价映射；普通嵌套对象仍展平成点分 key
+- [x] 统一命名：`type.bodystrong`、`elevation.overlay`、`color.text.onaccent`、`color.focus.ringoffset` 等全小写 key，同步 typography.md、kernel-components.md、color-surfaces.md
+- [x] 定解析上下文接口 `ParseContext` 与 `TokenValue::from_raw`；`Map`/`List` 里的 `$ref` 按顶层规则追链、查环、查类型，错误带字段路径
+- [x] 定有符号长度 `SignedLength` 类型，供阴影偏移、`spread`、字距使用；普通 `Length` 仍拒绝负值
+- [x] 定 ShadowLayer、Elevation、TextStyle 与 FontStack 类型（字段按 elevation.md §3、typography.md §3），以及 elevation 的 surface/border 配对
+- [x] 把以上写进 tokens.md，并同步 ui-foundation.md 里内置适配器与验收的表述：CSS 规范写法、复合值写法、嵌套引用、错误规则
 
 ### M1.5 实现（契约后开工）
 
@@ -38,7 +38,7 @@
 - [ ] JSON/TOML adapter 支持复合值的等价写法；三种 adapter 不再展平复合值，对同内容保持一致结果
 - [ ] 引用解析支持复合值内部的 `$ref`，前向/后向都能解析，嵌套环被拒绝
 - [ ] 复合值错误能指出 key 与出错字段路径，保留原始值摘要
-- [ ] 实现 Shadow、TextStyle 等复合类型与转换器，以及 elevation 的 surface/border 配对
+- [ ] 实现 ShadowLayer、Elevation、TextStyle 等复合类型与转换器、FontStack 与 SignedLength，以及 elevation 的 surface/border 配对
 - [ ] 补单元/属性测试（嵌套环、字段类型不符、缺字段）、三适配器同内容测试与 insta 快照
 
 ### M2 主题（标量部分不等 M1.5）
