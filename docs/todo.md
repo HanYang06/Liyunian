@@ -14,6 +14,7 @@
 - [x] 标准 Cargo 检查在根目录全部通过；README 指向文档索引与路线图
 - [x] 主题规范格式取受限的 CSS 自定义属性方言；JSON 与 TOML 只留兼容测试与内嵌源用法
 - [x] 目标平台先按 Windows 做
+- [x] M1.5 复合值契约、实现与独立验收（M1.5 验收测试 37 条、5 个缺口修复复验、标准检查全绿；tokens.md §9 第 8 条 rust-analyzer 人工核对另列杂项）
 
 ## 第一波开工前
 
@@ -34,31 +35,33 @@
 
 ### M1.5 实现（契约后开工）
 
-- [ ] 实现 CSS 适配器（受限方言），接入 `SourceToken` 与 `TokenStore`
-- [ ] JSON/TOML adapter 支持复合值的等价写法；三种 adapter 不再展平复合值，对同内容保持一致结果
-- [ ] 引用解析支持复合值内部的 `$ref`，前向/后向都能解析，嵌套环被拒绝
-- [ ] 复合值错误能指出 key 与出错字段路径，保留原始值摘要
-- [ ] 实现 ShadowLayer、Elevation、TextStyle 等复合类型与转换器、FontStack 与 SignedLength，以及 elevation 的 surface/border 配对
-- [ ] 补单元/属性测试（嵌套环、字段类型不符、缺字段）、三适配器同内容测试与 insta 快照
+- [x] 实现 CSS 适配器（受限方言），接入 `SourceToken` 与 `TokenStore`
+- [x] JSON/TOML adapter 支持复合值的等价写法；三种 adapter 不再展平复合值，对同内容保持一致结果
+- [x] 引用解析支持复合值内部的 `$ref`，前向/后向都能解析，嵌套环被拒绝
+- [x] 复合值错误能指出 key 与出错字段路径，保留原始值摘要
+- [x] 实现 ShadowLayer、Elevation、TextStyle 等复合类型与转换器、FontStack 与 SignedLength，以及 elevation 的 surface/border 配对
+- [x] 补单元/属性测试（嵌套环、字段类型不符、缺字段）、三适配器同内容测试与 insta 快照
+- [x] 独立验收与修复闭环（var() 注释、读取错误 key、完整环链、TOML 非有限、UTF-8 BOM、§3.5 漏 $type 文档修正）
 
 ### M2 主题（标量部分不等 M1.5）
 
-- [ ] 选色板，填齐四个 profile 的全部 `color.*` 语义角色；补登 `color.shadow.*`、`color.state.*`、`color.selection.*` 等被引用角色
-- [ ] 选字体族、有序回退链与许可证；`font.*` 字体角色
-- [ ] space / size / radius / border（不含 hairline）/ opacity 落盘；motion 曲线、`layer.*`、`layout.*` 断点按文档初值转录
-- [ ] `themes/` 下 base 与 light / dark / light-high / dark-high（CSS）
-- [ ] `gelv/theme/`：必需语义角色清单与引用检查，四个 profile 角色一一对应，角色改名后能发现残留引用
-- [ ] 对比度自动检查：按 color-surfaces §6 的矩阵覆盖文本、边框、焦点环、各表面与状态层合成，高对比主题用更高门槛
-- [ ] （等 M1.5）`type.*` 排版角色与 `elevation.*` 四级配方（复合值）落盘
-- [ ] （等 M1.5）四个 profile 全部通过 prepare；导出 token 值清单，供陈列室与擂台使用
+- [x] 选色板，填齐四个 profile 的全部 `color.*` 语义角色（42 个/配置，四 profile 一一对应）；补登 `color.shadow.*`、`color.state.*`、`color.selection.*` 等被引用角色
+- [x] 选字体族、有序回退链与许可证（Inter + Noto Sans SC / JetBrains Mono / Noto 符号 emoji，全部 OFL 1.1，13 个 TTF 与许可证入 `assets/fonts/`）；`font.*` 字体角色
+- [x] space / size / radius / border（不含 hairline）/ opacity 落盘；motion 曲线、`layer.*`、`layout.*` 断点按文档初值转录
+- [x] `themes/` 下 base（64 条声明）与 light / dark / light-high / dark-high（CSS）
+- [x] `gelv/theme/`：106 个必需语义角色清单与引用/语义检查，四个 profile 角色一一对应，角色改名后能发现残留引用
+- [x] 对比度自动检查：按 color-surfaces §6 的矩阵覆盖文本、边框、焦点环、各表面与状态层合成，高对比主题用更高门槛（每 profile 265 项，0 失败）
+- [x] `type.*` 七个排版角色与 `elevation.*` 四级配方（复合值）落盘
+- [x] 四个 profile 无夹具真实 CSS prepare 通过；导出 token 值清单（106 角色、complete=true），供陈列室与擂台使用
+- [ ] M2 独立验收通过（verifier 进行中）
 
 theme-metrics §7.5 的截图验收与 §9 中依赖渲染的缩放、组件条款不在 M2，随 M4 验收。
 
 ### 底座预检（M3 前置）
 
-- [ ] GPUI 0.3.0：中文排版、IME、AccessKit / UI Automation、DPI、截图确定性、圆角裁剪阴影、浮层、滚动虚拟化
-- [ ] iced 0.14：同一张清单
-- [ ] 汇成一份带证据的预检结论；只记结论，不写生产代码
+- [x] GPUI 0.3.0：中文排版、IME、AccessKit / UI Automation、DPI、截图确定性、圆角裁剪阴影、浮层、滚动虚拟化（报告与实验证据在 docs/notes/2026-12-26-gpui-precheck.md 与 experiments/gpui/）
+- [x] iced 0.14：同一张清单（报告与实验证据在 docs/notes/2026-12-26-iced-precheck.md 与 experiments/iced/）
+- [x] 汇成一份带证据的预检结论；只记结论，不写生产代码
 
 ### 杂项（不挡主线）
 
@@ -68,7 +71,7 @@ theme-metrics §7.5 的截图验收与 §9 中依赖渲染的缩放、组件条�
 
 ## 接着（第一波之后）
 
-- [ ] M3：用 M1.5 的 Token 核与能跑的主题开擂台，产出带截图、数字和结论的选型报告并选定底座；原型放 `experiments/`，不保留为产品代码
+- [ ] M3：用 M1.5 的 Token 核与能跑的主题开擂台（GPUI/iced 两侧进行中），产出带截图、数字和结论的选型报告并选定底座；原型放 `experiments/`，不保留为产品代码
 - M4 按原语子系统分线并行，M5 按四批做，步骤与出口见路线图。
 
 ## 先不做

@@ -9,29 +9,28 @@
 已经有的：
 
 - 设计文档：`docs/design/liyunian-gelv/` 下的 25 份，覆盖 Token 运行时、主题度量、盒模型/布局/排版/文本输入、颜色/抬升、焦点/无障碍/浮层/滚动/动效、内核组件、工程基座，以及图标集、图像资源、字段框架、RadioGroup、Listbox、Toast 六份组件规格。
-- Token 核：`gelv/token/` 里的标量部分已经能用。key 语法、`RawValue`、JSON/TOML adapter、`SourceToken`、`Token<T>`、引用解析、`TokenStore`、`ThemeSnapshot`、`DemandSet`、错误模型，以及 Color、Length、Number、Duration、Easing、FontWeight、FontFamily 七种转换器都在，tokens.md §9 的运行时条款有自动化测试，标准 Cargo 检查通过。
-- 一批初始数值只写在文档里，还没进主题文件：`space.*`、`size.*`、`radius.*`、`border.*`、排版角色、动效时长与曲线、`layer.*`、`layout.*` 断点、`opacity.*`。其中 `border.hairline` 表示最细可见线，由渲染适配层按 1 物理像素解释，不进 KV 文件。
-- 仓库是标准 Cargo workspace：根 `Cargo.toml` 是 `Liyunian` 入口包与 workspace 根，成员是 `gelv/*`；Rust 1.99、edition 2024。
+- Token 核：`gelv/token/` 的 M1.5 已完成；复合值（`text-style`、`shadow-layer`、`elevation`）、CSS 规范适配器与 JSON/TOML 兼容、`ParseContext` 嵌套引用与字段路径错误、`SignedLength`、`FontStack` 都在，独立验收 37 条测试与标准 Cargo 检查通过（tokens.md §9 第 8 条 rust-analyzer 人工核对留在杂项）。
+- 主题数据与工具：`themes/base.css` 有 64 条声明（50 标量 + 4 elevation + 7 type + 3 font），四份颜色 profile 各 42 个 `color.*`；`assets/fonts/` 有 13 个 OFL TTF 与许可证/选型报告；`gelv/theme/` 提供 106 个必需角色清单、引用/角色/语义检查、对比度矩阵、清单导出与真实 CSS 接入。无夹具四 profile prepare/对比度/语义已通过，M2 独立验收进行中。
+- 底座预检：GPUI 0.3.0 与 iced 0.14 的报告与实验工作区已入库；GPUI 有 AccessKit/UIA、Gaussian sigma+spread 阴影、`uniform_list`，但需 Rust 1.101.0、圆角裁剪子内容有缺口、无原生 HTML 嵌入；iced 无内置无障碍/圆角裁剪/虚拟化，阴影无 spread，截图以 tiny-skia 为基准。
+- 仓库是标准 Cargo workspace：根 `Cargo.toml` 是 `Liyunian` 入口包与 workspace 根，成员是 `gelv/*`；根工具链 Rust 1.99.0（GPUI 实验目录单独 pin 1.101.0），edition 2024。
 
 还缺的：
 
-- **复合值还进不了主题文件。** `Shadow`、`TextStyle` 这类复合类型只在 `TokenValue` trait 上留了位置；现在的 KV adapter 会把普通嵌套对象全部展平成点分 key，写不出一个完整的复合值；引用解析只追顶层 key，复合值内部的 `$ref`（比如 `elevation.*` 里的 `color.shadow.*`、`surface`、`border`，`type.*` 里的字体角色）不会被解析；`Length` 拒绝负值，而阴影偏移和 `spread` 可以是负的。
-- **规范主题文件还读不了。** 主题的规范格式是 CSS 自定义属性方言，`gelv/token/` 目前只有 JSON 与 TOML 适配器，还没有 CSS 适配器。
-- **主题数据还没有。** 没有 `themes/` 目录。颜色只有语义角色表、没有色值；字体族没选；elevation 配方只是示意；`color.shadow.*`、`color.state.*`、`font.*` 这些被子系统引用的角色还没登记。
-- **底座还没选。** GPUI 0.3.0 和 iced 0.14 都还没在目标平台上实测过中文排版、IME、无障碍、DPI 和截图确定性。
-- **开源协议与版权声明还没定。**
-- **产品页面与页面清单还没有。** 按设计顺序，它们排在基座和内核组件之后。
+- **M2 独立验收还没关闭**（verifier 进行中）。
+- **M3 底座还没选。** 两侧擂台正在用真实 token 核与主题搭同一张模拟页面；之后出选型报告并拍板。
+- **M4–M6 还没开始**：基座原语、内核组件与陈列室、集成样例。
+- **开源协议与版权声明还没定**（需要项目作者拍板）。
+- **rust-analyzer 人工核对还没做**（tokens.md §9 第 8 条）。
 
-所以顺序是：先补齐 token 核的复合值表达力（M1.5），再填一份能真实跑起来的主题（M2），然后用真实的 token 核与主题比较底座（M3），接着按依赖铺基座原语（M4）、内核组件与陈列室（M5），最后才是集成样例与业务页面（M6）。
+所以当前顺序：关闭 M2 独立验收 → 完成 M3 擂台/选型报告并选定底座 → 按依赖铺 M4 基座原语 → M5 内核组件与陈列室 → M6 集成样例与业务页面。
 
-已经定下的两个取舍：主题规范格式用受限的 CSS 自定义属性方言（`themes/*.css`：`:root` 规则、`--token-name: value;` 声明、`var(--token)` 引用，不引入选择器、级联与继承；复合值用带类型的值形式，细节由 M1.5 契约定下），JSON 与 TOML 适配器只保留兼容测试与内嵌源用法；目标平台先按 Windows 做，已有的测试镜像与 UIA/Narrator 验收都按 Windows 来，以后扩平台再说。
+已经定下的两个取舍：主题规范格式用受限的 CSS 自定义属性方言（`themes/*.css`：`:root` 规则、`--token-name: value;` 声明、`var(--token)` 引用，不引入选择器、级联与继承；复合值用带类型的值形式），JSON 与 TOML 适配器只保留兼容测试与内嵌源用法；目标平台先按 Windows 做，已有的测试镜像与 UIA/Narrator 验收都按 Windows 来，以后扩平台再说。
 
 ## 顺手先做的事
 
 这些不挡上面的主线，想到就可以先做：
 
 - 定开源协议，补 `LICENSE`、版权声明，把 `license` 字段写进 `Cargo.toml` 和 README。协议与署名需要项目作者拍板。
-- 花一两天预检 GPUI 0.3.0 与 iced 0.14：中文排版、IME、AccessKit / UI Automation、DPI、截图确定性、圆角裁剪下的多层阴影、浮层、滚动虚拟化。只记结论，不写生产代码。
 - 补一个真实使用公开常量句柄的样例，人工核对 rust-analyzer 的补全、跳转与重命名（tokens.md §9 第 8 条）。
 
 ## 怎么推进
@@ -48,15 +47,9 @@
 - 设计文档是约束来源；实现证明某条机制不成立时，先改设计文档，再改代码与测试。
 - 一个里程碑的“做完的样子”全部成立才进入下一个。M3 的底座决定出来前不写生产原语，M5 全部满足完成定义前不写业务页面。
 
-## 第一批并行线
+## 当前推进
 
-M1.5 的复合值契约是 M2 复合主题与 M3 之前的硬前置，先定下 KV 写法与转换接口，再实现 Token 核。与它同时开工的有三条不依赖它的线：
-
-- **主题（M2）**：选色板、字体族与回退链、标量度量与配方，建 `themes/`；`gelv/theme/` 承担必需语义角色清单、引用检查、对比度检查与 token 值清单导出，主题语义不塞进 Token 运行时。标量部分在 M1.5 期间就能做，复合值等契约落地后再写。
-- **底座预检（M3 前置）**：GPUI 0.3.0 与 iced 0.14 各做一遍能力预检，只记录结论，不写生产代码。
-- **工程杂项**：开源协议与版权（需要项目作者拍板）、最小 CLI/示例、rust-analyzer 使用样例。
-
-预检定论、M1.5 与能跑的主题都到位后开 M3 擂台。底座定下来后，M4 按原语子系统分线并行：适配层与测试环境、度量与颜色、Box 与排版、布局、焦点键盘与指针、文本输入、状态层与动效、抬升与阴影、浮层、滚动与虚拟化；每个子系统一个所有者。M5 按四批做，同批组件分给不同任务，陈列室与基线随组件一起交付。
+M1.5 已通过独立验收；M2 数据与工具已齐备、独立验收进行中；M3 的 GPUI 与 iced 擂台正在 `experiments/` 各自的工作区里用真实的 token 核与 `themes/` 搭同一张模拟页面，预检结论见 `docs/notes/` 的两份 precheck 记录。底座定下来后，M4 按原语子系统分线并行：适配层与测试环境、度量与颜色、Box 与排版、布局、焦点键盘与指针、文本输入、状态层与动效、抬升与阴影、浮层、滚动与虚拟化；每个子系统一个所有者。M5 按四批做，同批组件分给不同任务，陈列室与基线随组件一起交付。
 
 ## M1.5 · 复合值契约
 
