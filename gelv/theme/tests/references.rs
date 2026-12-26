@@ -3,8 +3,8 @@
 mod common;
 
 use common::{
-    Tokens, base_tokens, bundle_from, bundle_with_color_overrides, color_tokens, json_source,
-    palette_with, strong_palette,
+    Tokens, base_tokens, bundle_from, bundle_with_color_overrides, color_tokens, elevation_value,
+    json_source, palette_with, strong_palette, text_style,
 };
 use gelv_theme::{ReferenceIssue, ThemeBundle, ThemeError, ThemeProfile};
 use gelv_token::Stage;
@@ -58,20 +58,24 @@ fn unknown_role_reference_is_reported_even_for_non_demanded_alias() {
     assert!(text.contains("palette.alias"));
     assert!(text.contains("color.text.tertiary"));
     assert!(text.contains("改名"));
-    // 扫描计数至少包含这条问题引用。
-    assert!(report.checked() >= 22);
+    // 夹具 base 自带 20 条引用，加这条别名引用共 21 条。
+    assert_eq!(report.checked(), 21);
 }
 
 #[test]
-fn nested_references_inside_lists_and_maps_are_scanned() {
-    // 复合值的引用藏在列表元素与映射字段里：同样要检查目标角色是否存在。
+fn nested_references_inside_typed_composites_are_scanned() {
+    // 复合值字段里的引用（阴影层颜色）藏在 `$type` 映射与列表里：同样要检查目标角色是否存在。
     let mut base = base_tokens();
     base.insert(
         "elevation.raised".to_owned(),
-        json!([
-            { "$type": "shadow-layer", "color": { "$ref": "color.shadow.contact" } },
-            { "$type": "elevation-pairing", "surface": { "$ref": "color.bg.renamed" } }
-        ]),
+        elevation_value(
+            "color.bg.raised",
+            Some("color.border.subtle"),
+            &[
+                ("0dp", "1dp", "2dp", "0dp", "color.shadow.renamed"),
+                ("0dp", "4dp", "12dp", "-2dp", "color.shadow.ambient"),
+            ],
+        ),
     );
     let bundle = complete_with_base(&base);
     let report = references_error(
@@ -83,14 +87,38 @@ fn nested_references_inside_lists_and_maps_are_scanned() {
         report.issues(),
         &[ReferenceIssue::UnknownRoleTarget {
             key: "elevation.raised".to_owned(),
-            target: "color.bg.renamed".to_owned(),
-            path: "$[1].surface".to_owned(),
+            target: "color.shadow.renamed".to_owned(),
+            path: "$.shadow[0].color".to_owned(),
             source: "base".to_owned(),
         }]
     );
-    assert!(report.to_string().contains("$[1].surface"));
+    assert!(report.to_string().contains("$.shadow[0].color"));
 }
 
+#[test]
+fn nested_references_inside_plain_maps_are_still_scanned() {
+    // 普通数组里的映射（不是 `$type` 复合值）仍按原路径扫描：`$[0].color`。
+    let mut base = base_tokens();
+    base.insert(
+        "palette.probe".to_owned(),
+        json!([{ "color": { "$ref": "color.ghost.role" } }]),
+    );
+    let bundle = complete_with_base(&base);
+    let report = references_error(
+        bundle
+            .prepare(ThemeProfile::Light)
+            .expect_err("nested residue must fail"),
+    );
+    assert_eq!(
+        report.issues(),
+        &[ReferenceIssue::UnknownRoleTarget {
+            key: "palette.probe".to_owned(),
+            target: "color.ghost.role".to_owned(),
+            path: "$[0].color".to_owned(),
+            source: "base".to_owned(),
+        }]
+    );
+}
 #[test]
 fn legacy_camelcase_target_is_caught_as_rename_residue() {
     // token key 只允许小写；旧文档里的 color.text.onAccent 如果残留为引用目标，会被当成未登记角色。
@@ -137,11 +165,11 @@ fn registered_role_and_palette_references_pass_and_are_counted() {
     let theme = bundle
         .prepare(ThemeProfile::Light)
         .expect("registered role and palette references must pass");
-    // 夹具 base 自带 21 条引用（type.* 7 条 + 四个 elevation 各含 2/4/4/4 条），再加 3 条别名引用。
-    assert_eq!(theme.reference_report().checked(), 24);
+    // 夹具 base 自带 20 条引用（type.* 7 条 + 四个 elevation 各含 1/4/4/4 条），再加 3 条别名引用。
+    assert_eq!(theme.reference_report().checked(), 23);
     assert!(theme.reference_report().is_ok());
     assert_eq!(theme.reference_report().issues().len(), 0);
-    assert!(theme.reference_report().to_string().contains("24"));
+    assert!(theme.reference_report().to_string().contains("23"));
 }
 
 #[test]
@@ -156,7 +184,8 @@ fn missing_reference_target_is_a_token_error() {
     match error {
         ThemeError::Token(token_error) => {
             assert_eq!(token_error.stage(), Stage::Merge);
-            assert_eq!(token_error.key(), Some("palette.ghost"));
+            // key 是发起需求的根 token；缺失的目标写在消息里。
+            assert_eq!(token_error.key(), Some("space.3"));
             assert!(token_error.message().contains("palette.ghost"));
             assert!(token_error.message().contains("space.3"));
         }
@@ -197,9 +226,14 @@ fn missing_role_target_is_reported_as_role_failure_first() {
     let mut base = base_tokens();
     base.insert(
         "elevation.raised".to_owned(),
-        json!([
-            { "$type": "elevation-pairing", "surface": { "$ref": "color.bg.elevated" } }
-        ]),
+        elevation_value(
+            "color.bg.elevated",
+            Some("color.border.subtle"),
+            &[
+                ("0dp", "1dp", "2dp", "0dp", "color.shadow.contact"),
+                ("0dp", "4dp", "12dp", "-2dp", "color.shadow.ambient"),
+            ],
+        ),
     );
     let bundle = complete_with_base(&base);
     let report = references_error(
@@ -209,8 +243,8 @@ fn missing_role_target_is_reported_as_role_failure_first() {
     );
     assert!(matches!(
         &report.issues()[0],
-        ReferenceIssue::UnknownRoleTarget { key, target, .. }
-            if key == "elevation.raised" && target == "color.bg.elevated"
+        ReferenceIssue::UnknownRoleTarget { key, target, path, .. }
+            if key == "elevation.raised" && target == "color.bg.elevated" && path == "$.surface"
     ));
 }
 
@@ -225,7 +259,8 @@ fn reference_cycle_is_a_token_error() {
         .expect_err("cycle must fail");
     match error {
         ThemeError::Token(token_error) => {
-            assert_eq!(token_error.stage(), Stage::Prepare);
+            // 顶层引用链在合并阶段解析，环报在 Merge；key 是发起需求的根 token。
+            assert_eq!(token_error.stage(), Stage::Merge);
             assert!(token_error.message().contains("cycle"));
             assert!(token_error.message().contains("space.3"));
             assert!(token_error.message().contains("space.4"));
@@ -270,6 +305,101 @@ fn wrong_type_is_a_token_error_with_key_and_expected_type() {
     }
 }
 
+#[test]
+fn composite_field_type_error_is_a_token_error_with_field_path() {
+    // 排版角色的字号写了 `px`：类型错误由 TokenStore 报出，带 key、期望类型与字段路径。
+    let mut base = base_tokens();
+    base.insert(
+        "type.body".to_owned(),
+        text_style("font.ui", "14px", 400, "22dp"),
+    );
+    let bundle = complete_with_base(&base);
+    let error = bundle
+        .prepare(ThemeProfile::Light)
+        .expect_err("wrong composite field type must fail");
+    match error {
+        ThemeError::Token(token_error) => {
+            assert_eq!(token_error.stage(), Stage::Prepare);
+            assert_eq!(token_error.key(), Some("type.body"));
+            assert_eq!(token_error.field_path(), Some("font_size"));
+            assert_eq!(token_error.expected_type(), Some("TextStyle"));
+            assert_eq!(token_error.source(), Some("base"));
+            assert!(
+                token_error.message().contains("dp"),
+                "unexpected message: {}",
+                token_error.message()
+            );
+        }
+        other => panic!("expected a token error, got: {other}"),
+    }
+}
+
+#[test]
+fn composite_missing_field_is_a_token_error_with_field_path() {
+    // 抬升配方缺少必填的 shadow 字段：字段路径指向 shadow。
+    let mut base = base_tokens();
+    base.insert(
+        "elevation.raised".to_owned(),
+        json!({ "$type": "elevation", "surface": { "$ref": "color.bg.raised" } }),
+    );
+    let bundle = complete_with_base(&base);
+    let error = bundle
+        .prepare(ThemeProfile::Light)
+        .expect_err("missing composite field must fail");
+    match error {
+        ThemeError::Token(token_error) => {
+            assert_eq!(token_error.stage(), Stage::Prepare);
+            assert_eq!(token_error.key(), Some("elevation.raised"));
+            assert_eq!(token_error.field_path(), Some("shadow"));
+            assert_eq!(token_error.expected_type(), Some("Elevation"));
+            assert!(token_error.message().contains("shadow"));
+        }
+        other => panic!("expected a token error, got: {other}"),
+    }
+}
+
+#[test]
+fn composite_tag_mismatch_is_a_token_error() {
+    // 在 type.body 上写 elevation(...)：类型标签不符由 TokenStore 报出。
+    let mut base = base_tokens();
+    base.insert(
+        "type.body".to_owned(),
+        elevation_value("color.bg.canvas", None, &[]),
+    );
+    let bundle = complete_with_base(&base);
+    let error = bundle
+        .prepare(ThemeProfile::Light)
+        .expect_err("typed tag mismatch must fail");
+    match error {
+        ThemeError::Token(token_error) => {
+            assert_eq!(token_error.stage(), Stage::Prepare);
+            assert_eq!(token_error.key(), Some("type.body"));
+            assert_eq!(token_error.expected_type(), Some("TextStyle"));
+            assert!(token_error.message().contains("text-style"));
+            assert!(token_error.message().contains("elevation"));
+        }
+        other => panic!("expected a token error, got: {other}"),
+    }
+}
+
+#[test]
+fn font_stack_must_be_a_list_of_family_names() {
+    // font.ui 写成裸字符串不是 FontStack：类型错误由 TokenStore 报出。
+    let mut base = base_tokens();
+    base.insert("font.ui".to_owned(), json!("Inter"));
+    let bundle = complete_with_base(&base);
+    let error = bundle
+        .prepare(ThemeProfile::Light)
+        .expect_err("bare string FontStack must fail");
+    match error {
+        ThemeError::Token(token_error) => {
+            assert_eq!(token_error.stage(), Stage::Prepare);
+            assert_eq!(token_error.key(), Some("font.ui"));
+            assert_eq!(token_error.expected_type(), Some("FontStack"));
+        }
+        other => panic!("expected a token error, got: {other}"),
+    }
+}
 #[test]
 fn missing_source_file_is_a_source_error() {
     let base = gelv_theme::ThemeSource::json_file("base", "definitely/missing/base.json");

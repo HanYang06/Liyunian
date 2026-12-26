@@ -1,7 +1,7 @@
-//! 主题加载 prepare 入口：把 base 与 profile 源变成可用的快照、清单与检查报告。
+//! 主题加载 prepare 入口：把 base、额外共享源与 profile 源变成可用的快照、清单与检查报告。
 //!
 //! 流程固定为：读取并合并原始条目 → 角色清单检查 → 引用残留检查 → `TokenStore::prepare`
-//! （类型化预热，引用合法性/环/类型以它为准）→ 从快照导出清单 → 对比度矩阵检查。
+//! （类型化预热，引用合法性/环/类型以它为准）→ 语义规则检查 → 从快照导出清单 → 对比度矩阵检查。
 //! 任一阶段失败都返回带结构化报告的错误，不返回半成品。
 
 use std::collections::BTreeMap;
@@ -10,8 +10,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gelv_token::{
-    Color, Duration, Easing, FontFamily, KvAdapter, Length, Number, SourceLocation, ThemeSnapshot,
-    Token, TokenStore,
+    Color, Duration, Easing, Elevation, FontFamily, FontStack, KvAdapter, Length, Number,
+    SourceLocation, TextStyle, ThemeSnapshot, Token, TokenStore,
 };
 use serde_json::{Map, Value, json};
 
@@ -22,16 +22,23 @@ use crate::profile::ThemeProfile;
 use crate::raw::RawTheme;
 use crate::reference::{self, ReferenceReport};
 use crate::role::{self, Role, RoleInventory, RoleKind};
+use crate::semantics::{self, SemanticsReport};
 use crate::source::ThemeSource;
 
-/// 一套主题输入：一份共享 base 源与四个 profile 源。
+/// 一套主题输入：一份共享 base 源、可选的额外共享源与四个 profile 源。
 ///
-/// base 先挂载、profile 后挂载，后挂载的同名 key 覆盖先挂载的；角色清单默认是
-/// [`RoleInventory::standard`]，对比度策略默认是 [`ContrastPolicy::wcag`]。
+/// 挂载顺序是 base → 额外共享源（按 [`with_shared_source`](Self::with_shared_source) 的添加顺序）→ profile，
+/// 后挂载的同名 key 覆盖先挂载的。角色清单默认是 [`RoleInventory::standard`]，对比度策略默认是
+/// [`ContrastPolicy::wcag`]。
+///
+/// 额外共享源用于给真实主题补上尚未落盘到 `themes/` 的共享角色（例如 `font.*` 落盘前的 inline 字体夹具），
+/// 或把共享主题拆成多份文件；配色角色仍必须在每个 profile 源里各自声明。
 #[derive(Clone)]
 pub struct ThemeBundle {
     // 共享 base 源：度量、动效、排版、抬升等非配色角色。
     base: ThemeSource,
+    // 额外共享源：在 base 之后、profile 之前挂载，可提供或覆盖共享角色。
+    shared: Vec<ThemeSource>,
     // 四个 profile 源；配色角色必须在每个 profile 源里各自完整声明。
     profiles: BTreeMap<ThemeProfile, ThemeSource>,
     // 必需角色清单，默认是设计文档完整清单。
@@ -46,6 +53,7 @@ impl ThemeBundle {
     pub fn new(base: ThemeSource) -> Self {
         Self {
             base,
+            shared: Vec::new(),
             profiles: BTreeMap::new(),
             inventory: RoleInventory::standard(),
             contrast: ContrastPolicy::wcag(),
@@ -59,12 +67,24 @@ impl ThemeBundle {
         self
     }
 
+    /// 追加一份额外共享源，返回新输入。
+    ///
+    /// 共享源按添加顺序挂在 base 之后、profile 之前；可以覆盖 base 的同名 key，也可以补齐 base 缺失的
+    /// 共享角色（例如把尚未落盘的 `font.*` 以 inline CSS 夹具补上）。共享源里落在语义族命名空间却不在
+    /// 清单中的 key 同样报未登记角色，语义命名空间规则不因来源而放宽。
+    #[must_use]
+    pub fn with_shared_source(mut self, source: ThemeSource) -> Self {
+        self.shared.push(source);
+        self
+    }
+
     /// 按 `themes/` 目录约定装配主题输入：`base.css` 加四个 `<profile>.css`。
     ///
     /// 文件名是规范主题格式（受限 CSS 自定义属性方言）的约定，与仓库 `themes/` 的布局一致：
     /// `base.css`、`light.css`、`dark.css`、`light-high.css`、`dark-high.css`。`adapter` 负责解释这些
-    /// `.css` 文件的内容；等 `gelv-token` 的 CSS 适配器合并后传入它即可加载真实主题文件。
-    /// 文件缺失、格式错误、角色与对比度问题都由 [`prepare`](Self::prepare) /
+    /// `.css` 文件的内容；内置的 [`CssAdapter`](gelv_token::CssAdapter) 直接可用。若某些共享角色尚未写进
+    /// `themes/`，可用 [`with_shared_source`](Self::with_shared_source) 追加临时夹具源，而不修改主题文件。
+    /// 文件缺失、格式错误、角色、语义与对比度问题都由 [`prepare`](Self::prepare) /
     /// [`prepare_all`](Self::prepare_all) 统一报告。
     #[must_use]
     pub fn from_theme_dir(directory: impl AsRef<Path>, adapter: &Arc<dyn KvAdapter>) -> Self {
@@ -80,6 +100,7 @@ impl ThemeBundle {
         }
         bundle
     }
+
     /// 替换必需角色清单（例如通过 `try_with_extra` 登记了新角色）。
     #[must_use]
     pub fn with_inventory(mut self, inventory: RoleInventory) -> Self {
@@ -100,6 +121,12 @@ impl ThemeBundle {
         &self.base
     }
 
+    /// 追加的额外共享源，按挂载顺序。
+    #[must_use]
+    pub fn shared_sources(&self) -> &[ThemeSource] {
+        &self.shared
+    }
+
     /// 某个 profile 的源；未配置时为 `None`。
     #[must_use]
     pub fn profile_source(&self, profile: ThemeProfile) -> Option<&ThemeSource> {
@@ -112,7 +139,7 @@ impl ThemeBundle {
         &self.inventory
     }
 
-    /// 准备一个 profile：角色检查、引用残留检查、`TokenStore` 预热、清单导出与对比度检查。
+    /// 准备一个 profile：角色检查、引用残留检查、`TokenStore` 预热、语义规则、清单导出与对比度检查。
     ///
     /// # Errors
     ///
@@ -120,15 +147,19 @@ impl ThemeBundle {
     /// - 源不可读或格式无法解析：[`ThemeError::Source`]；
     /// - 缺角色、profile 没有各自声明配色角色、未登记角色或出现保留键：[`ThemeError::Roles`]；
     /// - 引用目标不在角色清单里（改名残留）：[`ThemeError::References`]；
-    /// - 引用缺失/非法/成环、类型不符等 `TokenStore::prepare` 错误：[`ThemeError::Token`]；
+    /// - 引用缺失/非法/成环、类型不符、复合字段缺失或非法等 `TokenStore::prepare` 错误：
+    ///   [`ThemeError::Token`]（原样保留 `TokenError`，含 key 与字段路径）；
+    /// - elevation 的 surface/border/阴影颜色角色配对与层数、`type.*` 的 `font_family` 引用违反语义规则：
+    ///   [`ThemeError::Semantics`]；
     /// - 对比度矩阵有不通过项：[`ThemeError::Contrast`]（报告包含全部检查）。
     pub fn prepare(&self, profile: ThemeProfile) -> Result<PreparedTheme, ThemeError> {
         let profile_source = self
             .profiles
             .get(&profile)
             .ok_or(ThemeError::MissingProfile(profile))?;
-        // 原始层：合并 base 与 profile 的条目，只做角色清单与改名残留扫描，不做引用解析或类型转换。
-        let raw = RawTheme::read(&self.base, profile_source)?;
+        // 原始层：合并 base、额外共享源与 profile 的条目，只做角色清单与改名残留扫描，
+        // 不做引用解析或类型转换。
+        let raw = RawTheme::read(&self.base, &self.shared, profile_source)?;
         let role_report = role::check_roles(&raw, &self.inventory, profile);
         if !role_report.is_ok() {
             return Err(ThemeError::Roles(role_report));
@@ -137,17 +168,24 @@ impl ThemeBundle {
         if !reference_report.is_ok() {
             return Err(ThemeError::References(reference_report));
         }
-        // 类型化预热：把 base 与 profile 的 `SourceToken` 列表挂进 `TokenStore`，由 token 运行时
-        // 判定引用合法性、前向/后向解析、环与类型错误，并缓存转换结果。
-        let sources = [self.base.source_token(), profile_source.source_token()];
+        // 类型化预热：把 base、共享源与 profile 的 `SourceToken` 列表按挂载顺序交给 `TokenStore`，
+        // 由 token 运行时判定引用合法性、前向/后向解析、环与类型错误，并缓存转换结果。
         let mut store = TokenStore::new();
-        for source in &sources {
-            store = store.mount(source.clone());
+        for source in std::iter::once(&self.base)
+            .chain(self.shared.iter())
+            .chain(std::iter::once(profile_source))
+        {
+            store = store.mount(source.source_token());
         }
         for role in self.inventory.iter() {
             store = demand_role(store, role);
         }
         let snapshot = store.prepare().map_err(ThemeError::Token)?;
+        // 语义规则：在类型化预热成功后检查复合角色引用的语义角色配对与阴影层数。
+        let semantics_report = semantics::check_semantics(&raw, &self.inventory, &snapshot);
+        if !semantics_report.is_ok() {
+            return Err(ThemeError::Semantics(semantics_report));
+        }
         // 导出清单只能来自已预热快照。
         let manifest = TokenManifest::build(profile, &self.inventory, &snapshot);
         // 对比度矩阵：按 profile 的对比度档位取门槛。
@@ -161,6 +199,7 @@ impl ThemeBundle {
             snapshot,
             manifest,
             references: reference_report,
+            semantics: semantics_report,
             contrast: contrast_report,
         })
     }
@@ -184,6 +223,7 @@ impl fmt::Debug for ThemeBundle {
         formatter
             .debug_struct("ThemeBundle")
             .field("base", &self.base)
+            .field("shared", &self.shared)
             .field("profiles", &self.profiles.keys().collect::<Vec<_>>())
             .field("roles", &self.inventory.len())
             .finish_non_exhaustive()
@@ -201,6 +241,8 @@ pub struct PreparedTheme {
     manifest: TokenManifest,
     // 通过的改名残留检查报告（含扫描过的引用数）。
     references: ReferenceReport,
+    // 通过的语义规则检查报告（含评估过的规则数）。
+    semantics: SemanticsReport,
     // 通过的对比度检查报告（含全部测量结果）。
     contrast: ContrastReport,
 }
@@ -228,6 +270,12 @@ impl PreparedTheme {
     #[must_use]
     pub const fn reference_report(&self) -> &ReferenceReport {
         &self.references
+    }
+
+    /// 通过了的语义规则检查报告。
+    #[must_use]
+    pub const fn semantics_report(&self) -> &SemanticsReport {
+        &self.semantics
     }
 
     /// 通过了的对比度检查报告。
@@ -289,7 +337,9 @@ impl ThemeCatalog {
     }
 }
 
-/// 把角色清单里已有的转换器登记为 `TokenStore` 的需求；复合角色等待 M1.5 类型接入。
+/// 把角色种类对应的类型化句柄登记为 `TokenStore` 的需求。
+///
+/// M1.5 起 `FontStack`、`TextStyle`、`Elevation` 也都有转换器，标准清单的全部 106 个角色都会预热并缓存。
 fn demand_role(store: TokenStore, role: &Role) -> TokenStore {
     match role.kind() {
         RoleKind::Color => store.require(Token::<Color>::new(role.key())),
@@ -298,8 +348,8 @@ fn demand_role(store: TokenStore, role: &Role) -> TokenStore {
         RoleKind::Duration => store.require(Token::<Duration>::new(role.key())),
         RoleKind::Easing => store.require(Token::<Easing>::new(role.key())),
         RoleKind::FontFamily => store.require(Token::<FontFamily>::new(role.key())),
-        // 复合类型（FontStack、TextStyle、Elevation）还没有 TokenValue 实现；
-        // 等 M1.5 合并后在这里登记对应句柄，清单导出与校验会自动跟上。
-        RoleKind::FontStack | RoleKind::TextStyle | RoleKind::Elevation => store,
+        RoleKind::FontStack => store.require(Token::<FontStack>::new(role.key())),
+        RoleKind::TextStyle => store.require(Token::<TextStyle>::new(role.key())),
+        RoleKind::Elevation => store.require(Token::<Elevation>::new(role.key())),
     }
 }

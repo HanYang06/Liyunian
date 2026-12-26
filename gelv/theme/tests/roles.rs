@@ -176,7 +176,7 @@ fn unknown_role_in_base_and_in_profile_is_reported() {
         }]
     );
     let text = report.to_string();
-    assert!(text.contains("base:base"));
+    assert!(text.contains("shared:base"));
     assert!(text.contains("palette.*"));
 
     // profile 源里塞一个未登记角色：报在对应 profile 上。

@@ -1,7 +1,8 @@
 //! 集成测试共用夹具：一份满足全部文档门槛的合成主题，可按 JSON 或 TOML 源构造。
 //!
-//! 复合角色（`font.*`、`type.*`、`elevation.*`）的原始形状是 M1.5 契约冻结前的占位：当前只被原始层
-//! 的存在性与改名残留检查看到，等复合类型进入 `gelv-token` 后再换成真实结构。
+//! 复合角色（`font.*`、`type.*`、`elevation.*`）使用 M1.5 冻结的真实原始形状：`font.*` 是字体族名列表，
+//! `type.*` 是 `text-style(...)` 的 `$type` 映射，`elevation.*` 是含 `shadow-layer` 列表与 surface/border
+//! 引用的 `elevation(...)` 映射。排版与抬升的取值对齐 `themes/base.css`。
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
@@ -89,37 +90,52 @@ pub(crate) fn color_tokens(palette: &BTreeMap<&'static str, &'static str>) -> To
         .collect()
 }
 
-/// 一个排版角色的原始占位值（列表包着带 `$type` 的映射，内部引用字体角色）。
-fn text_style(font_family: &str, font_size: &str, font_weight: u32, line_height: &str) -> Value {
-    json!([{
+/// 一个排版角色的复合原始值：`text-style` 类型标签、对 `font.*` 角色的引用与三个长度/字重字段。
+pub(crate) fn text_style(
+    font_family: &str,
+    font_size: &str,
+    font_weight: u32,
+    line_height: &str,
+) -> Value {
+    json!({
         "$type": "text-style",
-        "font-family": { "$ref": font_family },
-        "font-size": font_size,
-        "font-weight": font_weight,
-        "line-height": line_height,
+        "font_family": { "$ref": font_family },
+        "font_size": font_size,
+        "font_weight": font_weight,
+        "line_height": line_height,
         "tracking": "0dp"
-    }])
+    })
 }
 
-/// 一个抬升角色的原始占位值：阴影层（引用 `color.shadow.*`）加 surface/border 配对引用。
-fn elevation_value(surface: &str, border: &str, shadow_layers: &[(&str, &str)]) -> Value {
-    let mut layers: Vec<Value> = shadow_layers
+/// 一个抬升角色的复合原始值：`elevation` 类型标签、阴影层列表与 surface/border 角色引用。
+///
+/// `shadow_layers` 每项是 `(offset_x, offset_y, blur, spread, color_role)`；`border` 为 `None` 时省略字段。
+pub(crate) fn elevation_value(
+    surface: &str,
+    border: Option<&str>,
+    shadow_layers: &[(&str, &str, &str, &str, &str)],
+) -> Value {
+    let shadow: Vec<Value> = shadow_layers
         .iter()
-        .map(|(offset_y, color)| {
+        .map(|(offset_x, offset_y, blur, spread, color)| {
             json!({
                 "$type": "shadow-layer",
-                "offset-y": offset_y,
-                "blur": "2dp",
+                "offset_x": offset_x,
+                "offset_y": offset_y,
+                "blur": blur,
+                "spread": spread,
                 "color": { "$ref": color }
             })
         })
         .collect();
-    layers.push(json!({
-        "$type": "elevation-pairing",
-        "surface": { "$ref": surface },
-        "border": { "$ref": border }
-    }));
-    Value::Array(layers)
+    let mut fields = Map::new();
+    fields.insert("$type".to_owned(), json!("elevation"));
+    fields.insert("shadow".to_owned(), Value::Array(shadow));
+    fields.insert("surface".to_owned(), json!({ "$ref": surface }));
+    if let Some(border) = border {
+        fields.insert("border".to_owned(), json!({ "$ref": border }));
+    }
+    Value::Object(fields)
 }
 
 /// 共享 base 源里全部非配色角色（度量、动效、层级、断点、字体、排版、抬升）。
@@ -192,7 +208,7 @@ pub(crate) fn base_tokens() -> Tokens {
     ] {
         tokens.insert(key.to_owned(), json!(value));
     }
-    // 字体角色：有序回退链（FontStack 占位）。
+    // 字体角色：有序回退链（FontStack：字符串列表，顺序即回退顺序）。
     tokens.insert(
         "font.ui".to_owned(),
         json!(["Inter", "Noto Sans SC", "sans-serif"]),
@@ -220,19 +236,19 @@ pub(crate) fn base_tokens() -> Tokens {
     ] {
         tokens.insert(key.to_owned(), value);
     }
-    // 抬升角色（elevation §2、§3）。
+    // 抬升角色（elevation §2、§3）：与 themes/base.css 的真实配方同形。
     tokens.insert(
         "elevation.flat".to_owned(),
-        elevation_value("color.bg.canvas", "color.border.subtle", &[]),
+        elevation_value("color.bg.canvas", None, &[]),
     );
     tokens.insert(
         "elevation.raised".to_owned(),
         elevation_value(
             "color.bg.raised",
-            "color.border.subtle",
+            Some("color.border.subtle"),
             &[
-                ("1dp", "color.shadow.contact"),
-                ("4dp", "color.shadow.ambient"),
+                ("0dp", "1dp", "2dp", "0dp", "color.shadow.contact"),
+                ("0dp", "4dp", "12dp", "-2dp", "color.shadow.ambient"),
             ],
         ),
     );
@@ -240,10 +256,10 @@ pub(crate) fn base_tokens() -> Tokens {
         "elevation.overlay".to_owned(),
         elevation_value(
             "color.bg.overlay",
-            "color.border.default",
+            Some("color.border.subtle"),
             &[
-                ("2dp", "color.shadow.contact"),
-                ("8dp", "color.shadow.ambient"),
+                ("0dp", "2dp", "4dp", "0dp", "color.shadow.contact"),
+                ("0dp", "8dp", "24dp", "-4dp", "color.shadow.ambient"),
             ],
         ),
     );
@@ -251,10 +267,10 @@ pub(crate) fn base_tokens() -> Tokens {
         "elevation.modal".to_owned(),
         elevation_value(
             "color.bg.modal",
-            "color.border.strong",
+            Some("color.border.subtle"),
             &[
-                ("4dp", "color.shadow.contact"),
-                ("16dp", "color.shadow.ambient"),
+                ("0dp", "4dp", "8dp", "0dp", "color.shadow.contact"),
+                ("0dp", "16dp", "48dp", "-8dp", "color.shadow.ambient"),
             ],
         ),
     );
@@ -310,6 +326,19 @@ pub(crate) fn complete_bundle() -> ThemeBundle {
     bundle_from(|_| color_tokens(&strong_palette()))
 }
 
+/// 用给定 base 原始 token 表与四个强配色 profile 组装主题输入；用于改写共享角色的测试。
+pub(crate) fn bundle_with_base_tokens(base: &Tokens) -> ThemeBundle {
+    let palette = strong_palette();
+    ThemeProfile::ALL.into_iter().fold(
+        ThemeBundle::new(json_source("base", base)),
+        |bundle, profile| {
+            bundle.with_profile(
+                profile,
+                json_source(profile.name(), &color_tokens(&palette)),
+            )
+        },
+    )
+}
 /// 四个 profile 都使用同一组配色覆盖的完整主题输入。
 pub(crate) fn bundle_with_color_overrides(
     overrides: &[(&'static str, &'static str)],

@@ -10,7 +10,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gelv_token::{
-    AdapterError, JsonAdapter, KvAdapter, KvBatch, SourceLocation, SourceToken, TomlAdapter,
+    AdapterError, CssAdapter, JsonAdapter, KvAdapter, KvBatch, SourceLocation, SourceToken,
+    TomlAdapter,
 };
 
 /// 一份主题 KV 源（共享 base 或某一个 profile）。
@@ -40,6 +41,28 @@ impl ThemeSource {
             location,
             adapter,
         }
+    }
+
+    /// 创建以受限 CSS 自定义属性方言（规范主题格式）为内容的主题源。
+    #[must_use]
+    pub fn css(id: impl Into<String>, location: SourceLocation) -> Self {
+        Self::new(id, location, Arc::new(CssAdapter))
+    }
+
+    /// 创建以内嵌 CSS 文本为内容的主题源。
+    #[must_use]
+    pub fn css_inline(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        content: impl Into<String>,
+    ) -> Self {
+        Self::css(id, SourceLocation::inline(name, content))
+    }
+
+    /// 创建以规范主题 CSS 文件为内容的主题源。
+    #[must_use]
+    pub fn css_file(id: impl Into<String>, path: impl Into<PathBuf>) -> Self {
+        Self::css(id, SourceLocation::file(path))
     }
 
     /// 创建以内嵌 JSON 文本为内容的主题源，主要用于测试与内嵌主题。

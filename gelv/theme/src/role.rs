@@ -17,6 +17,7 @@
 //!
 //! `border.hairline` 是渲染适配层按 1 物理像素解释的保留语义，不写进 KV；清单把它列为禁止键。
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use gelv_token::is_valid_key;
@@ -117,11 +118,11 @@ pub enum RoleKind {
     Easing,
     /// 单一字体族名（`gelv_token::FontFamily`）。
     FontFamily,
-    /// 有序字体回退链（复合值）；`gelv-token` 还没有对应类型，当前只做原始层检查。
+    /// 有序字体回退链（`gelv_token::FontStack`，复合值）。
     FontStack,
-    /// 排版角色 `TextStyle`（复合值）；`gelv-token` 还没有对应类型，当前只做原始层检查。
+    /// 排版角色 `TextStyle`（复合值）。
     TextStyle,
-    /// 抬升角色（阴影层列表 + surface/border 配对，复合值）；当前只做原始层检查。
+    /// 抬升角色（`gelv_token::Elevation`：阴影层列表 + surface/border 配对，复合值）。
     Elevation,
 }
 
@@ -144,8 +145,8 @@ impl RoleKind {
 
     /// `gelv-token` 当前是否已有该种类的转换器。
     ///
-    /// 没有转换器的复合种类不进入类型化 demand 与值导出，只做原始存在性与引用目标检查；
-    /// 等 M1.5 的复合类型进入 `gelv-token` 后再在 `prepare` 里接入。
+    /// M1.5 起 `FontStack`、`TextStyle`、`Elevation` 也进入了 `gelv-token`，标准清单里的 106 个角色
+    /// 全部可以类型化预热并导出；这个判定保留给以后新增、尚未有转换器的种类。
     #[must_use]
     pub const fn has_converter(self) -> bool {
         matches!(
@@ -156,6 +157,9 @@ impl RoleKind {
                 | Self::Duration
                 | Self::Easing
                 | Self::FontFamily
+                | Self::FontStack
+                | Self::TextStyle
+                | Self::Elevation
         )
     }
 }
@@ -375,11 +379,11 @@ const STANDARD_ROLES: &[Role] = &[
     // ---- 响应式断点（2）----
     length("layout.breakpoint.compact", RoleFamily::Layout),
     length("layout.breakpoint.expanded", RoleFamily::Layout),
-    // ---- 字体角色（3）：有序回退链，等 M1.5 的 FontStack 类型接入 ----
+    // ---- 字体角色（3）：FontStack 有序字体族回退链 ----
     composite("font.ui", RoleFamily::Font, RoleKind::FontStack),
     composite("font.mono", RoleFamily::Font, RoleKind::FontStack),
     composite("font.emoji", RoleFamily::Font, RoleKind::FontStack),
-    // ---- 排版角色（7）：TextStyle，等 M1.5 类型接入 ----
+    // ---- 排版角色（7）：TextStyle 复合值 ----
     composite("type.heading", RoleFamily::Type, RoleKind::TextStyle),
     composite("type.title", RoleFamily::Type, RoleKind::TextStyle),
     composite("type.body", RoleFamily::Type, RoleKind::TextStyle),
@@ -387,7 +391,7 @@ const STANDARD_ROLES: &[Role] = &[
     composite("type.label", RoleFamily::Type, RoleKind::TextStyle),
     composite("type.caption", RoleFamily::Type, RoleKind::TextStyle),
     composite("type.code", RoleFamily::Type, RoleKind::TextStyle),
-    // ---- 抬升角色（4）：阴影层 + surface/border 配对，等 M1.5 类型接入 ----
+    // ---- 抬升角色（4）：Elevation 复合值，阴影层 + surface/border 配对 ----
     composite("elevation.flat", RoleFamily::Elevation, RoleKind::Elevation),
     composite(
         "elevation.raised",
@@ -651,11 +655,11 @@ impl fmt::Display for RoleIssue {
     }
 }
 
-/// 诊断里展示来源：profile 源显示成 `profile:<名称>`，base 源显示成 `base:<源标识>`。
+/// 诊断里展示来源：profile 源显示成 `profile:<名称>`，共享源（base 或额外共享源）显示成 `shared:<源标识>`。
 fn display_source(profile: Option<ThemeProfile>, source: &str) -> String {
     match profile {
         Some(profile) => format!("profile:{profile}"),
-        None => format!("base:{source}"),
+        None => format!("shared:{source}"),
     }
 }
 
@@ -711,6 +715,42 @@ impl fmt::Display for RoleReport {
 
 impl std::error::Error for RoleReport {}
 
+/// 收集某一份源里的未登记角色与保留键问题。
+fn collect_source_issues(
+    source: &str,
+    source_profile: Option<ThemeProfile>,
+    declared: &BTreeSet<String>,
+    inventory: &RoleInventory,
+    issues: &mut Vec<RoleIssue>,
+) {
+    for key in declared {
+        if let Some((_, reason)) = FORBIDDEN_KEYS
+            .iter()
+            .find(|(forbidden, _)| forbidden == key)
+        {
+            issues.push(RoleIssue::ForbiddenKey {
+                source: source.to_owned(),
+                profile: source_profile,
+                key: key.clone(),
+                reason,
+            });
+            continue;
+        }
+        if inventory.get(key).is_some() {
+            continue;
+        }
+        let root = key.split('.').next().unwrap_or_default();
+        if let Some(family) = RoleFamily::from_root(root) {
+            issues.push(RoleIssue::UnknownRole {
+                source: source.to_owned(),
+                profile: source_profile,
+                key: key.clone(),
+                family,
+            });
+        }
+    }
+}
+
 /// 检查一个 profile 的角色清单：存在性、profile 一一对应、未登记角色与保留键。
 pub(crate) fn check_roles(
     raw: &RawTheme,
@@ -719,35 +759,17 @@ pub(crate) fn check_roles(
 ) -> RoleReport {
     let mut issues = Vec::new();
     // 先检查未登记角色与保留键：角色改名后的旧名字、或误把调色板放进语义命名空间，都在这里暴露。
-    for (source, source_profile) in [(&raw.base_id, None), (&raw.profile_id, Some(profile))] {
-        let declared = raw.declared(source_profile);
-        for key in declared {
-            if let Some((_, reason)) = FORBIDDEN_KEYS
-                .iter()
-                .find(|(forbidden, _)| forbidden == key)
-            {
-                issues.push(RoleIssue::ForbiddenKey {
-                    source: source.clone(),
-                    profile: source_profile,
-                    key: key.clone(),
-                    reason,
-                });
-                continue;
-            }
-            if inventory.get(key).is_some() {
-                continue;
-            }
-            let root = key.split('.').next().unwrap_or_default();
-            if let Some(family) = RoleFamily::from_root(root) {
-                issues.push(RoleIssue::UnknownRole {
-                    source: source.clone(),
-                    profile: source_profile,
-                    key: key.clone(),
-                    family,
-                });
-            }
-        }
+    // 共享源（base 与额外共享源）的 profile 记为 None，profile 源记为当前 profile。
+    for (source, declared) in &raw.shared_declared {
+        collect_source_issues(source, None, declared, inventory, &mut issues);
     }
+    collect_source_issues(
+        &raw.profile_id,
+        Some(profile),
+        &raw.profile_declared,
+        inventory,
+        &mut issues,
+    );
     // 再按清单逐个角色检查：合并后必须存在；配色角色还必须在 profile 源里各自声明。
     for role in inventory.iter() {
         let present = raw.entries.contains_key(role.key);

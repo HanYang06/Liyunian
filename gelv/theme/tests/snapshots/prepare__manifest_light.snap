@@ -8,7 +8,7 @@ expression: theme.manifest().to_json_pretty()
   "profile": "light",
   "color_mode": "light",
   "contrast": "normal",
-  "complete": false,
+  "complete": true,
   "tokens": [
     {
       "key": "border.1",
@@ -368,6 +368,126 @@ expression: theme.manifest().to_json_pretty()
       "value": {
         "type": "color",
         "hex": "#ffffffff"
+      }
+    },
+    {
+      "key": "elevation.flat",
+      "family": "elevation",
+      "value": {
+        "type": "elevation",
+        "shadow": [],
+        "surface": "#f4f4f6ff",
+        "border": null
+      }
+    },
+    {
+      "key": "elevation.modal",
+      "family": "elevation",
+      "value": {
+        "type": "elevation",
+        "shadow": [
+          {
+            "offset_x": 0.0,
+            "offset_y": 4.0,
+            "blur": 8.0,
+            "spread": 0.0,
+            "color": "#00000026"
+          },
+          {
+            "offset_x": 0.0,
+            "offset_y": 16.0,
+            "blur": 48.0,
+            "spread": -8.0,
+            "color": "#00000014"
+          }
+        ],
+        "surface": "#ffffffff",
+        "border": "#4a4a4aff"
+      }
+    },
+    {
+      "key": "elevation.overlay",
+      "family": "elevation",
+      "value": {
+        "type": "elevation",
+        "shadow": [
+          {
+            "offset_x": 0.0,
+            "offset_y": 2.0,
+            "blur": 4.0,
+            "spread": 0.0,
+            "color": "#00000026"
+          },
+          {
+            "offset_x": 0.0,
+            "offset_y": 8.0,
+            "blur": 24.0,
+            "spread": -4.0,
+            "color": "#00000014"
+          }
+        ],
+        "surface": "#ffffffff",
+        "border": "#4a4a4aff"
+      }
+    },
+    {
+      "key": "elevation.raised",
+      "family": "elevation",
+      "value": {
+        "type": "elevation",
+        "shadow": [
+          {
+            "offset_x": 0.0,
+            "offset_y": 1.0,
+            "blur": 2.0,
+            "spread": 0.0,
+            "color": "#00000026"
+          },
+          {
+            "offset_x": 0.0,
+            "offset_y": 4.0,
+            "blur": 12.0,
+            "spread": -2.0,
+            "color": "#00000014"
+          }
+        ],
+        "surface": "#ffffffff",
+        "border": "#4a4a4aff"
+      }
+    },
+    {
+      "key": "font.emoji",
+      "family": "font",
+      "value": {
+        "type": "font-stack",
+        "families": [
+          "Noto Color Emoji",
+          "Segoe UI Emoji"
+        ]
+      }
+    },
+    {
+      "key": "font.mono",
+      "family": "font",
+      "value": {
+        "type": "font-stack",
+        "families": [
+          "JetBrains Mono",
+          "Noto Sans SC",
+          "monospace"
+        ]
+      }
+    },
+    {
+      "key": "font.ui",
+      "family": "font",
+      "value": {
+        "type": "font-stack",
+        "families": [
+          "Inter",
+          "Noto Sans SC",
+          "sans-serif"
+        ]
       }
     },
     {
@@ -765,64 +885,119 @@ expression: theme.manifest().to_json_pretty()
         "type": "length",
         "dp": 64.0
       }
-    }
-  ],
-  "pending": [
-    {
-      "key": "elevation.flat",
-      "kind": "Elevation"
-    },
-    {
-      "key": "elevation.modal",
-      "kind": "Elevation"
-    },
-    {
-      "key": "elevation.overlay",
-      "kind": "Elevation"
-    },
-    {
-      "key": "elevation.raised",
-      "kind": "Elevation"
-    },
-    {
-      "key": "font.emoji",
-      "kind": "FontStack"
-    },
-    {
-      "key": "font.mono",
-      "kind": "FontStack"
-    },
-    {
-      "key": "font.ui",
-      "kind": "FontStack"
     },
     {
       "key": "type.body",
-      "kind": "TextStyle"
+      "family": "type",
+      "value": {
+        "type": "text-style",
+        "font_family": [
+          "Inter",
+          "Noto Sans SC",
+          "sans-serif"
+        ],
+        "font_size": 14.0,
+        "font_weight": 400,
+        "line_height": 22.0,
+        "tracking": 0.0
+      }
     },
     {
       "key": "type.bodystrong",
-      "kind": "TextStyle"
+      "family": "type",
+      "value": {
+        "type": "text-style",
+        "font_family": [
+          "Inter",
+          "Noto Sans SC",
+          "sans-serif"
+        ],
+        "font_size": 14.0,
+        "font_weight": 600,
+        "line_height": 22.0,
+        "tracking": 0.0
+      }
     },
     {
       "key": "type.caption",
-      "kind": "TextStyle"
+      "family": "type",
+      "value": {
+        "type": "text-style",
+        "font_family": [
+          "Inter",
+          "Noto Sans SC",
+          "sans-serif"
+        ],
+        "font_size": 12.0,
+        "font_weight": 400,
+        "line_height": 18.0,
+        "tracking": 0.0
+      }
     },
     {
       "key": "type.code",
-      "kind": "TextStyle"
+      "family": "type",
+      "value": {
+        "type": "text-style",
+        "font_family": [
+          "JetBrains Mono",
+          "Noto Sans SC",
+          "monospace"
+        ],
+        "font_size": 13.0,
+        "font_weight": 400,
+        "line_height": 20.0,
+        "tracking": 0.0
+      }
     },
     {
       "key": "type.heading",
-      "kind": "TextStyle"
+      "family": "type",
+      "value": {
+        "type": "text-style",
+        "font_family": [
+          "Inter",
+          "Noto Sans SC",
+          "sans-serif"
+        ],
+        "font_size": 22.0,
+        "font_weight": 600,
+        "line_height": 32.0,
+        "tracking": 0.0
+      }
     },
     {
       "key": "type.label",
-      "kind": "TextStyle"
+      "family": "type",
+      "value": {
+        "type": "text-style",
+        "font_family": [
+          "Inter",
+          "Noto Sans SC",
+          "sans-serif"
+        ],
+        "font_size": 13.0,
+        "font_weight": 500,
+        "line_height": 18.0,
+        "tracking": 0.0
+      }
     },
     {
       "key": "type.title",
-      "kind": "TextStyle"
+      "family": "type",
+      "value": {
+        "type": "text-style",
+        "font_family": [
+          "Inter",
+          "Noto Sans SC",
+          "sans-serif"
+        ],
+        "font_size": 16.0,
+        "font_weight": 600,
+        "line_height": 24.0,
+        "tracking": 0.0
+      }
     }
-  ]
+  ],
+  "pending": []
 }

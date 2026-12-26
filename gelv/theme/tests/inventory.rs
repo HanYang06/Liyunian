@@ -228,18 +228,18 @@ fn every_role_has_valid_key_family_kind_and_scope() {
             RoleFamily::Font => {
                 assert_eq!(role.kind(), RoleKind::FontStack);
                 assert_eq!(role.scope(), RoleScope::Shared);
-                // 复合类型尚未进入 gelv-token，当前没有转换器。
-                assert!(!role.kind().has_converter());
+                // M1.5 起复合类型已进入 gelv-token，有转换器。
+                assert!(role.kind().has_converter());
             }
             RoleFamily::Type => {
                 assert_eq!(role.kind(), RoleKind::TextStyle);
                 assert_eq!(role.scope(), RoleScope::Shared);
-                assert!(!role.kind().has_converter());
+                assert!(role.kind().has_converter());
             }
             RoleFamily::Elevation => {
                 assert_eq!(role.kind(), RoleKind::Elevation);
                 assert_eq!(role.scope(), RoleScope::Shared);
-                assert!(!role.kind().has_converter());
+                assert!(role.kind().has_converter());
             }
         }
     }
@@ -288,9 +288,9 @@ fn kinds_report_type_names_and_converter_availability() {
         (RoleKind::Duration, "Duration", true),
         (RoleKind::Easing, "Easing", true),
         (RoleKind::FontFamily, "FontFamily", true),
-        (RoleKind::FontStack, "FontStack", false),
-        (RoleKind::TextStyle, "TextStyle", false),
-        (RoleKind::Elevation, "Elevation", false),
+        (RoleKind::FontStack, "FontStack", true),
+        (RoleKind::TextStyle, "TextStyle", true),
+        (RoleKind::Elevation, "Elevation", true),
     ] {
         assert_eq!(kind.type_name(), name);
         assert_eq!(kind.has_converter(), has_converter);

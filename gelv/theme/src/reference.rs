@@ -3,7 +3,9 @@
 //! 引用的合法性、前向/后向解析、成环与类型错误一律由 `TokenStore::prepare` 判定，本模块不重复
 //! 实现那套语义。这里做的是清单层的改名残留检查：任何 `$ref` / `var()` 目标只要落在语义族命名
 //! 空间（如 `color.*`）里，就必须是清单登记过的角色。这样即使某个别名 token 没有被 demand，旧的
-//! 角色名也会在改动后立刻暴露。
+//! 角色名也会在改动后立刻暴露。复合值（`RawValue::Typed`）字段里的引用同样按字段路径扫描：
+//! CSS 的 `elevation(... surface: var(--color-bg-raised))` 与 JSON 的 `"surface": { "$ref": ... }` 对应
+//! `$.surface`，阴影层里的颜色引用对应 `$.shadow[0].color`。
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -23,7 +25,7 @@ pub enum ReferenceIssue {
         key: String,
         /// 引用目标。
         target: String,
-        /// 引用出现在原始值里的路径：`$` 表示值本身，`$.shadow[0].color` 表示嵌套字段。
+        /// 引用出现在原始值里的路径：`$` 表示值本身，`$.shadow[0].color` 表示复合值或列表里的嵌套字段。
         path: String,
         /// 声明该 token 的源标识。
         source: String,
@@ -56,7 +58,7 @@ pub struct ReferenceReport {
 }
 
 impl ReferenceReport {
-    /// 扫描过的引用出现次数（含顶层与嵌套在列表/映射里的引用）。
+    /// 扫描过的引用出现次数（含顶层与嵌套在列表、映射、复合值字段里的引用）。
     #[must_use]
     pub fn checked(&self) -> usize {
         self.checked
@@ -144,24 +146,25 @@ pub(crate) fn scan_references(
     ReferenceReport { checked, issues }
 }
 
-/// 深度优先遍历原始值里的全部引用（顶层引用、列表元素里的引用、映射字段里的引用）。
+/// 深度优先遍历原始值里的全部引用（顶层引用、列表元素、映射与带类型复合值字段里的引用）。
 fn scan_value(value: &RawValue, path: &mut String, visit: &mut impl FnMut(&str, &str)) {
     match value {
         RawValue::Ref(target) => visit(target, path),
-        RawValue::List(items) => {
-            for (index, item) in items.iter().enumerate() {
-                let saved = path.len();
-                let _ = write!(path, "[{index}]");
-                scan_value(item, path, visit);
-                path.truncate(saved);
-            }
-        }
-        RawValue::Map(map) => {
+        // 复合值字段与普通映射一样按 `$.field` 继续向下走；类型标签本身不是 token key。
+        RawValue::Map(map) | RawValue::Typed { fields: map, .. } => {
             for (field, child) in map {
                 let saved = path.len();
                 path.push('.');
                 path.push_str(field);
                 scan_value(child, path, visit);
+                path.truncate(saved);
+            }
+        }
+        RawValue::List(items) => {
+            for (index, item) in items.iter().enumerate() {
+                let saved = path.len();
+                let _ = write!(path, "[{index}]");
+                scan_value(item, path, visit);
                 path.truncate(saved);
             }
         }

@@ -9,10 +9,10 @@ use common::{
     complete_bundle, json_source, palette_with, strong_palette, toml_source,
 };
 use gelv_theme::{
-    ColorMode, ContrastLevel, ManifestValue, PreparedTheme, Role, RoleFamily, RoleInventory,
-    RoleKind, RoleScope, ThemeBundle, ThemeError, ThemeProfile, ThemeSource,
+    ColorMode, ContrastLevel, ManifestShadowLayer, ManifestValue, PreparedTheme, Role, RoleFamily,
+    RoleInventory, RoleKind, RoleScope, Srgb, ThemeBundle, ThemeError, ThemeProfile, ThemeSource,
 };
-use gelv_token::{Color, Duration, Easing, Length, Number, Token};
+use gelv_token::{Color, Duration, Easing, Elevation, FontStack, Length, Number, TextStyle, Token};
 use serde_json::{Value, json};
 
 /// 四个 profile 都用强配色的 TOML 源组装主题输入，用于验证 JSON/TOML 等价。
@@ -58,6 +58,7 @@ fn profiles_expose_the_two_axes_and_stable_names() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn prepare_all_yields_four_snapshots_with_typed_values() {
     let catalog = complete_bundle()
         .prepare_all()
@@ -76,8 +77,11 @@ fn prepare_all_yields_four_snapshots_with_typed_values() {
         assert_eq!(theme.profile(), profile);
         assert!(theme.contrast_report().is_ok());
         assert!(theme.reference_report().is_ok());
-        // base 夹具共有 21 条引用（type.* 7 条与四个 elevation 的 2+4+4+4 条）。
-        assert_eq!(theme.reference_report().checked(), 21);
+        assert!(theme.semantics_report().is_ok());
+        // 夹具 base 共有 20 条引用（type.* 7 条与四个 elevation 的 1+4+4+4 条）。
+        assert_eq!(theme.reference_report().checked(), 20);
+        // 语义规则：4 个 surface + 3 个 border + 6 个阴影颜色 + 4 个层数规则 + 7 个 font_family = 24。
+        assert_eq!(theme.semantics_report().checked(), 24);
         let snapshot = theme.snapshot();
         // 颜色：四 profile 的合成配色相同。
         assert_eq!(
@@ -130,9 +134,42 @@ fn prepare_all_yields_four_snapshots_with_typed_values() {
         assert_close(easing.y1(), 0.0);
         assert_close(easing.x2(), 0.2);
         assert_close(easing.y2(), 1.0);
-        // 复合角色尚未登记为 demand：取不到类型化值，这是待接入的部分。
-        assert!(snapshot.try_get(Token::<Length>::new("type.body")).is_err());
-        assert!(snapshot.try_get(Token::<Length>::new("font.ui")).is_err());
+        // 字体栈：有序回退链直接来自快照。
+        let ui_stack = snapshot.get(Token::<FontStack>::new("font.ui"));
+        let ui_families: Vec<&str> = ui_stack
+            .families()
+            .iter()
+            .map(gelv_token::FontFamily::name)
+            .collect();
+        assert_eq!(ui_families, vec!["Inter", "Noto Sans SC", "sans-serif"]);
+        // 排版角色：复合字段来自类型化转换。
+        let body = snapshot.get(Token::<TextStyle>::new("type.body"));
+        assert_close(body.font_size.dp(), 14.0);
+        assert_close(body.line_height.dp(), 22.0);
+        assert_close(body.tracking.dp(), 0.0);
+        assert_eq!(body.font_weight.value(), 400);
+        let body_families: Vec<&str> = body
+            .font_family
+            .families()
+            .iter()
+            .map(gelv_token::FontFamily::name)
+            .collect();
+        assert_eq!(body_families, vec!["Inter", "Noto Sans SC", "sans-serif"]);
+        // 抬升配方：阴影层与解析后的 surface/border 颜色。
+        let raised = snapshot.get(Token::<Elevation>::new("elevation.raised"));
+        assert_eq!(raised.shadow.len(), 2);
+        assert_close(raised.shadow[0].offset_y.dp(), 1.0);
+        assert_close(raised.shadow[1].spread.dp(), -2.0);
+        assert_eq!(Srgb::from_color(raised.surface).to_hex(), "#ffffffff");
+        assert_eq!(
+            raised
+                .border
+                .map(|border| Srgb::from_color(border).to_hex()),
+            Some("#4a4a4aff".to_owned())
+        );
+        let flat = snapshot.get(Token::<Elevation>::new("elevation.flat"));
+        assert_eq!(flat.shadow.len(), 0);
+        assert_eq!(flat.border, None);
         // into_snapshot 保留快照。
         let owned = theme.clone().into_snapshot();
         assert_eq!(
@@ -144,40 +181,25 @@ fn prepare_all_yields_four_snapshots_with_typed_values() {
 
 #[test]
 #[allow(clippy::too_many_lines)]
-fn manifest_covers_every_typed_role_and_lists_pending_composites() {
+fn manifest_covers_every_role_and_exports_composite_shapes() {
     let theme = complete_bundle()
         .prepare(ThemeProfile::Light)
         .expect("fixture prepares");
     let manifest = theme.manifest();
     assert_eq!(manifest.profile(), ThemeProfile::Light);
-    // 106 个必需角色 = 92 个已类型化 + 14 个待接入复合角色（font 3、type 7、elevation 4）。
-    assert_eq!(manifest.tokens().len(), 92);
-    assert_eq!(manifest.pending().len(), 14);
-    assert!(!manifest.is_complete());
+    // 106 个必需角色全部已类型化导出，没有待接入角色。
+    assert_eq!(manifest.tokens().len(), 106);
+    assert_eq!(manifest.pending().len(), 0);
+    assert!(manifest.is_complete());
 
     let inventory = RoleInventory::standard();
-    let typed_expected: BTreeSet<&str> = inventory
-        .iter()
-        .filter(|role| role.kind().has_converter())
-        .map(|role| role.key())
-        .collect();
-    let typed_actual: BTreeSet<&str> = manifest
+    let expected: BTreeSet<&str> = inventory.iter().map(|role| role.key()).collect();
+    let actual: BTreeSet<&str> = manifest
         .tokens()
         .iter()
         .map(gelv_theme::TokenEntry::key)
         .collect();
-    assert_eq!(typed_actual, typed_expected);
-    let pending_expected: BTreeSet<&str> = inventory
-        .iter()
-        .filter(|role| !role.kind().has_converter())
-        .map(|role| role.key())
-        .collect();
-    let pending_actual: BTreeSet<&str> = manifest
-        .pending()
-        .iter()
-        .map(gelv_theme::PendingRole::key)
-        .collect();
-    assert_eq!(pending_actual, pending_expected);
+    assert_eq!(actual, expected);
     // 导出顺序按 key 字典序。
     assert!(
         manifest
@@ -185,31 +207,17 @@ fn manifest_covers_every_typed_role_and_lists_pending_composites() {
             .windows(2)
             .all(|pair| pair[0].key() < pair[1].key())
     );
-    assert!(
-        manifest
-            .pending()
-            .windows(2)
-            .all(|pair| pair[0].key() < pair[1].key())
-    );
-    // 待接入复合角色的种类。
-    for (key, kind) in [
-        ("font.ui", RoleKind::FontStack),
-        ("font.mono", RoleKind::FontStack),
-        ("font.emoji", RoleKind::FontStack),
-        ("type.body", RoleKind::TextStyle),
-        ("type.bodystrong", RoleKind::TextStyle),
-        ("elevation.raised", RoleKind::Elevation),
+    // 复合角色不再 pending，按 key 取得到。
+    for key in [
+        "font.ui",
+        "font.mono",
+        "font.emoji",
+        "type.body",
+        "type.bodystrong",
+        "elevation.raised",
     ] {
-        let pending = manifest
-            .pending()
-            .iter()
-            .find(|role| role.key() == key)
-            .unwrap_or_else(|| panic!("{key} must be pending"));
-        assert_eq!(pending.kind(), kind);
-        assert!(manifest.token(key).is_none());
+        assert!(manifest.token(key).is_some(), "{key} must be exported");
     }
-    assert!(manifest.token("font.ui").is_none());
-
     // 值来自快照的转换结果。
     assert_eq!(
         manifest.token("color.bg.canvas").expect("canvas").value(),
@@ -255,6 +263,102 @@ fn manifest_covers_every_typed_role_and_lists_pending_composites() {
         manifest.token("space.3").expect("space.3").family(),
         RoleFamily::Space
     );
+    // 复合值来自类型化快照：字体回退链、排版角色与抬升配方。
+    let ui_families = vec![
+        "Inter".to_owned(),
+        "Noto Sans SC".to_owned(),
+        "sans-serif".to_owned(),
+    ];
+    assert_eq!(
+        manifest.token("font.ui").expect("font.ui").value(),
+        &ManifestValue::FontStack {
+            families: ui_families.clone()
+        }
+    );
+    assert_eq!(
+        manifest.token("type.body").expect("type.body").value(),
+        &ManifestValue::TextStyle {
+            font_family: ui_families,
+            font_size: 14.0,
+            font_weight: 400,
+            line_height: 22.0,
+            tracking: 0.0,
+        }
+    );
+    assert_eq!(
+        manifest.token("type.code").expect("type.code").value(),
+        &ManifestValue::TextStyle {
+            font_family: vec![
+                "JetBrains Mono".to_owned(),
+                "Noto Sans SC".to_owned(),
+                "monospace".to_owned(),
+            ],
+            font_size: 13.0,
+            font_weight: 400,
+            line_height: 20.0,
+            tracking: 0.0,
+        }
+    );
+    assert_eq!(
+        manifest.token("font.emoji").expect("font.emoji").value(),
+        &ManifestValue::FontStack {
+            families: vec!["Noto Color Emoji".to_owned(), "Segoe UI Emoji".to_owned(),],
+        }
+    );
+    assert_eq!(
+        manifest.token("elevation.flat").expect("flat").value(),
+        &ManifestValue::Elevation {
+            shadow: Vec::new(),
+            surface: "#f4f4f6ff".to_owned(),
+            border: None,
+        }
+    );
+    assert_eq!(
+        manifest.token("elevation.raised").expect("raised").value(),
+        &ManifestValue::Elevation {
+            shadow: vec![
+                ManifestShadowLayer {
+                    offset_x: 0.0,
+                    offset_y: 1.0,
+                    blur: 2.0,
+                    spread: 0.0,
+                    color: "#00000026".to_owned(),
+                },
+                ManifestShadowLayer {
+                    offset_x: 0.0,
+                    offset_y: 4.0,
+                    blur: 12.0,
+                    spread: -2.0,
+                    color: "#00000014".to_owned(),
+                },
+            ],
+            surface: "#ffffffff".to_owned(),
+            border: Some("#4a4a4aff".to_owned()),
+        }
+    );
+    assert_eq!(
+        manifest.token("elevation.modal").expect("modal").value(),
+        &ManifestValue::Elevation {
+            shadow: vec![
+                ManifestShadowLayer {
+                    offset_x: 0.0,
+                    offset_y: 4.0,
+                    blur: 8.0,
+                    spread: 0.0,
+                    color: "#00000026".to_owned(),
+                },
+                ManifestShadowLayer {
+                    offset_x: 0.0,
+                    offset_y: 16.0,
+                    blur: 48.0,
+                    spread: -8.0,
+                    color: "#00000014".to_owned(),
+                },
+            ],
+            surface: "#ffffffff".to_owned(),
+            border: Some("#4a4a4aff".to_owned()),
+        }
+    );
     // 清单不包含原料 token。
     assert!(manifest.token("palette.brand.500").is_none());
 }
@@ -271,7 +375,7 @@ fn manifest_json_is_stable_machine_readable_and_reproducible() {
     assert_eq!(value["profile"], json!("light"));
     assert_eq!(value["color_mode"], json!("light"));
     assert_eq!(value["contrast"], json!("normal"));
-    assert_eq!(value["complete"], json!(false));
+    assert_eq!(value["complete"], json!(true));
     // 顶层字段集合稳定。
     let keys: BTreeSet<&str> = value
         .as_object()
@@ -293,7 +397,7 @@ fn manifest_json_is_stable_machine_readable_and_reproducible() {
         ])
     );
     let tokens = value["tokens"].as_array().expect("tokens is an array");
-    assert_eq!(tokens.len(), 92);
+    assert_eq!(tokens.len(), 106);
     let token_keys: Vec<&str> = tokens
         .iter()
         .map(|token| token["key"].as_str().expect("key is a string"))
@@ -356,19 +460,65 @@ fn manifest_json_is_stable_machine_readable_and_reproducible() {
             "value": { "type": "number", "value": 0.0 }
         })
     );
-    // 待接入复合角色：key 与 kind 稳定。
+    // 复合角色的 `value.type` 形态：font-stack / text-style / elevation。
+    assert_eq!(
+        find("font.ui"),
+        &json!({
+            "key": "font.ui",
+            "family": "font",
+            "value": {
+                "type": "font-stack",
+                "families": ["Inter", "Noto Sans SC", "sans-serif"]
+            }
+        })
+    );
+    assert_eq!(
+        find("type.body"),
+        &json!({
+            "key": "type.body",
+            "family": "type",
+            "value": {
+                "type": "text-style",
+                "font_family": ["Inter", "Noto Sans SC", "sans-serif"],
+                "font_size": 14.0,
+                "font_weight": 400,
+                "line_height": 22.0,
+                "tracking": 0.0
+            }
+        })
+    );
+    assert_eq!(
+        find("elevation.raised"),
+        &json!({
+            "key": "elevation.raised",
+            "family": "elevation",
+            "value": {
+                "type": "elevation",
+                "shadow": [
+                    { "offset_x": 0.0, "offset_y": 1.0, "blur": 2.0, "spread": 0.0, "color": "#00000026" },
+                    { "offset_x": 0.0, "offset_y": 4.0, "blur": 12.0, "spread": -2.0, "color": "#00000014" }
+                ],
+                "surface": "#ffffffff",
+                "border": "#4a4a4aff"
+            }
+        })
+    );
+    assert_eq!(
+        find("elevation.flat"),
+        &json!({
+            "key": "elevation.flat",
+            "family": "elevation",
+            "value": {
+                "type": "elevation",
+                "shadow": [],
+                "surface": "#f4f4f6ff",
+                "border": null
+            }
+        })
+    );
+    // 标准清单全部角色都有转换器：pending 恒为空数组，complete 为 true。
     let pending = value["pending"].as_array().expect("pending is an array");
-    assert_eq!(pending.len(), 14);
-    assert!(pending.contains(&json!({ "key": "type.body", "kind": "TextStyle" })));
-    assert!(pending.contains(&json!({ "key": "font.mono", "kind": "FontStack" })));
-    assert!(pending.contains(&json!({ "key": "elevation.modal", "kind": "Elevation" })));
-    let pending_keys: Vec<&str> = pending
-        .iter()
-        .map(|role| role["key"].as_str().expect("key is a string"))
-        .collect();
-    let mut pending_sorted = pending_keys.clone();
-    pending_sorted.sort_unstable();
-    assert_eq!(pending_keys, pending_sorted);
+    assert_eq!(pending.len(), 0);
 
     // 紧凑、缩进输出来自同一个 JSON 值，解析回去完全一致。
     let compact = theme.manifest().to_json_compact();
@@ -611,7 +761,8 @@ fn extra_registered_role_flows_through_prepare_and_manifest() {
             .value(),
         &ManifestValue::Length { dp: 10.0 }
     );
-    assert_eq!(theme.manifest().tokens().len(), 93);
+    assert_eq!(theme.manifest().tokens().len(), 107);
+    assert_eq!(theme.manifest().pending().len(), 0);
     // 额外登记的非颜色角色不改变对比度矩阵规模。
     assert_eq!(theme.contrast_report().checks().len(), 265);
 
@@ -758,7 +909,7 @@ fn base_only_color_override_still_allows_each_profile_with_its_own_value() {
 
 #[test]
 fn manifest_golden_snapshot_for_the_light_profile() {
-    // 锁定导出 JSON 的完整形态：字段名、顺序、键排序、数值表示与待接入清单。
+    // 锁定导出 JSON 的完整形态：字段名、顺序、键排序、数值表示与复合值形态。
     let theme = complete_bundle()
         .prepare(ThemeProfile::Light)
         .expect("fixture prepares");
