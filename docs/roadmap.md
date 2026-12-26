@@ -12,11 +12,13 @@
 - Token 核：`gelv/token/` 的 M1.5 已完成；复合值（`text-style`、`shadow-layer`、`elevation`）、CSS 规范适配器与 JSON/TOML 兼容、`ParseContext` 嵌套引用与字段路径错误、`SignedLength`、`FontStack` 都在，独立验收 37 条测试与标准 Cargo 检查通过（tokens.md §9 第 8 条 rust-analyzer 人工核对留在杂项）。
 - 主题数据与工具：`themes/base.css` 有 64 条声明（50 标量 + 4 elevation + 7 type + 3 font），四份颜色 profile 各 42 个 `color.*`；`assets/fonts/` 有 13 个 OFL TTF 与许可证/选型报告；`gelv/theme/` 提供 106 个必需角色清单、引用/角色/语义检查、对比度矩阵、清单导出与真实 CSS 接入。M2 独立验收已通过：真实主题无夹具四 profile prepare、106 角色、对比度/语义/导出与失败路径全部核对，19 条独立验收测试通过。
 - 底座：M3 选型完成，UI 底座定为 **GPUI 0.3.0**（`gpui_platform = "=0.3.0"`，Windows D3D11 后端）；选型报告在 `docs/notes/2026-12-26-base-selection.md`，设计文档已同步底座决定与应对（圆角自担、字体分段回退与 emoji 路由、截图环境、无障碍、邮件正文降级）。GPUI 有 AccessKit/UIA、Gaussian sigma+spread 阴影、`uniform_list`；已知缺口按报告与设计条款处理。
+- M4 适配层首段已合入 `main`：`gelv/ui` 有私有 GPUI 0.3.0 适配层（GPUI 类型只在 `adapter` 内）、公共 API 封口守卫（导出清单快照、源码扫描、裸值类型扫描、trybuild compile-fail）、动态扫描 `assets/fonts` 的字体注册、四 profile × 四有效 UiScale 的 16 张截图与几何基线、统一输入脚本、可控时钟、首版 Box（背景/边框/圆角/矩形裁剪/固定尺寸与偏移）、release 性能基线测量入口（`perf/baseline.json`，`budget.status = pending`）。
 - 仓库是标准 Cargo workspace：根 `Cargo.toml` 是 `Liyunian` 入口包与 workspace 根，成员是 `gelv/*`；根工具链 Rust 1.101.0（GPUI 0.3.0 要求），edition 2024。
 
 还缺的：
 
-- **M4–M6 还没开始**：基座原语、内核组件与陈列室、集成样例。
+- **M4 正在铺开**：颜色与度量、Box 核心、排版、布局、焦点/键盘/指针、无障碍语义树与 UIA、文本输入、状态层与动效、抬升与阴影、浮层、滚动与虚拟化都还没完成；组件 API 精确签名与五段调用样例、性能预算冻结也还没做。
+- **M5–M6 还没开始**：内核组件与陈列室、集成样例。
 - **开源协议与版权声明还没定**（需要项目作者拍板）。
 - **rust-analyzer 人工核对还没做**（tokens.md §9 第 8 条）。
 
@@ -47,7 +49,7 @@
 
 ## 当前推进
 
-M1.5、M2、M3 均已通过独立验收；底座定为 GPUI 0.3.0，选型报告与设计文档同步已入库。M4 从 `gelv/ui` 的私有 GPUI 适配层与确定性测试环境开始，按原语子系统分线并行：适配层与测试环境、度量与颜色、Box 与排版、布局、焦点键盘与指针、文本输入、状态层与动效、抬升与阴影、浮层、滚动与虚拟化；每个子系统一个所有者。M5 按四批做，同批组件分给不同任务，陈列室与基线随组件一起交付。
+M1.5、M2、M3 均已通过独立验收；底座定为 GPUI 0.3.0，选型报告与设计文档同步已入库。M4 的 `gelv/ui` 私有 GPUI 适配层、API 封口与确定性测试环境已合入；现在按原语子系统分线并行：适配层与测试环境、度量与颜色、Box 与排版、布局、焦点键盘与指针、文本输入、状态层与动效、抬升与阴影、浮层、滚动与虚拟化；每个子系统一个所有者。M5 按四批做，同批组件分给不同任务，陈列室与基线随组件一起交付。
 
 ## M1.5 · 复合值契约
 
