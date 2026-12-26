@@ -7,7 +7,9 @@
 use gelv_token::{Color, Length, Token};
 
 use crate::box_model::{Box as GelvBox, LaidOutBox, layout};
+use crate::color::{self, Srgb};
 use crate::geometry::{Rect, Size};
+pub(crate) use crate::metrics::PhysicalRect;
 use crate::metrics::UiScale;
 use crate::theme::Theme;
 
@@ -63,22 +65,22 @@ impl<'a> RenderContext<'a> {
     }
 
     /// 应用缩放：token dp → 窗口逻辑像素的倍数（`UiScale / 系统 DPI`）。
+    #[allow(dead_code)]
     pub(crate) fn app_scale(&self) -> f64 {
-        self.ui_scale.effective_f64() / f64::from(self.system_scale)
+        self.ui_scale.app_scale_f64(self.system_scale)
     }
 
     /// 视口的有效 dp 尺寸：`窗口逻辑宽度 / 应用缩放`。布局断点比较也用它。
     pub(crate) fn viewport_dp(&self) -> Size {
-        let app = self.app_scale();
-        Size::new(
-            self.viewport_logical.width / app,
-            self.viewport_logical.height / app,
-        )
+        self.ui_scale
+            .viewport_dp(self.viewport_logical, self.system_scale)
     }
 
-    /// 取颜色 token 的已解析 sRGB 值。
-    pub(crate) fn color(&self, token: Token<Color>) -> Color {
-        self.theme.snapshot().get(token)
+    /// 经已预热快照解析颜色 token，返回绘制与合成用的 sRGB 值。
+    ///
+    /// 角色解析集中在 `color::resolve`：页面不接触这个值类型，绘制分支只用它做转换与混合。
+    pub(crate) fn color(&self, token: Token<Color>) -> Srgb {
+        color::resolve(self.theme.snapshot(), token)
     }
 
     /// 布局上下文（dp 视口 + 主题）；测量/排布阶段只读它，不读坐标。
@@ -92,49 +94,48 @@ impl<'a> RenderContext<'a> {
     }
 
     /// dp 换算成物理像素（未取整）。
+    #[allow(dead_code)]
     pub(crate) fn physical_px(&self, dp: f64) -> f64 {
-        dp * self.ui_scale.effective_f64()
+        self.ui_scale.physical_px(dp)
     }
 
-    /// dp 换算成物理像素并取整（长度/线宽/圆角用）。
+    /// dp 换算成物理像素并取整到整数物理像素（`metrics::UiScale::snap_len` 的唯一入口）。
     pub(crate) fn physical_len(&self, dp: f64) -> i32 {
-        self.physical_px(dp).round() as i32
+        self.ui_scale.snap_len(dp)
+    }
+
+    /// 配置了边框时的物理线宽：取整后至少 1 物理像素（`border.hairline` 是 1px 的保留语义）。
+    pub(crate) fn border_px(&self, dp: f64) -> i32 {
+        self.ui_scale.border_px(dp)
+    }
+
+    /// `border.hairline` 的物理像素：恒为 1，不是固定 dp。
+    ///
+    /// 当前 Box 公开 API 还没有 hairline 入口，先保留上下文入口供后续 Box 核心原语调用；
+    /// 数值来自 `UiScale::hairline_px`，不依赖本上下文，因此一并放行 `unused_self`。
+    #[allow(dead_code, clippy::unused_self)]
+    pub(crate) fn hairline_px(&self) -> i32 {
+        UiScale::hairline_px()
+    }
+
+    /// 圆角物理像素：先取整，再夹到 `min(宽, 高) / 2`（物理像素）。
+    pub(crate) fn radius_px(&self, radius_dp: f64, box_width_px: i32, box_height_px: i32) -> i32 {
+        self.ui_scale
+            .radius_px(radius_dp, box_width_px, box_height_px)
     }
 
     /// 把 dp 矩形吸附到物理像素网格后得到设备像素矩形（整数）。
     ///
-    /// 只钳制边到整数物理像素：`x`、`y`、右边缘、下边缘分别取整，再求宽高，
+    /// 实现集中在 `metrics::UiScale::snap_rect`：`x`、`y`、右边缘、下边缘分别取整，再求宽高，
     /// 以避免逐边累加误差（见 theme-metrics.md §4.1）。
     pub(crate) fn physical_rect(&self, rect: Rect) -> PhysicalRect {
-        let x = self.physical_px(rect.origin.x).round() as i32;
-        let y = self.physical_px(rect.origin.y).round() as i32;
-        let right = self.physical_px(rect.right()).round() as i32;
-        let bottom = self.physical_px(rect.bottom()).round() as i32;
-        PhysicalRect {
-            x,
-            y,
-            width: (right - x).max(0),
-            height: (bottom - y).max(0),
-        }
+        self.ui_scale.snap_rect(rect)
     }
 
     /// 把物理像素值换算回 GPUI 窗口逻辑像素（绘图用）。
     pub(crate) fn physical_to_logical(&self, physical: i32) -> f32 {
-        physical as f32 / self.system_scale
+        UiScale::to_logical(physical, self.system_scale)
     }
-}
-
-/// 物理像素矩形（整数，原点在窗口左上角）。只在适配器边界出现。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct PhysicalRect {
-    /// 左边缘（物理像素）。
-    pub(crate) x: i32,
-    /// 上边缘（物理像素）。
-    pub(crate) y: i32,
-    /// 宽度（物理像素，非负）。
-    pub(crate) width: i32,
-    /// 高度（物理像素，非负）。
-    pub(crate) height: i32,
 }
 
 /// 布局阶段的只读上下文：主题快照与有效 dp 视口。
