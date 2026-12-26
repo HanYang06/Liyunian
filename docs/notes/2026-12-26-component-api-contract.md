@@ -137,7 +137,7 @@ impl std::fmt::Display for AccessibleName { /* ... */ }
 
 - **Box / SizeRule**：`Box` 仍是单盒几何与绘制原语；Box 核心任务（`task-26`）扩展 `SizeRule::Hug/Fill`、min/max、margin、测量/排布、命中和基线。布局原语（M4 第 4 步）在 Box 协议之上实现方向、对齐、按 fill 权重分配与溢出报告；公开构造器只接 token/闭集。
 - **布局原语**：`HStack<M>`、`VStack<M>`、`Grid<M>`、`Spacer`、`Adaptive<M>` 直接产出 `Element<M>`；`gap`/`column_gap`/`row_gap` 接 `Token<Length>`，`justify(MainAxis)`、`align(CrossAxis)`、`width/height(SizeRule)`。`Adaptive` 依据可用内联宽度与 `layout.breakpoint.compact/expanded` 选 `SizeClass`，只挂载选中方案。
-- **Text**：由排版任务（`task-28`）在 `gelv_ui` 交付；`Text::heading/title/body/bodystrong/label/caption/code(impl Into<String>)` + `.tone(TextTone)`、`.align(TextAlign)`、`.wrap(TextWrap)`、`.max_lines(usize)`、`.overflow(TextOverflow)`、`.decorative(bool)`。`gelv_components` 原样重导出。
+- **Text**：由排版任务（`task-28`）在 `gelv_ui` 交付；`Text::heading/title/body/bodystrong/label/caption/code(impl Into<String>)` + `.tone(TextTone)`、`.align(TextAlign)`、`.wrap(TextWrap)`、`.max_lines(usize)`、`.overflow(TextOverflow)`；`TextRole` 作为语义角色枚举公开；`Text` 不提供装饰性隐藏（那是 `Image`/`Icon` 的语义）。`Text → Element<M>` 的转换由 `m4-element` 提供；`gelv_components` 原样重导出。
 - **焦点**：焦点模型、Tab 顺序、焦点陷阱与归还是 M4 焦点子系统与运行时的内部职责；页面不接收焦点句柄，也不传 tabindex。Dialog 关闭后焦点归还打开者、虚拟列表 roving 焦点按 key 保留，都由组件与运行时实现。
 - **文本输入**：编辑内核（`task-27`）的纯值类型是 `TextInputModel`（`&mut self`，负责 grapheme/选区/命令/历史/IME 会话）；页面可见的 `TextInputState` 是 M4 文本输入接线任务交付的父层持有的可克隆共享句柄（`&self`、内部可变），包装一个 `TextInputModel`，`TextField::new(label, state.clone())`、`TextArea::new(label, state.clone())`。接线（焦点、IME、光标/选区绘制与滚入、无障碍 textbox）同样由该接线任务完成。`TextField` 要求单行句柄，`TextArea` 要求多行句柄，不匹配是校验错误。
 - **滚动**：`ScrollState`、`ScrollAlign`、`ScrollAxis`、`ScrollBarVisibility`、`ScrollArea<M>`、`VirtualListState<K>`、`VirtualItemHeight` 由 M4 滚动与虚拟化子系统提供；`ScrollArea::new(state)` 是公开组件（M5 `gelv_components` 重导出）；`VirtualList<K, M>` 是 M5 壳，底下用同一套虚拟化机制与 `VirtualListState<K>`。
@@ -313,7 +313,7 @@ impl TextAreaHeight {
 ### 5.1 展示组件
 
 ```rust
-// gelv_ui（task-28）；gelv_components 重导出。无 M 参数；对任意 M 实现 From<Text> for Element<M>。
+// gelv_ui（task-28）；gelv_components 重导出。无 M 参数；Text → Element<M> 的转换由 m4-element 提供（对任意 M 可转换）。
 pub struct Text { /* 私有 */ }
 impl Text {
     pub fn heading(text: impl Into<String>) -> Self;      // type.heading
@@ -328,9 +328,8 @@ impl Text {
     pub fn wrap(self, wrap: TextWrap) -> Self;            // 默认 Word
     pub fn max_lines(self, lines: usize) -> Self;         // 默认 None；0 是校验错误
     pub fn overflow(self, overflow: TextOverflow) -> Self; // 默认 Clip；省略号用 Ellipsis
-    pub fn decorative(self, decorative: bool) -> Self;    // 默认 false；true 时对辅助技术隐藏
 }
-// 无事件、不可聚焦。名称来自文本；装饰性文字显式隐藏。
+// 无事件、不可聚焦。名称来自文本；Text 不提供装饰性隐藏（那属于 Image/Icon 的语义）。
 
 // ---
 pub struct Icon { /* 私有 */ }        // 展示组件；不泛型；对任意 M 实现 Into<Element<M>>
@@ -1469,7 +1468,7 @@ mod sample_settings {
 | 契约符号 | 提供者 | 说明 |
 | --- | --- | --- |
 | `SizeRule::hug()`、`SizeRule::fill(weight)`、`SizeRule::fixed`、Box 测量/排布/命中/基线 | `task-26` Box 核心 | 契约只用 `SizeRule::hug/fill/fixed` 三个构造器；`fill(0)` 按 1 |
-| `Text`、`TextTone`、`TextAlign`、`TextWrap`、`TextOverflow` | `task-28` 排版核心 | 公开 `Text` 构建器；名字与 §3.8/§5.1 一致；需要补 `.decorative(bool)`。`Node::Text` 与绘制由 `task-29` 接入 |
+| `Text`、`TextRole`、`TextTone`、`TextAlign`、`TextWrap`、`TextOverflow` | `task-28` 排版核心（已合入 main） | 公开 `Text` 构建器；名字与 §3.8/§5.1 一致（lead 裁定：`TextWrap`、构造器 `impl Into<String>`、公开 `TextRole`；`Text` 不提供装饰性隐藏）；`Text → Element<M>` 由 `m4-element` 提供；`Node::Text` 与绘制由 `task-29` 接入（已合入） |
 | `TextInputModel`（内核编辑值类型） | `task-27` 文本输入内核 | 纯值、`&mut self` 语义的内核；命名已由 lead 裁定（§10.1 第 1 条） |
 | `TextInputState`（父层共享句柄） | M4 文本输入接线任务 | 可克隆、`&self`、内部可变，包装 `TextInputModel`；`TextField`/`TextArea` 绑定它（§10.1 第 1 条） |
 | `UiError::new`（公开构造） | M4 元素/运行时任务（lead 裁定 §10.1 第 13 条） | `gelv_components` 校验需要构造 `UiError`；当前 `UiError::new` 是 `pub(crate)`；由 M4 元素/运行任务提供公开构造 |
@@ -1596,3 +1595,4 @@ M4 不创建 `gelv/components` 的占位实现、空 `Element` 包装、假 `But
 - 核对过的 WIP：`task-26`（Box 核心，未写完）、`task-27`（`text_input.rs` 的 `TextInputModel` 值类型，按裁定重命名进行中；页面 `TextInputState` 共享句柄由 M4 文本输入接线任务交付）、`task-28`（排版核心，尚为干净）、`task-30`（`motion.rs`，已合入 main `8033b3b`）、`task-32`（语义模型，尚为干净）。
 - lead 审查裁定（2026-12-27）：见 §10.1；本轮修订同步了 `component-api.md`、`kernel-components.md`、`overlays.md`，并 `git merge main`（`8033b3b`，无冲突）。
 - 运行时契约扩展（2026-12-27，本记录之后）：[2026-12-27-element-runtime-contract.md](2026-12-27-element-runtime-contract.md) 与 [component-runtime.md](../design/liyunian-gelv/component-runtime.md)；本记录 §3.2/§3.8/§5/§7.3/§10.2 的 `From`→`Into` 修正与 `ViewHost` 入口指向来自该任务。
+- lead 运行时审查裁定（2026-12-27，见运行时契约记录 §6.1）：排版按 `TextWrap`/`impl Into<String>`/公开 `TextRole` 对齐，`Text → Element<M>` 由 `m4-element` 提供，`Text` 不提供装饰性隐藏；本记录 §3.8/§5.1/§7.2 的 `Text` 调项已按此更新。

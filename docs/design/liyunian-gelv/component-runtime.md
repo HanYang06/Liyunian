@@ -371,12 +371,16 @@ impl<S: 'static, M: Clone + 'static> ViewSession<S, M> {
 
 pub struct ViewCapture {
     pub image: CapturedImage,
-    pub geometry: GeometryReport,
+    pub geometry: ViewGeometry,
     pub semantics: Option<Snapshot>,
 }
+
+/// 元素树几何报告（新增）：按元素身份路径与列表项稳定 key 报告 border box、内容区、基线、裁剪与浮层位置。
+/// 不改既有 Box 场景的 `GeometryReport` 与 16 个基线；精确字段由测试环境任务冻结。
+pub struct ViewGeometry { /* 私有 */ }
 ```
 
-需求：固定 1280×800 逻辑视口与显式主题/UiScale/减少动态效果/时钟；一个测试二进制一次应用运行（多次脚本复用同一会话，一如现有 `RenderSession`）；输入脚本走真实命中、焦点与消息路径；测试可注入 `MessageSender` 模拟异步完成；可读回状态与语义快照。`GeometryReport` 需要能按元素身份（路径与列表项稳定 key）报告 border box、内容区、基线、裁剪与浮层位置；语义快照来自格律语义构造层的确定性导出。失败时保留实际图像、差异图、几何、语义树与消息/事件日志。
+需求：固定 1280×800 逻辑视口与显式主题/UiScale/减少动态效果/时钟；一个测试二进制一次应用运行（多次脚本复用同一会话，一如现有 `RenderSession`）；输入脚本走真实命中、焦点与消息路径；测试可注入 `MessageSender` 模拟异步完成；可读回状态与语义快照。几何读回使用新增的 `ViewGeometry`（与 `ViewCapture` 一起，lead 裁定）：按元素身份（路径与列表项稳定 key）报告 border box、内容区、基线、裁剪与浮层位置；既有 Box 场景的 `GeometryReport` 与 16 个基线保持不变。`InputStep` 扩展指针移动与 IME 步骤。语义快照来自格律语义构造层的确定性导出。失败时保留实际图像、差异图、几何、语义树与消息/事件日志。
 
 ## 6. 渲染与子系统接线
 
@@ -428,7 +432,7 @@ pub struct ViewCapture {
 | --- | --- | --- |
 | 元素树（本契约） | `Element<M>`、节点模型、`validate()`、`UiError::new`、`Element::diagnostic`、语义附着、挂载协议、身份规则 | 节点枚举与内部挂载上下文在 `contract` 内只增不改；各原语模块注册节点类别与挂载/布局/绘制钩子 |
 | 布局原语 | `HStack`/`VStack`/`Grid`/`Spacer`/`Adaptive` 与容器节点；`Adaptive` 只挂选中方案 | 走 Box 的 `ChildLayout` 钩子与 `allocate_fill`；按父约束的可用内联宽度选 `SizeClass`；未选方案不参与挂载、句柄绑定、命中与语义 |
-| 排版与文本适配 | `Text` 原语；塑形/测量/断行/省略/基线/绘制；字体策略 | `Text` 转成文本节点（已塑形运行可在帧内重建）；盒测量通过 `LeafMeasure` 或等价测量回调接回 Box；文本不参与输入状态（输入由 `TextInput` 负责） |
+| 排版与文本适配 | `Text` 原语（`Text::heading/title/body/bodystrong/label/caption/code(impl Into<String>)`、`TextTone`/`TextAlign`/`TextWrap`/`TextOverflow`，公开 `TextRole`；`Text` 不提供装饰性隐藏）；塑形/测量/断行/省略/基线/绘制；字体策略 | `Text` 转成文本节点（`Text → Element<M>` 由元素树任务提供；已塑形运行可在帧内重建）；盒测量通过 `LeafMeasure` 或等价测量回调接回 Box；文本不参与输入状态（输入由 `TextInput` 负责） |
 | 焦点、键盘与指针 | 焦点模型、Tab 顺序、焦点可见性、组/roving/陷阱/归还、激活键、指针捕获与命中调度 | 焦点状态由运行时核心持有、焦点子系统执行命令；挂载树提供可聚焦节点、组与命中矩形；重建后按身份对齐并回退；焦点环输出到窗口级焦点层 |
 | 状态层 | hover/pressed/focus-visible/disabled/loading/invalid/selected 状态模型、状态层着色与过渡 | 运行时/焦点给出交互状态，`Pressable` 把它作为 `InteractionState` 交给内容闭包；状态层与动效由状态层子系统消费 token 与 `TransitionRuntime` |
 | 滚动与虚拟化 | `ScrollState`/`VirtualListState<K>`、视口、滚动条、锚定、惰性实现与回收 | 运行时持有 `Scroll` 节点并路由滚动/键盘/焦点滚入；虚拟列表在挂载阶段请求被实现项，回收释放；语义集合由列表暴露 |
@@ -438,7 +442,7 @@ pub struct ViewCapture {
 | 动效运行时 | `TransitionRuntime`（`tick`/`is_idle`/`next_deadline`/`poll_completed`/`retarget`）、`ReducedMotion`、标准过渡目录 | 运行时每个窗口持有一个（或按消费者分开的）过渡运行时，轨道按身份+属性命名；下一帧时间取 `next_deadline`；减少动态效果下立即成立且不请求过渡帧 |
 | 图像资源 | `ImageSource`、元数据、异步解码、取消、缓存、失败记录、拟合几何 | `Image` 节点在挂载时登记来源、卸载时取消；解码完成且来源仍匹配才重绘/发 `on_load`/`on_error`；布局预留盒子先于像素 |
 | 运行时宿主与适配层 | `ViewHost<S, M>`、`MessageSender<M>`、运行时核心、GPUI 根视图、事件/IME/滚动/DPI 适配、帧调度 | 运行时核心与平台无关；适配层只做事件归一、绘制、主题/字体/窗口与唤醒；GPUI 类型不进入公共层 |
-| 测试环境 | `ViewSession`（`run_script`/`advance_clock`/`capture`/`sender`/`state`）、几何/语义/图像读回 | 复用同一运行时与真实窗口输入路径；`InputStep` 可扩展指针移动、IME 等步骤；一个测试二进制一次应用运行 |
+| 测试环境 | `ViewSession`（`run_script`/`advance_clock`/`capture`/`sender`/`state`）、`ViewGeometry`/`ViewCapture`（新增；不改既有 Box `GeometryReport`/16 基线）、语义/图像读回 | 复用同一运行时与真实窗口输入路径；`InputStep` 扩展指针移动、IME 等步骤；一个测试二进制一次应用运行 |
 | M5 组件与陈列室 | `gelv_components` 的 26 个组件、组件测试、陈列室；`gelv_gallery` | 组件只通过公开原语构造 `Element<M>` 并实现 `Into`；不新增节点、不碰 GPUI/裸样式；组件行为测试用 `ViewSession`；陈列室与五段样例运行在 `ViewHost` 上 |
 
 ### 6.8 诊断、错误与验收
