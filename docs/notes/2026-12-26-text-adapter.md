@@ -106,13 +106,22 @@ pub(crate) struct ShapedText { pub(crate) lines: Vec<ShapedLine>, pub(crate) inf
 - API 封口：`cargo test -p gelv-ui --test api_surface` 5/5 通过（`testing.rs` 新增公开项无底座标识符、无裸 token 值类型；导出快照未变，因为新 API 都在既有 `testing` 模块内；没有新公开模块/文件）。
 - 全量检查（worktree 根）：见 §7。
 
-## 7. 检查结果（worktree 根，Rust 1.101.0）
+## 7. 检查结果与合并（worktree 根，Rust 1.101.0）
+
+**分支提交：**
+
+- `bb3ee4a` `feat(ui): 文本适配层——GPUI 塑形/测量/绘制、Node::Text 与打包字体查询`（实现、测试、基线、README、本记录）。
+- `7fe87d2` `Merge branch 'main' into task/m4-text-adapter`：把 main `8033b3b`（task/m4-motion 动效运行时 + `12ab31b` 计划文档）合入；`gelv/ui/src/lib.rs`、`tests/api_surface.rs`、`src/motion.rs`、`tests/motion.rs`、`docs/notes/2026-12-26-motion-runtime.md` 自动合并无冲突。唯一冲突在 `gelv/ui/README.md`：本分支插入了新 §6「文本适配层」并把旧 §6–§11 顺延为 §7–§12；main 的动效运行时段落按旧编号写入。解决方式：以本分支编号为底，并入动效模块行（§3）、§8 的时钟+运行器说明（覆盖旧时钟段）、§10 的动效限制条目（§7→§8）、§11 的根重导出（含 motion 类型）与 `pub mod motion` 行、§12 的 `--test motion` 命令与 `--lib` 说明，§1 的动效 bullet 引用改为（§8、§11）；动效内容无删减，文本 §6 保留。
+
+**合并后（`7fe87d2`）复跑：**
 
 - `cargo fmt --all -- --check` ✓
 - `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` ✓
-- `cargo test --workspace --locked` ✓（含 gelv-ui 既有单元/集成/compile-fail/doctest 与新增 text_shape 2、text_errors 1、text_draw 1；Box 截图与文本截图均通过）
-- `cargo deny check` ✓（advisories / bans / licenses / sources ok；无新增依赖）
-- 最终提交前 `git merge main`（不 rebase）：见提交说明（若 main 前进则合并并重跑上述检查）。
+- `cargo test --workspace --locked` ✓：gelv-ui 单元 27（含本切片的 4 个 `adapter::text` 校验/字重单元测试与 motion 单测）、`api_surface` 5（`PUBLIC_FILES` 已由动效任务扩为 11 项，`testing.rs` 仍在其中且新增文本测试 API 通过底座标识符/裸值类型扫描）、`compile_fail` 1、`input_script` 1、`motion` 14、`public_api` 4、`screenshots` 2（16/16 Box 基线未变）、`text_draw` 1、`text_errors` 1、`text_shape` 2、doctest 3；gelv-token / gelv-theme 全部既有测试通过。
+- `cargo deny check` ✓（advisories / bans / licenses / sources ok；无新增依赖）。
+- 单独复跑 `cargo test -p gelv-ui --test text_draw`（不设 `GELV_UPDATE_BASELINES`）✓，文本基线逐像素零差异。
+
+说明：合并后第一次 `cargo test --workspace --locked` 曾因目标目录依赖 rlib 暂时缺失（并发 cargo 进程争用/缓存被清理，`unicode_bidi`/`skrifa`/`imagesize`/`harfrust` 报 “required to be available in rlib format”）失败；未改任何代码，稍后重跑完整通过，其它检查（fmt/clippy/deny）在同一合并提交上均通过。
 
 ## 8. 遗留与后续任务
 
