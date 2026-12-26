@@ -27,9 +27,9 @@
 //!
 //! M1.5 的 `FontStack`、`TextStyle`、`Elevation` 已经进入 `gelv-token`：`font.*`、`type.*`、`elevation.*`
 //! 全部登记为类型化 demand 并导出，标准清单的 106 个角色都能预热；`pending` 恒为空、`complete` 为真。
-//! 若 `themes/base.css` 暂缺某些共享角色（例如 `font.*` 尚待字体 lane 落盘），可用
-//! [`ThemeBundle::with_shared_source`] 追加一个共享源（如 inline CSS 字体夹具）而不修改主题文件；共享源按
-//! base 之后、profile 之前的顺序挂载。
+//! `themes/base.css` 已包含 `font.*` 字体角色与 `type.*`、`elevation.*` 复合角色。若某个检出缺少共享角色，
+//! 或要把共享主题拆成多份源，可用 [`ThemeBundle::with_shared_source`] 追加一个共享源（例如测试里的 inline CSS
+//! 字体夹具）而不修改主题文件；共享源按 base 之后、profile 之前的顺序挂载。
 //!
 //! # 快速开始
 //!
@@ -219,11 +219,12 @@
 //!
 //! # 真实主题与后续事项
 //!
-//! - 仓库 `themes/` 已是 `base.css` + 四份配色 CSS（含 `type.*`、`elevation.*` 复合角色）。
-//!   [`ThemeBundle::from_theme_dir`] 配 [`CssAdapter`](gelv_token::CssAdapter) 即可直接读取。
-//! - `font.*` 字体角色由字体 lane 落盘到 `themes/` 之前，真实主题目录会缺 `font.ui` / `font.mono` /
-//!   `font.emoji`；此时用 [`ThemeBundle::with_shared_source`] 追加 inline CSS 字体夹具验证整条 CSS/排版/
-//!   抬升链路，不修改 `themes/`。等 `font.*` 落盘后直接去掉夹具复跑即可，无需改代码。
+//! - 仓库 `themes/` 已是 `base.css` + 四份配色 CSS；`base.css` 含 `font.*` 字体角色（`font.ui` / `font.mono` /
+//!   `font.emoji`）与 `type.*`、`elevation.*` 复合角色。[`ThemeBundle::from_theme_dir`] 配
+//!   [`CssAdapter`](gelv_token::CssAdapter) 直接读取，无需任何夹具即可 `prepare_all` 通过（106 个角色、
+//!   `pending` 空、`complete` 为真）。
+//! - [`ThemeBundle::with_shared_source`] 与 inline CSS 字体夹具仍保留在测试里覆盖共享源链路；若某个检出缺少
+//!   共享角色，可用它补位或覆盖，而不修改 `themes/`。
 
 mod contrast;
 mod error;

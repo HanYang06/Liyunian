@@ -10,7 +10,7 @@ prepare 入口、角色一一对应与改名残留检查、语义规则检查、
 | 项 | 作用 |
 | --- | --- |
 | `ThemeSource` | 一份主题源：源标识 + `SourceLocation` + `Arc<dyn KvAdapter>`。`css_inline` / `css_file` / `css` 用内置 `CssAdapter`，另有 JSON/TOML 的内嵌与文件构造器；`source_token()` 产出挂进 `TokenStore` 的 `SourceToken`。 |
-| `ThemeBundle` | base 源 + 额外共享源 + 四个 profile 源 + 角色清单 + 对比度策略。`prepare(profile)` 准备单个 profile；`prepare_all()` 返回 `ThemeCatalog`；`from_theme_dir(dir, &adapter)` 按 `themes/` 布局装配 `base.css` 与 `<profile>.css`；`with_shared_source(source)` 追加 base 之后、profile 之前的共享源（如 font.* 落盘前的 inline 字体夹具）。 |
+| `ThemeBundle` | base 源 + 额外共享源 + 四个 profile 源 + 角色清单 + 对比度策略。`prepare(profile)` 准备单个 profile；`prepare_all()` 返回 `ThemeCatalog`；`from_theme_dir(dir, &adapter)` 按 `themes/` 布局装配 `base.css` 与 `<profile>.css`；`with_shared_source(source)` 追加 base 之后、profile 之前的共享源（例如测试里的 inline 字体夹具，或拆分的共享主题文件）。 |
 | `PreparedTheme` | 一个 profile 的 `ThemeSnapshot`、`TokenManifest`、通过的 `ReferenceReport`、`SemanticsReport` 与 `ContrastReport`。 |
 | `ThemeCatalog` | 四个已准备主题；`to_json` / `to_json_pretty` / `to_json_compact` 导出四份清单。 |
 | `RoleInventory` / `Role` | 必需语义角色清单与单项描述（key、族、值种类、声明作用域）；`try_with_extra` 可在文档登记后追加角色。 |
@@ -123,17 +123,19 @@ prepare 入口、角色一一对应与改名残留检查、语义规则检查、
 格式稳定），`complete` 为 `true` 当且仅当 `pending` 为空。`ThemeCatalog::to_json` 为 `gelv.theme.catalog`，
 `themes` 顺序固定为 light、dark、light-high、dark-high。
 
-## 真实主题与待复跑项
+## 真实主题
 
-- 仓库 `themes/` 是 `base.css` + `light/dark/light-high/dark-high.css`（含 `type.*`、`elevation.*` 复合角色）。
-  `ThemeBundle::from_theme_dir("themes", &adapter)`（`adapter: Arc<dyn KvAdapter> = Arc::new(CssAdapter)`）直接读取。
-- `font.*` 由字体 lane 落盘到 `themes/base.css` 之前，真实主题目录会缺 `font.ui` / `font.mono` / `font.emoji`；
-  `tests/real_themes.rs` 用 `with_shared_source` 追加 inline CSS 字体夹具验证整条 CSS/排版/抬升/对比度链路，
-  不改 `themes/`。夹具下四 profile 全部通过：106 tokens、`pending` 空、`complete: true`、语义 24 条规则通过、
-  对比度 265 项 / 13 豁免 / 0 失败。
-- 等 `font.*` 落盘后仍须复跑：`real_themes_without_font_fixture_reflect_font_status` 会按 `base.css` 是否含
-  `--font-ui/--font-mono/--font-emoji` 自动切换：已落盘时要求真实目录不带夹具直接 `prepare_all` 通过；未落盘时
-  断言唯一失败是三个共享 `font.*` 缺失。无需改代码。
+- 仓库 `themes/` 是 `base.css` + `light/dark/light-high/dark-high.css`；`base.css` 已有 64 条声明（含 `font.ui` /
+  `font.mono` / `font.emoji` 三个 `FontStack` 回退链）与 `type.*`、`elevation.*` 复合角色。
+  `ThemeBundle::from_theme_dir("themes", &adapter)`（`adapter: Arc<dyn KvAdapter> = Arc::new(CssAdapter)`）直接读取，
+  不需要任何夹具。
+- 无夹具真实目录四 profile 全部通过：106 tokens、`pending` 空、`complete: true`、语义 24 条规则、对比度
+  265 项 / 13 豁免 / 0 失败；最紧余量为 light 4.62/4.50、dark 4.76/4.50、light-high 8.68/7.00、dark-high 7.15/7.00。
+- `tests/real_themes.rs` 有两个用例：`real_themes_prepare_with_inline_font_fixture` 用 `with_shared_source` 追加
+  inline CSS 字体夹具，覆盖共享源与夹具覆盖路径（不改 `themes/`）；
+  `real_themes_without_font_fixture_reflect_font_status` 读取真实目录：若 `base.css` 已声明 `--font-ui:` /
+  `--font-mono:` / `--font-emoji:`（当前状态）就要求真实目录不带夹具直接 `prepare_all` 通过；某个检出若尚未落盘
+  `font.*`，则断言唯一失败是三个共享字体角色缺失。
 
 ## 测试与复现命令
 
