@@ -1,0 +1,55 @@
+warning: variable does not need to be mutable
+   --> precheck\src\bin\visual.rs:274:13
+    |
+274 |     let mut add = |name: &str, lx: f32, ly: f32, samples: &mut BTreeMap<String, Value>| {
+    |         ----^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `canvas` is never used
+  --> precheck\src\bin\visual.rs:27:4
+   |
+27 | fn canvas() -> impl IntoElement {
+   |    ^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+{
+  "scenario": "text",
+  "window_bounds_logical": {
+    "x": 24.0,
+    "y": 36.0,
+    "w": 800.0,
+    "h": 600.0
+  },
+  "viewport_logical": {
+    "w": 800.0,
+    "h": 600.0
+  },
+  "scale_factor": 1.25,
+  "image": {
+    "w": 1000,
+    "h": 750
+  },
+  "screenshot": "D:\\Project\\Liyunian-worktrees\\m3-gpui-precheck\\experiments\\gpui\\precheck\\../evidence\\screenshots\\text.png",
+  "analysis": {
+    "scale": 1.25,
+    "image_size": [
+      1000,
+      750
+    ],
+    "non_white_pixels": 38173,
+    "checks": [
+      {
+        "name": "content_present",
+        "pass": true
+      },
+      {
+        "name": "image_size_matches_viewport_times_scale",
+        "pass": true
+      }
+    ]
+  }
+}

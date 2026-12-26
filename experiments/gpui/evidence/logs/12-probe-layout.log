@@ -1,0 +1,330 @@
+warning: unused import: `std::path::PathBuf`
+ --> precheck\src\bin\probe.rs:9:5
+  |
+9 | use std::path::PathBuf;
+  |     ^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused imports: `App`, `FontWeight`, and `ShapedGlyph`
+  --> precheck\src\bin\probe.rs:14:43
+   |
+14 |     Anchor, Animation, AnimationExt as _, App, Bounds, BoxShadow, Context, Font, FontFallbacks, FontId,
+   |                                           ^^^
+15 |     FontWeight, Pixels, Render, ScrollStrategy, ShapedGlyph, ShapedRun, SharedString, TestAppContext,
+   |     ^^^^^^^^^^                                  ^^^^^^^^^^^
+
+{
+  "bounds": {
+    "box": {
+      "x": 0.0,
+      "y": 0.0,
+      "w": 200.0,
+      "h": 80.0
+    },
+    "box-content": {
+      "x": 13.0,
+      "y": 13.0,
+      "w": 174.0,
+      "h": 54.0
+    },
+    "row": {
+      "x": 0.0,
+      "y": 80.0,
+      "w": 300.0,
+      "h": 40.0
+    },
+    "row-a": {
+      "x": 0.0,
+      "y": 80.0,
+      "w": 60.0,
+      "h": 40.0
+    },
+    "row-b": {
+      "x": 70.0,
+      "y": 80.0,
+      "w": 140.0,
+      "h": 40.0
+    },
+    "row-c": {
+      "x": 220.0,
+      "y": 80.0,
+      "w": 80.0,
+      "h": 40.0
+    },
+    "hug": {
+      "x": 0.0,
+      "y": 120.0,
+      "w": 136.0,
+      "h": 46.0
+    },
+    "minmax": {
+      "x": 0.0,
+      "y": 166.0,
+      "w": 240.0,
+      "h": 10.0
+    },
+    "maxw": {
+      "x": 0.0,
+      "y": 176.0,
+      "w": 120.0,
+      "h": 10.0
+    },
+    "grid": {
+      "x": 0.0,
+      "y": 186.0,
+      "w": 320.0,
+      "h": 48.0
+    },
+    "g-0": {
+      "x": 0.0,
+      "y": 186.0,
+      "w": 101.5,
+      "h": 20.0
+    },
+    "g-1": {
+      "x": 109.5,
+      "y": 186.0,
+      "w": 101.0,
+      "h": 20.0
+    },
+    "g-2": {
+      "x": 218.5,
+      "y": 186.0,
+      "w": 101.5,
+      "h": 20.0
+    },
+    "g-3": {
+      "x": 0.0,
+      "y": 214.0,
+      "w": 101.5,
+      "h": 20.0
+    },
+    "g-4": {
+      "x": 109.5,
+      "y": 214.0,
+      "w": 101.0,
+      "h": 20.0
+    },
+    "g-5": {
+      "x": 218.5,
+      "y": 214.0,
+      "w": 101.5,
+      "h": 20.0
+    },
+    "txt-wrap": {
+      "x": 0.0,
+      "y": 234.0,
+      "w": 200.0,
+      "h": 168.0
+    },
+    "txt-hug": {
+      "x": 0.0,
+      "y": 402.0,
+      "w": 98.0,
+      "h": 24.0
+    }
+  },
+  "checks": [
+    {
+      "name": "box_size",
+      "pass": true,
+      "actual": {
+        "x": 0.0,
+        "y": 0.0,
+        "w": 200.0,
+        "h": 80.0
+      }
+    },
+    {
+      "name": "content_box_inset_padding_plus_border",
+      "pass": true,
+      "actual": {
+        "x": 13.0,
+        "y": 13.0,
+        "w": 174.0,
+        "h": 54.0
+      }
+    },
+    {
+      "name": "flex_fill_child",
+      "pass": true,
+      "actual": {
+        "a": {
+          "x": 0.0,
+          "y": 80.0,
+          "w": 60.0,
+          "h": 40.0
+        },
+        "b": {
+          "x": 70.0,
+          "y": 80.0,
+          "w": 140.0,
+          "h": 40.0
+        },
+        "c": {
+          "x": 220.0,
+          "y": 80.0,
+          "w": 80.0,
+          "h": 40.0
+        }
+      }
+    },
+    {
+      "name": "hug_content",
+      "pass": true,
+      "actual": {
+        "x": 0.0,
+        "y": 120.0,
+        "w": 136.0,
+        "h": 46.0
+      }
+    },
+    {
+      "name": "min_width_clamps",
+      "pass": true,
+      "actual": {
+        "x": 0.0,
+        "y": 166.0,
+        "w": 240.0,
+        "h": 10.0
+      }
+    },
+    {
+      "name": "max_width_clamps",
+      "pass": true,
+      "actual": {
+        "x": 0.0,
+        "y": 176.0,
+        "w": 120.0,
+        "h": 10.0
+      }
+    },
+    {
+      "name": "grid_three_columns",
+      "pass": true,
+      "actual": {
+        "g0": {
+          "x": 0.0,
+          "y": 186.0,
+          "w": 101.5,
+          "h": 20.0
+        },
+        "g1": {
+          "x": 109.5,
+          "y": 186.0,
+          "w": 101.0,
+          "h": 20.0
+        },
+        "g2": {
+          "x": 218.5,
+          "y": 186.0,
+          "w": 101.5,
+          "h": 20.0
+        },
+        "g3": {
+          "x": 0.0,
+          "y": 214.0,
+          "w": 101.5,
+          "h": 20.0
+        }
+      }
+    },
+    {
+      "name": "wrapped_text_height_matches_shaping",
+      "pass": true,
+      "actual": {
+        "x": 0.0,
+        "y": 234.0,
+        "w": 200.0,
+        "h": 168.0
+      },
+      "expected_lines": 7,
+      "expected_height": 168.0
+    },
+    {
+      "name": "hug_text_width_matches_shaping",
+      "pass": true,
+      "actual": {
+        "x": 0.0,
+        "y": 402.0,
+        "w": 98.0,
+        "h": 24.0
+      },
+      "shaped_width": 97.96800231933594
+    }
+  ],
+  "expected": {
+    "wrapped_lines": 7,
+    "wrapped_height": 168.0,
+    "hug_text_width": 97.96800231933594
+  },
+  "scale_simulation": [
+    {
+      "requested_scale": 1.0,
+      "window_scale_factor": 1.0,
+      "viewport_logical": {
+        "w": 800.0,
+        "h": 600.0
+      },
+      "box_logical": {
+        "x": 0.0,
+        "y": 0.0,
+        "w": 200.0,
+        "h": 80.0
+      },
+      "scale_applied": true,
+      "logical_box_unchanged": true
+    },
+    {
+      "requested_scale": 1.25,
+      "window_scale_factor": 1.25,
+      "viewport_logical": {
+        "w": 800.0,
+        "h": 600.0
+      },
+      "box_logical": {
+        "x": 0.0,
+        "y": 0.0,
+        "w": 200.0,
+        "h": 80.0
+      },
+      "scale_applied": true,
+      "logical_box_unchanged": true
+    },
+    {
+      "requested_scale": 1.5,
+      "window_scale_factor": 1.5,
+      "viewport_logical": {
+        "w": 800.0,
+        "h": 600.0
+      },
+      "box_logical": {
+        "x": 0.0,
+        "y": 0.0,
+        "w": 200.0,
+        "h": 80.0
+      },
+      "scale_applied": true,
+      "logical_box_unchanged": true
+    },
+    {
+      "requested_scale": 2.0,
+      "window_scale_factor": 2.0,
+      "viewport_logical": {
+        "w": 800.0,
+        "h": 600.0
+      },
+      "box_logical": {
+        "x": 0.0,
+        "y": 0.0,
+        "w": 200.0,
+        "h": 80.0
+      },
+      "scale_applied": true,
+      "logical_box_unchanged": true
+    }
+  ],
+  "all_checks_pass": true
+}
+wrote D:\Project\Liyunian-worktrees\m3-gpui-precheck\experiments\gpui\precheck\../evidence\analysis\layout-probe.json

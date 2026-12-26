@@ -1,0 +1,98 @@
+{
+  "version": {
+    "id": 2559762,
+    "crate": "accesskit",
+    "num": "0.24.1",
+    "dl_path": "/api/v1/crates/accesskit/0.24.1/download",
+    "readme_path": "/api/v1/crates/accesskit/0.24.1/readme",
+    "updated_at": "2026-06-12T13:23:59.640896Z",
+    "created_at": "2026-06-12T13:23:59.640896Z",
+    "downloads": 12662079,
+    "features": {
+      "enumn": [
+        "dep:enumn"
+      ],
+      "pyo3": [
+        "dep:pyo3"
+      ],
+      "schemars": [
+        "dep:schemars",
+        "dep:serde_json",
+        "serde",
+        "schemars/uuid1"
+      ],
+      "serde": [
+        "dep:serde",
+        "enumn",
+        "uuid/serde"
+      ]
+    },
+    "yanked": false,
+    "yank_message": null,
+    "lib_links": null,
+    "license": "MIT OR Apache-2.0",
+    "links": {
+      "dependencies": "/api/v1/crates/accesskit/0.24.1/dependencies",
+      "version_downloads": "/api/v1/crates/accesskit/0.24.1/downloads",
+      "authors": "/api/v1/crates/accesskit/0.24.1/authors"
+    },
+    "crate_size": 36947,
+    "published_by": {
+      "id": 27789,
+      "login": "DataTriny",
+      "name": "Arnold Loubriat",
+      "avatar": "https://avatars.githubusercontent.com/u/11966864?v=4",
+      "url": "https://github.com/DataTriny",
+      "github_username_matches": true,
+      "created_at": "2015-04-15T18:43:07Z"
+    },
+    "audit_actions": [
+      {
+        "action": "publish",
+        "user": {
+          "id": 27789,
+          "login": "DataTriny",
+          "name": "Arnold Loubriat",
+          "avatar": "https://avatars.githubusercontent.com/u/11966864?v=4",
+          "url": "https://github.com/DataTriny",
+          "github_username_matches": true,
+          "created_at": "2015-04-15T18:43:07Z"
+        },
+        "time": "2026-06-12T13:23:59.640896Z"
+      }
+    ],
+    "checksum": "d3b7f7f85a7e5f68090000ed7622545829afd484d210358702ae4cb97dd0c320",
+    "rust_version": "1.85",
+    "has_lib": true,
+    "bin_names": [],
+    "edition": "2024",
+    "description": "UI accessibility infrastructure across platforms",
+    "homepage": null,
+    "documentation": null,
+    "repository": "https://github.com/AccessKit/accesskit",
+    "trustpub_data": null,
+    "linecounts": {
+      "languages": {
+        "Rust": {
+          "code_lines": 3204,
+          "comment_lines": 40,
+          "files": 2
+        }
+      },
+      "total_code_lines": 3204,
+      "total_comment_lines": 40
+    },
+    "notable_files": {
+      "lib": {
+        "path": "src/lib.rs",
+        "name": "accesskit"
+      },
+      "readme": {
+        "path": "README.md"
+      },
+      "changelog": {
+        "path": "CHANGELOG.md"
+      }
+    }
+  }
+}

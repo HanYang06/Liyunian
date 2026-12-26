@@ -1,0 +1,26 @@
+ControlType.Window | name=GPUI UIA Probe | enabled=True | rect=551,225,818,572
+  ControlType.TitleBar | name=GPUI UIA Probe | enabled=True | rect=560,234,800,29
+    ControlType.MenuBar | name=系统菜单栏 | enabled=True | rect=560,234,28,28
+      ControlType.MenuItem | name=系统 | enabled=True | rect=560,234,28,28
+    ControlType.Button | name=最小化 | enabled=True | rect=1182,226,60,37
+    ControlType.Button | name=最大化 | enabled=True | rect=1242,226,59,37
+    ControlType.Button | name=关闭 | enabled=True | rect=1301,226,60,37
+  ControlType.Pane | name=格律 GPUI 预检活体窗口 | enabled=True | rect=560,263,800,525
+    ControlType.Text | name=格律 GPUI 预检 | enabled=True | rect=580,283,760,40
+      ControlType.Text | name=格律 GPUI 预检 | enabled=True | rect=580,283,760,40
+    ControlType.Button | name=Counter: 1 | enabled=True | rect=580,343,112,42
+      ControlType.Text | name=Count: 1 | enabled=True | rect=595,348,82,32
+    ControlType.Button | name=Reset counter | enabled=True | rect=707,343,83,42
+      ControlType.Text | name=Reset | enabled=True | rect=722,348,53,32
+    ControlType.Button | name=Decrement counter | enabled=True | rect=805,343,265,42
+      ControlType.Text | name=Decrement (a11y action) | enabled=True | rect=820,348,235,32
+    ControlType.Button | name=Enable feature | enabled=True | rect=580,406,55,30
+      ToggleState=On
+    ControlType.Text | name=Enable feature | enabled=True | rect=645,405,139,32
+    ControlType.List | name=Tasks | enabled=True | rect=580,457,760,136
+      ControlType.ListItem | name=记下念头 | enabled=True | rect=580,457,760,41
+        ControlType.Text | name=1. 记下念头 | enabled=True | rect=590,462,740,32
+      ControlType.ListItem | name=列出收件箱 | enabled=True | rect=580,504,760,42
+        ControlType.Text | name=2. 列出收件箱 | enabled=True | rect=590,509,740,32
+      ControlType.ListItem | name=验证无障碍 | enabled=True | rect=580,551,760,42
+        ControlType.Text | name=3. 验证无障碍 | enabled=True | rect=590,556,740,32

@@ -1,0 +1,1020 @@
+{
+  "font_names_total": 135,
+  "cjk_related_font_names": [
+    "Malgun Gothic",
+    "Microsoft JhengHei",
+    "Microsoft JhengHei UI",
+    "Microsoft YaHei UI",
+    "Noto Sans SC",
+    "Noto Serif SC",
+    "SimSun-ExtB",
+    "SimSun-ExtG",
+    "Yu Gothic",
+    "Yu Gothic UI"
+  ],
+  "resolved_names": {
+    "Consolas": "Consolas",
+    "Microsoft YaHei": "Microsoft YaHei",
+    "Noto Sans SC": "Noto Sans SC",
+    "Segoe UI": "Segoe UI",
+    "Segoe UI Emoji": "Segoe UI Emoji"
+  },
+  "cases": [
+    {
+      "name": "default_system_ui_mixed",
+      "result": {
+        "text": "Hello 你好，世界！",
+        "font_family": ".SystemUIFont",
+        "width": 176.09375,
+        "ascent": 20.3125,
+        "descent": 5.087890625,
+        "runs": [
+          {
+            "font_id": 5,
+            "family": ".SystemUIFont",
+            "glyph_count": 6,
+            "glyphs": [
+              {
+                "id": 46,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": false
+              },
+              {
+                "id": 75,
+                "byte_index": 1,
+                "x": 15.46875,
+                "is_emoji": false
+              },
+              {
+                "id": 82,
+                "byte_index": 2,
+                "x": 26.81640625,
+                "is_emoji": false
+              },
+              {
+                "id": 82,
+                "byte_index": 3,
+                "x": 32.138671875,
+                "is_emoji": false
+              },
+              {
+                "id": 85,
+                "byte_index": 4,
+                "x": 37.4609375,
+                "is_emoji": false
+              },
+              {
+                "id": 3,
+                "byte_index": 5,
+                "x": 50.17578125,
+                "is_emoji": false
+              }
+            ]
+          },
+          {
+            "font_id": 5,
+            "family": ".SystemUIFont",
+            "glyph_count": 6,
+            "glyphs": [
+              {
+                "id": 1154,
+                "byte_index": 6,
+                "x": 56.09375,
+                "is_emoji": false
+              },
+              {
+                "id": 1521,
+                "byte_index": 9,
+                "x": 76.09375,
+                "is_emoji": false
+              },
+              {
+                "id": 875,
+                "byte_index": 12,
+                "x": 96.09375,
+                "is_emoji": false
+              },
+              {
+                "id": 1037,
+                "byte_index": 15,
+                "x": 116.09375,
+                "is_emoji": false
+              },
+              {
+                "id": 2313,
+                "byte_index": 18,
+                "x": 136.09375,
+                "is_emoji": false
+              },
+              {
+                "id": 864,
+                "byte_index": 21,
+                "x": 156.09375,
+                "is_emoji": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "explicit_fallback_segoe_ui",
+      "result": {
+        "text": "Hello 你好，世界！",
+        "font_family": "Segoe UI",
+        "width": 171.54296875,
+        "ascent": 23.200000762939453,
+        "descent": 5.760000228881836,
+        "runs": [
+          {
+            "font_id": 6,
+            "family": "Segoe UI",
+            "glyph_count": 6,
+            "glyphs": [
+              {
+                "id": 43,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": false
+              },
+              {
+                "id": 72,
+                "byte_index": 1,
+                "x": 14.19921875,
+                "is_emoji": false
+              },
+              {
+                "id": 79,
+                "byte_index": 2,
+                "x": 24.658203125,
+                "is_emoji": false
+              },
+              {
+                "id": 79,
+                "byte_index": 3,
+                "x": 29.501953125,
+                "is_emoji": false
+              },
+              {
+                "id": 82,
+                "byte_index": 4,
+                "x": 34.345703125,
+                "is_emoji": false
+              },
+              {
+                "id": 3,
+                "byte_index": 5,
+                "x": 46.064453125,
+                "is_emoji": false
+              }
+            ]
+          },
+          {
+            "font_id": 2,
+            "family": "Noto Sans SC",
+            "glyph_count": 2,
+            "glyphs": [
+              {
+                "id": 9112,
+                "byte_index": 6,
+                "x": 51.54296875,
+                "is_emoji": false
+              },
+              {
+                "id": 11679,
+                "byte_index": 9,
+                "x": 71.54296875,
+                "is_emoji": false
+              }
+            ]
+          },
+          {
+            "font_id": 2,
+            "family": "Noto Sans SC",
+            "glyph_count": 1,
+            "glyphs": [
+              {
+                "id": 29763,
+                "byte_index": 12,
+                "x": 91.54296875,
+                "is_emoji": false
+              }
+            ]
+          },
+          {
+            "font_id": 2,
+            "family": "Noto Sans SC",
+            "glyph_count": 2,
+            "glyphs": [
+              {
+                "id": 8782,
+                "byte_index": 15,
+                "x": 111.54296875,
+                "is_emoji": false
+              },
+              {
+                "id": 18768,
+                "byte_index": 18,
+                "x": 131.54296875,
+                "is_emoji": false
+              }
+            ]
+          },
+          {
+            "font_id": 2,
+            "family": "Noto Sans SC",
+            "glyph_count": 1,
+            "glyphs": [
+              {
+                "id": 30553,
+                "byte_index": 21,
+                "x": 151.54296875,
+                "is_emoji": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "noto_primary_mixed",
+      "result": {
+        "text": "Hello 你好，世界！",
+        "font_family": "Noto Sans SC",
+        "width": 173.60000610351562,
+        "ascent": 23.200000762939453,
+        "descent": 5.760000228881836,
+        "runs": [
+          {
+            "font_id": 2,
+            "family": "Noto Sans SC",
+            "glyph_count": 6,
+            "glyphs": [
+              {
+                "id": 41,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": false
+              },
+              {
+                "id": 70,
+                "byte_index": 1,
+                "x": 14.559999465942383,
+                "is_emoji": false
+              },
+              {
+                "id": 77,
+                "byte_index": 2,
+                "x": 25.639999389648438,
+                "is_emoji": false
+              },
+              {
+                "id": 77,
+                "byte_index": 3,
+                "x": 31.31999969482422,
+                "is_emoji": false
+              },
+              {
+                "id": 80,
+                "byte_index": 4,
+                "x": 37.0,
+                "is_emoji": false
+              },
+              {
+                "id": 1,
+                "byte_index": 5,
+                "x": 49.119998931884766,
+                "is_emoji": false
+              }
+            ]
+          },
+          {
+            "font_id": 2,
+            "family": "Noto Sans SC",
+            "glyph_count": 6,
+            "glyphs": [
+              {
+                "id": 9112,
+                "byte_index": 6,
+                "x": 53.599998474121094,
+                "is_emoji": false
+              },
+              {
+                "id": 11679,
+                "byte_index": 9,
+                "x": 73.5999984741211,
+                "is_emoji": false
+              },
+              {
+                "id": 29763,
+                "byte_index": 12,
+                "x": 93.5999984741211,
+                "is_emoji": false
+              },
+              {
+                "id": 8782,
+                "byte_index": 15,
+                "x": 113.5999984741211,
+                "is_emoji": false
+              },
+              {
+                "id": 18768,
+                "byte_index": 18,
+                "x": 133.60000610351562,
+                "is_emoji": false
+              },
+              {
+                "id": 30553,
+                "byte_index": 21,
+                "x": 153.60000610351562,
+                "is_emoji": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "missing_primary_family",
+      "result": {
+        "text": "Hello 你好",
+        "font_family": "Definitely Missing Font XYZ",
+        "width": 91.54296875,
+        "ascent": 21.58203125,
+        "descent": 5.087890625,
+        "runs": [
+          {
+            "font_id": 6,
+            "family": "Segoe UI",
+            "glyph_count": 6,
+            "glyphs": [
+              {
+                "id": 43,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": false
+              },
+              {
+                "id": 72,
+                "byte_index": 1,
+                "x": 14.19921875,
+                "is_emoji": false
+              },
+              {
+                "id": 79,
+                "byte_index": 2,
+                "x": 24.658203125,
+                "is_emoji": false
+              },
+              {
+                "id": 79,
+                "byte_index": 3,
+                "x": 29.501953125,
+                "is_emoji": false
+              },
+              {
+                "id": 82,
+                "byte_index": 4,
+                "x": 34.345703125,
+                "is_emoji": false
+              },
+              {
+                "id": 3,
+                "byte_index": 5,
+                "x": 46.064453125,
+                "is_emoji": false
+              }
+            ]
+          },
+          {
+            "font_id": 5,
+            "family": ".SystemUIFont",
+            "glyph_count": 2,
+            "glyphs": [
+              {
+                "id": 1154,
+                "byte_index": 6,
+                "x": 51.54296875,
+                "is_emoji": false
+              },
+              {
+                "id": 1521,
+                "byte_index": 9,
+                "x": 71.54296875,
+                "is_emoji": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "cjk_punctuation",
+      "result": {
+        "text": "个，格。律、理；念：测试（全角）「引号」",
+        "font_family": "Noto Sans SC",
+        "width": 360.0,
+        "ascent": 20.8799991607666,
+        "descent": 5.184000015258789,
+        "runs": [
+          {
+            "font_id": 2,
+            "family": "Noto Sans SC",
+            "glyph_count": 20,
+            "glyphs": [
+              {
+                "id": 8802,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": false
+              },
+              {
+                "id": 29763,
+                "byte_index": 3,
+                "x": 18.0,
+                "is_emoji": false
+              },
+              {
+                "id": 15440,
+                "byte_index": 6,
+                "x": 36.0,
+                "is_emoji": false
+              },
+              {
+                "id": 1142,
+                "byte_index": 9,
+                "x": 54.0,
+                "is_emoji": false
+              },
+              {
+                "id": 13224,
+                "byte_index": 12,
+                "x": 72.0,
+                "is_emoji": false
+              },
+              {
+                "id": 1141,
+                "byte_index": 15,
+                "x": 90.0,
+                "is_emoji": false
+              },
+              {
+                "id": 18442,
+                "byte_index": 18,
+                "x": 108.0,
+                "is_emoji": false
+              },
+              {
+                "id": 30557,
+                "byte_index": 21,
+                "x": 126.0,
+                "is_emoji": false
+              },
+              {
+                "id": 13329,
+                "byte_index": 24,
+                "x": 144.0,
+                "is_emoji": false
+              },
+              {
+                "id": 30556,
+                "byte_index": 27,
+                "x": 162.0,
+                "is_emoji": false
+              },
+              {
+                "id": 16732,
+                "byte_index": 30,
+                "x": 180.0,
+                "is_emoji": false
+              },
+              {
+                "id": 24519,
+                "byte_index": 33,
+                "x": 198.0,
+                "is_emoji": false
+              },
+              {
+                "id": 29759,
+                "byte_index": 36,
+                "x": 216.0,
+                "is_emoji": false
+              },
+              {
+                "id": 9632,
+                "byte_index": 39,
+                "x": 234.0,
+                "is_emoji": false
+              },
+              {
+                "id": 24004,
+                "byte_index": 42,
+                "x": 252.0,
+                "is_emoji": false
+              },
+              {
+                "id": 29760,
+                "byte_index": 45,
+                "x": 270.0,
+                "is_emoji": false
+              },
+              {
+                "id": 1152,
+                "byte_index": 48,
+                "x": 288.0,
+                "is_emoji": false
+              },
+              {
+                "id": 13106,
+                "byte_index": 51,
+                "x": 306.0,
+                "is_emoji": false
+              },
+              {
+                "id": 10277,
+                "byte_index": 54,
+                "x": 324.0,
+                "is_emoji": false
+              },
+              {
+                "id": 1153,
+                "byte_index": 57,
+                "x": 342.0,
+                "is_emoji": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "emoji",
+      "result": {
+        "text": "😀🚀✅",
+        "font_family": "Noto Sans SC",
+        "width": 74.14453125,
+        "ascent": 19.423828125,
+        "descent": 4.517578125,
+        "runs": [
+          {
+            "font_id": 4,
+            "family": "Segoe UI Emoji",
+            "glyph_count": 1,
+            "glyphs": [
+              {
+                "id": 2317,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": true
+              }
+            ]
+          },
+          {
+            "font_id": 4,
+            "family": "Segoe UI Emoji",
+            "glyph_count": 1,
+            "glyphs": [
+              {
+                "id": 2514,
+                "byte_index": 4,
+                "x": 24.71484375,
+                "is_emoji": true
+              }
+            ]
+          },
+          {
+            "font_id": 4,
+            "family": "Segoe UI Emoji",
+            "glyph_count": 1,
+            "glyphs": [
+              {
+                "id": 4086,
+                "byte_index": 8,
+                "x": 49.4296875,
+                "is_emoji": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "combining_e_acute",
+      "result": {
+        "text": "é é",
+        "font_family": "Noto Sans SC",
+        "width": 23.975997924804688,
+        "ascent": 20.8799991607666,
+        "descent": 5.184000015258789,
+        "runs": [
+          {
+            "font_id": 2,
+            "family": "Noto Sans SC",
+            "glyph_count": 3,
+            "glyphs": [
+              {
+                "id": 167,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": false
+              },
+              {
+                "id": 1,
+                "byte_index": 3,
+                "x": 9.971999168395996,
+                "is_emoji": false
+              },
+              {
+                "id": 167,
+                "byte_index": 4,
+                "x": 14.003998756408691,
+                "is_emoji": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "segoe_ui_only_no_fallback_arg",
+      "result": {
+        "text": "Hello 你好，世界！",
+        "font_family": "Segoe UI",
+        "width": 171.54296875,
+        "ascent": 21.58203125,
+        "descent": 5.087890625,
+        "runs": [
+          {
+            "font_id": 6,
+            "family": "Segoe UI",
+            "glyph_count": 6,
+            "glyphs": [
+              {
+                "id": 43,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": false
+              },
+              {
+                "id": 72,
+                "byte_index": 1,
+                "x": 14.19921875,
+                "is_emoji": false
+              },
+              {
+                "id": 79,
+                "byte_index": 2,
+                "x": 24.658203125,
+                "is_emoji": false
+              },
+              {
+                "id": 79,
+                "byte_index": 3,
+                "x": 29.501953125,
+                "is_emoji": false
+              },
+              {
+                "id": 82,
+                "byte_index": 4,
+                "x": 34.345703125,
+                "is_emoji": false
+              },
+              {
+                "id": 3,
+                "byte_index": 5,
+                "x": 46.064453125,
+                "is_emoji": false
+              }
+            ]
+          },
+          {
+            "font_id": 5,
+            "family": ".SystemUIFont",
+            "glyph_count": 2,
+            "glyphs": [
+              {
+                "id": 1154,
+                "byte_index": 6,
+                "x": 51.54296875,
+                "is_emoji": false
+              },
+              {
+                "id": 1521,
+                "byte_index": 9,
+                "x": 71.54296875,
+                "is_emoji": false
+              }
+            ]
+          },
+          {
+            "font_id": 5,
+            "family": ".SystemUIFont",
+            "glyph_count": 1,
+            "glyphs": [
+              {
+                "id": 875,
+                "byte_index": 12,
+                "x": 91.54296875,
+                "is_emoji": false
+              }
+            ]
+          },
+          {
+            "font_id": 5,
+            "family": ".SystemUIFont",
+            "glyph_count": 2,
+            "glyphs": [
+              {
+                "id": 1037,
+                "byte_index": 15,
+                "x": 111.54296875,
+                "is_emoji": false
+              },
+              {
+                "id": 2313,
+                "byte_index": 18,
+                "x": 131.54296875,
+                "is_emoji": false
+              }
+            ]
+          },
+          {
+            "font_id": 5,
+            "family": ".SystemUIFont",
+            "glyph_count": 1,
+            "glyphs": [
+              {
+                "id": 864,
+                "byte_index": 21,
+                "x": 151.54296875,
+                "is_emoji": false
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "wraps": [
+    {
+      "name": "cjk_paragraph_260px",
+      "wrap_width": 260.0,
+      "line_height": 24.0,
+      "paragraphs": [
+        {
+          "paragraph": "理与念项目格律是只属于理与念的闭集 UI 基座，它负责 token 对象模型、主题文件访问、原语、组件、陈列室与验收测试。中文断行应当遵守标点避头尾与西文单词边界，不能把英文单词随意切开；URL https://example.com/very/long/path/that/keeps/going 也要有确定的断行策略。",
+          "wrap_boundary_count": 8,
+          "wrapped_size": {
+            "w": 260.0,
+            "h": 216.0
+          },
+          "lines": [
+            {
+              "text": "理与念项目格律是只属于理与念的闭",
+              "start_byte": 0,
+              "end_byte": 48,
+              "measured_width_without_trailing_space": 256.0,
+              "within_wrap_width": true
+            },
+            {
+              "text": "集 UI 基座，它负责 token 对象模",
+              "start_byte": 48,
+              "end_byte": 89,
+              "measured_width_without_trailing_space": 233.74400329589844,
+              "within_wrap_width": true
+            },
+            {
+              "text": "型、主题文件访问、原语、组件、陈",
+              "start_byte": 89,
+              "end_byte": 137,
+              "measured_width_without_trailing_space": 256.0,
+              "within_wrap_width": true
+            },
+            {
+              "text": "列室与验收测试。中文断行应当遵守",
+              "start_byte": 137,
+              "end_byte": 185,
+              "measured_width_without_trailing_space": 256.0,
+              "within_wrap_width": true
+            },
+            {
+              "text": "标点避头尾与西文单词边界，不能把",
+              "start_byte": 185,
+              "end_byte": 233,
+              "measured_width_without_trailing_space": 256.0,
+              "within_wrap_width": true
+            },
+            {
+              "text": "英文单词随意切开；URL https://",
+              "start_byte": 233,
+              "end_byte": 272,
+              "measured_width_without_trailing_space": 234.14401245117188,
+              "within_wrap_width": true
+            },
+            {
+              "text": "example.com/very/long/path/",
+              "start_byte": 272,
+              "end_byte": 299,
+              "measured_width_without_trailing_space": 225.6320037841797,
+              "within_wrap_width": true
+            },
+            {
+              "text": "that/keeps/going 也要有确定的断",
+              "start_byte": 299,
+              "end_byte": 337,
+              "measured_width_without_trailing_space": 244.7840118408203,
+              "within_wrap_width": true
+            },
+            {
+              "text": "行策略。",
+              "start_byte": 337,
+              "end_byte": 349,
+              "measured_width_without_trailing_space": 64.0,
+              "within_wrap_width": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "cjk_punctuation_96px",
+      "wrap_width": 96.0,
+      "line_height": 24.0,
+      "paragraphs": [
+        {
+          "paragraph": "测试，中文。标点；换行、避头尾（括号）「引号」！“感叹”",
+          "wrap_boundary_count": 5,
+          "wrapped_size": {
+            "w": 96.0,
+            "h": 144.0
+          },
+          "lines": [
+            {
+              "text": "测试，中文。",
+              "start_byte": 0,
+              "end_byte": 18,
+              "measured_width_without_trailing_space": 96.0,
+              "within_wrap_width": true
+            },
+            {
+              "text": "标点；换行、",
+              "start_byte": 18,
+              "end_byte": 36,
+              "measured_width_without_trailing_space": 96.0,
+              "within_wrap_width": true
+            },
+            {
+              "text": "避头尾（括",
+              "start_byte": 36,
+              "end_byte": 51,
+              "measured_width_without_trailing_space": 80.0,
+              "within_wrap_width": true
+            },
+            {
+              "text": "号）「引",
+              "start_byte": 51,
+              "end_byte": 63,
+              "measured_width_without_trailing_space": 64.0,
+              "within_wrap_width": true
+            },
+            {
+              "text": "号」！“感",
+              "start_byte": 63,
+              "end_byte": 78,
+              "measured_width_without_trailing_space": 80.0,
+              "within_wrap_width": true
+            },
+            {
+              "text": "叹”",
+              "start_byte": 78,
+              "end_byte": 84,
+              "measured_width_without_trailing_space": 32.0,
+              "within_wrap_width": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "long_latin_token_140px",
+      "wrap_width": 140.0,
+      "line_height": 24.0,
+      "paragraphs": [
+        {
+          "paragraph": "The quick brown fox jumps over pneumonoultramicroscopicsilicovolcanoconiosis and a URL https://example.com/some/really/long/path/segment again",
+          "wrap_boundary_count": 9,
+          "wrapped_size": {
+            "w": 140.0,
+            "h": 240.0
+          },
+          "lines": [
+            {
+              "text": "The quick brown ",
+              "start_byte": 0,
+              "end_byte": 16,
+              "measured_width_without_trailing_space": 124.73600769042969,
+              "within_wrap_width": true
+            },
+            {
+              "text": "fox jumps over ",
+              "start_byte": 16,
+              "end_byte": 31,
+              "measured_width_without_trailing_space": 109.47200012207031,
+              "within_wrap_width": true
+            },
+            {
+              "text": "pneumonoultrami",
+              "start_byte": 31,
+              "end_byte": 46,
+              "measured_width_without_trailing_space": 136.94398498535156,
+              "within_wrap_width": true
+            },
+            {
+              "text": "croscopicsilicovol",
+              "start_byte": 46,
+              "end_byte": 64,
+              "measured_width_without_trailing_space": 133.1520233154297,
+              "within_wrap_width": true
+            },
+            {
+              "text": "canoconiosis and ",
+              "start_byte": 64,
+              "end_byte": 81,
+              "measured_width_without_trailing_space": 129.9840087890625,
+              "within_wrap_width": true
+            },
+            {
+              "text": "a URL https://",
+              "start_byte": 81,
+              "end_byte": 95,
+              "measured_width_without_trailing_space": 102.73600769042969,
+              "within_wrap_width": true
+            },
+            {
+              "text": "example.com/",
+              "start_byte": 95,
+              "end_byte": 107,
+              "measured_width_without_trailing_space": 107.37600708007812,
+              "within_wrap_width": true
+            },
+            {
+              "text": "some/really/long/",
+              "start_byte": 107,
+              "end_byte": 124,
+              "measured_width_without_trailing_space": 134.2080078125,
+              "within_wrap_width": true
+            },
+            {
+              "text": "path/segment ",
+              "start_byte": 124,
+              "end_byte": 137,
+              "measured_width_without_trailing_space": 105.79199981689453,
+              "within_wrap_width": true
+            },
+            {
+              "text": "again",
+              "start_byte": 137,
+              "end_byte": 142,
+              "measured_width_without_trailing_space": 41.20000076293945,
+              "within_wrap_width": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "line_clamp_2",
+      "wrap_width": 260.0,
+      "line_height": 24.0,
+      "paragraphs": [
+        {
+          "paragraph": "理与念项目格律是只属于理与念的闭集 UI 基座，它负责 token 对象模型、主题文件访问、原语、组件、陈列室与验收测试。中文断行应当遵守标点避头尾与西文单词边界，不能把英文单词随意切开；URL https://example.com/very/long/path/that/keeps/going 也要有确定的断行策略。",
+          "wrap_boundary_count": 1,
+          "wrapped_size": {
+            "w": 260.0,
+            "h": 48.0
+          },
+          "lines": [
+            {
+              "text": "理与念项目格律是只属于理与念的闭",
+              "start_byte": 0,
+              "end_byte": 48,
+              "measured_width_without_trailing_space": 256.0,
+              "within_wrap_width": true
+            },
+            {
+              "text": "集 UI 基座，它负责 token 对象模型、主题文件访问、原语、组件、陈列室与验收测试。中文断行应当遵守标点避头尾与西文单词边界，不能把英文单词随意切开；URL https://example.com/very/long/path/that/keeps/going 也要有确定的断行策略。",
+              "start_byte": 48,
+              "end_byte": 349,
+              "measured_width_without_trailing_space": 1770.30419921875,
+              "within_wrap_width": false
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "repeat_shape_equal": true,
+  "all_wrapped_lines_within_width": true
+}
