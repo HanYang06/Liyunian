@@ -13,11 +13,12 @@
 - 主题数据与工具：`themes/base.css` 有 64 条声明（50 标量 + 4 elevation + 7 type + 3 font），四份颜色 profile 各 42 个 `color.*`；`assets/fonts/` 有 13 个 OFL TTF 与许可证/选型报告；`gelv/theme/` 提供 106 个必需角色清单、引用/角色/语义检查、对比度矩阵、清单导出与真实 CSS 接入。M2 独立验收已通过：真实主题无夹具四 profile prepare、106 角色、对比度/语义/导出与失败路径全部核对，19 条独立验收测试通过。
 - 底座：M3 选型完成，UI 底座定为 **GPUI 0.3.0**（`gpui_platform = "=0.3.0"`，Windows D3D11 后端）；选型报告在 `docs/notes/2026-12-26-base-selection.md`，设计文档已同步底座决定与应对（圆角自担、字体分段回退与 emoji 路由、截图环境、无障碍、邮件正文降级）。GPUI 有 AccessKit/UIA、Gaussian sigma+spread 阴影、`uniform_list`；已知缺口按报告与设计条款处理。
 - M4 适配层首段已合入 `main`：`gelv/ui` 有私有 GPUI 0.3.0 适配层（GPUI 类型只在 `adapter` 内）、公共 API 封口守卫（导出清单快照、源码扫描、裸值类型扫描、trybuild compile-fail）、动态扫描 `assets/fonts` 的字体注册、四 profile × 四有效 UiScale 的 16 张截图与几何基线、统一输入脚本、可控时钟、首版 Box（背景/边框/圆角/矩形裁剪/固定尺寸与偏移）、release 性能基线测量入口（`perf/baseline.json`，`budget.status = pending`）。
+- M4 已落地的子系统：颜色与度量（`color.rs` sRGB/source-over/语义解析/WCAG 辅助，`metrics.rs` 取整/hairline/圆角/`UiScale::recompute`，36 个真实窗口半透明像素探针对齐 sRGB source-over）；Box 核心（测量/排布协议、Hug/Fill/Fixed、min/max、margin、clip 与命中共用几何、基线、出流、`LeafMeasure`）；动效运行时（`motion.rs`：Clock 驱动、重定向、减少动态效果、标准过渡目录）；文本输入内核（`text_input.rs`：`TextInputModel`，grapheme/选区/命令/撤销重做/事务/IME 会话，未接线）；组件 API 精确契约（`docs/notes/2026-12-26-component-api-contract.md` 与 component-api/kernel-components/overlays 同步，冻结 `Element<M>` 形状；编译验证待 M5 组件壳）。
 - 仓库是标准 Cargo workspace：根 `Cargo.toml` 是 `Liyunian` 入口包与 workspace 根，成员是 `gelv/*`；根工具链 Rust 1.101.0（GPUI 0.3.0 要求），edition 2024。
 
 还缺的：
 
-- **M4 正在铺开**：颜色与度量、Box 核心、排版、布局、焦点/键盘/指针、无障碍语义树与 UIA、文本输入、状态层与动效、抬升与阴影、浮层、滚动与虚拟化都还没完成；组件 API 精确签名与五段调用样例、性能预算冻结也还没做。
+- **M4 正在铺开**：排版（字体策略/断行/测量与适配层塑形绘制）、布局原语、焦点/键盘/指针、无障碍语义树与 UIA 桥、文本输入接线、状态层、抬升与阴影、浮层、滚动与虚拟化、图像资源、元素树与组件运行时（`Element<M>` 宿主）都还没完成；性能预算冻结也还没做。
 - **M5–M6 还没开始**：内核组件与陈列室、集成样例。
 - **开源协议与版权声明还没定**（需要项目作者拍板）。
 - **rust-analyzer 人工核对还没做**（tokens.md §9 第 8 条）。
@@ -98,7 +99,7 @@ M1.5、M2、M3 均已通过独立验收；底座定为 GPUI 0.3.0，选型报告
 
 在选定的底座上先立适配层边界，再按下面的顺序做；每一步对照对应设计文档的验收条款。
 
-1. **适配层边界、API 封口与确定性测试环境。** 第一个公开原语出现时就建立。公共 API 不导出底座类型、原始样式字段与绘制接口；加导出检查和“禁止裸样式”的 compile-fail 测试。固定字体、固定 DPI 与缩放的测试环境，统一的输入事件脚本，可控时钟。第一个绘制原语（Box 的边框、圆角、裁剪）出现时建立截图与几何基线。在本任务里用 GPUI 0.3.0 实际底座冻结组件 API 精确签名并用 component-api §8 的五段调用样例验证；同时建立 release 性能基线测量与预算配置（在 M5 前冻结）。
+1. **适配层边界、API 封口与确定性测试环境。** 第一个公开原语出现时就建立。公共 API 不导出底座类型、原始样式字段与绘制接口；加导出检查和“禁止裸样式”的 compile-fail 测试。固定字体、固定 DPI 与缩放的测试环境，统一的输入事件脚本，可控时钟。第一个绘制原语（Box 的边框、圆角、裁剪）出现时建立截图与几何基线。组件 API 的精确签名、句柄归属与五段调用样例已按 GPUI 0.3.0 实际底座冻结在 `docs/notes/2026-12-26-component-api-contract.md`（编译验证在 M5 组件壳落地后）；release 性能基线测量已建立（`gelv/ui/perf/baseline.json`），预算配置在 M5 前冻结。
 2. **度量与颜色值。** UiScale、逻辑单位、取整、hairline、跨显示器重建；sRGB 颜色值、语义角色解析、source-over 合成与对比度矩阵。颜色值先做，因为 Box 的边框、背景和文字绘制马上要用。
 3. **Box 核心与排版并行。** Box：测量/排布协议、Hug/Fill/Fixed、min/max、裁剪、命中几何。排版：字体注册与回退、塑形、断行、截断、测量、基线、绘制。Box 给排版提供通用测量接口，排版的文本测量与基线接回 Box。Box 的文本相关验收等排版接上后再补，不等完整 Box 验收才开始排版。
 4. **布局原语。** HStack / VStack / Grid / Spacer / Adaptive 先做，只依赖 Box 协议。SplitPane 的拖拽、键盘与指针捕获等焦点和指针就绪后再接。Adaptive 换断点时保留滚动位置、焦点和输入状态。
@@ -108,6 +109,7 @@ M1.5、M2、M3 均已通过独立验收；底座定为 GPUI 0.3.0，选型报告
 8. **抬升与阴影。** 颜色、Box 圆角和裁剪、M3 核实过的阴影渲染能力之后，再做四级 elevation；阴影与表面色调、细边线配对。涉及滚动容器、嵌套浮层、裁剪父容器的验收等滚动与浮层就绪后再做。
 9. **浮层。** 浮层宿主与层级，锚定、边界避让、翻转/平移与视口约束，生命周期与关闭原因（Esc、点击外部、按下释放不误关），模态遮罩、焦点陷阱、初始焦点与归还、背景 inert，无障碍语义，退场动效，内部超长内容滚动。依赖 Box 几何、焦点、无障碍、动效与颜色/阴影。
 10. **滚动与虚拟化。** ScrollState、裁剪视口、滚轮/触控板/键盘滚动，滚动条（指针捕获与动效淡出），焦点滚入视野与滚动锚定，虚拟化契约（稳定 key、可变高度测量修正、逻辑焦点与选区保持、无障碍总数与索引），最后是 VirtualList 机制。浮层和滚动会互相用到：滚动里开浮层、浮层关闭回到同一逻辑项，契约先定，交叉验收等两边都落地后再做。
+11. **元素树与组件运行时。** 组件 API 契约把页面元素统一为 `Element<M>`，并需要 `view(&S) -> Element<M>` / `update(&mut S, M)` 的宿主入口、消息分发、重建保持、校验与无障碍/焦点/文本输入/滚动/浮层的接线；运行时契约与实现拆分见 `docs/notes/` 的运行时记录与对应设计条款。图像资源（来源句柄、异步解码与取消、窗口内存缓存、失败记录与拟合几何）是 M5 `Image` 的前置，按 `image-assets.md` 实施。
 
 做完的样子：各子系统设计文档里的机制条款通过；用只依赖公开原语和原语级 API 的夹具或薄样例（例如用原语搭出的表单布局与列表骨架，不依赖 M5 的组件）验证键盘能走通、中文能输入、四主题和 100–200% 缩放成立。写成组件行为的条款（菜单/Select、TextField、VirtualList 组件壳、嵌套浮层等）归 M5，对应组件交付时验证。
 
@@ -117,7 +119,7 @@ M1.5、M2、M3 均已通过独立验收；底座定为 GPUI 0.3.0，选型报告
 
 1. **展示与操作**：Text、Icon（先定图标集规格：网格、描边、光学对齐与来源）、Image（先定解码与资源策略）、Surface、Divider、Badge、Button、IconButton。
 2. **输入（不含 Select）**：字段框架（label / description / error 与无障碍关联），然后 TextField、TextArea、Checkbox、Radio（含 RadioGroup）、Switch。
-3. **组织与集合**：ListRow、Tabs、ScrollArea、SplitPane、VirtualList（公开组件壳，机制在 M4）。
+3. **组织与集合**：ListRow、Tabs、ScrollArea、SplitPane、VirtualList（公开组件壳，机制在 M4；`Text`、`ScrollArea`、`SplitPane` 与布局原语由 M4 的 `gelv_ui` 交付并重导出，M5 不造第二套壳）。
 4. **浮层与反馈**：Tooltip、Popover、Menu、Dialog、Toast（先定队列与宿主职责）、Spinner、Progress；最后做 Select，它依赖浮层、Listbox 契约、typeahead 和虚拟列表。
 
 每批同时产出：陈列室条目（全部变体、状态、四主题、四缩放、长中文）、截图与几何基线、无障碍语义树快照、事件与键盘测试。分批只是施工上的先后，不代表可以提前开业务页面：内核组件和陈列室补齐后（M6）才写业务页面。

@@ -525,6 +525,20 @@ fn style_surface_builders_only_accept_token_handles_and_closed_types() {
         "where",
         "Sized",
         "Clone",
+        // Box 核心新增的闭集/协议值对象（只放类型名，不放 f64/f32/String：样式入口仍拒绝裸数字与裸字符串）。
+        "Margin",
+        "FillWeight",
+        "u32",
+        "Arc",
+        "dyn",
+        "LeafMeasure",
+        "Theme",
+        "Constraints",
+        "MeasureResult",
+        "Size",
+        "LaidOutBox",
+        "Point",
+        "Option",
     ]
     .into_iter()
     .collect();
