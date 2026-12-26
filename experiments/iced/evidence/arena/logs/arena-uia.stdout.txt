@@ -1,0 +1,2 @@
+ARENA_READY pid=17768 mode=uia profile=light scene=modal boot_ms=41.8
+ARENA_FIRST_VIEW_MS: 1394.7

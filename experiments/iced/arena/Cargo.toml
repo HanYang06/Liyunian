@@ -1,0 +1,16 @@
+# M3 擂台 iced 侧：真实 gelv-token / gelv-theme 与 iced 0.14 的模拟页面。只用于选型，不是产品代码。
+[package]
+name = "iced-arena"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+iced = { version = "0.14.0", default-features = false, features = ["wgpu", "tiny-skia", "crisp", "web-colors", "thread-pool", "advanced", "image", "svg", "canvas"] }
+iced_test = "0.14.0"
+iced_graphics = "0.14.0"
+gelv-token = { path = "../../../gelv/token" }
+gelv-theme = { path = "../../../gelv/theme" }
+serde_json = "1"
+png = "0.18"
+sha2 = "0.10"

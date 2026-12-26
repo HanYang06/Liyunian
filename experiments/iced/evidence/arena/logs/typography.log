@@ -1,0 +1,112 @@
+{
+  "mode": "typography",
+  "fonts": {
+    "files_loaded": [
+      "inter\\Inter-Medium.ttf",
+      "inter\\Inter-Regular.ttf",
+      "inter\\Inter-SemiBold.ttf",
+      "jetbrains-mono\\JetBrainsMono-Medium.ttf",
+      "jetbrains-mono\\JetBrainsMono-Regular.ttf",
+      "jetbrains-mono\\JetBrainsMono-SemiBold.ttf",
+      "noto-color-emoji\\NotoColorEmoji_WindowsCompatible.ttf",
+      "noto-emoji\\NotoEmoji-Regular.ttf",
+      "noto-sans-math\\NotoSansMath-Regular.ttf",
+      "noto-sans-sc\\NotoSansSC-Medium.ttf",
+      "noto-sans-sc\\NotoSansSC-Regular.ttf",
+      "noto-sans-sc\\NotoSansSC-SemiBold.ttf",
+      "noto-sans-symbols-2\\NotoSansSymbols2-Regular.ttf"
+    ],
+    "total_family_names": 166,
+    "wanted_face_counts": {
+      "Inter": 3,
+      "JetBrains Mono": 3,
+      "Noto Sans SC": 5,
+      "Noto Color Emoji": 1,
+      "Noto Emoji": 1,
+      "Noto Sans Math": 1,
+      "Noto Sans Symbols 2": 1,
+      "Segoe UI": 24,
+      "Segoe UI Emoji": 1,
+      "Microsoft YaHei UI": 6
+    }
+  },
+  "emoji_cases": [
+    {
+      "family": "Noto Color Emoji",
+      "file": "screenshots/emoji-noto-color-emoji.png",
+      "sample": "😀 👨‍👩‍👧‍👦 ❤️ ⚠️ ☀ 🏳️‍🌈",
+      "ink_pixels": 5357,
+      "chromatic_pixels": 3973,
+      "bbox": [
+        14,
+        15,
+        433,
+        37
+      ],
+      "verdict": "color",
+      "sha256": "9a0ae5bf70c183e5fd335a117ee49047082b12feee5a408fd1d0f89a3c21144d"
+    },
+    {
+      "family": "Noto Emoji",
+      "file": "screenshots/emoji-noto-emoji.png",
+      "sample": "😀 👨‍👩‍👧‍👦 ❤️ ⚠️ ☀ 🏳️‍🌈",
+      "ink_pixels": 2478,
+      "chromatic_pixels": 0,
+      "bbox": [
+        16,
+        16,
+        442,
+        34
+      ],
+      "verdict": "monochrome",
+      "sha256": "4c0b187d61db89ee1715048ca9330c88fffe20f8540fe98a3b13817495d45e62"
+    },
+    {
+      "family": "Segoe UI Emoji",
+      "file": "screenshots/emoji-segoe-ui-emoji.png",
+      "sample": "😀 👨‍👩‍👧‍👦 ❤️ ⚠️ ☀ 🏳️‍🌈",
+      "ink_pixels": 4227,
+      "chromatic_pixels": 3990,
+      "bbox": [
+        18,
+        14,
+        291,
+        31
+      ],
+      "verdict": "color",
+      "sha256": "b09adcd76959c6a61886cf969fb723b0ea0411eb6f8ed0f745a556148ce63762"
+    },
+    {
+      "family": "Noto Sans SC",
+      "file": "screenshots/emoji-noto-sans-sc.png",
+      "sample": "😀 👨‍👩‍👧‍👦 ❤️ ⚠️ ☀ 🏳️‍🌈",
+      "ink_pixels": 3698,
+      "chromatic_pixels": 2809,
+      "bbox": [
+        18,
+        17,
+        259,
+        32
+      ],
+      "verdict": "color",
+      "sha256": "dac40dfefa9e38183d6afc6c69580279b2e806447be6f7045c51299825bb610f"
+    },
+    {
+      "family": "Inter",
+      "file": "screenshots/emoji-inter.png",
+      "sample": "😀 👨‍👩‍👧‍👦 ❤️ ⚠️ ☀ 🏳️‍🌈",
+      "ink_pixels": 3491,
+      "chromatic_pixels": 2184,
+      "bbox": [
+        18,
+        17,
+        260,
+        31
+      ],
+      "verdict": "color",
+      "sha256": "6679edeeca425620f6e19e7d436912b78cb5f625ed545b54f2aecccb740e2b9f"
+    }
+  ],
+  "ui_stack_sample": "screenshots/emoji-ui-stack.png",
+  "note": "color = 有足够多非灰度像素（彩色字形画出来了）；monochrome = 只有灰度墨迹；nothing = 没画出来。UI 字体栈的 emoji 回退由 cosmic-text 平台回退决定，不是 font.emoji 的打包顺序。"
+}

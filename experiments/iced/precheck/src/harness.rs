@@ -253,13 +253,36 @@ pub fn font_families() -> Vec<(String, usize)> {
     counts.into_iter().collect()
 }
 
-/// 把一个 JSON 值写成带缩进的文件。
+/// 递归地把 JSON 对象的键按字典序排列，数组元素同样递归处理。
+///
+/// serde_json 的 Map 默认是 BTreeMap（有序）；但同一个实验 workspace 里 gelv-theme
+/// 启用了 serde_json/preserve_order（IndexMap），feature 统一后 Map 变成插入序。
+/// 为了让证据文件不随 feature 组合改变键序，写出前在这里显式排序。
+fn sorted_json(value: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+
+    match value {
+        Value::Object(map) => {
+            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
+            entries.sort_by(|left, right| left.0.cmp(right.0));
+            let mut sorted = serde_json::Map::new();
+            for (key, item) in entries {
+                sorted.insert(key.clone(), sorted_json(item));
+            }
+            Value::Object(sorted)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(sorted_json).collect()),
+        other => other.clone(),
+    }
+}
+
+/// 把一个 JSON 值写成带缩进的文件（键按字典序，见 sorted_json）。
 pub fn write_json(path: &Path, value: &serde_json::Value) -> Result<(), Box<dyn Error>> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let mut file = File::create(path)?;
-    file.write_all(serde_json::to_string_pretty(value)?.as_bytes())?;
+    file.write_all(serde_json::to_string_pretty(&sorted_json(value))?.as_bytes())?;
     file.write_all(b"\n")?;
     Ok(())
 }

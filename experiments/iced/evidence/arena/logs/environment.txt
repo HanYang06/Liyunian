@@ -1,0 +1,10 @@
+date=2026-12-26T22:45:01.2331867+08:00
+computer=LAPTOP-SOU5D0PL
+os=Microsoft Windows 11 专业版 version=10.0.26300
+rustc=rustc 1.99.0 (b940084d7 2026-09-28)
+cargo=cargo 1.99.0 (5f94df478 2026-08-27)
+gpu=NVIDIA GeForce RTX 3050 Laptop GPU driver=32.0.16.1091; Intel(R) UHD Graphics driver=31.0.101.4502
+branch=task/m3-iced-arena
+base_commit=ea79351 merge: task/m3-iced-precheck iced 预检报告与实验证据
+worktree=D:/Project/Liyunian-worktrees/m3-iced-arena
+note=arena 数值是 debug 构建（cargo run / cargo test 默认 profile），不是 release 预算。
