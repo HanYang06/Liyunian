@@ -1,0 +1,23 @@
+error[E0599]: no method named `font_size` found for struct `gelv_ui::Text` in the current scope
+ --> tests/ui/fail_text_raw_style.rs:6:30
+  |
+6 |     let _ = Text::body("正文").font_size(14.0);
+  |                                ^^^^^^^^^ method not found in `gelv_ui::Text`
+
+error[E0599]: no method named `font_family` found for struct `gelv_ui::Text` in the current scope
+ --> tests/ui/fail_text_raw_style.rs:7:30
+  |
+7 |     let _ = Text::body("正文").font_family("Inter");
+  |                                ^^^^^^^^^^^ method not found in `gelv_ui::Text`
+
+error[E0599]: no method named `text_color` found for struct `gelv_ui::Text` in the current scope
+ --> tests/ui/fail_text_raw_style.rs:8:30
+  |
+8 |     let _ = Text::body("正文").text_color("#ff0000");
+  |                                ^^^^^^^^^^ method not found in `gelv_ui::Text`
+
+error[E0599]: no method named `font_weight` found for struct `gelv_ui::Text` in the current scope
+ --> tests/ui/fail_text_raw_style.rs:9:30
+  |
+9 |     let _ = Text::body("正文").font_weight(600);
+  |                                ^^^^^^^^^^^ method not found in `gelv_ui::Text`

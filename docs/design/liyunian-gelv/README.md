@@ -5,7 +5,7 @@
 ## 文档约定
 
 - 总纲与范围文档是上位约束，子系统文档细化其机制；出现冲突先改上位文档，再改实现。
-- 阅读顺序建议：总纲 → Token 与度量 → 几何与文本 → 视觉 → 交互 → 组件规格 → 组件与工程。
+- 阅读顺序建议：总纲 → Token 与度量 → 几何与文本 → 视觉 → 交互 → 组件规格 → 组件与工程（组件 API、组件运行时、组件、工程）。
 
 ## 总纲
 
@@ -51,3 +51,4 @@
 
 - [kernel-components.md](kernel-components.md) — 26 个内核组件的共同契约与逐项规格。
 - [engineering-foundation.md](engineering-foundation.md) — 陈列室、确定性测试、截图/几何回归、无障碍测试、性能预算、API 守卫与组件完成定义。
+- [component-runtime.md](component-runtime.md) — 页面元素树 Element<M>、交互原语、事件→消息→更新→重建、视图宿主与帧调度、渲染与子系统接线。
