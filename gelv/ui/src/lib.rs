@@ -14,7 +14,8 @@
 //! - [`time`]：可注入的 [`Clock`] 抽象、[`SystemClock`] 与测试用 [`ManualClock`]；
 //! - [`motion`]：动效运行时 [`TransitionRuntime`]（时间只来自注入时钟、时长/缓动只来自主题 token、
 //!   中断重定向、完成事件拉取、减少动态效果）与标准过渡目录 [`StandardTransition`]；
-//! - [`box_model`]：第一个公开绘制原语 [`Box`]（背景、边框、圆角、矩形裁剪、固定尺寸与偏移）；
+//! - [`box_model`]：公开绘制原语 [`Box`] 与测量/排布协议（背景、边框、圆角、矩形裁剪、Hug/Fill/Fixed、
+//!   min/max、margin、裁剪与命中、基线、出流，以及 [`LeafMeasure`](box_model::LeafMeasure) 叶测量扩展点）；
 //! - [`typography`]：平台无关的排版核心——字体目录与覆盖、字体选择与 emoji 呈现路由、断行/测量/省略算法与 [`Text`] 原语；
 //! - `testing`（仅 `test-support` 特性；条件公开模块，故不作 intra-doc 链接）：真实窗口截图与几何读取、统一输入脚本、驻留测量；
 //! - [`Host`]：宿主入口，把显式主题与场景放进真实窗口运行。

@@ -1,7 +1,6 @@
-# 格律 UI 基座（gelv-ui）—— M4 原语地基
+# 格律 UI 基座（gelv-ui）—— M4 原语地基（Box 核心 + 颜色/度量 + 动效运行时）
 
-本 crate 是 M4 所有原语的共同地基：私有 GPUI 0.3.0 适配层 + 平台无关的公开原语层 + 确定性测试环境。它当前交付的是适配层边界、API 封口、截图与几何基线、输入脚本与可控时钟、第一个 Box 绘制原语、sRGB 颜色值与 source-over 合成、度量取整/hairline/圆角与缩放重算 helper、release 性能测量入口，不是完整的 M4。设计依据：[ui-foundation.md](../../docs/design/liyunian-gelv/ui-foundation.md)、[engineering-foundation.md](../../docs/design/liyunian-gelv/engineering-foundation.md)、[box-model.md](../../docs/design/liyunian-gelv/box-model.md)、[theme-metrics.md](../../docs/design/liyunian-gelv/theme-metrics.md)；M3 选型与交接事实见 [2026-12-26-base-selection.md](../../docs/notes/2026-12-26-base-selection.md)。
-
+本 crate 是 M4 所有原语的共同地基：私有 GPUI 0.3.0 适配层 + 平台无关的公开原语层 + 确定性测试环境。它当前交付的是适配层边界/API 封口/截图与几何基线/输入脚本与可控时钟、Box 核心（测量/排布协议、Hug/Fill/Fixed、min/max、margin、裁剪与命中、基线、出流、叶测量扩展点）、sRGB 颜色值与 source-over 合成、度量取整/hairline/圆角与缩放重算 helper、动效运行时 `motion`（`TransitionRuntime` 与 15 项标准过渡目录）以及 release 性能测量入口，不是完整的 M4；布局原语、排版与文本/图片绘制、焦点/滚动/浮层/语义等由后续任务补。设计依据：[ui-foundation.md](../../docs/design/liyunian-gelv/ui-foundation.md)、[engineering-foundation.md](../../docs/design/liyunian-gelv/engineering-foundation.md)、[box-model.md](../../docs/design/liyunian-gelv/box-model.md)、[theme-metrics.md](../../docs/design/liyunian-gelv/theme-metrics.md)；M3 选型与交接事实见 [2026-12-26-base-selection.md](../../docs/notes/2026-12-26-base-selection.md)。
 ## 1. 这一版交付了什么、还没做什么
 
 **已交付：**
@@ -11,7 +10,7 @@
 - 主题输入：`Theme` 包装真实 `PreparedTheme`/`ThemeSnapshot`（`Theme::prepare(&ThemeBundle, profile)` / `Theme::from_prepared`）；没有全局主题、没有静态“当前主题”。
 - `UiScale`：单一有效缩放 = 系统 DPI × 应用缩放；换算公式与取整/hairline/圆角夹取/物理像素吸附的唯一实现集中在 `metrics.rs`，DPI 或应用缩放变化后用 `UiScale::recompute` 做纯数值重算（§2）。
 - 颜色值层（`src/color.rs`，crate 私有）：sRGB 带 alpha 颜色值（分量校验到 `0..=1`，越界报错）、sRGB 编码值上的 source-over 与多层合成、经 `ThemeSnapshot` 的语义角色解析、WCAG 相对亮度/对比度辅助。`RenderContext::color` 返回 `Srgb`，`paint.rs` 把盒子的背景与边框颜色接到 GPUI；页面与公共样式面仍只接收 `Token<Color>`，不导出裸颜色或混合结果。
-- 第一个公开绘制原语 `Box`：背景 token、边框颜色 + 线宽 token（配置边框时线宽至少 1 物理像素）、圆角 token（取整后夹到半边长）、内边距 token、固定尺寸、显式偏移、矩形 clip、子 Box（语义见 §5）。
+- 公开绘制原语 `Box` 与 Box 核心协议：背景/边框/圆角/内边距 token、Hug/Fill/Fixed 尺寸规则、min/max 约束、四边 margin、矩形 clip、出流定位（`offset` 兼容 + `out_of_flow`）、`LeafMeasure` 叶测量扩展点、测量/排布值对象（`Constraints`/`MeasureResult`/`IntrinsicSize`/`Overflow`/`BoxGeometry`/`LaidOutBox`）与 `hit_test`（语义见 §5）。
 - 平台无关的排版核心（`typography`，§12）：字体目录/覆盖（直接解析 assets/fonts 的 13 个 TTF）、字体选择与 emoji 呈现整簇路由（Twemoji Mozilla 彩色 + Noto Emoji 单色回退、固定 400 字重）、断行/测量/省略算法（UAX #14、CJK 禁则、mock shaper 测试）与 `Text` 语义构建器；GPUI 塑形/绘制与 `Node::Text` 由适配层文本切片任务接入。
 - 四 profile × 四有效 UiScale 的截图 + 几何基线：16 张 PNG、16 份几何 JSON、1 份 manifest；每个用例同时断言几何不变量与像素探针（§6）。
 - 可控时钟 `Clock` / `SystemClock` / `ManualClock`（§7）。
@@ -20,8 +19,7 @@
 - API 封口守卫：导出清单快照、公共代码底座标识符扫描、公共签名裸值类型扫描、样式面签名白名单、trybuild compile-fail（GPUI 类型 / 私有模块 / 裸颜色 / 裸 padding / 裸圆角 / 裸尺寸 / 裸边框）与一条 pass 调用形状样例（§4）。
 - 模块地图与后续 subsystem 写作用域（§3）、如何新增原语/测试/基线（§4）、首轮 release 性能测量入口与数据（§8）。
 
-**还没做（由后续 subsystem owner 按 §3 的写作用域补）：** Box 测量/排布协议与 Hug/Fill/min-max/margin；排版核心的 GPUI 塑形/绘制与 `Node::Text` 接入（平台无关核心已交付，见 §12）；布局原语；焦点/键盘/指针与命中；文本编辑内核与接线；状态层运行时（将来消费 `color.rs` 的合成/对比度辅助与 `motion` 运行时）；elevation 阴影；浮层宿主；滚动与虚拟化；语义树与 UIA；M5 的组件/陈列室；`component-api.md` §8 五段调用样例与组件精确签名冻结（依赖组件壳，属于后续任务；本任务只冻结了原语/宿主/工具层 API 与其调用形状）；性能预算冻结（首轮 release 基线已落盘，`budget.status = pending`，M5 前由 lead 按实测冻结）。
-
+**还没做（由后续 subsystem owner 按 §3 的写作用域补）：** 布局原语 HStack/VStack/Grid/Spacer/Adaptive/SplitPane（下一任务，走 §5 的 `ChildLayout` 钩子与 `allocate_fill`）；排版核心的 GPUI 塑形/绘制与 `Node::Text` 接入（平台无关核心已交付，见 §12）及文本/图片节点绘制；焦点/键盘/指针接线与命中调度；文本编辑内核与接线；状态层运行时（将来消费 `color.rs` 的合成/对比度辅助与 `motion` 运行时）；elevation 阴影；浮层宿主；滚动与虚拟化；语义树与 UIA；M5 的组件/陈列室；`component-api.md` §8 五段调用样例与组件精确签名冻结（依赖组件壳，属于后续任务；本任务只冻结了原语/宿主/工具层 API 与其调用形状）；性能预算冻结（首轮 release 基线已落盘，`budget.status = pending`，M5 前由 lead 按实测冻结）。
 ## 2. 度量、缩放与换算（实现里唯一的一套公式）
 
 - `UiScale` 是**有效缩放**：`有效 UiScale = 系统 DPI × 应用缩放`；`物理像素 = token dp × UiScale.effective`。
@@ -46,7 +44,7 @@
 | `src/time.rs` | 公开 | 已实现 | `Clock` trait、`SystemClock`（生产）、`ManualClock`（可控测试时钟）；动效运行时（`src/motion.rs`）消费 |
 | `src/motion.rs` | 公开 | 已实现 | 平台无关动效运行时：`TransitionRuntime`、`TransitionTokens`、`EasingCurve`、`DurationRole`/`EasingRole`、`TransitionTiming`、`TransitionStatus`、`TransitionView`、`CompletedTransition`、`Track`、`Interpolate`、`ReducedMotion`、`StandardTransition`；只描述时间、曲线与动效性质，不消费颜色/状态（状态层、浮层、滚动、进度组件接入） |
 | `src/tokens.rs` | 公开 | 已实现 106 个句柄 | 与 `gelv-theme` 的 `RoleInventory::standard()` 一一对应（单元测试核对数量/key）；新增角色顺序：设计文档 → `gelv/theme` 清单 → 此文件 |
-| `src/box_model.rs` | 公开 | Box 切片已实现 | 公开 `Box` / `SizeRule` + 私有几何（`BoxGeometry`、`BoxPaint`、`LaidOutBox`、`layout`、`place`）。后续 Box 核心/布局 owner 扩展 Hug/Fill、min/max、margin、measure/arrange；公开方法只增不改 |
+| `src/box_model.rs` | 公开 | Box 核心已实现 | 公开 `Box` / `SizeRule` / `FillWeight` / `Margin` / `LeafMeasure` 与协议值对象（`Constraints`、`MeasureResult`、`IntrinsicSize`、`Overflow`、`BoxGeometry`、`LaidOutBox`）；内部测量/排布（`measure_box`、`arrange_box`、`layout`）、`ChildLayout` 排列钩子与 `allocate_fill`（下一任务布局原语复用）。后续只增方法与枚举变体，不改既有几何语义 |
 | `src/typography.rs` | 公开 | 平台无关核心已实现（§12） | 字体目录与覆盖、字体选择与 emoji 呈现路由、断行/测量/省略算法、`Text` 语义构建器与 `Shaper` trait；GPUI 塑形/绘制/`Node::Text` 由适配层文本切片任务接入 |
 | `src/host.rs` | 公开（`Host` 根重导出） | 已实现 | 宿主入口；窗口大小、运行时切换、事件回调由后续任务追加 |
 | `src/testing.rs` | 公开（仅 `test-support`） | 已实现 | 测试环境公开 API：`render_cases`、`run_input_script`、`run_hold`、PNG/差分、几何报告、输入脚本类型、`repository_theme` |
@@ -82,19 +80,28 @@
 
 **标准检查（worktree 根目录）：** `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`、`cargo test --workspace --locked`、`cargo deny check`。
 
-## 5. 第一个公开绘制原语 `Box`（本切片语义）
+## 5. 公开绘制原语 `Box` 与测量/排布协议
 
-**公开 API：** `Box::new()`、`width(SizeRule)`、`height(SizeRule)`、`padding(Token<Length>)`（四边等宽）、`background(Token<Color>)`、`border(Token<Color>, Token<Length>)`（颜色与线宽必须一起给）、`radius(Token<Length>)`、`clip(bool)`、`offset(Token<Length>, Token<Length>)`、`child(Box)`、`children(impl IntoIterator<Item = Box>)`；`SizeRule::fixed(Token<Length>)`（枚举标 `non_exhaustive`，Hug/Fill 由后续任务追加变体）。所有视觉与几何参数都是 token 句柄或闭集枚举——没有裸颜色、裸 padding、裸圆角、裸尺寸、裸边框入口（compile-fail 见 §4 与 `tests/ui/`）。透明/无颜色用“不调用对应方法”表达，没有透明色字面量。
+**公开 API（样式面只收 token / 闭集 / 协议值对象）：** `Box::new()`、`width(SizeRule)`、`height(SizeRule)`、`min_width(Token<Length>)`、`max_width(Token<Length>)`、`min_height(Token<Length>)`、`max_height(Token<Length>)`、`padding(Token<Length>)`（四边等宽）、`margin(Margin)`（`Margin::all/xy/new`，四边来自 token，缺省 0，不允许负值）、`background(Token<Color>)`、`border(Token<Color>, Token<Length>)`（颜色与线宽必须一起给）、`radius(Token<Length>)`、`clip(bool)`、`offset(Token<Length>, Token<Length>)`、`out_of_flow(Token<Length>, Token<Length>)`、`content(Arc<dyn LeafMeasure>)`、`child(Box)`、`children(impl IntoIterator<Item = Box>)`；`SizeRule::{fixed(Token<Length>), hug(), fill(FillWeight), Fixed(Token<Length>), Hug, Fill(FillWeight)}` 与 `FillWeight::{ONE, TWO, THREE, new(u32), value()}`（0 归一为 1）。纯几何入口：`Box::measure(&Theme, Constraints) -> MeasureResult`、`Box::layout(&Theme, Size) -> LaidOutBox`、`LaidOutBox::hit_test(Point) -> Option<&LaidOutBox>`。原生数字、字符串与裸 `Color`/`Length` 等进入样式面仍不可编译（`tests/ui/` 的 compile-fail 增加裸 min/max、裸 margin、裸 Fill 权重样例）。
 
-**几何语义：** 根盒从 (0,0) 起，未指定宽高时铺满有效 dp 视口；其余盒子未指定宽高时为 0；子项 border box 原点 = 父 content box 原点 + 子项 `offset`（dp）。`border box = content box + 2 × (border + padding)`；`padding box` = border box 四边内缩边框宽度；`content box` = padding box 四边内缩 padding；圆角夹到 `min(w, h) / 2`（`RADIUS_FULL` 因此是完全圆）。
+**协议值对象（从 `gelv_ui::box_model::*` 取；根重导出仍只有 `Box` 与 `SizeRule`）：** `Constraints`（`min_width`/`min_height` 有限非负下界、`max_*` 上界可无限、`available_*` 父布局当前可提供尺寸）、`MeasureResult`（border box `size`、相对 border box 顶边的 `baseline` 与 `has_baseline`、`intrinsic`、`overflow`）、`IntrinsicSize`（min/max 内容宽度）、`Overflow`（宽/高溢出量与 `unbounded_fill` 诊断）、`BoxGeometry`（`border_box`/`padding_box`/`content_box`/`clip_rect`/`effective_clip`/`hit_rect`/绝对 `baseline`/`has_baseline`/`overflow`）、`LaidOutBox`（`geometry`、`children` 与 `hit_test`）。`LeafMeasure` 是公开的叶内容测量扩展点：输入内容区约束（已扣 border+padding），返回内容尺寸、首行基线（相对内容区顶边）、固有宽度与溢出；要求 `Send + Sync + 'static` 的纯函数（不读坐标/兄弟、无副作用、同输入同结果），不得暴露 GPUI 类型或裸样式；非有限/负返回值由 Box 清洗为 0。文本的 `LeafMeasure` 实现随排版层接入。
 
-**裁剪与圆角：** `clip(true)` 时子项画在一个定位在 padding box、带 `overflow_hidden` 的矩形容器里——只沿 padding box 的**矩形**边界裁剪，不切圆角；父级圆角不裁剪子内容（修订后的 box-model §2、§5）。`effective_clip` 记录本节点子树受到的有效裁剪（祖先裁剪与本盒 clip 的交集，dp 与物理像素各一份），未裁剪为 `None`。需要圆角内层的内容由内容自担同心内圆角或上层遮罩——本切片只如实画出矩形裁剪，不偷偷补圆角。
+**尺寸规则与分配：** `Fixed` 取 token 值再夹进 min/max；`Hug` 按内容固有尺寸收缩，有限宽度下由叶内容（文本换行）或子布局自行收窄，再夹进 min/max；`Fill(weight)` 沿父布局对应轴按正整数权重参与剩余空间分配，限制到 min/max 后把被夹掉的余量重新分给仍需空间的项直至稳定（`allocate_fill` crate 内协议辅助，下一任务 HStack/VStack/Grid 直接复用）。最小优先：请求上界小于下界或可用空间放不下最小时，保留最小尺寸并把差值记入 `Overflow`（可检测溢出，不静默压扁）。默认显式定位模式下 Fixed 子项不被父可用尺寸夹取，超出父盒时由自身与父盒报告溢出（保留既有溢出绘制语义）。无确定可用空间的轴上请求 Fill 时记 `unbounded_fill` 诊断并按内容 Hug 回退，不猜尺寸。根盒在 `Box::layout` 里未指定宽高时铺满有效 dp 视口；非根未指定宽高为 0；根盒的 `margin` 不参与定位。
 
-**绘制顺序：** 先父项背景/边框/圆角，再子项（按加入顺序）；子项溢出且未开启 clip 时画在父盒外。绘制与几何共用同一份排布结果，不另算一套；`Host` 与测试环境用同一条 `paint::paint_scene` 路径。
+**几何、margin 与出流：** `border box = content box + 2 × (border + padding)`；`padding_box` 内缩边框；`content_box` 再内缩 padding；`padding` 与 `border` 四边等宽，`margin` 四边可不同且不参与背景、裁剪或命中，只占父布局空间并按左上 margin 定位子项；同层 margin 不合并（每项各自完整计入）。出流子项不参与兄弟测量/排布，不进入父盒 Hug 尺寸、固有宽度与基线，绘制顺序仍按加入顺序：
+- `.offset(x, y)`（保留首段语义）：相对父项 **content box 原点** 定位；
+- `.out_of_flow(x, y)`（box-model §6 的出流入口）：相对包含盒 **padding box 原点** 定位，Fill 填 padding box；
+两者都叠加自身左上 margin，同时设置时 `out_of_flow` 优先；下一任务的布局原语把二者都当出流子项处理。
 
-**明确未包含（后续 Box 核心 / 布局 / 排版 / 阴影 owner）：** Hug / Fill(weight)、min/max 约束、margin、兄弟排布与流内布局、基线、阴影、焦点环、文字与命中几何；`padding` 仅四边等宽；`offset` 当前是显式出流定位（布局原语接管流内排布后保留给出流场合）。根盒尺寸规则与未指定尺寸时的行为在 Box 核心任务里按 box-model §2.2 重写时会更新，公开构造器保持兼容。
+**基线：** 在测量阶段给出：优先取叶内容的首行基线（相对内容区顶边，加 border+padding 得到相对 border box 顶边）；没有叶内容基线时取第一个有基线的流内子项首行基线；都没有则退到 border box 底边（`has_baseline = false`）。`LaidOutBox.geometry.baseline` 是窗口绝对 y 坐标。
 
-**适配层注意（延续 M3 证据）：** `Window::dispatch_keystroke` 在窗口脏时会同步 `draw()`，所以事件派发一律走 `AnyWindowHandle::update`（只借窗口、不借根视图租约），不要在持有根视图 `update` 的闭包里派发；绘制几何先吸附物理像素网格，再换算回 GPUI 逻辑像素。
+**裁剪、圆角与命中：** `clip(true)` 时子项绘制与命中都裁到 padding box 的**矩形**边界（`effective_clip` 是祖先与本盒 clip 的交集）；圆角只作用在本盒背景/边框，不切裁剪也不缩小命中。`BoxGeometry.hit_rect` 是本盒自身的命中矩形（border box ∩ 祖先有效裁剪，不含本盒自己的 clip）；`LaidOutBox::hit_test(point)` 按绘制逆序返回最上层、最深的命中盒：未被裁剪的溢出子项在父 border box 外仍可命中，被 clip 裁掉的部分不可命中；margin 不属于命中区域。几何与绘制共用同一份 `LaidOutBox`。
+
+**绘制接线与基线：** 先父项背景/边框/圆角，再子项；`adapter/paint.rs` 直接消费 `LaidOutBox.geometry`，Box 核心没有改变绘制路径。Box 核心加入后 16 张既有截图与 16 份几何 JSON 基线保持不变（§6）。
+
+**子项排列协议挂点（crate 私有）：** `Box` 内部可以挂一个 `ChildLayout`（`measure`/`arrange` 子项），默认是显式定位模式；下一任务 HStack/VStack/Grid 通过 `measure_box`/`arrange_box`/`arrange_positioned_child`/`allocate_fill` 与公开协议值对象实现并挂上排列策略，不改 Box 核心。`LeafMeasure` 的文本实现、`Node`/文本与图片绘制由排版适配层接。
+
+**明确未包含：** 布局原语（HStack/VStack/Grid/Spacer/Adaptive/SplitPane）、阴影/焦点环绘制、指针/焦点/无障碍接线、文本/图片节点与绘制、滚动裁剪容器。
 
 ## 6. 确定性测试环境与基线结果
 
@@ -111,6 +118,8 @@
 3. **像素探针（坐标由几何推导的物理像素）：** 画布背景（dp 600,400）；A 内容区背景、A padding 区背景、A 芯片中心；A 圆角外左上角像素是画布色；A 顶边直边边框环是 `BORDER_DEFAULT`；B 右边框环（子项被裁在 padding box 内、不盖边框）是 `BORDER_SUBTLE`；B padding 内子项颜色是 `INFO_DEFAULT`；B 盒外（dp +6）被裁到画布色；C 盒外（dp +6）溢出子项仍可见（`INFO_DEFAULT`）；C 盒内子项颜色；D 圆角外左上角像素是子方块 `DANGER_DEFAULT`（矩形裁剪不切圆角）；D 圆内顶部父背景 `BG_RAISED`；D 子方块内部 `DANGER_DEFAULT`。全部颜色取自真实主题快照的 token 值。
 
 **场景与基线：** 见 `tests/screenshots.rs::scene()` 的注释与 `tests/baselines/geometry/*.json`：A 表面卡片（`BG_SURFACE`、`BORDER_DEFAULT×BORDER_2`、`RADIUS_5`、`padding SPACE_4`，内含 `ACCENT_DEFAULT` 芯片）；B 裁剪溢出卡（`clip=true`，子项 96×32dp 被裁在 padding box 右边 239dp）；D 圆角父盒（`RADIUS_FULL` → 48dp 圆、`clip=true`）+ 左上角 32×32dp `DANGER_DEFAULT` 子方块（圆外仍可见）；C 相同样式但 `clip=false`（子项溢出到父盒外可见）。四 profile 只在颜色上不同、几何相同；四 UiScale 的几何（dp）相同、物理像素按 `UiScale` 线性放大。
+
+**Box 核心后的基线：** 2026-12-27 加入 Box 核心后，16 张截图与 16 份几何 JSON 基线均未变化（既有场景的 `.offset` 相对 content box 原点、根铺满视口、Fixed 尺寸与 clip 语义全部保留）。
 
 **失败产物与流程：** 任一断言失败时在 `target/gelv-ui-failures/<case>/` 写 `actual.png`、`diff.png`（差异像素亮红、相同像素黑）、`geometry.json`、`report.txt`（全部失败消息），测试汇总全部用例失败后再断言，不静默通过；`repository_themes_prepare_for_all_profiles` 另检查四个真实主题都能 prepare。
 
@@ -159,8 +168,8 @@
 ## 9. 已知限制与遗留
 
 - **字体与 emoji：** 字体资产是 Twemoji Mozilla（COLRv0，COLR 可在 GPUI 0.3.0 绘制，作为 `font.emoji` 首族）+ Noto Emoji 单色回退（原 Noto Color Emoji CBDT/CBLC 已移除，依据见 `docs/notes/2026-12-26-emoji-asset-switch.md`、`docs/notes/2026-12-26-emoji-colr-probe.md`、`docs/notes/2026-12-26-gpui-arena.md`）。适配层 `fonts.rs` 动态扫描 assets/fonts、不写死文件名。**排版核心（平台无关）已实现**：字体目录直接解析打包 TTF、按脚本/覆盖选主字体、emoji 呈现序列整簇走 `font.emoji` 并在 Twemoji 缺键帽/较新 emoji 时回退 Noto Emoji、emoji run 固定 400 字重、系统族只在无打包覆盖时兜底、UAX #14 + CJK 禁则断行、省略号与 `Text` 语义构建器（§12）。仍然未做的是 **GPUI 侧的塑形/绘制与 `Node::Text` 接线**：`Shaper` trait 尚未有真实底座实现，真实窗口截图与测量回归待适配层文本切片任务完成（接口见 §12 与 `docs/notes/2026-12-26-typography-core.md`）。
-- **Box 仍是早期切片：** 已有背景、边框（配置时线宽至少 1 物理像素）、圆角（取整后夹到半边长）、padding、固定尺寸、显式偏移与矩形裁剪；没有测量/排布协议、Hug/Fill、min/max、margin、兄弟流布局、基线、阴影、焦点环、命中几何；`padding` 仅四边等宽；`offset` 是显式定位；根盒未指定尺寸时铺满视口、其余未指定为 0。这些由 Box 核心/布局任务扩展，公开 API 只增方法/枚举变体。`border.hairline` 的 1 物理像素语义已有 `metrics`/`RenderContext::hairline_px` 实现与单测，但 Box 公开 API 还没有 hairline 入口（由 Box 核心原语按设计文档接入）。
-- **裁剪只沿 padding box 矩形：** 圆角不裁剪子内容；填充到圆角外沿的内容需自担内圆角或上层遮罩（设计如此，不是缺陷）；`clip` 目前只影响绘制，命中测试裁剪、焦点环与阴影超出裁剪的规则随焦点/滚动/elevation 子系统补。
+- **Box 核心已落地，布局原语与交互接线未做：** 测量/排布协议、Hug/Fill/Fixed、min/max、margin、矩形 clip、基线、溢出诊断、`LeafMeasure` 叶测量钩子与 `hit_test` 已实现；`ChildLayout` 钩子与 `allocate_fill` 留给下一任务。未做：HStack/VStack/Grid/Spacer/Adaptive/SplitPane、文本/图片节点接入与绘制、焦点/指针命中调度、阴影/焦点环绘制、滚动裁剪容器。`padding` 仍仅四边等宽；`.offset`（相对 content box）与 `.out_of_flow`（相对 padding box）的差异见 §5，两者都按出流处理。既有 16 张截图/几何基线未变。`border.hairline` 的 1 物理像素语义已有 `metrics`/`RenderContext::hairline_px` 实现与单测，但 Box 公开 API 还没有 hairline 入口（由 Box 核心/后续原语按设计文档接入）。
+- **裁剪只沿 padding box 矩形：** 圆角不裁剪子内容；填充到圆角外沿的内容需自担内圆角或上层遮罩（设计如此，不是缺陷）；Box 核心的 `hit_rect` 与 `hit_test` 已与绘制共用同一份矩形裁剪（被 clip 裁掉的部分不可命中、未裁剪的溢出子项可命中）；焦点环与阴影超出裁剪的绘制规则仍随焦点/滚动/elevation 子系统补，指针事件调度与无障碍语义接线未做。
 - **动效运行时：** 平台无关部分已实现（§7）。宿主尚未检测系统“减少动态效果”并注入 `ReducedMotion`，适配层也尚未按 `is_idle` / `next_deadline` 调度动画帧；状态层、浮层、滚动条与进度组件还没有消费运行器；`Interpolate` 只内置 `f32` / `f64`，颜色与点位由对应值类型实现；`ScrollTo` 的距离限时由滚动子系统按角色构造 `TransitionTiming`，`ProgressLoop` 的循环节奏由进度组件驱动；缓动曲线只有主题四个角色，不开放自定义曲线；主题切换是整快照替换，切换后需要新建运行器（不在两套 token 间插值）。
 - **宿主 `Host`：** 固定 1280×800 逻辑视口；只运行到窗口关闭；没有运行时切换主题/缩放、窗口大小改变、事件回调与多窗口；系统 DPI 只在开窗时读取。`UiScale::recompute` 提供 DPI 或应用缩放变化后的纯数值重算（保留或替换应用缩放），但 `WM_DPICHANGED`/宿主缩放切换与整窗重建的事件接线尚未接入；Windows-first：真实窗口截图与像素探针依赖可用交互桌面（GPUI 在 Windows 上没有无头渲染器）。
 - **测试环境：** `test-support` 通过自引用 dev-dependency 打开（`cargo test` 与示例启用；`cargo build -p gelv-ui` 默认不启用）；一个测试二进制只能 `application().run` 一次（多个窗口测试拆多个测试文件）；截图同机零容差，跨机/跨 GPU 容差矩阵未建立；基线在 125% 显示 runner 上生成，换 runner 需重建并评审。
@@ -178,7 +187,7 @@
 - **`pub mod geometry`：** `Point { x, y }`、`Size { width, height }`、`Rect { origin, size }`（dp/f64；`new`、`right`、`bottom`、`inset`、`intersect`、`contains`）。
 - **`pub mod time`：** `Clock` trait、`SystemClock`、`ManualClock`。
 - **`pub mod motion`：** `TransitionRuntime`（`new`、`tokens`、`track`、`retarget`、`cancel`、`remove`、`clear`、`tick`、`poll_completed`、`status`、`value`、`transition`、`active_count`、`track_count`、`pending_completion_count`、`is_idle`、`next_deadline`、`set_reduced_motion`、`reduced_motion`）、`TransitionTokens`（`from_theme`、`duration`、`easing`、`sample`）、`EasingCurve`（`sample`、`control_points`）、`DurationRole`（`ALL`、`name`、`token`）、`EasingRole`（`ALL`、`name`、`token`）、`TransitionTiming`（`new`、`duration`、`easing`）、`ReducedMotion`（`from_flag`、`is_reduced`、`name`）、`StandardTransition`（`ALL`、`name`、`timing`、`spatial`、`loops`）、`Track`（`new`、`name`）、`TransitionStatus`（`name`、`is_running`、`is_finished`）、`CompletedTransition { track, value }`、`TransitionView { from, to, value, start, duration, progress, eased, timing, status }`、`Interpolate`。
-- **`pub mod box_model`：** `Box`（`new`、`width`、`height`、`padding`、`background`、`border`、`radius`、`clip`、`offset`、`child`、`children`）、`SizeRule::{fixed, Fixed(Token<Length>)}`。
+- **`pub mod box_model`：** `Box`（`new`、`width`、`height`、`min_width`、`max_width`、`min_height`、`max_height`、`margin`、`padding`、`background`、`border`、`radius`、`clip`、`offset`、`out_of_flow`、`content`、`child`、`children`、`measure`、`layout`）、`SizeRule::{fixed, hug, fill, Fixed(Token<Length>), Hug, Fill(FillWeight)}`、`FillWeight::{ONE, TWO, THREE, new, value}`、`Margin::{all, xy, new}`、`Constraints`、`MeasureResult`、`IntrinsicSize`、`Overflow`、`LeafMeasure`、`BoxGeometry`、`LaidOutBox`（`geometry`、`children`、`hit_test`）。- **`pub mod testing`（仅 `#[cfg(feature = "test-support")]`）：** `repository_theme`、`repository_themes_dir`、`RenderCase`、`render_cases`、`RenderSession`、`RenderedCase`、`CapturedImage`、`GeometryReport`、`NodeGeometry`、`PhysicalGeometry`、`PixelRect`、`ImageDiff`、`diff_images`、`load_png`、`save_png`、`InputScript`、`InputStep`、`StepOutcome`、`InputReport`、`run_input_script`、`HoldReport`、`run_hold`。
 - **`pub mod typography`：** `FontCatalog`（`from_bundled_dir`、`builder`、`faces`、`len`、`is_empty`、`family_names`、`contains_family`、`weights`、`face`、`face_for_weight`）、`FontCatalogBuilder`（`add_bundled`、`add_external`、`build`）、`FontFace`、`FontCoverage`、`FontSource`、`TypographyError`；`TextRole`（`Heading`/`Title`/`Body`/`BodyStrong`/`Label`/`Caption`/`Code`，`token`、`all`）、`TextTone`（`Primary`/`Secondary`/`Muted`/`Disabled`/`Inverse`/`OnAccent`/`Danger`，`color_token`）、`TextAlign`、`WrapStrategy`、`TextOverflow`、`RunKind`、`TextCluster`、`segment_text`、`is_emoji_presentation_cluster`、`resolve_text_style`、`ResolvedTextStyle`、`TypographyDiagnostic`、`plan_text_runs`、`TextRunPlan`、`PlannedRun`、`Shaper`、`ShapeRequest`、`ShapeResult`、`LaidOutRun`、`LineBox`、`TextLayout`、`TextLayoutRequest`（`new` 与可调项 setter）、`Text`（`heading`/`title`/`body`/`bodystrong`/`label`/`caption`/`code`、`tone`/`align`/`wrap`/`max_lines`/`overflow`、`content`/`role`/`request`/`plan`/`layout`）。
 - **`pub mod testing`（仅 `#[cfg(feature = "test-support")]`）：** `repository_theme`、`repository_themes_dir`、`RenderCase`、`render_cases`、`RenderSession`、`RenderedCase`、`CapturedImage`、`GeometryReport`、`NodeGeometry`、`PhysicalGeometry`、`PixelRect`、`ImageDiff`、`diff_images`、`load_png`、`save_png`、`InputScript`、`InputStep`、`StepOutcome`、`InputReport`、`run_input_script`、`HoldReport`、`run_hold`。
 - **`Host`：** `Host::new(theme, scene)`、`with_app_scale(app_scale)`、`run() -> Result<(), UiError>`。
@@ -197,6 +206,7 @@ cargo deny check
 cargo test -p gelv-ui --lib                          # 含颜色/度量/缓动求值/目录/零时长等单元测试
 cargo test -p gelv-ui --test screenshots            # 16 个基线用例 + 主题 prepare
 GELV_UPDATE_BASELINES=1 cargo test -p gelv-ui --test screenshots   # 更新基线（需评审）
+cargo test -p gelv-ui --test box_core             # Box 核心纯几何（10 个用例）
 cargo test -p gelv-ui --test input_script           # 输入脚本探针
 cargo test -p gelv-ui --test api_surface            # 导出/签名守卫（含 color 私有守卫）
 cargo test -p gelv-ui --test compile_fail           # trybuild compile-fail + pass 样例

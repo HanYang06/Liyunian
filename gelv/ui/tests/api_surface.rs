@@ -525,6 +525,7 @@ fn style_surface_builders_only_accept_token_handles_and_closed_types() {
         "where",
         "Sized",
         "Clone",
+        // 排版模块（typography.rs）的合法词表。
         "str",
         "Text",
         "TextRole",
@@ -566,6 +567,16 @@ fn style_surface_builders_only_accept_token_handles_and_closed_types() {
         "u32",
         "char",
         "usize",
+        // Box 核心新增的闭集/协议值对象（只放类型名，不放 f64/f32/String：样式入口仍拒绝裸数字与裸字符串）。
+        "Margin",
+        "FillWeight",
+        "Arc",
+        "LeafMeasure",
+        "Constraints",
+        "MeasureResult",
+        "Size",
+        "LaidOutBox",
+        "Point",
     ]
     .into_iter()
     .collect();
