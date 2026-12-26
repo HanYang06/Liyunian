@@ -1,0 +1,5 @@
+---
+source: gelv/token/tests/diagnostics.rs
+expression: error.to_string()
+---
+[read] invalid token key syntax (key: type.body.font_family) (source: theme)

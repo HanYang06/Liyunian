@@ -249,3 +249,48 @@ fn snapshot_css_duplicate_key() {
         .unwrap_err();
     insta::assert_snapshot!(error.to_string());
 }
+
+/// 活动解析栈上的嵌套环快照：消息列出活动前缀与重复 key 的完整链。
+#[test]
+fn snapshot_nested_active_stack_cycle() {
+    let error = TokenStore::new()
+        .mount(SourceToken::css_inline(
+            "theme",
+            "theme",
+            ":root {\n  --color-bg-raised: #FFFFFF;\n  --shadow-a: shadow-layer(offset_x: 0dp, offset_y: 1dp, blur: 2dp, spread: 0dp, color: var(--elevation-raised));\n  --elevation-raised: elevation(shadow: [var(--shadow-a)], surface: var(--color-bg-raised));\n}",
+        ))
+        .require(RAISED)
+        .prepare()
+        .unwrap_err();
+    insta::assert_snapshot!(error.to_string());
+}
+
+/// 漏写 `$type` 的 text-style 展平出非法 key：读取阶段的坏 key 诊断快照。
+#[test]
+fn snapshot_missing_type_flattens_to_invalid_key() {
+    let error = TokenStore::new()
+        .mount(SourceToken::json_inline(
+            "theme",
+            "theme",
+            r##"{"font":{"ui":["Inter"]},"type":{"body":{"font_family":{"$ref":"font.ui"},"font_size":"14dp","font_weight":400,"line_height":"22dp","tracking":"0dp"}}}"##,
+        ))
+        .require(TYPE_BODY)
+        .prepare()
+        .unwrap_err();
+    insta::assert_snapshot!(error.to_string());
+}
+
+/// TOML 非有限浮点在读取阶段拒绝并带字节位置。
+#[test]
+fn snapshot_toml_non_finite_float() {
+    let error = TokenStore::new()
+        .mount(SourceToken::toml_inline(
+            "theme",
+            "theme",
+            "opacity.5 = nan\n",
+        ))
+        .require(Token::<Number>::new("opacity.5"))
+        .prepare()
+        .unwrap_err();
+    insta::assert_snapshot!(error.to_string());
+}

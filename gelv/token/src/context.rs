@@ -63,9 +63,13 @@ impl<'a> Resolver<'a> {
         table.get(key).map(|entry| &entry.value)
     }
 
-    /// 判断 key 是否已在活动解析栈上。
-    fn is_active(&self, key: &str) -> bool {
-        self.stack.borrow().iter().any(|active| active == key)
+    /// 若 key 在活动解析栈上，返回从它开始到栈顶的完整 key 序列；不在栈上时为 `None`。
+    ///
+    /// 这个后缀是嵌套环消息里“活动前缀”的来源，保证错误列出完整 key 链而不是只列重复的 key。
+    fn active_suffix(&self, key: &str) -> Option<Vec<String>> {
+        let stack = self.stack.borrow();
+        let position = stack.iter().position(|active| active == key)?;
+        Some(stack[position..].to_vec())
     }
 }
 
@@ -178,7 +182,16 @@ impl<'a> ParseContext<'a> {
                     "reference target `{current}` is not a valid token key"
                 )));
             }
-            if resolver.is_active(current) || !seen.insert(current) {
+            if let Some(prefix) = resolver.active_suffix(current) {
+                // 活动栈上的环：从活动前缀出发，沿本次解析已走过的 key 回到重复的 key。
+                let mut cycle = prefix;
+                cycle.extend(chain.iter().map(|key| (*key).to_owned()));
+                cycle.push(current.to_owned());
+                return Err(
+                    self.reference_error(format!("reference cycle: {}", cycle.join(" -> ")))
+                );
+            }
+            if !seen.insert(current) {
                 chain.push(current);
                 return Err(
                     self.reference_error(format!("reference cycle: {}", chain.join(" -> ")))

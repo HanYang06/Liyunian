@@ -209,67 +209,121 @@ fn declaration_names_map_hyphens_to_key_dots() {
     );
 }
 
-/// 读取阶段的错误都带源与行列位置，消息说明具体违规项。
+/// 读取阶段的错误都带源、行列位置与可确定的 key，消息说明具体违规项。
 #[test]
 fn css_syntax_errors_fail_reading_with_position() {
-    let cases: &[(&str, &str)] = &[
-        ("body { --space-3: 8dp; }", "only a single `:root` rule"),
+    let cases: &[(&str, &str, Option<&str>)] = &[
+        (
+            "body { --space-3: 8dp; }",
+            "only a single `:root` rule",
+            None,
+        ),
         (
             "@media (min-width: 1px) { :root { --space-3: 8dp; } }",
             "only a single `:root` rule",
+            None,
         ),
         (
             ":root { --space-3: 8dp; }\n:root { --space-4: 12dp; }",
             "unexpected content after the `:root` rule",
+            None,
         ),
-        (":root { --space-3: 8dp }", "must end with `;`"),
-        (":root { --space-3: ; }", "missing a value"),
+        (
+            ":root { --space-3: 8dp }",
+            "must end with `;`",
+            Some("space.3"),
+        ),
+        (":root { --space-3: ; }", "missing a value", Some("space.3")),
         (
             ":root { color: red; }",
             "only `--token-name: value;` declarations",
+            None,
         ),
-        (":root { --space-3: 8dp, 16dp; }", "must end with `;`"),
+        (
+            ":root { --space-3: 8dp, 16dp; }",
+            "must end with `;`",
+            Some("space.3"),
+        ),
         (
             ":root { --space-3: calc(4dp + 4dp); }",
             "`calc()` is not supported",
+            Some("space.3"),
         ),
         (
             ":root { --space-3: rgb(0, 0, 0); }",
             "`rgb()` is not supported",
+            Some("space.3"),
         ),
         (
             ":root { --space-3: url(https://example.com/a); }",
             "`url()` is not supported",
+            Some("space.3"),
         ),
-        (":root { --space-x: var(--space-3, 16dp); }", "fallback"),
-        (":root { --space-x: 8dp !important; }", "must end with `;`"),
-        (":root { --Space-3: 8dp; }", "invalid declaration name"),
-        (":root { --space--3: 8dp; }", "invalid declaration name"),
-        (":root { --space-3: 'Inter'; }", "unexpected character"),
-        (":root { --space-3: Inter; }", "bare identifier"),
-        (":root { --space-3: [8dp,]; }", "trailing comma"),
+        (
+            ":root { --space-x: var(--space-3, 16dp); }",
+            "fallback",
+            Some("space.x"),
+        ),
+        (
+            ":root { --space-x: 8dp !important; }",
+            "must end with `;`",
+            Some("space.x"),
+        ),
+        (
+            ":root { --Space-3: 8dp; }",
+            "invalid declaration name",
+            None,
+        ),
+        (
+            ":root { --space--3: 8dp; }",
+            "invalid declaration name",
+            None,
+        ),
+        (
+            ":root { --space-3: 'Inter'; }",
+            "unexpected character",
+            Some("space.3"),
+        ),
+        (
+            ":root { --space-3: Inter; }",
+            "bare identifier",
+            Some("space.3"),
+        ),
+        (
+            ":root { --space-3: [8dp,]; }",
+            "trailing comma",
+            Some("space.3"),
+        ),
         (
             ":root { --space-3: text-style(font_family: var(--font-ui),); }",
             "trailing comma",
+            Some("space.3"),
         ),
         (
             ":root { --space-3: text-style(font_family: var(--font-ui), font_family: var(--font-ui)); }",
             "duplicate field",
+            Some("space.3"),
         ),
         (
             ":root { --space-3: \"unterminated; }",
             "unterminated string",
+            Some("space.3"),
         ),
-        (":root { /* unterminated", "unterminated comment"),
-        (":root { --space-3: 8dp;", "unterminated `:root` rule"),
+        (":root { /* unterminated", "unterminated comment", None),
+        (":root { --space-3: 8dp;", "unterminated `:root` rule", None),
         (
             ":root { --space-3: 8dp; --space-3: 16dp; }",
             "duplicate token key `space.3`",
+            Some("space.3"),
         ),
-        (":root { --space-3: { a: 1 }; }", "unexpected character"),
-        ("", "only a single `:root` rule"),
+        (
+            ":root { --space-3: { a: 1 }; }",
+            "unexpected character",
+            Some("space.3"),
+        ),
+        ("", "only a single `:root` rule", None),
     ];
-    for (source, expected) in cases {
+    for (source, expected, expected_key) in cases {
         let error = TokenStore::new()
             .mount(SourceToken::css_inline("bad", "bad", *source))
             .require(SPACE_3)
@@ -277,6 +331,7 @@ fn css_syntax_errors_fail_reading_with_position() {
             .unwrap_err();
         assert_eq!(error.stage(), Stage::Read, "{source:?}");
         assert_eq!(error.source(), Some("bad"), "{source:?}");
+        assert_eq!(error.key(), *expected_key, "{source:?}");
         let location = error
             .location()
             .unwrap_or_else(|| panic!("missing location for {source:?}"));
@@ -439,4 +494,106 @@ ui = ["Inter", "sans-serif"]
     assert_eq!(from_css.get(easing), from_toml.get(easing));
     assert_eq!(from_css.get(FONT_UI), from_json.get(FONT_UI));
     assert_eq!(from_css.get(FONT_UI), from_toml.get(FONT_UI));
+}
+
+/// 注释在 `var()` 内等效空白：变量名前、名称后与紧邻名称处都接受注释。
+#[test]
+fn comments_are_trivia_inside_var_references() {
+    let source = r##":root {
+        --space-3: 8dp;
+        --before: var(/*c*/--space-3);
+        --after: var(--space-3 /*c*/);
+        --tight: var(--space-3/*c*/);
+        --both: var( /*a*/ --space-3 /*b*/ );
+    }"##;
+    let snapshot = TokenStore::new()
+        .mount(SourceToken::css_inline("theme", "theme", source))
+        .require(SPACE_3)
+        .require(Token::<Length>::new("before"))
+        .require(Token::<Length>::new("after"))
+        .require(Token::<Length>::new("tight"))
+        .require(Token::<Length>::new("both"))
+        .prepare()
+        .expect("comments inside var() must be treated as trivia");
+    for key in ["before", "after", "tight", "both"] {
+        assert_eq!(snapshot.get(Token::<Length>::new(key)).dp(), 8.0, "{key}");
+    }
+
+    // 注释之后的回退值仍然被拒绝，错误带映射后的声明 key。
+    let error = TokenStore::new()
+        .mount(SourceToken::css_inline(
+            "bad",
+            "bad",
+            ":root { --space-x: var(--space-3/*c*/, 16dp); }",
+        ))
+        .require(SPACE_3)
+        .prepare()
+        .unwrap_err();
+    assert_eq!(error.stage(), Stage::Read);
+    assert_eq!(error.key(), Some("space.x"));
+    assert!(error.message().contains("fallback"));
+}
+
+/// 可选 UTF-8 BOM 在读取源文本时统一剥除；CSS 内嵌源与文件都成立，JSON/TOML 也一致。
+#[test]
+fn optional_utf8_bom_is_stripped_before_parsing() {
+    // CSS 内嵌源。
+    let css = format!(
+        "{}:root {{ --space-3: 8dp; --color-bg-canvas: #FFFFFF; }}",
+        '\u{feff}'
+    );
+    let snapshot = TokenStore::new()
+        .mount(SourceToken::css_inline("bom", "bom", css))
+        .require(SPACE_3)
+        .require(BG)
+        .prepare()
+        .expect("CSS with a leading BOM must prepare");
+    assert_eq!(snapshot.get(SPACE_3).dp(), 8.0);
+
+    // BOM 被剥除后列号从 `:root` 重新从 1 开始，声明内的读取错误仍带 key 与位置。
+    let error = TokenStore::new()
+        .mount(SourceToken::css_inline(
+            "bad",
+            "bad",
+            "\u{feff}:root {\n  --x: calc(1dp + 2dp);\n}\n",
+        ))
+        .require(Token::<Length>::new("x"))
+        .prepare()
+        .unwrap_err();
+    assert_eq!(error.stage(), Stage::Read);
+    assert_eq!(error.key(), Some("x"));
+    assert_eq!(error.location(), Some("line 2, column 8"));
+
+    // CSS 文件开头带 BOM。
+    let path = std::env::temp_dir().join(format!(
+        "gelv-token-bom-{}-{}.css",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos())
+    ));
+    std::fs::write(&path, "\u{feff}:root { --space-3: 8dp; }").expect("temp file must be written");
+    let snapshot = TokenStore::new()
+        .mount(SourceToken::css_file("bom", &path))
+        .require(SPACE_3)
+        .prepare()
+        .expect("CSS file with a leading BOM must prepare");
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(snapshot.get(SPACE_3).dp(), 8.0);
+
+    // JSON 与 TOML 内嵌源同样剥除 BOM。
+    let json = format!("{}{{\"space\":{{\"3\":\"8dp\"}}}}", '\u{feff}');
+    let snapshot = TokenStore::new()
+        .mount(SourceToken::json_inline("bom", "bom", json))
+        .require(SPACE_3)
+        .prepare()
+        .expect("JSON with a leading BOM must prepare");
+    assert_eq!(snapshot.get(SPACE_3).dp(), 8.0);
+    let toml = format!("{}space.3 = \"8dp\"\n", '\u{feff}');
+    let snapshot = TokenStore::new()
+        .mount(SourceToken::toml_inline("bom", "bom", toml))
+        .require(SPACE_3)
+        .prepare()
+        .expect("TOML with a leading BOM must prepare");
+    assert_eq!(snapshot.get(SPACE_3).dp(), 8.0);
 }
