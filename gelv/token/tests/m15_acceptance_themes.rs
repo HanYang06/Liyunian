@@ -181,17 +181,22 @@ fn real_base_css_parses_type_and_elevation_as_typed_values() {
 }
 
 /// M1.5 完成标准：真实 themes/base.css 的 type.* 与 elevation.* 能通过 prepare。
-/// 当前 base.css 注释写明 font.* 由后续字体任务补入；用与契约一致的 inline font 夹具补齐。
+/// 主题文件已落盘 font.* 时直接用真实字体角色；若还没落盘（M1.5 实现合入时的状态），
+/// 用与契约一致的 inline font 夹具补齐，两种状态都验证 type.*/elevation.* 可以 prepare。
 #[test]
 fn real_themes_prepare_all_type_roles_and_elevations_with_font_fixture() {
-    let fonts = SourceToken::css_inline(
-        "fonts",
-        "fonts-fixture",
-        r##":root {
+    let fonts = if themes_declare_fonts() {
+        None
+    } else {
+        Some(SourceToken::css_inline(
+            "fonts",
+            "fonts-fixture",
+            r##":root {
     --font-ui: ["Inter", "Noto Sans SC", "sans-serif"];
     --font-mono: ["JetBrains Mono", "Noto Sans SC", "monospace"];
 }"##,
-    );
+        ))
+    };
     let type_roles = [
         (TYPE_HEADING, "type.heading", 22.0, 32.0, 600_u16, FONT_UI),
         (TYPE_TITLE, "type.title", 16.0, 24.0, 600, FONT_UI),
@@ -226,8 +231,10 @@ fn real_themes_prepare_all_type_roles_and_elevations_with_font_fixture() {
         );
         let mut store = TokenStore::new()
             .mount(SourceToken::css_file("base", &base_path))
-            .mount(SourceToken::css_file(profile, &profile_path))
-            .mount(fonts.clone());
+            .mount(SourceToken::css_file(profile, &profile_path));
+        if let Some(fonts) = &fonts {
+            store = store.mount(fonts.clone());
+        }
         for (token, ..) in type_roles {
             store = store.require(token);
         }
@@ -272,13 +279,20 @@ fn real_themes_prepare_all_type_roles_and_elevations_with_font_fixture() {
                 .map(|family| family.name().to_owned())
                 .collect()
         };
+        // 字体角色来自主题文件（或 M1.5 无字体夹具时的 inline 夹具）：非空且以通用族名收尾。
+        let ui_families = families(&snapshot.get(FONT_UI));
+        let mono_families = families(&snapshot.get(FONT_MONO));
+        assert!(!ui_families.is_empty(), "{profile}");
+        assert!(!mono_families.is_empty(), "{profile}");
         assert_eq!(
-            families(&snapshot.get(FONT_UI)),
-            vec!["Inter", "Noto Sans SC", "sans-serif"]
+            ui_families.last().map(String::as_str),
+            Some("sans-serif"),
+            "{profile}"
         );
         assert_eq!(
-            families(&snapshot.get(FONT_MONO)),
-            vec!["JetBrains Mono", "Noto Sans SC", "monospace"]
+            mono_families.last().map(String::as_str),
+            Some("monospace"),
+            "{profile}"
         );
 
         // 四个等级：flat 无阴影无边界；raised/overlay/modal 两层且配对 surface/border。
