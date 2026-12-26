@@ -108,7 +108,8 @@ fn layout_geometry_probe() {
         "max_width": rect_json(max_width),
         "text_wrap_box": rect_json(text_wrap),
     });
-    let path = PathBuf::from("../evidence/logs/layout-geometry.json");
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../evidence/logs/layout-geometry.json");
     iced_precheck::harness::write_json(&path, &report).expect("写入几何证据");
     println!("{}", serde_json::to_string_pretty(&report).unwrap());
 }
@@ -138,7 +139,8 @@ fn shadow_does_not_change_layout_and_child_is_clamped() {
         "clip_overflow_card": rect_json(card),
         "overflow_child_declared_160x160_actual": rect_json(child),
     });
-    let path = PathBuf::from("../evidence/logs/layout-overflow.json");
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../evidence/logs/layout-overflow.json");
     iced_precheck::harness::write_json(&path, &report).expect("写入几何证据");
 }
 
@@ -154,7 +156,8 @@ fn typography_geometry_probe() {
         "wrap_url": rect_json(wrap_url),
         "note": "容器宽度固定（300/220），高度由 cosmic-text 排版结果决定",
     });
-    let path = PathBuf::from("../evidence/logs/typography-geometry.json");
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../evidence/logs/typography-geometry.json");
     iced_precheck::harness::write_json(&path, &report).expect("写入几何证据");
     assert!(wrap_cn.height > 40.0, "wrap_cn={wrap_cn:?}");
     assert!(wrap_url.height > 20.0, "wrap_url={wrap_url:?}");

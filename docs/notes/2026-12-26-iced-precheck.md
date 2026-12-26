@@ -27,7 +27,7 @@ M3 要在 GPUI 0.3.0 与 iced 0.14 之间选一个底座。本次预检只回答
 | 截图确定性 | `iced_test` 提供无头 Simulator、`screenshot(program, theme, viewport, scale_factor, duration)` 与 wgpu/tiny-skia 两后端。**tiny-skia CPU 后端两次跨进程逐字节一致**（32 个页面×缩放哈希全部相同）；**wgpu 同机两次跨进程也 32/32 一致**；两者跨后端有差异（见 5.5 节）；跨 GPU/驱动未验。多线程并行创建 wgpu 无头实例偶发 `0xc0000005`，无头测试建议 tiny-skia 或单线程 | `determinism-*.txt`、`screenshots-*.json` |
 | 圆角裁剪 + 多层模糊阴影 | 单层圆角 SDF 阴影可用；**多层阴影可由多次 `fill_quad` 叠加**（探针通过）；但 `Shadow` 只有 color/offset/blur_radius，**没有 spread**，blur 是 SDF 的 smoothstep 过渡半宽，不是高斯 sigma；`container.clip(true)` 不是渲染层、不做圆角裁剪，祖先 clip 下子项阴影/四边形会漏出（内置 container 阴影也漏）；需要自建 Box 绘制/clip 层或自定义 shader | `shadows-*.png`、`rounded-clip-*.png`、像素探针、`solid.wgsl` |
 | 浮层 | overlay 机制存在：`Widget::overlay` 返回的浮层在窗口根层、画在基础内容之后，**能逃逸父容器裁剪**，index 大者在上（探针通过）；但锚定、避让、翻转、模态遮罩、inert、焦点陷阱、层级 token 都没有 → 定位与语义全自建 | `overlay-*.png`、像素探针、`user_interface.rs` |
-| 滚动虚拟化 | `scrollable` 不虚拟化：100 行内容高 3200，10,000 行构建+布局 439 ms（debug + tiny-skia；100 行 4.16 ms、1,000 行 42.66 ms）；虚拟化原型（10,000 逻辑项只实现 12 项）6.92 ms。`on_scroll(Viewport)`、`scroll_to`、`sensor`、`responsive` 可用来搭自建虚拟列表；稳定 key、可变高度回填、逻辑焦点/选区、无障碍总数都要自建 | `list-bench.json`、`scrollable.json`、`virtual-list-1x-tiny-skia.png` |
+| 滚动虚拟化 | `scrollable` 不虚拟化：100 行内容高 3200，10,000 行构建+布局 555 ms（debug + tiny-skia，5 次取中位数；100 行 5.10 ms、1,000 行 51.88 ms）；虚拟化原型（10,000 逻辑项只实现 12 项）6.97 ms。`on_scroll(Viewport)`、`scroll_to`、`sensor`、`responsive` 可用来搭自建虚拟列表；稳定 key、可变高度回填、逻辑焦点/选区、无障碍总数都要自建 | `list-bench.json`、`scrollable.json`、`virtual-list-1x-tiny-skia.png` |
 | Box / 布局 / 测量 / 塑形归属 | iced 的布局是单阶段 `Widget::layout(limits) → Node`；`Length` 只有 Fill/FillPortion/Shrink/Fixed，没有 min/max、margin、Baseline、SpaceBetween；容器边框不占内容偏移（padding 10 + border 4 → 子项偏移 10，不是 14）；Fixed 子项被父约束夹住（声明 160×160 实际 120×80）；阴影不参与布局；文本塑形/断行归 cosmic-text。**格律的 Box 协议与排版层必须自建**，iced 提供绘制原语（quad/border/shadow/text/image/canvas/shader） | `layout-geometry.json`、`layout-overflow.json`、源码 |
 | 时钟 / 减少动态效果 | 没有虚拟时钟：`iced_test` 用真实 `Instant`，`screenshot(duration)` 真 sleep；`thread-pool` 后端下 `iced::time::every` 不存在（需要 tokio/smol 特性）。动效运行时与可注入时钟要自建；减少动态效果在 iced/winit 无 API，Windows `SPI_GETCLIENTAREAANIMATION` 读路径已验证可用（本机 true → reduced_motion=false），宿主读入后注入 | `os-motion.json`、`reduced-motion-grep.txt`、源码 |
 | 邮件正文嵌入 | **无 HTML/webview 集成**；RGBA 缓冲嵌入桥验证通过：`image::Handle::from_rgba` 显示四象限纯色，像素与输入完全一致。`iced_wgpu::Renderer` 不公开 device/queue/adapter，不能直接共享外部引擎的 wgpu 设备；`shader` 组件可在 iced 自己的设备内跑自定义管线。现实路线是外部 HTML 引擎离屏渲染成 RGBA 再贴图（静态正文可行；选区/链接/无障碍/缩放自建），或早期降级 | `embed-1x-tiny-skia.png`、像素探针、源码 |
@@ -196,7 +196,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/run-precheck.ps1
 **结论**：
 
 - **内置 scrollable 不虚拟化**：100 行时 `content_bounds.height = 3200`（全部行参与布局）；滚轮 `Lines { y: -3.0 }` 后 `translation.y = 180`，`on_scroll` 收到 `Scrolled(180.0)`，即滚轮 → ScrollState → Viewport 回调 → 应用消息这条链路工作正常。
-- 基准（debug 构建 + tiny-skia 无头，热身后取第二次；只用于说明线性趋势，不是预算）：非虚拟化 100 项 4.16 ms、1,000 项 42.66 ms、10,000 项 439.28 ms；虚拟化原型（10,000 逻辑项只实现 12 项）6.92 ms。也就是说若直接构建整列，每帧成本随 N 线性增长，10k 列表不可接受；必须自建虚拟化。
+- 基准（debug 构建 + tiny-skia 无头，热身后每规模测 5 次取中位数，样本见 `list-bench.json`；样本有约 ±20% 的调度噪声；只用于说明线性趋势，不是预算）：非虚拟化 100 项 5.10 ms、1,000 项 51.88 ms、10,000 项 555.35 ms；虚拟化原型（10,000 逻辑项只实现 12 项）6.97 ms。也就是说若直接构建整列，每帧成本随 N 线性增长，10k 列表不可接受；必须自建虚拟化。
 - 可用的积木：`scrollable::on_scroll(Viewport)`（`Viewport` 提供 `absolute_offset/relative_offset/bounds/content_bounds`）、`scrollable::scroll_to`/`scroll_by` 操作、`anchor_top/bottom`、`auto_scroll`；`widget::sensor`（`on_show(Size)/on_resize(Size)/on_hide/anticipate/delay`，可按稳定 key 重建）可用来在项进入视口时上报实现尺寸/可见性；`widget::responsive` 在 layout 阶段把可用 `Size` 交给闭包（可用于按容器宽度换布局/驱动虚拟化分页）；`lazy` 特性（本实验未启用）是缓存与依赖追踪，不是列表虚拟化。
 - 缺的：稳定 key、固定/估计高度与可变高度回填、overscan 控制、总高度合成、插入/删除/重排后的锚定保持、逻辑焦点与选区保持（滚出视口后焦点不能被丢到根）、总数/当前索引的语义、每帧只处理可见+overscan 的契约，全都要在格律的 VirtualList/ScrollArea 层自建。scrollable 自身只负责偏移、裁剪与滚动条绘制；键盘滚动（方向键/PageUp/PageDown/Home/End）、焦点滚入视野、滚动链（内层到边界才传外层）、滚动锚定都不内置（combo_box 等个别 widget 自己处理方向键）。滚动条是 overlay 绘制并可拖动（`Scrollbar` 样式可配），但自动淡出与焦点可见性等规则要自己接。
 - 真实窗口 `PostMessageW(WM_MOUSEWHEEL)` 的合成投递没有让 scrollable 移动（stdout 只有初始 `SCROLL: 0`）；这是自动化投递的限制，不代表真实滚轮不可用（无头滚轮测试已通过）。真实滚轮/触控板/键盘滚动与滚动条拖拽请按 README 的 `--page virtual-list` 人工验证。
@@ -239,51 +239,3 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/run-precheck.ps1
 
 **结论**：
 
-- **RGBA 外部缓冲显示可行且像素精确**：tiny-skia 下四个象限中心分别为 [255,0,0,255]、[0,255,0,255]、[0,0,255,255]、[255,255,255,255]，画布外 (286,70)=[236,239,244]；没有颜色空间/预乘偏移。`image` 组件支持 `width/height/content_fit/filter_method/scale/crop/border_radius` 等，适合作为“外部渲染器 → 像素缓冲 → 贴图”的桥。
-- iced 0.14 **没有 HTML/webview/富文本渲染组件**，也没有公开 `iced_wgpu::Renderer` 的 `device()/queue()/adapter()`（只有 `new` 与 `screenshot` 等）；`iced_widget::shader` 提供自定义 wgpu 管线（`Program/Pipeline/Primitive/Storage`，依赖 wgpu 后端），可以在 iced 的设备/队列里做自定义 shader，但要把一个自己持有 wgpu 设备的第三方 HTML 引擎（如 Blitz）直接接进来，需要它能在 iced 的设备上渲染或共享纹理，iced 没有这样的集成接口/示例；跨设备共享纹理也不可行。
-- 因此实际路线：外部 HTML 引擎把正文渲染到离屏纹理/像素缓冲 → 回读成 RGBA → `Handle::from_rgba` 显示。对静态邮件阅读可行（滚动由 iced 滚动容器负责，内容尺寸随图片固定）；但邮件正文的选区/复制、链接点击、查找、图片加载、缩放后的清晰度（图片放大是位图缩放）、无障碍都需要在格律层做命中映射/交互，复杂度高。另一条路是把 HTML 引擎的渲染接到 iced 的自定义 shader/自建 wgpu 壳里，成本更高。
-- 结论：**M3 不应假设 iced 能原生嵌入邮件正文**。建议在 M3 报告中明确早期降级策略（静态图片或纯文本显示；或 HTML→图片离线渲染缓存），并把“交互式邮件正文渲染”作为上层独立子系统的后续验证项。本次只验证了 RGBA 桥，未验证任何 HTML 引擎的嵌入（Blitz 等未纳入实验）。
-
-**证据**：[embed-1x-tiny-skia.png](../../experiments/iced/evidence/screenshots/embed-1x-tiny-skia.png)、[screenshots-tiny-skia.json](../../experiments/iced/evidence/logs/screenshots-tiny-skia.json) 的 `pixel_probes.embed`。
-
-## 6. 未验证项与阻塞项
-
-未自动验证 / 需人工或后续验证的事项：
-
-1. **真实微软拼音 IME 交互**：组字显示（窗口壳覆盖层是否与控件风格一致）、候选框位置、组字中按 Enter/Esc/数字/方向键/退格是否被 iced 或应用快捷键抢走、组合期间失焦/切回的提交或取消、选区被 preedit 替换。当前只有事件层模拟与源码判断；需要在 `--page forms` 的真实窗口里用微软拼音人工确认（组字期间按键守卫是重点风险）。
-2. **text_input 的 Ctrl+C/V/X 真实剪贴板路径**：只验证了 iced 剪贴板 API 的写读（PASS）与源码路径；没有自动化键盘组合到真实剪贴板。人工在 `--page forms` 里验证即可。
-3. **多显示器 DPI 切换与 200% 系统 DPI 真实窗口**：无头渲染只覆盖 scale_factor 1.0–2.0 的给定值；跨显示器拖动窗口、`Rescaled` 后重建与 hairline/亚像素取整未验证。
-4. **跨机器/跨 GPU 的截图确定性**：只在本机同一驱动下测了两种后端与跨进程；不同 GPU/驱动/系统字体的差异未验。建议 M3 在固定 Windows 镜像上确定基准与容差，并使用随包字体。
-5. **Narrator / 真实读屏**：UIA 树为空已经说明未做桥时不可用；做了 AccessKit 桥之后的 Narrator 冒烟属于 M4/M5 的验收，不在本次预检。
-6. **HTML 引擎嵌入**：只验证 RGBA 桥；未验证 Blitz 或其他引擎的离屏渲染到 iced 的集成、性能与交互成本。
-7. **真实窗口滚轮/触控板/滚动条拖拽/键盘滚动**：无头滚轮测试通过；`PostMessageW` 合成 `WM_MOUSEWHEEL` 未生效（自动化限制），真实窗口需人工按 README 验证。
-8. **固定字体资产**：未选定/打包开源 CJK 字体；当前证据依赖系统 Microsoft YaHei UI，不能作为跨机器基线。字体选型与许可证待主题任务/作者决定。
-
-阻塞项（需要设计决定或 lead 决策）：
-
-- **阴影契约 vs iced 内置阴影**：Gaussian sigma + spread 无法开箱满足（见 5.6）。需要决定改 elevation.md/接受近似，还是投入自建 shader/绘制层。
-- **圆角裁剪**：iced 没有；需要决定 M4 Box 绘制层自建方案与成本。（同理，焦点环“不被圆角/滚动吞掉”的绘制层）。
-- **AccessKit/UIA 桥**：需要决定自建 AccessKit Windows 适配器（通过 `raw_id`）还是 vendor iced_winit；工作量与风险进选型报告。
-- **邮件正文早期降级**：建议明确接受降级，避免在 M3 之后才发现。
-- **字体资产**：需要作者/主题任务定 CJK 字体与许可证，才能建立可移植的截图基线。
-
-## 7. 证据索引
-
-- 版本/环境：`evidence/version/crates-io-query.json`、`resolved-versions.txt`、`evidence/logs/environment.txt`
-- 截图（tiny-skia 1x/2x，8 个页面）：`evidence/screenshots/*-tiny-skia.png`；wgpu 对比图 `*-compare-wgpu.png` / wgpu 主图 `*-wgpu.png`
-- 截图数据：`evidence/logs/screenshots-tiny-skia-run{1,2}.json`、`screenshots-wgpu-run{1,2}.json`、`determinism-across-process.txt`、`determinism-wgpu-across-process.txt`
-- 几何与溢出：`layout-geometry.json`、`layout-overflow.json`、`typography-geometry.json`
-- IME/编辑：`ime.json`、`grapheme-selection.json`、`undo-redo.json`
-- 滚动/基准：`scrollable.json`、`list-bench.json`、`scroll-probe.txt`
-- 系统设置：`os-motion.json`
-- 真实窗口：`clipboard-selftest.stdout.txt`、`uia-tree.txt`、`uia-probe.log`
-- 源码检索：`accesskit-grep.txt`、`reduced-motion-grep.txt`、`ellipsis-grep.txt`
-- 测试日志：`cargo-test.log`；构建日志 `01-cargo-fetch.log`、`02-cargo-build-lib.log`
-
-证据均为本实验在工作树上运行生成的原始输出，除 4 处人工整理的说明（`scroll-probe.txt`、`README`、本记录、`determinism-*.txt` 的脚本汇总）外未加工。
-
-## 8. 本次变更
-
-- 新增实验工作区：`experiments/iced/`（`Cargo.toml`、`Cargo.lock`、`precheck/`、`scripts/`、`evidence/`、`README.md`）。
-- 新增本记录：`docs/notes/2026-12-26-iced-precheck.md`。
-- 未改：根 `Cargo.toml`、根 `Cargo.lock`、`AGENTS.md`、`docs/roadmap.md`、`docs/todo.md`、任何设计文档、`gelv/` 下的生产代码。

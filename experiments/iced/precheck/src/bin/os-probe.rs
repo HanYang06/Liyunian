@@ -32,7 +32,8 @@ fn main() {
         "note": "iced/winit 没有该设置的 API；需宿主读取后通过自建 MotionPreference 注入，测试里用注入值而不是读系统",
     });
     iced_precheck::harness::write_json(
-        &std::path::PathBuf::from("evidence/logs/os-motion.json"),
+        &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../evidence/logs/os-motion.json"),
         &report,
     )
     .expect("写入 os-motion.json");

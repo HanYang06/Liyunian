@@ -51,6 +51,13 @@ fn time_build(element: Element<'static, ProbeMessage>, renderer: &mut Renderer) 
     elapsed
 }
 
+/// 取样本中位数，降低 debug 构建的调度噪声。
+fn median(samples: &[f64]) -> f64 {
+    let mut sorted = samples.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    sorted[sorted.len() / 2]
+}
+
 fn main() {
     let mut renderer = block_on(<Renderer as Headless>::new(
         Font::with_name(iced_precheck::DEFAULT_FONT),
@@ -67,13 +74,13 @@ fn main() {
 
     let mut report = serde_json::Map::new();
     for count in [100usize, 1_000, 10_000] {
-        // 每个规模连续测两次，取第二次，减少缓存冷启动的干扰。
+        // 每个规模连续测五次，取中位数，降低调度噪声。
         let mut samples = Vec::new();
-        for _ in 0..2 {
+        for _ in 0..5 {
             let element = scrollable(rows(count)).height(Length::Fixed(280.0)).into();
             samples.push(time_build(element, &mut renderer));
         }
-        let ms = samples[1];
+        let ms = median(&samples);
         report.insert(
             format!("non_virtualized_{count}"),
             serde_json::json!({ "items": count, "samples_ms": samples, "representative_ms": ms }),
@@ -82,11 +89,11 @@ fn main() {
     }
 
     let mut samples = Vec::new();
-    for _ in 0..2 {
+    for _ in 0..5 {
         let virtual_view = view(Page::VirtualList, 0.0);
         samples.push(time_build(virtual_view, &mut renderer));
     }
-    let ms = samples[1];
+    let ms = median(&samples);
     report.insert(
         "virtualized_prototype".to_owned(),
         serde_json::json!({
@@ -104,6 +111,6 @@ fn main() {
         "note": "只测构建+一次 RedrawRequested 的耗时，含文本段落创建与布局；用于比较线性趋势，不作为预算。",
         "results": serde_json::Value::Object(report),
     });
-    iced_precheck::harness::write_json(&PathBuf::from("../evidence/logs/list-bench.json"), &json)
-        .unwrap();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../evidence/logs/list-bench.json");
+    iced_precheck::harness::write_json(&path, &json).unwrap();
 }

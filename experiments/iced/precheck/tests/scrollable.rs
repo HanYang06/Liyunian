@@ -62,8 +62,11 @@ fn scrollable_wheel_updates_translation_and_reports_viewport() {
         "on_scroll_messages": messages.iter().map(|message| format!("{message:?}")).collect::<Vec<_>>(),
         "note": "内置 scrollable 默认不虚拟化：content_bounds 高度由全部 100 行撑开",
     });
-    iced_precheck::harness::write_json(&PathBuf::from("../evidence/logs/scrollable.json"), &report)
-        .unwrap();
+    iced_precheck::harness::write_json(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../evidence/logs/scrollable.json"),
+        &report,
+    )
+    .unwrap();
 
     assert!(
         translation_y.abs() > 0.0,

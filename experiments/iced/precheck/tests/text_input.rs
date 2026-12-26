@@ -112,8 +112,11 @@ fn ime_preedit_commit_and_cancel() {
         "cancel_messages": [],
         "note": "headless Simulator 不包含 iced_winit 的 shell preedit 覆盖层；真实窗口里 preedit 由 iced_winit/src/window.rs 的 Preedit 画在光标处",
     });
-    iced_precheck::harness::write_json(&PathBuf::from("../evidence/logs/ime.json"), &report)
-        .unwrap();
+    iced_precheck::harness::write_json(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../evidence/logs/ime.json"),
+        &report,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -175,7 +178,7 @@ fn grapheme_editing_and_selection() {
         "ctrl_a_then_type": "Input(\"z\")",
     });
     iced_precheck::harness::write_json(
-        &PathBuf::from("../evidence/logs/grapheme-selection.json"),
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../evidence/logs/grapheme-selection.json"),
         &report,
     )
     .unwrap();
@@ -208,6 +211,9 @@ fn undo_redo_absent_in_builtin_text_input() {
         "ctrl_y": "无效果",
         "ctrl_shift_z": "无效果",
     });
-    iced_precheck::harness::write_json(&PathBuf::from("../evidence/logs/undo-redo.json"), &report)
-        .unwrap();
+    iced_precheck::harness::write_json(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../evidence/logs/undo-redo.json"),
+        &report,
+    )
+    .unwrap();
 }
