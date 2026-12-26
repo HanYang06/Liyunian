@@ -1,0 +1,4 @@
+non-virtualized 100 items: 6.72 ms (samples=[4.4488, 6.7151])
+non-virtualized 1000 items: 40.81 ms (samples=[49.933400000000006, 40.8075])
+non-virtualized 10000 items: 562.42 ms (samples=[497.697, 562.4245])
+virtualized prototype (10k logical, ~12 realized): 7.11 ms (samples=[54.7249, 7.1128])

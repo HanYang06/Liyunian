@@ -1,0 +1,8 @@
+{
+  "iced_0_14_provides_reduced_motion": false,
+  "meaning": "SPI_GETCLIENTAREAANIMATION=false 表示客户端区域动画关闭，可映射为 reduced-motion；SPI_GETUIEFFECTS 是 UI 效果总开关",
+  "note": "iced/winit 没有该设置的 API；需宿主读取后通过自建 MotionPreference 注入，测试里用注入值而不是读系统",
+  "reduced_motion": false,
+  "spi_getclientareaanimation": true,
+  "spi_getuieffects": true
+}

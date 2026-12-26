@@ -1,0 +1,14 @@
+pattern: ellipsis|Ellipsis|max_lines|max_rows|baseline
+--- iced-0.14.0 : 0 hits
+--- iced_core-0.14.0 : 0 hits
+--- iced_widget-0.14.2 : 3 hits
+iced_widget-0.14.2\src\text\rich.rs:324: let baseline = translation
+iced_widget-0.14.2\src\text\rich.rs:335: bounds.position() + baseline
+iced_widget-0.14.2\src\text\rich.rs:351: bounds.position() + baseline
+--- iced_winit-0.14.1 : 0 hits
+--- iced_runtime-0.14.0 : 0 hits
+--- iced_graphics-0.14.0 : 0 hits
+--- iced_renderer-0.14.0 : 0 hits
+--- iced_wgpu-0.14.0 : 0 hits
+--- iced_tiny_skia-0.14.1 : 0 hits
+--- iced_test-0.14.0 : 0 hits

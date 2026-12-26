@@ -1,0 +1,13 @@
+pattern: reduce|Reduced|prefers|animation_enabled|SPI_GETCLIENTAREAANIMATION
+--- iced-0.14.0 : 0 hits
+--- iced_core-0.14.0 : 0 hits
+--- iced_widget-0.14.2 : 2 hits
+iced_widget-0.14.2\src\text_input\value.rs:6: // TODO: Reduce allocations, cache results (?)
+iced_widget-0.14.2\src\button.rs:156: /// therefore, this method is useful to reduce overhead if creating the resulting
+--- iced_winit-0.14.1 : 0 hits
+--- iced_runtime-0.14.0 : 0 hits
+--- iced_graphics-0.14.0 : 0 hits
+--- iced_renderer-0.14.0 : 0 hits
+--- iced_wgpu-0.14.0 : 0 hits
+--- iced_tiny_skia-0.14.1 : 0 hits
+--- iced_test-0.14.0 : 0 hits
