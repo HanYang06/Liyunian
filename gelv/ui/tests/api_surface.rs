@@ -31,7 +31,7 @@ fn read_public_file(name: &str) -> String {
 }
 
 /// 公共 API 所在的源文件清单；新增公开模块时必须把文件加进来。
-const PUBLIC_FILES: [&str; 10] = [
+const PUBLIC_FILES: [&str; 11] = [
     "lib.rs",
     "box_model.rs",
     "error.rs",
@@ -41,11 +41,12 @@ const PUBLIC_FILES: [&str; 10] = [
     "theme.rs",
     "time.rs",
     "tokens.rs",
+    "typography.rs",
     "testing.rs",
 ];
 
 /// 样式面文件：公开原语/组件的构造器只能接受 token 句柄与闭集语义参数。
-const STYLE_SURFACE_FILES: [&str; 1] = ["box_model.rs"];
+const STYLE_SURFACE_FILES: [&str; 2] = ["box_model.rs", "typography.rs"];
 
 /// 底座与底层绘制类型的标识符（去掉注释/字符串后不得出现在公共文件里）。
 const FORBIDDEN_BASE_IDENTIFIERS: [&str; 34] = [
@@ -411,6 +412,7 @@ fn export_list_matches_frozen_snapshot() {
         "theme",
         "time",
         "tokens",
+        "typography",
     ]
     .into_iter()
     .map(str::to_string)
@@ -426,6 +428,7 @@ fn export_list_matches_frozen_snapshot() {
         "pub use metrics::UiScale;",
         "pub use theme::Theme;",
         "pub use time::{Clock, ManualClock, SystemClock};",
+        "pub use typography::{Text, TextAlign, TextOverflow, TextRole, TextTone, WrapStrategy};",
     ]
     .into_iter()
     .map(str::to_string)
@@ -500,6 +503,11 @@ fn public_signatures_never_expose_bare_token_value_types() {
 #[test]
 fn style_surface_builders_only_accept_token_handles_and_closed_types() {
     // 样式面签名里去掉 Token<...> 后，只允许出现这些标识符（外加函数名本身）。
+    // 排版模块（typography.rs）公开的是平台无关算法与 Text 构建器：它的签名除了 token 句柄与闭集语义类型
+    // （TextRole / TextTone / TextAlign / WrapStrategy / TextOverflow、字体目录/覆盖/运行计划值、Shaper trait）
+    // 之外，还合法地使用文本内容（&str）、几何/计数/布尔（f64、usize、bool、u8、u16、u32、char）、
+    // 容器与标准接口（Vec、Option、Result、String、Into、AsRef、Path、dyn）。
+    // 裸 Color/Length/FontStack/TextStyle 等值类型仍被上面的全局签名检查与下面的 Text 构建器守卫拒绝。
     let allowed: BTreeSet<&str> = [
         "self",
         "mut",
@@ -512,6 +520,47 @@ fn style_surface_builders_only_accept_token_handles_and_closed_types() {
         "where",
         "Sized",
         "Clone",
+        "str",
+        "Text",
+        "TextRole",
+        "TextTone",
+        "TextAlign",
+        "WrapStrategy",
+        "TextOverflow",
+        "TextCluster",
+        "ResolvedTextStyle",
+        "TextLayoutRequest",
+        "TextLayout",
+        "TextRunPlan",
+        "PlannedRun",
+        "LaidOutRun",
+        "LineBox",
+        "RunKind",
+        "TypographyDiagnostic",
+        "TypographyError",
+        "Shaper",
+        "ShapeRequest",
+        "ShapeResult",
+        "FontCatalog",
+        "FontCatalogBuilder",
+        "FontFace",
+        "FontCoverage",
+        "FontSource",
+        "Theme",
+        "Vec",
+        "Option",
+        "Result",
+        "String",
+        "Into",
+        "AsRef",
+        "Path",
+        "dyn",
+        "f64",
+        "u8",
+        "u16",
+        "u32",
+        "char",
+        "usize",
     ]
     .into_iter()
     .collect();
@@ -545,6 +594,113 @@ fn style_surface_builders_only_accept_token_handles_and_closed_types() {
     );
 }
 
+/// Text 原语只暴露语义构造器与五个可调项：方法名与参数类型都必须是闭集语义类型。
+#[test]
+fn text_builder_exposes_only_semantic_controls() {
+    let code = strip_non_code(&read_public_file("typography.rs"));
+    let start = code
+        .find("impl Text {")
+        .expect("typography.rs 应有 impl Text 块");
+    let rest = &code[start..];
+    let bytes = rest.as_bytes();
+    let mut depth = 0i32;
+    let mut end = rest.len();
+    for (index, byte) in bytes.iter().enumerate() {
+        match byte {
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = index + 1;
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let block = &rest[..end];
+    let expected: BTreeSet<&str> = [
+        "heading",
+        "title",
+        "body",
+        "bodystrong",
+        "label",
+        "caption",
+        "code",
+        "tone",
+        "align",
+        "wrap",
+        "max_lines",
+        "overflow",
+        "content",
+        "role",
+        "request",
+        "plan",
+        "layout",
+    ]
+    .into_iter()
+    .collect();
+    let mut public_names = BTreeSet::new();
+    let allowed_types: BTreeSet<&str> = [
+        "self",
+        "mut",
+        "Text",
+        "TextRole",
+        "TextTone",
+        "TextAlign",
+        "WrapStrategy",
+        "TextOverflow",
+        "usize",
+        "str",
+        "TextLayoutRequest",
+        "Option",
+        "f64",
+        "FontCatalog",
+        "Theme",
+        "TextRunPlan",
+        "Shaper",
+        "dyn",
+        "Result",
+        "TextLayout",
+        "TypographyError",
+    ]
+    .into_iter()
+    .collect();
+    let keywords: BTreeSet<&str> = ["pub", "const", "fn", "Self", "async", "move"]
+        .into_iter()
+        .collect();
+    let mut violations = Vec::new();
+    for (is_public, name, signature) in fn_signatures(block) {
+        if !is_public {
+            continue;
+        }
+        public_names.insert(name.clone());
+        if !expected.contains(name.as_str()) {
+            violations.push(format!("Text::{name} 不是语义构造器/可调项/测量方法"));
+        }
+        let stripped = strip_token_generics(&signature_type_text(&signature));
+        for identifier in identifiers(&stripped) {
+            if identifier == name || keywords.contains(identifier.as_str()) {
+                continue;
+            }
+            if !allowed_types.contains(identifier.as_str()) {
+                violations.push(format!(
+                    "Text::{name} 的参数/返回类型出现了非白名单标识符 [{identifier}]"
+                ));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "Text 构建器只应暴露语义控件（不允许裸字体/字号/字重/行高/字距/颜色入口）:\n{}",
+        violations.join("\n")
+    );
+    let expected_names: BTreeSet<String> = expected.iter().map(|name| (*name).to_owned()).collect();
+    assert_eq!(
+        public_names, expected_names,
+        "Text 的公开方法集合必须恰好是语义构造器、五个可调项与测量/访问方法"
+    );
+}
 #[test]
 fn private_internal_modules_are_the_only_place_with_backend_code() {
     // 反向确认：adapter 目录确实使用了 gpui（它不是空壳），而公共文件一个都没有。

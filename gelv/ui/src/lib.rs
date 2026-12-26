@@ -13,6 +13,7 @@
 //! - [`geometry`]：平台无关的 dp 几何值（[`Point`](geometry::Point)、[`Size`](geometry::Size)、[`Rect`](geometry::Rect)）；
 //! - [`time`]：可注入的 [`Clock`] 抽象、[`SystemClock`] 与测试用 [`ManualClock`]；
 //! - [`box_model`]：第一个公开绘制原语 [`Box`]（背景、边框、圆角、矩形裁剪、固定尺寸与偏移）；
+//! - [`typography`]：平台无关的排版核心——字体目录与覆盖、字体选择与 emoji 呈现路由、断行/测量/省略算法与 [`Text`] 原语；
 //! - [`testing`]（仅 `test-support` 特性）：真实窗口截图与几何读取、统一输入脚本、驻留测量；
 //! - [`Host`]：宿主入口，把显式主题与场景放进真实窗口运行。
 //!
@@ -70,6 +71,7 @@ pub mod testing;
 pub mod theme;
 pub mod time;
 pub mod tokens;
+pub mod typography;
 
 pub use box_model::{Box, SizeRule};
 pub use error::UiError;
@@ -77,3 +79,4 @@ pub use host::Host;
 pub use metrics::UiScale;
 pub use theme::Theme;
 pub use time::{Clock, ManualClock, SystemClock};
+pub use typography::{Text, TextAlign, TextOverflow, TextRole, TextTone, WrapStrategy};
