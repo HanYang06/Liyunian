@@ -1,0 +1,5 @@
+---
+source: gelv/token/tests/m15_acceptance_docs.rs
+expression: error.to_string()
+---
+[merge] reference target `missing.sl` is missing (reached from `elevation.raised`) (key: elevation.raised) (field: shadow[0]) (expected: Elevation) (raw: elevation with 2 field(s)) (source: json)
