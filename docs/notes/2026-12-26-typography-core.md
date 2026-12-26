@@ -80,13 +80,13 @@ Emoji_Presentation 码位表由 Unicode 官方 `emoji-data.txt` 17.0（2025-07-2
 
 ## 5. 测试与检查结果
 
-在 worktree 根目录、Rust 1.101.0 下执行（分支已先 fast-forward 到 main `12ab31b`）：
+在 worktree 根目录、Rust 1.101.0 下执行。最终结果取自把 main 合入本分支后的树：main 在任务期间前进了两次——`9da6251`（颜色/度量/动效合入）与 `06083f4`（Box 核心与组件 API 契约合入）；两次 `git merge main --no-edit` 均保留双方改动，冲突只在共享文件（`gelv/ui/README.md`、`gelv/ui/src/lib.rs`、`gelv/ui/tests/api_surface.rs`、`gelv/ui/tests/compile_fail.rs`）。`api_surface.rs` 的 `PUBLIC_FILES` 在第一次合并时被自动合并成 12 项但长度仍是 11，已在 `59155ba` 修正为 `[&str; 12]`；`compile_fail.rs` 合并后保留 Box 核心的 3 个 fail 样例与本任务的 1 个 fail + 1 个 pass 样例。另外 main 当时 `README.md` 的「宿主 Host / 测试环境」两条与 `src/lib.rs` 的 `testing` / `Host` 两条曾被拼在同一行，合并时顺手拆回独立行（内容未改）。
 
 - `cargo fmt --all -- --check` → 退出码 0。
 - `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` → 退出码 0、无警告。期间按 pedantic 修正了源文件里的可折叠 `if`、函数内后置 item 位置、字段名、相似绑定名等，并在 `tests/typography.rs` / `tests/typography_layout.rs` 顶部加入显式 allow 列表（`doc_markdown`、`doc_lazy_continuation`、`assert_is_empty`、`float_cmp`、`cast_precision_loss`、`too_many_lines`、`items_after_statements`，与既有 `tests/screenshots.rs`、`tests/public_api.rs` 的做法一致）。
-- `cargo test --workspace --locked` → 退出码 0，全部通过：gelv-ui lib 11、api_surface 6、compile_fail 1（12 个 trybuild 样例全部 ok：10 个 fail + 2 个 pass）、input_script 1、public_api 4、screenshots 2、typography 13、typography_layout 13；doc-tests gelv-ui 3（含 `typography::Text` 文档示例）、gelv-theme 2、gelv-token 1；gelv-token / gelv-theme 既有套件全部通过。
+- `cargo test --workspace --locked` → 退出码 0，全部通过（合入 main `06083f4` 后）：gelv-ui lib 52、api_surface 7、box_core 10、color_blending 1、compile_fail 1（15 个 trybuild 样例全部 ok：13 个 fail + 2 个 pass）、input_script 1、metrics_scale 5、motion 14、public_api 4、screenshots 2、typography 13、typography_layout 13；doc-tests gelv-ui 4（含 `typography::Text` 文档示例）、gelv-theme 2、gelv-token 1；gelv-token / gelv-theme 既有套件全部通过。
 - `cargo deny check` → `advisories ok, bans ok, licenses ok, sources ok`，退出码 0。
-- 本任务新增测试单跑：`cargo test -p gelv-ui --test typography --test typography_layout` → 13 + 13 通过；`cargo test -p gelv-ui --test api_surface` → 6 通过；`cargo test -p gelv-ui --test compile_fail` → 通过（`fail_text_raw_style.stderr` 在新增样例时由 `TRYBUILD=overwrite` 生成，后续标准检查按快照比对通过）。
+- 本任务新增测试单跑：`cargo test -p gelv-ui --test typography --test typography_layout` → 13 + 13 通过；`cargo test -p gelv-ui --test api_surface` → 7 通过（含 `text_builder_exposes_only_semantic_controls`）；`cargo test -p gelv-ui --test compile_fail` → 通过（`fail_text_raw_style.stderr` 在新增样例时由 `TRYBUILD=overwrite` 生成，后续标准检查按快照比对通过）。
 - 新增依赖 `ttf-parser 0.25.1`、`unicode-linebreak 0.1.5`、`unicode-segmentation 1.14.0` 均为 lock 中已有版本，`Cargo.lock` 只更新了 `gelv-ui` 的依赖列表，没有新增包或版本变化；`cargo deny check` 的 licenses/bans 通过。
 
 ## 6. 残余风险与未验证项
@@ -97,4 +97,4 @@ Emoji_Presentation 码位表由 Unicode 官方 `emoji-data.txt` 17.0（2025-07-2
 - **`Word` 模式的空格与省略号**：换行时行尾空格计入行宽（不自动 trim，符合“不自动合并用户输入空格”）；省略号按簇退让，可能留下行尾空格再放省略号；这是记录在测试里的确定性行为，若设计要 CSS 式悬挂空格需另开条款调整。
 - **半行距基线**：行高严格取 token 的 `line_height`，即使 glyph 的 ascent+descent 超过行高也不扩大行盒（基线会按半行距偏移）；真实底座若强制最小行高，需要由适配层在 Shaper 的 height/baseline 约定里处理并在集成时确认。
 - **系统兜底族**：`MissingGlyph` 的兜底族取 FontStack 中第一个非目录族；若该族在运行机器上不存在，真实渲染仍可能 tofu——这属于系统字体缺失，按 typography.md “系统只作最终缺字兜底”记录诊断，不静默换字体。
-- **Windows 并行冲突**：`src/lib.rs`、`tests/api_surface.rs`、`README.md`、`Cargo.toml`/`Cargo.lock` 是共享编辑点；提交前 main 已前进到 `12ab31b`（只改了 `AGENTS.md`、`docs/roadmap.md`、`docs/todo.md`），`git merge main` 为 fast-forward，无冲突，无需手工合并。
+- **Windows 并行冲突**：`src/lib.rs`、`tests/api_surface.rs`、`README.md`、`Cargo.toml`/`Cargo.lock` 是共享编辑点。main 已前进两次（`9da6251` 颜色/度量/动效、`06083f4` Box 核心与组件 API 契约），本分支用 `git merge main --no-edit` 生成两个合并提交（`bfb03ef`、`62451f3`）保留双方改动；冲突仅在 README、`src/lib.rs`、`api_surface.rs`、`compile_fail.rs`，按「双方新增内容取并集」解决，`PUBLIC_FILES` 长度由后续提交 `59155ba` 修正为 12。合入 main 后全部标准检查重跑通过（见 §5）。
