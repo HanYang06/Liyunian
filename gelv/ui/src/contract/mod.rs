@@ -178,7 +178,10 @@ impl<'a> LayoutContext<'a> {
 #[allow(dead_code)]
 pub(crate) enum Node {
     /// 一个已排布好的 Box 子树。
-    Box(LaidOutBox),
+    ///
+    /// 用 `Box` 装箱：Box 核心加入测量/排布协议后 `LaidOutBox` 变大，避免整个枚举随最大变体变宽
+    ///（`clippy::large_enum_variant`）；节点仍在渲染期一次性构造，装箱开销可忽略。
+    Box(Box<LaidOutBox>),
     /// 一个文本节点（可重复塑形的数据；绘制分支在 `adapter::paint::paint_text`）。
     Text(TextNode),
 }
@@ -187,7 +190,7 @@ pub(crate) enum Node {
 impl Node {
     /// 从公开的 Box 场景建立节点（当前切片唯一的节点类型）。
     pub(crate) fn from_scene(scene: &GelvBox, render: &RenderContext<'_>) -> Self {
-        Self::Box(render.layout(scene))
+        Self::Box(Box::new(render.layout(scene)))
     }
 
     /// 把文本节点包成渲染树节点。
