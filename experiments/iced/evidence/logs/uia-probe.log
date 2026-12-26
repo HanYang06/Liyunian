@@ -1,0 +1,16 @@
+pid=24564 top_level_windows=7
+window hwnd=46073970 visible=True title=[iced precheck] class=[Window Class]
+window hwnd=44107114 visible=False title=[wgpu Device Class 7ff6fbc55430] class=[wgpu Device Class 7ff6fbc55430]
+window hwnd=6029972 visible=True title=[] class=[Winit Thread Event Target]
+window hwnd=43649210 visible=True title=[] class=[PseudoConsoleWindow]
+window hwnd=2362314 visible=False title=[MSCTFIME UI] class=[MSCTFIME UI]
+window hwnd=15469044 visible=False title=[Default IME] class=[IME]
+window hwnd=23661272 visible=False title=[Default IME] class=[IME]
+visible_titled_windows=1
+--- UIA for hwnd=46073970 class=[Window Class] ---
+root.control_type=ControlType.Window root.name=[iced precheck] root.class=[Window Class]
+descendant_count=0
+ControlType.Button count=0
+ControlType.Edit count=0
+ControlType.Text count=0
+control_view_first_child=False

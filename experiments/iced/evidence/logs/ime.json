@@ -1,0 +1,8 @@
+{
+  "cancel_messages": [],
+  "commit_messages": [
+    "Input(\"你好\")"
+  ],
+  "note": "headless Simulator 不包含 iced_winit 的 shell preedit 覆盖层；真实窗口里 preedit 由 iced_winit/src/window.rs 的 Preedit 画在光标处",
+  "preedit_only_messages": []
+}

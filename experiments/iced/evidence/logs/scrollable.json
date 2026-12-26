@@ -1,0 +1,8 @@
+{
+  "content_height": 3200.0,
+  "note": "内置 scrollable 默认不虚拟化：content_bounds 高度由全部 100 行撑开",
+  "on_scroll_messages": [
+    "Scrolled(180.0)"
+  ],
+  "translation_y": 180.0
+}

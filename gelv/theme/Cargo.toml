@@ -1,0 +1,17 @@
+[package]
+name = "gelv-theme"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+gelv-token = { path = "../token" }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+
+[dev-dependencies]
+insta = "1"
+toml = "1.2.3"
