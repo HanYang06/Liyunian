@@ -1,0 +1,118 @@
+/**
+ * 格律主题配色 · dark（暗色 · 常规对比度）。
+ *
+ * 本文件只声明 color.* 标量语义角色，采用受限 CSS 自定义属性方言：
+ * 变量名 --color-bg-canvas 对应 token key color.bg.canvas（连字符换成句点）；
+ * 一条声明一个 token，色值为 sRGB 十六进制 #RRGGBB 或 #RRGGBBAA，可用 var() 引用本文件内的角色。
+ * 四个 profile（light、dark、light-high、dark-high）的角色集合一一对应。
+ */
+
+:root {
+  /* 背景与表面 */
+  /* 应用级底布。 */
+  --color-bg-canvas: #111110;
+  /* 主要面板、列表等常规内容表面。 */
+  --color-bg-surface: #1b1a17;
+  /* 次级区块、条纹、内嵌区域。 */
+  --color-bg-subtle: #161513;
+  /* 被抬起的静态表面（卡片、浮起面板），与 elevation.raised 配对。 */
+  --color-bg-raised: #24231f;
+  /* 菜单、弹层、下拉列表表面，与 elevation.overlay 配对。 */
+  --color-bg-overlay: #272622;
+  /* 模态对话框表面，与 elevation.modal 配对。 */
+  --color-bg-modal: #2a2925;
+  /* 模态遮罩覆盖层；半透明，压暗其下的背景。 */
+  --color-bg-scrim: #050504a6;
+  /* 禁用控件与禁用表面的底色。 */
+  --color-bg-disabled: #23221f;
+
+  /* 文字 */
+  /* 正文与主要文字。 */
+  --color-text-primary: #f2f0ea;
+  /* 次级文字与说明。 */
+  --color-text-secondary: #d0cdc4;
+  /* 弱化文字、元信息与占位提示。 */
+  --color-text-muted: #b8b4aa;
+  /* 禁用控件的文字与图标。 */
+  --color-text-disabled: #8c897f;
+  /* 反相实色表面上的文字与图标；引用当前 profile 的主要表面色。 */
+  --color-text-inverse: var(--color-bg-surface);
+  /* 强调色实色表面上的文字与图标；引用 color.accent.onaccent。 */
+  --color-text-onaccent: var(--color-accent-onaccent);
+  /* 危险/错误语义的文字与图标（Text 的 danger tone、错误文案）；引用 color.danger.default。 */
+  --color-text-danger: var(--color-danger-default);
+
+  /* 边框 */
+  /* 最轻的分隔线、内嵌边框与抬起面描边。 */
+  --color-border-subtle: #928f87;
+  /* 常规控件与输入框边界。 */
+  --color-border-default: #a3a097;
+  /* 需要强调的边界与选中轮廓。 */
+  --color-border-strong: #cdcac1;
+
+  /* 焦点 */
+  /* 键盘/辅助技术焦点环。 */
+  --color-focus-ring: #7cc4ff;
+  /* 焦点环与控件之间的偏移间隙色；引用当前 profile 的主要表面色。 */
+  --color-focus-ringoffset: var(--color-bg-surface);
+
+  /* 强调色 */
+  /* 主强调色填充（主按钮）与强调前景。 */
+  --color-accent-default: #7aa2ff;
+  /* 主强调色悬停填充。 */
+  --color-accent-hover: #92b3ff;
+  /* 主强调色按下填充。 */
+  --color-accent-pressed: #6a90ee;
+  /* 主强调色上的文字与图标。 */
+  --color-accent-onaccent: #0b0f1a;
+
+  /* 危险色 */
+  /* 危险操作/错误填充与前景。 */
+  --color-danger-default: #ffa8a2;
+  /* 危险操作悬停填充。 */
+  --color-danger-hover: #ffbfba;
+  /* 危险操作按下填充。 */
+  --color-danger-pressed: #ef938d;
+  /* 危险色实色表面上的文字与图标。 */
+  --color-danger-on: #2b0b09;
+
+  /* 警告色 */
+  /* 警告语义的前景、图标与填充色。 */
+  --color-warning-default: #f3c15c;
+  /* 警告色实色表面上的文字与图标。 */
+  --color-warning-on: #231900;
+
+  /* 成功色 */
+  /* 成功语义的前景、图标与填充色。 */
+  --color-success-default: #7bd69a;
+  /* 成功色实色表面上的文字与图标。 */
+  --color-success-on: #04180c;
+
+  /* 信息色 */
+  /* 信息语义的前景、图标与填充色。 */
+  --color-info-default: #6cc9da;
+  /* 信息色实色表面上的文字与图标。 */
+  --color-info-on: #032026;
+
+  /* 文本选区 */
+  /* 文本选区背景。 */
+  --color-selection-background: #86aeff;
+  /* 选区内的文字。 */
+  --color-selection-text: #0b0f1a;
+
+  /* 中性状态层 */
+  /* 中性表面悬停状态层；半透明，按 sRGB source-over 叠在对应底色上。 */
+  --color-state-hover: #ffffff0f;
+  /* 中性表面按下状态层；半透明，按 sRGB source-over 叠在对应底色上。 */
+  --color-state-pressed: #00000026;
+  /* 中性表面持久选中状态层；半透明，可再叠 hover/pressed。 */
+  --color-state-selected: #7aa2ff1f;
+  /* 中性表面禁用状态层；半透明，禁用时不再叠 hover/pressed。 */
+  --color-state-disabled: #ffffff0d;
+
+  /* 阴影 */
+  /* 接触阴影色（紧贴表面的轮廓层），半透明。 */
+  --color-shadow-contact: #00000080;
+  /* 环境阴影色（更软更宽的距离层），半透明。 */
+  --color-shadow-ambient: #0000002e;
+}
