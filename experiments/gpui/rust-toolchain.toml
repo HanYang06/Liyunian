@@ -1,6 +1,6 @@
-# 预检专用的工具链固定：GPUI 0.3.0 的 gpui-macros 使用 std::str::trim_prefix_suffix，
-# 该 API 在仓库主工具链 1.99.0 上仍是不稳定特性（E0658），在 1.101.0 上可用。
-# 此文件只影响 experiments/gpui 内的 cargo 调用，不改仓库根 rust-toolchain.toml。
+# 预检/擂台实验专用的工具链固定：GPUI 0.3.0 需要 Rust 1.101.0。
+# 仓库根工具链已随 M3 底座决定同为 1.101.0；这里保留显式 pin 以隔离实验。
+# 此文件只影响 experiments/gpui 内的 cargo 调用。
 [toolchain]
 channel = "1.101.0"
 profile = "minimal"

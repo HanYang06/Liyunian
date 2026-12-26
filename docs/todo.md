@@ -6,7 +6,7 @@
 
 ## 已经做完
 
-- [x] 固定工具链（Rust 1.99.0，clippy / rustfmt / rust-analyzer / llvm-tools / rust-src）、workspace lints、`deny.toml`
+- [x] 固定工具链（Rust 1.101.0，clippy / rustfmt / rust-analyzer / llvm-tools / rust-src）、workspace lints、`deny.toml`
 - [x] 根 workspace：`Cargo.toml` 是 `Liyunian` 入口包与 workspace 根，成员 `gelv/*`；`.gitignore` 忽略任意层级 `target/`
 - [x] `gelv/token/` Token 核的标量部分：key 语法、`RawValue`/`KvBatch`/诊断、JSON 与 TOML adapter、`SourceToken`、`Token<T>`、引用解析、`TokenStore`、`ThemeSnapshot`、`DemandSet`、错误模型
 - [x] 七种标量转换器：Color、Length、Number、Duration、Easing、FontWeight、FontFamily
