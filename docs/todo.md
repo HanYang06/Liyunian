@@ -2,60 +2,75 @@
 
 相关：[开发路线图](roadmap.md) · [格律设计文档](design/liyunian-gelv/README.md)
 
-> 只列当前阶段（M0、M1、M2）的动作；完成一项勾一项。里程碑定义和完成判据见路线图，不在这里重复。
+> 只列眼前要做的事，做完一项勾一项。为什么是这个顺序、做到什么程度算完、任务怎么分工，见路线图。
 
-## M0 · 决策与仓库骨架（先做）
+## 已经做完
 
-已完成：
+- [x] 固定工具链（Rust 1.99.0，clippy / rustfmt / rust-analyzer / llvm-tools / rust-src）、workspace lints、`deny.toml`
+- [x] 根 workspace：`Cargo.toml` 是 `Liyunian` 入口包与 workspace 根，成员 `gelv/*`；`.gitignore` 忽略任意层级 `target/`
+- [x] `gelv/token/` Token 核的标量部分：key 语法、`RawValue`/`KvBatch`/诊断、JSON 与 TOML adapter、`SourceToken`、`Token<T>`、引用解析、`TokenStore`、`ThemeSnapshot`、`DemandSet`、错误模型
+- [x] 七种标量转换器：Color、Length、Number、Duration、Easing、FontWeight、FontFamily
+- [x] 测试：验收、类型、属性（固定种子）、compile-fail、诊断 insta 快照；公开 API 文档零警告
+- [x] 标准 Cargo 检查在根目录全部通过；README 指向文档索引与路线图
+- [x] 主题规范格式取受限的 CSS 自定义属性方言；JSON 与 TOML 只留兼容测试与内嵌源用法
+- [x] 目标平台先按 Windows 做
 
-- [x] 固定工具链：`rust-toolchain.toml`（1.99.0；clippy、rustfmt、rust-analyzer、llvm-tools、rust-src）
-- [x] 工作区 lints（unsafe_code forbid、missing_docs、clippy all + pedantic）与 `deny.toml`（cargo-deny）
-- [x] 移除根目录占位 Cargo 项目和 `src/main.rs`；`.gitignore` 忽略任意层级 `target/`
-- [x] 建 `gelv/token/` crate（包名 `gelv-token`）并加入根 workspace；用标准 Cargo 命令跑 fmt / clippy / test / deny
-- [x] `gelv-token` 的 dev-dependencies：proptest、insta
-- [x] 安装 cargo-nextest、cargo-insta、cargo-machete、cargo-llvm-cov（可选开发工具；构建只依赖 Rust 工具链）
-- [x] 根 README 指向文档索引与路线图
+## 第一波开工前
 
-仍待拍板：
+- [x] 把工作树里已有的改动（AGENTS.md、README、roadmap、todo、Cargo 配置与根包入口）核对后提交，作为并行开发的干净起点
+- [x] 按路线图“怎么推进”为每个任务写明独占的写作用域与验收命令
 
-- [ ] 确认目标平台与首发窗口形态，写入 `docs/decisions/`
-- [ ] 确认三对象边界（tokens.md §2）与需求集合收集方式（建议：显式登记 + builder 累积）
-- [ ] 底座能力预检（1–2 天）：GPUI 0.3.0 与 iced 0.14 在目标平台上的中文排版、IME、AccessKit / UI Automation、DPI、截图确定性；记录结论与风险
-- [ ] 决定真实主题的规范格式（JSON 或 TOML），另一种只做兼容测试
-- [x] 决定 Token 标量值类型放在哪个 crate：v0 放在 `gelv-token` 内
+## 第一波（可并行）
 
-## M1 · Token 核（第一段实代码）
+### M1.5 契约（先定，定完下面的实现才开工）
 
-- [x] 值类型归属（v0 在 `gelv-token`）与需求集合 API（显式登记 + builder 累积 + `DemandSet`）
-- [x] key 语法校验与单元测试
-- [x] `RawValue`、`KvBatch`、诊断结构
-- [x] JSON adapter、TOML adapter；同内容同结果测试
-- [x] `SourceToken`；挂载顺序、同源重复报错、跨源覆盖
-- [x] `Token<T>` 常量句柄（`const fn new`、不实现 Deref）与类型化 `get`
-- [x] 引用解析：前向/后向、成环报错、类型一致
-- [x] `TokenValue` trait 与标量转换器：Color、Length、Number、Duration、Easing、FontWeight、FontFamily
-- [x] `TokenStore` builder：挂载 → 读取 → 合并 → 需求 → 预热 → 冻结
-- [x] `ThemeSnapshot`：只读 `get`、缓存、未预热/跨快照错误
-- [x] 需求集合收集 API（异构句柄的类型擦除方案）
-- [x] 错误模型：源、阶段、key、期望类型、原始值摘要
-- [x] tokens.md §9 验收逐条有测试
-- [x] 属性测试（固定种子）覆盖 key 语法、引用环与覆盖顺序
-- [x] 诊断/错误输出的 insta 快照回归
-- [x] 公开 API 文档注释（`missing_docs` 零警告）
-- [x] compile-fail 测试：`ThemeSnapshot::get` 拒绝类型不匹配的句柄
-- [ ] 可选：一个最小 CLI/示例，加载主题并打印取值，便于人工检查
+- [ ] 定 CSS 规范写法：`--token-name` 与 key 的映射、`var()` 引用、`:root` 规则、注释；禁止选择器、级联、继承、`calc()` 与 `var()` 回退
+- [ ] 定复合 token 的写法：CSS 的带类型值形式，JSON/TOML 的带 `$type` 等价映射；普通嵌套对象仍展平成点分 key
+- [ ] 统一排版角色 key 的合法命名（`type.bodyStrong` 目前不符合仅小写的 key 语法），同步 typography.md 与 kernel-components.md
+- [ ] 定转换器拿到的解析上下文接口；`Map`/`List` 里的 `$ref` 按顶层规则追链、查环、查类型
+- [ ] 定有符号长度类型，供阴影偏移、`spread`、字距使用；普通 `Length` 仍拒绝负值
+- [ ] 定 Shadow、TextStyle 与 elevation 的 surface/border 配对类型（字段按 elevation.md §3、typography.md §3），统一 `elevation.overlay` 与 `elevation.popover` 的命名
+- [ ] 把以上写进 tokens.md，并同步 ui-foundation.md 里内置适配器与验收的表述：CSS 规范写法、复合值写法、嵌套引用、错误规则
 
-## M2 · 最小主题数据（可与 M1 并行）
+### M1.5 实现（契约后开工）
 
-- [ ] 选色板，填齐四个 profile 的全部 `color.*` 语义角色
-- [ ] 字体族选型与许可证核实（含中文回退）
-- [ ] elevation 四级配方数值
-- [ ] motion 曲线值；`layer.*`、`layout.*` 断点、`opacity.*`
-- [ ] `themes/` 下 base 与 light / dark / light-high / dark-high
-- [ ] 复合类型（Shadow、TextStyle 等）转换与预热
-- [ ] 对比度自动检查
-- [ ] 导出 token 值清单，供陈列室与擂台使用
+- [ ] 实现 CSS 适配器（受限方言），接入 `SourceToken` 与 `TokenStore`
+- [ ] JSON/TOML adapter 支持复合值的等价写法；三种 adapter 不再展平复合值，对同内容保持一致结果
+- [ ] 引用解析支持复合值内部的 `$ref`，前向/后向都能解析，嵌套环被拒绝
+- [ ] 复合值错误能指出 key 与出错字段路径，保留原始值摘要
+- [ ] 实现 Shadow、TextStyle 等复合类型与转换器，以及 elevation 的 surface/border 配对
+- [ ] 补单元/属性测试（嵌套环、字段类型不符、缺字段）、三适配器同内容测试与 insta 快照
 
-## 暂不做（防止提前开工）
+### M2 主题（标量部分不等 M1.5）
 
-- 不写业务页面；不搭陈列室 UI（等 M3 底座拍板）；不预研 HTML 邮件正文渲染（放到产品期）；不引入第二套 UI 框架。
+- [ ] 选色板，填齐四个 profile 的全部 `color.*` 语义角色；补登 `color.shadow.*`、`color.state.*`、`color.selection.*` 等被引用角色
+- [ ] 选字体族、有序回退链与许可证；`font.*` 字体角色
+- [ ] space / size / radius / border（不含 hairline）/ opacity 落盘；motion 曲线、`layer.*`、`layout.*` 断点按文档初值转录
+- [ ] `themes/` 下 base 与 light / dark / light-high / dark-high（CSS）
+- [ ] `gelv/theme/`：必需语义角色清单与引用检查，四个 profile 角色一一对应，角色改名后能发现残留引用
+- [ ] 对比度自动检查：按 color-surfaces §6 的矩阵覆盖文本、边框、焦点环、各表面与状态层合成，高对比主题用更高门槛
+- [ ] （等 M1.5）`type.*` 排版角色与 `elevation.*` 四级配方（复合值）落盘
+- [ ] （等 M1.5）四个 profile 全部通过 prepare；导出 token 值清单，供陈列室与擂台使用
+
+theme-metrics §7.5 的截图验收与 §9 中依赖渲染的缩放、组件条款不在 M2，随 M4 验收。
+
+### 底座预检（M3 前置）
+
+- [ ] GPUI 0.3.0：中文排版、IME、AccessKit / UI Automation、DPI、截图确定性、圆角裁剪阴影、浮层、滚动虚拟化
+- [ ] iced 0.14：同一张清单
+- [ ] 汇成一份带证据的预检结论；只记结论，不写生产代码
+
+### 杂项（不挡主线）
+
+- [ ] 定开源协议并补版权：加 `LICENSE` 与版权声明，把 `license` 字段写进 `Cargo.toml` 和 README（需要项目作者拍板）
+- [ ] 可选：一个最小 CLI/示例，加载主题并打印取值，方便人工检查
+- [ ] 补一个真实使用公开常量句柄的样例，人工核对 rust-analyzer 的补全、跳转与重命名（tokens.md §9 第 8 条）；当前只有 compile-fail 覆盖类型检查
+
+## 接着（第一波之后）
+
+- [ ] M3：用 M1.5 的 Token 核与能跑的主题开擂台，产出带截图、数字和结论的选型报告并选定底座；原型放 `experiments/`，不保留为产品代码
+- M4 按原语子系统分线并行，M5 按四批做，步骤与出口见路线图。
+
+## 先不做
+
+- 不写业务页面；不搭陈列室 UI（等 M3 选定底座）；不预研 HTML 邮件正文渲染（放到产品期）；不引入第二套 UI 框架。

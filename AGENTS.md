@@ -2,6 +2,42 @@
 
 Working rules for agents operating in this repository.
 
+## Agent and skill documents are English-only (locked rule)
+
+Every agent-facing instruction document in this repository — `AGENTS.md` and every skill under `.agents/skills/` (`SKILL.md` and any file it includes) — is written, added, edited, queried, and reviewed in English. This is a locked rule: any create, delete, modify, or read/query operation on these documents uses English. Do not translate them into another language or rewrite them in Chinese, even when the conversation with the user is in Chinese.
+
+This rule covers only agent and skill documents. Design documents under `docs/`, the roadmap, the todo list, the README, and code comments keep their existing language rules.
+
+## What this project is
+
+Liyunian (理与念) is a personal open-source project. It has no company, budget, deadline, approval chain, or reporting line, and no intention or need to make it private. The project is open source by design; the license and copyright notice have not been chosen yet and will be added later.
+
+The current focus is Gelü (格律, code and directory name `gelv`), Liyunian's closed-set UI foundation written in Rust. Its design documents live under `docs/design/liyunian-gelv/`. Gelü covers the token runtime, theme data, foundation primitives, and kernel components. Product pages and the domain runtime come after the foundation and have not started yet. The design documents are the authority on design constraints.
+
+## How this project is developed
+
+This is a one-person project driven by personal interest. It is not a company production task and does not need to pretend to be one.
+
+- No big-company production process, no project development process, no group meetings or standups; no demos and no slide decks for reporting.
+- Do not invent approval, review, reporting, stakeholder, sign-off, or delivery-commitment processes. The milestones and completion criteria in the roadmap are not something anyone needs to approve; they only say what comes first, what comes next, and when a piece is done.
+- For an open technical question, read the design documents and existing code first. Decide it yourself when the repository supports a decision, write the decision into code, tests, or docs, and state what you chose. Ask the user only when a real blocker cannot be resolved from the repository.
+- Finish the whole contract of a module: implementation, tests, public documentation, and the documented acceptance criteria. Report a partial result as partial, never as complete. Do not stop at a minimal loop, skeleton, or demo, and do not leave half a task to a later turn unless something outside your control genuinely blocks it.
+
+## Working as a team
+
+The lead dispatches tasks and reviews code; implementation is carried out by lane agents. A lane agent is kept alive and reused for later tasks in its lane; it is not discarded after a single task. Ready work is dispatched without a self-imposed concurrency cap; only the harness and machine limit concurrency.
+
+Each task runs in its own git worktree and branch created from `main`. The worker commits its changes on that branch. After the lead reviews the diff and approves it, the worker merges the branch into `main` with `git merge --no-ff`; never rebase, never squash, and keep the branch history. Remove the worktree after merging; keep the branch. Do not open pull requests: there is no external reviewer, so the lead's local review is the review. Push `main` to `origin` at milestone gates.
+
+Every task declares the files it owns before editing. Hand-edited shared files — the root manifest, `AGENTS.md`, `docs/roadmap.md`, and `docs/todo.md` — are changed by the lead; a worker that needs a change asks the lead. `Cargo.lock` follows the branch that caused the change; the merger resolves conflicts from actual dependencies. A task is complete only when implementation, tests, documentation, and acceptance checks are all present; partial work is reported as partial. The lead runs the standard Cargo checks on the integrated `main` at each gate. When implementation shows that a design rule cannot hold, update the design document first, then the code and tests.
+
+## Current state
+
+- Design baseline: 19 design documents under `docs/design/liyunian-gelv/`.
+- Code: `gelv/token/` implements the scalar part of the token runtime (key syntax, `RawValue`, JSON/TOML adapters, `SourceToken`, `Token<T>`, scalar converters, `TokenStore`, `ThemeSnapshot`, `DemandSet`, error model) and passes the standard Cargo checks. Composite values (Shadow, TextStyle, nested references, signed lengths) and the CSS adapter for the canonical theme format are not supported yet.
+- Order from here: M1.5 composite-value contract → M2 minimal theme data → M3 base selection → M4 foundation primitives → M5 kernel components and gallery → M6 integration samples and product pages. Settled technical conclusions: demands are collected explicitly through a builder (`DemandSet`), token scalar value types live in `gelv-token` for v0, the token runtime depends on no UI framework, the root workspace keeps the `Liyunian` entry package, the canonical theme format is a restricted CSS custom-property dialect (JSON and TOML remain adapters), and the target platform is Windows first.
+- `docs/roadmap.md` and `docs/todo.md` are the authoritative source for the development order and current actions. If the state above disagrees with them, follow the roadmap and todo and fix this section.
+
 ## Finish what you start
 
 Never stop at a minimal loop, a skeleton, or a demo and call it done. When a module is announced — the token module, for example — finish the whole contract: implementation, tests, public documentation, and the documented acceptance criteria. A partial result is reported as partial, never as complete. Do not leave half of a task for a later turn unless something outside your control genuinely blocks it.

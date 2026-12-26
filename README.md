@@ -1,7 +1,12 @@
 # Liyunian 理与念
 
+理与念是一个个人开源项目。目前主要开发的是它的 UI 基座“格律”（Gelü，代码与目录名 `gelv`）：一套用 Rust 写的、以 token 驱动的闭集界面基座，设计约束见[格律设计文档](docs/design/liyunian-gelv/README.md)。产品页面与领域运行时排在基座之后，尚未开始。
+
+项目出于个人兴趣开发，没有公司、工期和汇报流程。开源协议与版权声明尚未选定，之后会补上。
+
 - [文档索引](docs/README.md)
 - [开发路线图](docs/roadmap.md)
+- [当前待办](docs/todo.md)
 - [格律设计文档](docs/design/liyunian-gelv/README.md)
 
 ## 开发

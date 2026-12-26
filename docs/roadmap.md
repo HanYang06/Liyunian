@@ -2,198 +2,151 @@
 
 相关：[格律设计文档](design/liyunian-gelv/README.md) · [当前待办](todo.md)
 
-> 设计文档回答“按什么约束建”，本文回答“先建什么、按什么顺序、每段何时算完成”。与设计文档冲突时，以设计文档为准；本文不改设计约束。
->
-> 依据说明：本路线图主要依据 [ui-foundation.md](design/liyunian-gelv/ui-foundation.md)、[foundation-scope.md](design/liyunian-gelv/foundation-scope.md)、[tokens.md](design/liyunian-gelv/tokens.md)、[engineering-foundation.md](design/liyunian-gelv/engineering-foundation.md)；其余子系统文档尚未逐篇复核，进入对应子系统前先按原文核对。
+> 设计文档说“按什么约束建”，这里只说接下来按什么顺序做、每段做到什么程度算完。与设计文档冲突时，以设计文档为准。
 
-## 1. 起点盘点
+## 现在在哪
 
 已经有的：
 
-- 设计基线：`docs/design/liyunian-gelv/` 共 19 份 Markdown（含索引），覆盖 Token 运行时、主题度量、盒模型/布局/排版/文本输入、颜色/抬升、焦点/无障碍/浮层/滚动/动效、26 个内核组件、工程基座。
-- 一批初值：`space.*`、`size.*`、`radius.*`、`border.*`（theme-metrics §5），排版角色（typography §3），动效时长（motion §2）。它们目前只在文档里，还没有进 KV 文件。
-- 工具链：Rust 1.99 stable（MSVC），edition 2024。
+- 设计文档：`docs/design/liyunian-gelv/` 下的 19 份，覆盖 Token 运行时、主题度量、盒模型/布局/排版/文本输入、颜色/抬升、焦点/无障碍/浮层/滚动/动效、内核组件和工程基座。
+- Token 核：`gelv/token/` 里的标量部分已经能用。key 语法、`RawValue`、JSON/TOML adapter、`SourceToken`、`Token<T>`、引用解析、`TokenStore`、`ThemeSnapshot`、`DemandSet`、错误模型，以及 Color、Length、Number、Duration、Easing、FontWeight、FontFamily 七种转换器都在，tokens.md §9 的运行时条款有自动化测试，标准 Cargo 检查通过。
+- 一批初始数值只写在文档里，还没进主题文件：`space.*`、`size.*`、`radius.*`、`border.*`、排版角色、动效时长与曲线、`layer.*`、`layout.*` 断点、`opacity.*`。其中 `border.hairline` 表示最细可见线，由渲染适配层按 1 物理像素解释，不进 KV 文件。
+- 仓库是标准 Cargo workspace：根 `Cargo.toml` 是 `Liyunian` 入口包与 workspace 根，成员是 `gelv/*`；Rust 1.99、edition 2024。
 
-还没有的：
+还缺的：
 
-- 代码：只有 `src/main.rs` 的 Hello world；没有 workspace、依赖、测试和 CI。
-- 主题数据：没有任何主题 KV 文件。颜色只有语义角色表、没有具体色值；字体族未选；elevation 配方是示意；JSON/TOML 谁是规范源未定。
-- 底座：未拍板。GPUI 0.3.0 是第一候选、iced 0.14 是对照；两者在目标平台上的中文排版、IME、无障碍（AccessKit → UIA）、DPI、截图确定性都还没有实测。
-- 产品定义：没有首个产品切片范围，也没有页面清单。设计文档自述“数值表和组件设计以后单独成文”。
+- **复合值还进不了主题文件。** `Shadow`、`TextStyle` 这类复合类型只在 `TokenValue` trait 上留了位置；现在的 KV adapter 会把普通嵌套对象全部展平成点分 key，写不出一个完整的复合值；引用解析只追顶层 key，复合值内部的 `$ref`（比如 `elevation.*` 里的 `color.shadow.*`、`surface`、`border`，`type.*` 里的字体角色）不会被解析；`Length` 拒绝负值，而阴影偏移和 `spread` 可以是负的。
+- **规范主题文件还读不了。** 主题的规范格式是 CSS 自定义属性方言，`gelv/token/` 目前只有 JSON 与 TOML 适配器，还没有 CSS 适配器。
+- **主题数据还没有。** 没有 `themes/` 目录。颜色只有语义角色表、没有色值；字体族没选；elevation 配方只是示意；`color.shadow.*`、`color.state.*`、`font.*` 这些被子系统引用的角色还没登记。
+- **底座还没选。** GPUI 0.3.0 和 iced 0.14 都还没在目标平台上实测过中文排版、IME、无障碍、DPI 和截图确定性。
+- **开源协议与版权声明还没定。**
+- **产品页面与页面清单还没有。** 按设计顺序，它们排在基座和内核组件之后。
 
-因此：**唯一不被任何未决事项阻塞、且是后续一切前置的工作，是 Token 核。** 视觉数值与底座核实可以并行；底座擂台排在 Token 核之后，用真实的 token 核去比，而不是另起一套 demo。
+所以顺序是：先补齐 token 核的复合值表达力（M1.5），再填一份能真实跑起来的主题（M2），然后用真实的 token 核与主题比较底座（M3），接着按依赖铺基座原语（M4）、内核组件与陈列室（M5），最后才是集成样例与业务页面（M6）。
 
-## 2. 排期原则
+已经定下的两个取舍：主题规范格式用受限的 CSS 自定义属性方言（`themes/*.css`：`:root` 规则、`--token-name: value;` 声明、`var(--token)` 引用，不引入选择器、级联与继承；复合值用带类型的值形式，细节由 M1.5 契约定下），JSON 与 TOML 适配器只保留兼容测试与内嵌源用法；目标平台先按 Windows 做，已有的测试镜像与 UIA/Narrator 验收都按 Windows 来，以后扩平台再说。
 
-1. **先解耦，再绑定底座。** Token 核不依赖任何 UI 框架；先把它做成 `gelv/token` 里的独立 crate，擂台直接使用它。
-2. **按依赖铺层，不用演示倒推实现。** 原语按 foundation-scope §4 的顺序建立，每层对照自己的验收条款；集成检查只在该层所需的基础能力成立之后做。缺能力就回基座补，不为让某个页面先跑起来去临时绕过。
-3. **护栏随里程碑生长，不后置。** 对应子系统交付时，它自己的测试、基线、导出检查一起交付；工程基座的门禁不必在第一个里程碑全量搭好，但也不能拖到最后统一补（触发点见 §6）。
-4. **业务页面最后。** 内核组件不满足完成定义，不进入产品页面；并且按 foundation-scope §4，内核组件与陈列室补齐后才允许业务页面开工。产品页面只在基座上组合，缺能力回基座补。
+## 顺手先做的事
 
-## 3. 里程碑总览
+这些不挡上面的主线，想到就可以先做：
 
-| 里程碑 | 内容 | 规模（单人全职，量级） | 前置 | 主要出口 |
-| --- | --- | --- | --- | --- |
-| M0 | 决策与仓库骨架 | S，1–2 天 | — | 开工前问题有结论；workspace 与最小 CI 可跑 |
-| M1 | Token 核 | M，1–2 周 | M0 | tokens.md §9 验收全过 |
-| M2 | 最小主题数据 | S–M，2–4 天，可与 M1 并行 | M0 | 四个 profile 预热通过、对比度受检 |
-| M3 | 底座擂台与拍板 | L，2–4 周（限时） | M1、M2 | 报告 + 一个底座决定 |
-| M4 | 基座原语（按子系统顺序） | XL，6–10 周 | M3 | 各子系统验收通过；只用公开 API 的薄样例验证组合 |
-| M5 | 内核组件与陈列室 | XL，8–12 周，分批 | M4 | 逐个组件满足完成定义 §7 |
-| M6 | 集成样例与业务页面 | L+ | M5 全部完成 | 5 个薄样例通过后，业务页面开工 |
+- 定开源协议，补 `LICENSE`、版权声明，把 `license` 字段写进 `Cargo.toml` 和 README。协议与署名需要项目作者拍板。
+- 花一两天预检 GPUI 0.3.0 与 iced 0.14：中文排版、IME、AccessKit / UI Automation、DPI、截图确定性、圆角裁剪下的多层阴影、浮层、滚动虚拟化。只记结论，不写生产代码。
+- 补一个真实使用公开常量句柄的样例，人工核对 rust-analyzer 的补全、跳转与重命名（tokens.md §9 第 8 条）。
 
-> 规模只是量级提示，不是承诺、不是考核目标，也不能反过来压缩完成定义。M4/M5 的估算高度依赖 M3 选出的底座与团队人数；若只有一人，M4+M5 是最大的一段。排期与完成定义冲突时，以完成定义为准。
+## 怎么推进
 
-### 代码与 workspace 的组织
+开发以里程碑为单位，每个里程碑拆成可以并行的小任务。lead 负责派发任务和代码审查，不承担整块实现；实现由可复用的 agent 按方向完成。并发只受工具与机器上限约束，不设人为并发上限，任务就绪就派。
 
-仓库根目录是标准的 Cargo 工程：根 `Cargo.toml` 既是 `Liyunian` 入口包，也是整个 workspace 的根；成员列在 `[workspace] members` 里（当前为 `gelv/token`）。`gelv/` 是放各子系统 crate 的普通分组目录，它们共享根的一份 `Cargo.lock` 与 `target`。根目录的 `cargo check`、`cargo test`、`cargo run` 以及 rust-analyzer 因此都能直接工作。
+- 任务以完整交付为完成：实现、测试、对应文档和验收结果一起到位。只完成一部分就只报一部分，不勾掉里程碑条目。
+- 同一个方向的 agent 长期复用，完成一个任务后继续接该方向的下一个任务，不因为任务结束就弃用。
+- 每个任务在从 `main` 切出的独立 worktree 与分支里做，开工前写明独占的文件或目录。worker 在自己的分支上直接提交；lead 审查 diff 与验收，通过后由 worker 用 `git merge --no-ff` 把分支合回 `main`，不 rebase、不 squash，保留分支上的分叉历史；合并后删除 worktree，分支保留。
+- 用工单和 Timeline 记录任务；任务就绪就派，依赖未满足的压住；前一任务的契约（语法、类型、公开接口）定下来，依赖它的任务才开工。
+- `Cargo.toml`、`AGENTS.md`、本文件与待办这类手改共享文件只有 lead 能改；worker 需要时提给 lead。`Cargo.lock` 随造成改动的分支提交，合并冲突由合并者按实际依赖解决。
+- 不做 PR：没有外部审阅者，lead 的本地审查就是审查；直接在本地合并，再把 `main` 推到 `origin`，避免远端的合并方式破坏历史。
+- 任务先跑受影响范围内的检查；每个里程碑收口时在 `main` 上跑完整标准检查，并让独立验收 agent 对照设计文档和完成定义复验。标准检查不通过不算完成。
+- 设计文档是约束来源；实现证明某条机制不成立时，先改设计文档，再改代码与测试。
+- 一个里程碑的“做完的样子”全部成立才进入下一个。M3 的底座决定出来前不写生产原语，M5 全部满足完成定义前不写业务页面。
 
-| 目录 | crate / 职责 | 建立于 |
-| --- | --- | --- |
-| `gelv/token/` | Token 运行时：`Token<T>`、`SourceToken`、adapter、store、snapshot；不依赖任何 UI 框架 | M1 |
-| `gelv/metrics/` | 主题 profile、度量 token 族、逻辑单位与缩放（theme-metrics） | M4 |
-| `gelv/box/` | 唯一盒模型、测量与排布协议 | M4 |
-| `gelv/layout/` | HStack/VStack、Grid、Spacer、SplitPane、Adaptive | M4 |
-| `gelv/typography/` | 字体角色、排版角色、测量、断行与绘制 | M4 |
-| `gelv/text-input/` | 编辑会话、选区、IME 组字、撤销重做、剪贴板 | M4 |
-| `gelv/color/` | sRGB 颜色值、语义颜色角色、表面层级与状态层 | M4 |
-| `gelv/elevation/` | 抬升等级、阴影配方与渲染契约 | M4 |
-| `gelv/focus/` | 焦点模型、键盘激活、快捷键分发、指针捕获 | M4 |
-| `gelv/accessibility/` | 语义树、角色/名称/状态/动作、播报（AccessKit 桥） | M4 |
-| `gelv/overlays/` | 浮层宿主、锚定避让、层级、模态与焦点生命周期 | M4 |
-| `gelv/scrolling/` | ScrollArea、滚动链、滚动条、虚拟化契约 | M4 |
-| `gelv/motion/` | 时长与曲线、标准过渡、减少动态效果 | M4 |
-| `gelv/components/` | 26 个内核组件 | M5 |
-| `gelv/gallery/` | 陈列室（开发用应用） | M4 |
-| 根包（`src/`） | `Liyunian` 入口可执行程序 | 已有 |
+## 第一批并行线
 
-子系统目录名与切分是草案；完整开发后它们不一定真的各自独立，可能聚合成较少的几个 crate。哪个子系统单独成 crate、哪个与相邻子系统合并，等 M3 底座拍板与 M4 实作时确认。新增子系统时把它作为成员加入根 `[workspace] members`，不另起独立 workspace。Token 核最先建立；其余在对应里程碑建。
+M1.5 的复合值契约是 M2 复合主题与 M3 之前的硬前置，先定下 KV 写法与转换接口，再实现 Token 核。与它同时开工的有三条不依赖它的线：
 
-第三方的共享依赖写在根 `Cargo.toml` 的 `[workspace.dependencies]`，成员用 `.workspace = true` 引用；跨 crate 依赖写 path；`Cargo.lock` 只有根一份并提交进仓库。底座适配层（把选定的 UI 框架包在格律 API 之后）的归属在 M3 拍板后再定，可能是单独 crate，也可能落在各子系统内部。`themes/` 是主题 KV 数据，`experiments/` 是底座擂台等一次性原型（做完即弃，不进入生产），二者都不是 crate。
+- **主题（M2）**：选色板、字体族与回退链、标量度量与配方，建 `themes/`；`gelv/theme/` 承担必需语义角色清单、引用检查、对比度检查与 token 值清单导出，主题语义不塞进 Token 运行时。标量部分在 M1.5 期间就能做，复合值等契约落地后再写。
+- **底座预检（M3 前置）**：GPUI 0.3.0 与 iced 0.14 各做一遍能力预检，只记录结论，不写生产代码。
+- **工程杂项**：开源协议与版权（需要项目作者拍板）、最小 CLI/示例、rust-analyzer 使用样例。
 
-工具链固定在仓库根的 `rust-toolchain.toml`：Rust 1.99.0，附带 clippy、rustfmt、rust-analyzer、llvm-tools 与 rust-src。根 `Cargo.toml` 的 `[workspace.lints]` 统一 lint 规则（禁 unsafe、要求公开项文档、clippy all + pedantic）；`deny.toml` 用 cargo-deny 管许可证、安全公告、重复版本与依赖来源；属性测试用 proptest，快照测试用 insta 与 cargo-insta；cargo-nextest、cargo-machete、cargo-llvm-cov 作为可选的加速与体检工具。日常检查使用标准 Cargo 命令：`cargo check`、`cargo test --workspace`、`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`、`cargo fmt --all -- --check`、`cargo deny check`；不额外维护脚本。
+预检定论、M1.5 与能跑的主题都到位后开 M3 擂台。底座定下来后，M4 按原语子系统分线并行：适配层与测试环境、度量与颜色、Box 与排版、布局、焦点键盘与指针、文本输入、状态层与动效、抬升与阴影、浮层、滚动与虚拟化；每个子系统一个所有者。M5 按四批做，同批组件分给不同任务，陈列室与基线随组件一起交付。
 
-### M0 · 决策与仓库骨架（1–2 天）
+## M1.5 · 复合值契约
 
-做什么：
+先在 Token 核里把复合值的表达和解析补齐，仍然不依赖任何 UI 框架。
 
-- 收敛 §5 中“M0/M1 前”必须拍板的决策，记进 `docs/decisions/`（一条一个文件，写清背景、选项、结论、影响）。
-- 保持根目录为标准 Cargo 入口包 + workspace 根；`.gitignore` 忽略任意层级的 `target/`。
-- 建立 `gelv/token/` crate（`gelv/token/Cargo.toml`，包名 `gelv-token`）并加入根 workspace，准备 `themes/`、`docs/decisions/`。
-- 本地检查用标准 Cargo 命令：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`、`cargo test --workspace --locked`、`cargo deny check`。
-- 对底座做一次时间盒预检（见 §7），不写生产代码。
+- 定主题文件的规范写法：受限的 CSS 自定义属性方言（`--token-name` 的连字符对应 key 的句点，`var(--token-name)` 对应引用；不接受 `:root` 之外的选择器、级联、继承、`calc()` 与 `var()` 回退）；同时统一排版角色 key 的合法命名（`type.bodyStrong` 目前不符合仅小写的 key 语法）。
+- 定复合 token 的写法：CSS 里用带类型名的值形式（如 `text-style(...)`、`shadow-layer(...)`、`elevation(...)`），JSON/TOML 里用带 `$type` 的等价映射；普通嵌套对象仍照旧展平，类型名与字段名按 elevation.md §3、typography.md §3 在 tokens.md 冻结。
+- 让转换器能拿到解析上下文，使 `Map`/`List` 里的 `$ref` 按与顶层 key 相同的规则追链、查环、查类型。
+- 有符号长度：给阴影偏移、`spread`、字距这些明确允许负号的字段一个类型或转换路径；普通 `Length` 仍然拒绝负值。
+- 实现 Shadow、TextStyle 等复合类型与转换器，字段按 elevation.md §3 与 typography.md §3；elevation 的 surface/border 配对按 elevation 文档。类型 v0 先放在 `gelv-token`，以后子系统立起来再看是否迁移。
+- 实现 CSS 适配器（受限方言），接入 `SourceToken` 与 `TokenStore`；JSON/TOML 适配器同步支持复合值的等价写法，三种适配器对同内容的主题得出相同结果。
+- 复合值的错误要能指出 key 和出错字段路径，保留原始值摘要。
+- 更新 tokens.md 与 ui-foundation.md，写清 CSS 规范写法、复合值写法、嵌套引用与错误规则；补单元测试、属性测试（嵌套环、字段类型不符、缺字段）与 insta 快照。
 
-完成判据：§5 里标 M0/M1 的决策都有结论；上述标准 Cargo 命令在仓库根目录全部通过；README 能指引到设计文档与路线图。
+做完的样子：`type.*` 和 `elevation.*` 能真实写进 CSS 主题文件并通过 prepare；同一主题用 JSON/TOML 的等价写法得到相同结果；复合值里的引用前向、后向都能解析，嵌套环被拒绝；字段缺失或类型不符时能报出 key 和字段路径；标准 Cargo 检查通过。
 
-### M1 · Token 核（1–2 周）
+## M2 · 最小主题数据
 
-按 [tokens.md](design/liyunian-gelv/tokens.md) 实现独立 crate，不含任何 UI 依赖。建议内部顺序：
+给 Token 核一份能跑起来的主题，也给底座比较准备素材。标量选值和字体选型可以在 M1.5 期间先做，复合 token 等 M1.5 完成后再写。
 
-1. key 语法与 `RawValue` / `KvBatch` / 诊断结构。
-2. JSON、TOML adapter（同内容同结果）；`SourceToken`；挂载顺序、同源重复报错、跨源覆盖。
-3. `Token<T>` 常量句柄（`const fn new(key)`、不实现 Deref）与类型化 `get`。
-4. 引用解析（前向/后向、成环、类型一致）；`TokenValue` trait 与 v0 标量转换器：Color、Length、Number、Duration、Easing、FontWeight、FontFamily。
-5. `TokenStore` builder：挂载 → 读取 → 合并 → 需求 → 预热 → 冻结；`ThemeSnapshot` 不可变、只读、已缓存。
-6. 需求集合收集 API（按 M0 的决定）与错误模型（源 / 阶段 / key / 期望类型 / 原始值摘要）。
+- `themes/` 下放 base 与 light / dark / light-high / dark-high 四个 profile，用 CSS 自定义属性写；主题语义（必需角色、引用检查、对比度、导出）放 `gelv/theme/`，Token 运行时保持通用。
+- 标量：选色板，填齐全部 `color.*` 语义角色，补登 `color.shadow.*`、`color.state.*`、`color.selection.*` 等被引用的角色；space / size / radius / border（不含 hairline）/ opacity 按已有初值或调整后的值落盘；motion 曲线、`layer.*`、`layout.*` 断点按文档初值转录。
+- 字体：`font.*` 字体角色与有序回退链；`type.*` 排版角色按 typography.md 的字段写成复合值。
+- 抬升：四级 elevation 配方与 surface / border 配对，写成复合值，含 `color.shadow.*` 引用。
+- 必需语义角色清单与引用检查：四个 profile 的角色一一对应；角色改名后能发现残留引用。
+- 对比度自动检查：按 color-surfaces §6 的矩阵覆盖正文、弱文本、边框、焦点环与各表面，以及 hover / pressed / selected / disabled 状态层叠在对应底色上的合成结果；高对比主题用更高门槛。
+- 导出 token 值清单，供陈列室与擂台使用。
 
-完成判据：tokens.md §9 逐条有自动化测试；预热后 `get` 不再访问源；主题切换/热重载是整快照替换；crate 无全局可变主题。
+做完的样子：四个 profile 全部通过 prepare（缺一个角色、字段缺失或类型不对都会失败）；对比度检查通过；引用检查能发现改名残留；能导出一份 token 值清单。theme-metrics §7.5 的截图验收，以及 §9 里依赖渲染的缩放、组件条款，留给 M4。
 
-注意：复合类型（Shadow、TextStyle、Layer）可在 M2 再补，但 `TokenValue` 的设计要先容得下它们。
+## M3 · 底座选型
 
-### M2 · 最小主题数据（2–4 天，可与 M1 并行）
+用 M1.5 的 token 核和 M2 冻结的主题快照 v1，按 ui-foundation.md §5–§7 与 foundation-scope.md §4.2 的清单，在 GPUI 0.3.0 和 iced 0.14 上各做同一张模拟页面并记录数据。主题能跑起来就可以开擂，不等 M2 的视觉打磨、引用检查和导出完善。这是选型原型，不演变成生产架构。
 
-给 Token 核一份能真实跑起来的主题，也给擂台准备素材。
+特别留意：
 
-- 定规范格式（JSON 或 TOML 二选一，另一格式只做兼容测试）；`themes/` 下放 base + light / dark / light-high / dark-high。
-- 补上文档里没有的具体值：全部 `color.*` 语义角色的色值、字体族选型与许可（含中文回退）、elevation 各级数值配方、motion 曲线、`layer.*`、`layout.*` 断点、`opacity.*`。已有初值的（space / size / radius / border / typography / duration）直接落盘。
-- 实现复合类型转换（Shadow、TextStyle）并通过预热。
-- 对比度自动检查（color-surfaces §6 与验收条款）。
+- 中文输入与无障碍：IME 组字、选区、剪贴板、撤销重做，以及 AccessKit / UI Automation 能否从底座暴露。语义桥不成立时，要算上自建适配层的成本。
+- 截图确定性：固定字体、固定 DPI、GPU 差异。“能截图回归”本身就是选型门槛。
+- 邮件正文嵌入：按 ui-foundation §7 提前验证，或明确接受早期降级。
 
-完成判据：四个 profile 全部通过 prepare（缺角色/类型错即失败）；对比度检查通过；能导出一份 token 值清单供陈列室/擂台使用。
+还要覆盖：Box / 布局与测量、圆角裁剪下的多层模糊阴影、浮层与滚动虚拟化、DPI 与缩放来源、文本塑形/断行库的归属、可注入时钟与减少动态效果来源；以及 component-api §8 的五段真实调用样例（邮件列表行、写邮件表单、删除确认框、三栏工作台、设置页）在两边都用同一套调用语法成立。
 
-### M3 · 底座擂台与拍板（2–4 周，限时）
+做完的样子：有一份带截图、数字和结论的选型报告；选定一个底座；写清已知短板和应对办法；并得出 M4 需要的事实：适配层放哪、crate 怎么切、截图环境和容差、文本塑形与断行归谁、无障碍桥方案、UiScale 来源、时钟与减少动态效果来源、组件 API 的精确签名与句柄归属、性能预算初值。原型不保留为产品代码。
 
-按 [ui-foundation.md](design/liyunian-gelv/ui-foundation.md) §5–§7 的清单，用 M1 的 token 核和 M2 的主题，在 GPUI 0.3.0 与 iced 0.14 上各做同一张模拟页面并记录数据。这是选型原型，不演变成生产架构。
+## M4 · 基座原语
 
-要特别留意的三件事：
+在选定的底座上先立适配层边界，再按下面的顺序做；每一步对照对应设计文档的验收条款。
 
-- **中文输入与无障碍**：IME 组字、选区、剪贴板、撤销重做，以及 AccessKit / UI Automation 能否从底座暴露。若候选底座的语义桥不成立，评估要包含“自建适配层”的成本。
-- **截图确定性**：固定字体、固定 DPI、GPU 差异；“可截图回归”本身就是选型门槛。
-- **邮件正文嵌入**：按总纲 §7 提前验证或明确接受降级。
+1. **适配层边界、API 封口与确定性测试环境。** 第一个公开原语出现时就建立。公共 API 不导出底座类型、原始样式字段与绘制接口；加导出检查和“禁止裸样式”的 compile-fail 测试。固定字体、固定 DPI 与缩放的测试环境，统一的输入事件脚本，可控时钟。第一个绘制原语（Box 的边框、圆角、裁剪）出现时建立截图与几何基线。
+2. **度量与颜色值。** UiScale、逻辑单位、取整、hairline、跨显示器重建（数值部分可以在 M3 期间先写）；sRGB 颜色值、语义角色解析、source-over 合成与对比度矩阵。颜色值先做，因为 Box 的边框、背景和文字绘制马上要用。
+3. **Box 核心与排版并行。** Box：测量/排布协议、Hug/Fill/Fixed、min/max、裁剪、命中几何。排版：字体注册与回退、塑形、断行、截断、测量、基线、绘制。Box 给排版提供通用测量接口，排版的文本测量与基线接回 Box。Box 的文本相关验收等排版接上后再补，不等完整 Box 验收才开始排版。
+4. **布局原语。** HStack / VStack / Grid / Spacer / Adaptive 先做，只依赖 Box 协议。SplitPane 的拖拽、键盘与指针捕获等焦点和指针就绪后再接。Adaptive 换断点时保留滚动位置、焦点和输入状态。
+5. **焦点、键盘与指针。** 焦点模型、焦点可见性、Tab 顺序、焦点作用域、键盘激活、快捷键分发（先留出编辑与 IME 的上下文钩子）、指针捕获与命中测试。无障碍语义词汇和树从 Box 与第一个原语起就跟着长；焦点就绪后接上 focused 状态与动作；平台桥按 M3 的结论接入 UIA。
+6. **文本输入：先内核，再接接线。** 编辑内核（grapheme 边界、选区、编辑命令、撤销重做、剪贴板语义、事务、IME 会话状态）在排版就绪后就能写和单测。接线（焦点、IME 优先于快捷键、指针选择与拖动、光标/选区滚入视野、选区颜色、无障碍 textbox 语义）要等焦点、颜色、滚动与无障碍就绪。文本输入以接线完成算交付。
+7. **状态层与动效运行时。** 交互状态层（hover / pressed / selected / focus-visible / disabled / loading / invalid）在颜色与焦点/指针之后建立，值统一来自 token。动效运行时（时长与曲线求值、过渡运行器、中断重定向、减少动态效果、可控时钟）在底座与度量之后尽早建立，不放到最后；标准过渡目录随着颜色反馈、焦点环、浮层进退、滚动条淡出这些消费者补齐。
+8. **抬升与阴影。** 颜色、Box 圆角和裁剪、M3 核实过的阴影渲染能力之后，再做四级 elevation；阴影与表面色调、细边线配对。涉及滚动容器、嵌套浮层、裁剪父容器的验收等滚动与浮层就绪后再做。
+9. **浮层。** 浮层宿主与层级，锚定、边界避让、翻转/平移与视口约束，生命周期与关闭原因（Esc、点击外部、按下释放不误关），模态遮罩、焦点陷阱、初始焦点与归还、背景 inert，无障碍语义，退场动效，内部超长内容滚动。依赖 Box 几何、焦点、无障碍、动效与颜色/阴影。
+10. **滚动与虚拟化。** ScrollState、裁剪视口、滚轮/触控板/键盘滚动，滚动条（指针捕获与动效淡出），焦点滚入视野与滚动锚定，虚拟化契约（稳定 key、可变高度测量修正、逻辑焦点与选区保持、无障碍总数与索引），最后是 VirtualList 机制。浮层和滚动会互相用到：滚动里开浮层、浮层关闭回到同一逻辑项，契约先定，交叉验收等两边都落地后再做。
 
-完成判据：一份含截图、数字与结论的选型报告；一个明确的底座决定；已知短板及其应对（适配层 / 降级 / 等待）。原型打完分后不保留为产品代码。
+做完的样子：各子系统设计文档里的机制条款通过；用只依赖公开原语和原语级 API 的夹具或薄样例（例如用原语搭出的表单布局与列表骨架，不依赖 M5 的组件）验证键盘能走通、中文能输入、四主题和 100–200% 缩放成立。写成组件行为的条款（菜单/Select、TextField、VirtualList 组件壳、嵌套浮层等）归 M5，对应组件交付时验证。
 
-### M4 · 基座原语（6–10 周）
+## M5 · 内核组件与陈列室
 
-按 [foundation-scope.md](design/liyunian-gelv/foundation-scope.md) §4 与 [ui-foundation.md](design/liyunian-gelv/ui-foundation.md) §8 的顺序，在选定底座上先立适配层边界，再逐个子系统实现，并对照各自设计文档的“验收”一节验收：度量与 Box → 排版与文本输入 → 颜色/状态层 → 焦点与键盘 → Elevation/阴影 → 浮层与层级 → 滚动与虚拟化 → 动效。
+按依赖分四批。每批做完，组件要同时满足 engineering-foundation.md §7 的完成定义，才算完成：
 
-- 固定字体/固定 DPI 的截图与几何基线，在第一个绘制原语（Box 的边框、圆角、裁剪）出现时建立，不等组件。
-- API 导出检查与“禁止裸样式”的 compile-fail 测试，从适配层与第一组公开原语起就存在。
-- 早期可以做小范围纵向冒烟（例如主题快照 → 一个 Box → 一段文字 → 焦点），它的定位是验证适配层与快照边界的**风险探针**，不是里程碑交付物，不计入任何完成判据，不作为进度展示；探针里任何为了“先跑起来”而绕过公开 API 的代码都不允许留进代码库。
-- 不先做 `Text`/`Button`/`TextField` 的骨架来倒推原语顺序；这些属于 M5，等原语成立后按完成定义实现。
+1. **展示与操作**：Text、Icon（先定图标集规格：网格、描边、光学对齐与来源）、Image（先定解码与资源策略）、Surface、Divider、Badge、Button、IconButton。
+2. **输入（不含 Select）**：字段框架（label / description / error 与无障碍关联），然后 TextField、TextArea、Checkbox、Radio（含 RadioGroup）、Switch。
+3. **组织与集合**：ListRow、Tabs、ScrollArea、SplitPane、VirtualList（公开组件壳，机制在 M4）。
+4. **浮层与反馈**：Tooltip、Popover、Menu、Dialog、Toast（先定队列与宿主职责）、Spinner、Progress；最后做 Select，它依赖浮层、Listbox 契约、typeahead 和虚拟列表。
 
-完成判据：各子系统设计文档的验收条目通过；一个不含业务数据的薄样例（例如设置表单或收件箱骨架）只用公开原语与原语级 API 搭出来，键盘可走通、中文可输入、四主题与 100–200% 缩放成立。薄样例是验收夹具，不是产品页面。
+每批同时产出：陈列室条目（全部变体、状态、四主题、四缩放、长中文）、截图与几何基线、无障碍语义树快照、事件与键盘测试。分批只是施工上的先后，不代表可以提前开业务页面：内核组件和陈列室补齐后（M6）才写业务页面。
 
-### M5 · 内核组件与陈列室（8–12 周，分批）
+进入对应批次前还要补几份设计件：图标集规格与来源、字段框架、RadioGroup、Listbox、Toast 队列与宿主、图片解码与资源策略。它们现在散落在内核组件文档与子系统的引用里，没有独立规格。
 
-按依赖分批，每批结束后组件必须同时满足 [engineering-foundation.md](design/liyunian-gelv/engineering-foundation.md) §7 的完成定义才勾掉：
+## M6 · 集成样例与业务页面
 
-1. 展示与操作：Text、Icon、Image、Surface、Divider、Button、IconButton。
-2. 输入：TextField、TextArea、Checkbox、Radio、Switch、Select。
-3. 组织与集合：Tabs、ListRow、ScrollArea、VirtualList、SplitPane。
-4. 浮层与反馈：Tooltip、Menu、Popover、Dialog、Toast、Spinner、Progress、Badge。
+先做 engineering-foundation §4.5 的 5 个薄样例（邮箱式多栏 + 虚拟列表、工作区三栏、设置/表单、删除确认模态流、长中文编辑），只验证原语组合与 API 成立。之后才写真实产品页面与领域运行时（存储、同步、邮件协议等，都不在格律里）。
 
-每批同时产出：陈列室条目（全部变体/状态/四主题/四缩放/长中文）、截图与几何基线、无障碍语义树快照、事件与键盘测试。完成定义逐组件适用：一个组件必须满足 §7 全部条款才算完成。分批只是施工组织，不构成提前开业务页面的理由——开工前置按 foundation-scope §4，内核组件与陈列室补齐后（M6）才允许业务页面。
+## 一直适用的几条做法
 
-### M6 · 集成样例与业务页面
+- Token 核不依赖任何 UI 框架；只有一个底座；页面拿不到裸样式、裸颜色、裸尺寸和底座类型，缺能力就回基座补。
+- 子系统交付时把自己的测试、基线和检查一起带上，不拖到最后补。
+- 不拿 demo 或“先凑个能跑”倒推实现；一个组件是否完成，只看 design 文档的验收条款和 engineering-foundation §7 的完成定义。
+- 实现如果证明某条设计不成立，先改设计文档再改代码与测试。
+- 这些都是为了自己用着顺手、代码将来还能改，不是为了走流程或给别人看。
 
-先做 engineering-foundation §4.5 的 5 个薄样例（邮箱式多栏 + 虚拟列表、工作区三栏、设置/表单、删除确认模态流、长中文编辑），它们只验证原语组合与 API 成立。之后才写真实产品页面与领域运行时（存储、同步、邮件协议等，均不在格律内）。
+## 几个容易低估的地方
 
-## 4. 并行线与关键路径
-
-- **关键路径**：M0 → M1 → M3 → M4 → M5 → M6。
-- **并行 A（设计侧）**：M2 的主题数值/字体选型可与 M1 并行；M0 一结束就能开始，别等 M1 做完。
-- **并行 B（风险核实）**：GPUI / iced 在目标平台上的能力预检放在 M0，用一两天换掉“擂台做完才发现硬伤”的风险。
-- **贯穿**：工程护栏（§6）、文档与决策记录。
-
-## 5. 开工前要拍板的决策
-
-| # | 决策 | 最晚时点 | 建议 / 说明 |
-| --- | --- | --- | --- |
-| 1 | 目标平台与首发窗口形态 | M0 | 验收基线（Windows 测试镜像、UIA/Narrator）已隐含 Windows 首发，需明确确认；它直接决定擂台的评估权重 |
-| 2 | 底座候选名单是否维持 GPUI / iced | M0 预检后、M3 拍板 | 先做 1–2 天能力预检再决定是否调整候选 |
-| 3 | 需求集合（demand set）怎么收集 | M1 编码前 | 建议 v0 用显式登记 + 构建阶段累积的 builder API，不自动注册、不扫源码；等组件出现再评估是否需要宏 |
-| 4 | 真实主题的规范格式（JSON 还是 TOML） | M2 | 另一种只做适配器兼容测试；两种都能读，不代表两种都要维护 |
-| 5 | 字体族选型与许可 | M2 | 工程基座要求打包固定字体、截图不用系统字体；中文字体与许可证要一并确认 |
-| 6 | workspace 结构与 crate 命名 | M0 | 根目录是标准 Cargo workspace（根包 `Liyunian`）；`gelv/` 是成员 crate 的分组目录；当前成员 `gelv/token`（包名 `gelv-token`） |
-| 7 | 截图回归在哪里跑 | M4（第一个绘制原语前） | 固定 Windows 镜像，还是统一参考渲染器 + 容差；先定环境再建基线 |
-| 8 | 第一个产品切片 | M5 前，仅用于排优先级 | 从产品侧选一个最小切片（例如快速捕获 + 收件箱），只用来决定组件分批的先后；不授权提前写产品页面，不改变组件完成定义 |
-| 9 | Token 标量值类型（Color、Length、Number、Duration、Easing、FontWeight、FontFamily）放在哪个 crate | M1 编码前 | 建议 v0 先放在 `gelv-token`；等 color / metrics / typography / motion 子系统建立后再决定迁移或复用 |
-
-其中 #3 在实现时还有一层技术选择：异构句柄（`Token<Color>` 与 `Token<Length>`）要能进入同一个需求集合，需要类型擦除（例如 `ErasedToken` + 转换器函数指针 / TypeId）。这不改变设计文档的三对象边界，但要在 M1 里先定 API。
-
-## 6. 工程护栏的启用时点
-
-| 触发点 | 启用的护栏 | 依据 |
-| --- | --- | --- |
-| M0 | fmt / clippy / test；决策记录 | 工程基座 §8 快速层 |
-| M1 | token 单元/不变量测试；API 文档 | tokens.md §9 |
-| M2 | 主题校验、对比度检查 | color-surfaces 验收 |
-| M4（第一个绘制原语起） | 固定字体/固定 DPI 的截图与几何基线；API 导出检查 | engineering-foundation §3、§4.3、§6 |
-| M4（排版/输入、浮层/滚动子系统交付时） | 键盘/IME 脚本测试、语义树快照、浮层/滚动专项回归 | engineering-foundation §4 |
-| M5（VirtualList 起） | 性能基线与预算（先测后定） | engineering-foundation §5 |
-| M6 | 集成样例与 UIA/Narrator 冒烟门禁 | engineering-foundation §4.4、§4.5 |
-
-## 7. 主要风险
-
-- **底座的平台成熟度**：若目标平台是 Windows，GPUI 0.3.0 的版本年轻和 Windows 支持成熟度需要实测（IME、UI Automation、DPI、字体回退）。这是最可能推翻排期的单点。对策：M0 预检 + M3 限时 + 预先承认缺口/适配成本。
-- **范围总量**：26 个组件的“全部状态 × 四主题 × 四缩放 + 截图/语义/性能”工作量很大。对策：按子系统依赖顺序实现、组件分批推进、逐个按完成定义验收；不设演示节点来倒逼范围；估算只用于预期管理。
-- **排期冲动**：拿可见 demo 或周数倒推，很容易滑向“先凑个能跑”。对策：里程碑出口只认设计文档的验收条款与完成定义，“能演示”不是出口条件；任何被包装成“基础能力”的临时实现都不算数。
-- **主题数据被低估**：颜色值、字体、阴影配方都要人定，不是“填个表”。对策：M2 作为独立里程碑，M0 就启动设计侧。
-- **适配层泄漏**：禁止页面拿到底座类型/裸样式，意味着要有一层干净的 adapter，底座不会自动满足。对策：M4 一开就立 API 边界并加导出检查。
-- **范围外的东西提前混入**：HTML 邮件正文、富文本、复杂表格、领域运行时都不在基座。对策：M6 之前不碰；需要时单独立项。
-- **文档与实现分叉**：实现若证明某条机制不成立，先改设计文档再改代码（工程基座 §9）。对策：决策记录 + 每里程碑回写文档。
-
-## 8. 下一步
-
-是否现在开工、以及是否先把设计文档逐篇审一遍，待你确认后再动代码。若确认开工，按 [todo.md](todo.md) 的 M0 清单：先拍板、建 workspace、做底座预检；随后并行启动 M1（Token 核）与 M2（最小主题数据）。
+- 复合值契约是 M2 之前的硬前置；不先补它，`type.*` 与 `elevation.*` 写不进 KV。
+- 底座的平台成熟度是最可能改变顺序的一件事：GPUI 0.3.0 在 Windows 上的 IME、UI Automation、DPI、字体回退要实测，GPUI 与 iced 各有短板。
+- 26 个组件，每个都要全部状态 × 四主题 × 四缩放 × 截图/语义/性能，量不小；按依赖一步步做，别先铺默认态。
+- 颜色、字体、回退链、阴影配方是真正的设计活，不是填表。
+- 适配层容易漏底座类型和裸样式，从第一个原语起就守住。
