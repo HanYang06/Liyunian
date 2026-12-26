@@ -1,0 +1,2 @@
+CLIPBOARD_READ: Some("Liyunian-iced-preclip")
+CLIPBOARD_SELFTEST: PASS

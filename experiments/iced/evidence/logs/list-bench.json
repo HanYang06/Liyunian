@@ -1,0 +1,52 @@
+{
+  "note": "只测构建+一次 RedrawRequested 的耗时，含文本段落创建与布局；用于比较线性趋势，不作为预算。",
+  "profile": "debug",
+  "renderer": "tiny-skia",
+  "results": {
+    "non_virtualized_100": {
+      "items": 100,
+      "representative_ms": 5.0969,
+      "samples_ms": [
+        7.9291,
+        5.2727,
+        4.7905999999999995,
+        4.7244,
+        5.0969
+      ]
+    },
+    "non_virtualized_1000": {
+      "items": 1000,
+      "representative_ms": 51.8792,
+      "samples_ms": [
+        65.33319999999999,
+        45.3998,
+        49.735,
+        51.8792,
+        54.4091
+      ]
+    },
+    "non_virtualized_10000": {
+      "items": 10000,
+      "representative_ms": 555.3477,
+      "samples_ms": [
+        555.3477,
+        587.4855,
+        562.8417999999999,
+        474.8722,
+        485.9637
+      ]
+    },
+    "virtualized_prototype": {
+      "logical_items": 10000,
+      "realized_items": 12,
+      "representative_ms": 6.9729,
+      "samples_ms": [
+        47.6269,
+        6.6721,
+        7.1104,
+        6.9347,
+        6.9729
+      ]
+    }
+  }
+}

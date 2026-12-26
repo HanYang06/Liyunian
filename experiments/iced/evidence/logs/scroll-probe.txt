@@ -1,0 +1,11 @@
+scroll-probe.ps1 真实窗口结果记录（2026-12-26，本机）
+
+运行：pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/scroll-probe.ps1
+stdout 只有一行：SCROLL: 0
+说明：通过 PostMessageW 投递 WM_MOUSEMOVE + WM_MOUSEWHEEL 没有让 iced scrollable 移动；
+      这是自动化投递合成输入在当前环境下的限制，不代表真实滚轮/触控板不可用。
+      无头 Simulator 的滚轮测试（tests/scrollable.rs）已确认：
+      向 scrollable 投递 mouse::Event::WheelScrolled{ y: -3.0 } 后 translation.y = 180，
+      on_scroll 收到 Scrolled(180.0)，100 行内容的 content_bounds.height = 3200。
+真实窗口的人工验证：cargo run -p iced-precheck --bin iced-precheck -- --page virtual-list
+（用鼠标滚轮/触控板滚动，观察标题行里的“当前偏移”与“只实现 A..B 项”是否随滚动更新）。

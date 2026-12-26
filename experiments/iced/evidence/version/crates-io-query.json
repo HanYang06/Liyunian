@@ -1,0 +1,391 @@
+{
+  "iced": {
+    "max_version": "0.14.0",
+    "max_stable_version": "0.14.0",
+    "newest_version": "0.14.0",
+    "description": "A cross-platform GUI library inspired by Elm",
+    "repository": "https://github.com/iced-rs/iced",
+    "first_version": "0.0.0",
+    "recent_versions": [
+      {
+        "num": "0.14.0",
+        "yanked": false,
+        "created_at": "2025-12-07T20:51:51.386769Z",
+        "rust_version": "1.88",
+        "license": "MIT"
+      },
+      {
+        "num": "0.13.1",
+        "yanked": false,
+        "created_at": "2024-09-19T05:24:46.818914Z",
+        "rust_version": "1.80",
+        "license": "MIT"
+      },
+      {
+        "num": "0.13.0",
+        "yanked": false,
+        "created_at": "2024-09-18T01:37:03.774574Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.12.1",
+        "yanked": false,
+        "created_at": "2024-02-22T08:59:45.446902Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.12.0",
+        "yanked": false,
+        "created_at": "2024-02-15T02:41:51.033893Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.10.0",
+        "yanked": false,
+        "created_at": "2023-07-28T18:00:41.712231Z",
+        "rust_version": null,
+        "license": "MIT"
+      }
+    ]
+  },
+  "iced_test": {
+    "max_version": "0.14.0",
+    "max_stable_version": "0.14.0",
+    "newest_version": "0.14.0",
+    "description": "A library for testing iced applications in headless mode",
+    "repository": "https://github.com/iced-rs/iced",
+    "first_version": "0.0.0",
+    "recent_versions": [
+      {
+        "num": "0.14.0",
+        "yanked": false,
+        "created_at": "2025-12-07T20:51:39.843563Z",
+        "rust_version": "1.88",
+        "license": "MIT"
+      },
+      {
+        "num": "0.0.0",
+        "yanked": false,
+        "created_at": "2024-12-03T21:02:53.075996Z",
+        "rust_version": null,
+        "license": "MIT"
+      }
+    ]
+  },
+  "iced_widget": {
+    "max_version": "0.14.2",
+    "max_stable_version": "0.14.2",
+    "newest_version": "0.14.2",
+    "description": "The built-in widgets for iced",
+    "repository": "https://github.com/iced-rs/iced",
+    "first_version": "0.1.0",
+    "recent_versions": [
+      {
+        "num": "0.14.2",
+        "yanked": false,
+        "created_at": "2025-12-11T04:58:04.240434Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.14.1",
+        "yanked": false,
+        "created_at": "2025-12-08T20:39:35.311478Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.14.0",
+        "yanked": false,
+        "created_at": "2025-12-07T20:51:40.752787Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.13.4",
+        "yanked": false,
+        "created_at": "2024-09-21T20:44:25.931442Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.13.3",
+        "yanked": false,
+        "created_at": "2024-09-21T18:23:54.219403Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.13.1",
+        "yanked": false,
+        "created_at": "2024-09-19T05:23:56.041499Z",
+        "rust_version": null,
+        "license": "MIT"
+      }
+    ]
+  },
+  "iced_winit": {
+    "max_version": "0.14.1",
+    "max_stable_version": "0.14.1",
+    "newest_version": "0.14.1",
+    "description": "A runtime for iced on top of winit",
+    "repository": "https://github.com/iced-rs/iced",
+    "first_version": "0.0.0",
+    "recent_versions": [
+      {
+        "num": "0.14.1",
+        "yanked": false,
+        "created_at": "2026-09-13T15:17:37.592723Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.14.0",
+        "yanked": false,
+        "created_at": "2025-12-07T20:51:32.30802Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.13.0",
+        "yanked": false,
+        "created_at": "2024-09-18T01:36:17.942823Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.12.2",
+        "yanked": false,
+        "created_at": "2024-02-26T05:16:36.374043Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.12.1",
+        "yanked": false,
+        "created_at": "2024-02-22T08:59:15.284563Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.12.0",
+        "yanked": false,
+        "created_at": "2024-02-15T02:41:08.725498Z",
+        "rust_version": null,
+        "license": "MIT"
+      }
+    ]
+  },
+  "iced_renderer": {
+    "max_version": "0.14.0",
+    "max_stable_version": "0.14.0",
+    "newest_version": "0.14.0",
+    "description": "The official renderer for iced",
+    "repository": "https://github.com/iced-rs/iced",
+    "first_version": "0.0.1",
+    "recent_versions": [
+      {
+        "num": "0.14.0",
+        "yanked": false,
+        "created_at": "2025-12-07T20:51:35.03867Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.13.0",
+        "yanked": false,
+        "created_at": "2024-09-18T01:35:18.210902Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.12.1",
+        "yanked": false,
+        "created_at": "2024-02-22T08:58:37.671755Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.12.0",
+        "yanked": false,
+        "created_at": "2024-02-15T02:40:26.456013Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.1.0",
+        "yanked": false,
+        "created_at": "2023-07-28T17:55:24.195389Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.0.1",
+        "yanked": false,
+        "created_at": "2023-02-24T22:26:18.04297Z",
+        "rust_version": null,
+        "license": "MIT"
+      }
+    ]
+  },
+  "iced_graphics": {
+    "max_version": "0.14.0",
+    "max_stable_version": "0.14.0",
+    "newest_version": "0.14.0",
+    "description": "A bunch of backend-agnostic types that can be leveraged to build a renderer for iced",
+    "repository": "https://github.com/iced-rs/iced",
+    "first_version": "0.0.0",
+    "recent_versions": [
+      {
+        "num": "0.14.0",
+        "yanked": false,
+        "created_at": "2025-12-07T20:51:21.155616Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.13.0",
+        "yanked": false,
+        "created_at": "2024-09-18T01:33:24.03949Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.12.1",
+        "yanked": false,
+        "created_at": "2024-02-22T08:56:29.048996Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.12.0",
+        "yanked": false,
+        "created_at": "2024-02-15T02:39:09.100241Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.9.0",
+        "yanked": false,
+        "created_at": "2023-07-28T17:53:23.270463Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.8.0",
+        "yanked": false,
+        "created_at": "2023-04-13T06:32:49.602603Z",
+        "rust_version": null,
+        "license": "MIT"
+      }
+    ]
+  },
+  "iced_core": {
+    "max_version": "0.14.0",
+    "max_stable_version": "0.14.0",
+    "newest_version": "0.14.0",
+    "description": "The essential ideas of iced",
+    "repository": "https://github.com/iced-rs/iced",
+    "first_version": "0.0.0",
+    "recent_versions": [
+      {
+        "num": "0.14.0",
+        "yanked": false,
+        "created_at": "2025-12-07T20:51:06.205337Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.13.2",
+        "yanked": false,
+        "created_at": "2024-09-20T16:12:13.981239Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.13.1",
+        "yanked": false,
+        "created_at": "2024-09-19T05:23:00.955983Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.13.0",
+        "yanked": false,
+        "created_at": "2024-09-18T01:29:27.32462Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.12.3",
+        "yanked": false,
+        "created_at": "2024-03-03T13:40:26.908753Z",
+        "rust_version": null,
+        "license": "MIT"
+      },
+      {
+        "num": "0.12.2",
+        "yanked": false,
+        "created_at": "2024-02-27T11:28:12.359764Z",
+        "rust_version": null,
+        "license": "MIT"
+      }
+    ]
+  },
+  "cosmic-text": {
+    "max_version": "0.19.0",
+    "max_stable_version": "0.19.0",
+    "newest_version": "0.19.0",
+    "description": "Pure Rust multi-line text handling",
+    "repository": "https://github.com/pop-os/cosmic-text",
+    "first_version": "0.1.0",
+    "recent_versions": [
+      {
+        "num": "0.19.0",
+        "yanked": false,
+        "created_at": "2026-04-22T19:17:33.337964Z",
+        "rust_version": "1.89",
+        "license": "MIT OR Apache-2.0"
+      },
+      {
+        "num": "0.18.2",
+        "yanked": false,
+        "created_at": "2026-02-20T22:46:22.272294Z",
+        "rust_version": "1.89",
+        "license": "MIT OR Apache-2.0"
+      },
+      {
+        "num": "0.18.1",
+        "yanked": false,
+        "created_at": "2026-02-20T19:17:33.540294Z",
+        "rust_version": "1.89",
+        "license": "MIT OR Apache-2.0"
+      },
+      {
+        "num": "0.18.0",
+        "yanked": false,
+        "created_at": "2026-02-19T16:32:00.281491Z",
+        "rust_version": "1.89",
+        "license": "MIT OR Apache-2.0"
+      },
+      {
+        "num": "0.17.2",
+        "yanked": false,
+        "created_at": "2026-02-18T22:41:43.087417Z",
+        "rust_version": "1.89",
+        "license": "MIT OR Apache-2.0"
+      },
+      {
+        "num": "0.17.1",
+        "yanked": false,
+        "created_at": "2026-01-30T22:57:56.509085Z",
+        "rust_version": "1.89",
+        "license": "MIT OR Apache-2.0"
+      }
+    ]
+  },
+  "_source": "https://crates.io/api/v1/crates/<name>，查询日期 2026-12-26"
+}
