@@ -5,26 +5,35 @@
 //! - 子项画在父项之后；父项开启 clip 时，子项放进一个定位到父项 padding box、带
 //!   `overflow_hidden` 的矩形裁剪容器里（裁剪是矩形的，不切圆角）；
 //! - 所有 dp 几何都先吸附到物理像素网格（`RenderContext::physical_rect`），再换算回
-//!   GPUI 的窗口逻辑像素，保证 1dp 线不出现半物理像素的双线。
+//!   GPUI 的窗口逻辑像素，保证 1dp 线不出现半物理像素的双线；边框线宽与圆角分别走
+//!   `border_px`（至少 1 物理像素）与 `radius_px`（取整后夹到半边长）。
+//! - 颜色来自 `crate::color::Srgb`（sRGB 编码值，带 alpha）。半透明颜色不在 CPU 预合成，
+//!   而是交给 GPUI 的 D3D11 路径：渲染目标 `B8G8R8A8_UNORM`（非 `_SRGB`），混合状态
+//!   `SRC_ALPHA` / `INV_SRC_ALPHA` / `ADD`，着色器输出 sRGB 编码值，因此混合结果就是
+//!   color-surfaces §2 约定的 sRGB 编码值 source-over，不需要线性空间转换；真实窗口
+//!   像素探针见 `tests/color_blending.rs`，路径出处见 `docs/notes/2026-12-26-metrics-color.md`。
 
-use gelv_token::Color;
 use gpui::{
     AnyElement, Div, Hsla, Rgba, Styled as _, TextAlign, canvas, div, point, prelude::*, px,
 };
 
 use crate::box_model::LaidOutBox;
+use crate::color::Srgb;
 use crate::contract::{RenderContext, TextNode};
 use crate::geometry::Rect;
 
 use super::text::ShapedText;
 
 /// 把已解析的 sRGB 颜色转成 GPUI 的颜色类型。
-pub(crate) fn to_hsla(color: Color) -> Hsla {
+///
+/// GPUI 用 `Hsla` 保存样式颜色，着色器再还原成 sRGB 编码的 `Rgba`；这里只做颜色类型转换，
+/// 不做线性化、亮度变换或 alpha 预乘，混合空间由 GPUI/D3D11 的 UNORM 路径保持不变。
+pub(crate) fn to_hsla(color: Srgb) -> Hsla {
     Rgba {
-        r: color.r() as f32,
-        g: color.g() as f32,
-        b: color.b() as f32,
-        a: color.a() as f32,
+        r: color.red() as f32,
+        g: color.green() as f32,
+        b: color.blue() as f32,
+        a: color.alpha() as f32,
     }
     .into()
 }
@@ -57,15 +66,13 @@ fn append_node(
     if let Some(background) = node.paint.background {
         box_element = box_element.bg(to_hsla(render.color(background)));
     }
-    let border_px = render.physical_len(node.paint.border_width);
+    let border_px = render.border_px(node.paint.border_width);
     if let (Some(border_color), true) = (node.paint.border_color, border_px > 0) {
         box_element = box_element
             .border(px(render.physical_to_logical(border_px)))
             .border_color(to_hsla(render.color(border_color)));
     }
-    let radius_px = render
-        .physical_len(node.paint.radius)
-        .min(border_box.width.min(border_box.height) / 2);
+    let radius_px = render.radius_px(node.paint.radius, border_box.width, border_box.height);
     if radius_px > 0 {
         box_element = box_element.rounded(px(render.physical_to_logical(radius_px)));
     }
