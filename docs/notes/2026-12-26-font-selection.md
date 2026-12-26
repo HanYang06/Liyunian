@@ -41,7 +41,7 @@
 
 ### 3.1 UI 拉丁主字体：选 Inter
 
-候选是 Inter 4.1、IBM Plex Sans、Cascadia Code 一类等宽/界面混合字体不参与此处比较。实际下载并检查了 InterVariable（v4.1）与 IBM Plex Sans 的 400/500/600 静态文件，用 fontTools 4.60.1 读取 `cmap`/`name`/`OS/2` 实测：
+候选重点比较了 Inter 4.1 与 IBM Plex Sans（Cascadia Code 属于等宽字体，放在 §3.3 比较）。实际下载并检查了 InterVariable（v4.1）与 IBM Plex Sans 的 400/500/600 静态文件，用 fontTools 4.60.1 读取 `cmap`/`name`/`OS/2` 实测：
 
 - Inter 是面向屏幕小字号的 UI 无衬线，带 `opsz` 光学尺寸轴，数字有表格数字特性，Latin/Greek/Cyrillic 与常见箭头、符号覆盖好；实测 2,852 个码位，本记录测试的拉丁字母、数字、常用标点全有，测试符号 41 个里只缺 `✔ ✕ ✖` 三个，`→ ← ↑ ↓ ⇒ ⇔ ✓ ❤` 都有。
 - IBM Plex Sans 属于同一套 Plex 家族，和 Plex Sans SC、Plex Mono 搭配统一，但实测只有 951 个码位，测试符号 41 个缺 6 个、13 个几何图形缺 13 个、11 个制表符全缺；作为拉丁主字体覆盖偏窄，符号会更多依赖后面的回退。
@@ -181,7 +181,7 @@ Noto Sans SC 的许可证是 OFL-1.1，`OFL.txt` 声明 `Reserved Font Name 'Sou
 
 关键结论：
 
-- 选定的 UI 链前四项（Inter → Noto Sans SC → Noto Sans Math → Noto Sans Symbols 2）对本测试集的全部非 emoji 码点联合覆盖 100%；emoji 基码点由 Noto Color Emoji 覆盖；中文由 Noto Sans SC 单独 100% 覆盖（GBK 21,075/21,075）。测试集是抽样，不是全 Unicode 证明；生僻 CJK 扩展区由系统回退兜底。
+- 对最终资产的并集复核：UI 链前四项（Inter → Noto Sans SC → Noto Sans Math → Noto Sans Symbols 2）对拉丁、中文、符号、几何、制表符、数学六组合计 137 个码点的并集覆盖为 137/137；三条链的打包字体对 151 个码点（上述 137 个加上 11 个 emoji 基码点与 3 个组合码点）的并集覆盖均为 151/151。emoji 基码点由 Noto Color Emoji 覆盖；中文由 Noto Sans SC 单独 100% 覆盖（GBK 21,075/21,075）。测试集是抽样，不是全 Unicode 证明；生僻 CJK 扩展区由系统回退兜底。
 - **Inter 自己带 emoji 相关字形是个关键发现**：`U+2764`（❤）与 `U+2713`（✓）在 Inter 里就有；Noto Sans SC 则带 `U+2600`（☀）与 `U+26A0`（⚠）。按“逐字形取回退链第一个有字形的字体”的规则，UI 链里 `❤️`（U+2764 U+FE0F）会先在 Inter 命中，`⚠️` 会先在 Noto Sans SC 命中，从而绘制成单色字形而不是 Noto Color Emoji 的彩色字形。因此排版层必须在按文字字体回退之前识别 emoji 呈现序列并整体走 `font.emoji`（或对 Emoji_Presentation=Yes 的码点、带 `U+FE0F` 的序列、keycap、区域指示符、肤色修饰符、ZWJ 序列优先查 emoji 字体）。这一点已转给 lead，后续转 M4 typography。
 - 同一个测试集也解释了为什么链里要同时有 Noto Sans Math 与 Noto Sans Symbols 2：`✔ ✕ ✖`、`➔ ➜ ➤` 只在前者与后者之间互补；没有哪个单一字体同时覆盖数学、箭头、几何图形。
 
@@ -292,7 +292,7 @@ Inter、Noto Sans SC、Noto Emoji 的静态字重由 `assets/fonts/build-statics
 
 - Inter：`opsz=14`、`wght=400/500/600`；Noto Sans SC：`wght=400/500/600`；Noto Emoji：`wght=400`。
 - 工具：fontTools 4.60.1，`fontTools.varLib.instancer`；脚本随后统一名称表（ID 16/17 排版家族与子族、ID 1/2 旧式家族与 Regular、ID 4 全名、ID 6 PostScript 名、ID 21/22 WWS、ID 25）、`OS/2.usWeightClass` 与 `fsSelection`、`head.macStyle`，删除 `fvar`（以及存在的 `STAT`），固定 `head.modified=0` 并关闭时间戳重算。
-- 2026-12-26 已实际重跑脚本复核：7 个实例化 TTF 的 SHA-256 与上表一致；四个上游静态字体（JetBrains Mono 三档、Noto Sans Math、Noto Sans Symbols 2、Noto Color Emoji）原样复制、字节未变。
+- 2026-12-26 已实际重跑脚本复核：7 个实例化 TTF 的 SHA-256 与上表一致；上游静态字体（JetBrains Mono 三档、Noto Sans Math、Noto Sans Symbols 2、Noto Color Emoji）原样复制、字节未变。
 - 结果元数据：Inter 的三个族 `OS/2.usWeightClass` 为 400/500/600，ID 16 = `Inter`，ID 17 = Regular/Medium/SemiBold；Noto Sans SC 为 400/500/600，ID 16 = `Noto Sans SC`；Noto Emoji 400；全部 `fsType=0`、`fvar` 不存在。
 
 ## 9. CSS / token 建议写法
