@@ -1,0 +1,147 @@
+{
+  "schema": "gelv.ui.perf-baseline",
+  "schema_version": 1,
+  "measured_on": "2026-12-26",
+  "profile": "release",
+  "rust": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+  "commit": "d4f5a42",
+  "machine": {
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+    "logical_cores": 16,
+    "display_scale_note": "真实显示 125%（窗口 scale_factor=1.25）；有效 UiScale=1.0 通过应用缩放 0.8 得到"
+  },
+  "startup_ms": {
+    "runs": [
+      214.4,
+      175.0,
+      164.8
+    ],
+    "min": 164.8,
+    "avg": 184.7,
+    "max": 214.4,
+    "note": "进程 main 入口（解析参数前）到首次 on_next_frame 回调；未清系统文件缓存；不含主题 prepare 之外的额外预热"
+  },
+  "switch_ms": {
+    "mode": "switch",
+    "first_frame_ms": 175.6774,
+    "system_scale": 1.25,
+    "cases": [
+      {
+        "name": "light-100",
+        "switch_ms": 1.8481
+      },
+      {
+        "name": "dark-100",
+        "switch_ms": 0.0743
+      },
+      {
+        "name": "light-high-100",
+        "switch_ms": 0.0998
+      },
+      {
+        "name": "dark-high-100",
+        "switch_ms": 0.08310000000000001
+      },
+      {
+        "name": "light-125",
+        "switch_ms": 0.1191
+      },
+      {
+        "name": "light-150",
+        "switch_ms": 0.7927000000000001
+      },
+      {
+        "name": "light-200",
+        "switch_ms": 2.3989
+      }
+    ]
+  },
+  "input": {
+    "mode": "input",
+    "first_frame_ms": 177.88129999999998,
+    "system_scale": 1.25,
+    "steps": 20,
+    "handled_steps": 20,
+    "latency_ms": {
+      "avg": 10.202900000000001,
+      "p50": 11.069799999999999,
+      "p95": 14.735399999999998,
+      "max": 16.6077
+    },
+    "frame_intervals_ms": {
+      "avg": 16.643970212765957,
+      "p50": 16.66850000000005,
+      "p95": 18.636799999999994,
+      "max": 19.196300000000008,
+      "count": 47
+    }
+  },
+  "memory_mb": {
+    "idle": {
+      "samples": [
+        {
+          "t_s": 2,
+          "working_set_mb": 128.9,
+          "private_mb": 110.5,
+          "cpu_s": 0.16
+        },
+        {
+          "t_s": 4,
+          "working_set_mb": 128.9,
+          "private_mb": 110.5,
+          "cpu_s": 0.16
+        },
+        {
+          "t_s": 6,
+          "working_set_mb": 128.9,
+          "private_mb": 110.5,
+          "cpu_s": 0.16
+        },
+        {
+          "t_s": 8,
+          "working_set_mb": 128.9,
+          "private_mb": 110.5,
+          "cpu_s": 0.16
+        }
+      ],
+      "frames": 0,
+      "first_frame_ms": 205.0146
+    },
+    "heavy": {
+      "samples": [
+        {
+          "t_s": 2,
+          "working_set_mb": 137.7,
+          "private_mb": 122.9,
+          "cpu_s": 0.36
+        },
+        {
+          "t_s": 4,
+          "working_set_mb": 137.7,
+          "private_mb": 122.9,
+          "cpu_s": 0.64
+        },
+        {
+          "t_s": 6,
+          "working_set_mb": 137.8,
+          "private_mb": 122.9,
+          "cpu_s": 0.8
+        },
+        {
+          "t_s": 8,
+          "working_set_mb": 137.8,
+          "private_mb": 122.9,
+          "cpu_s": 1.02
+        }
+      ],
+      "frames": 480,
+      "first_frame_ms": 217.5741
+    }
+  },
+  "scene_notes": "本切片原语只有 Box：空闲=一张卡片；重负载=512 个 Box 叠加并持续每帧重绘 8 秒；内存由 PowerShell 外部采样 WorkingSet64/PrivateMemorySize64",
+  "budget": {
+    "status": "pending",
+    "note": "按任务约定，正式预算配置待原语更完整后由 lead 按本基线实测冻结；M5 前冻结"
+  }
+}

@@ -1,0 +1,27 @@
+error[E0308]: arguments to this method are incorrect
+ --> tests/ui/fail_raw_border.rs:5:24
+  |
+5 |     let _ = Box::new().border("#000000", 1.0);
+  |                        ^^^^^^
+  |
+note: expected `Token<Color>`, found `&str`
+ --> tests/ui/fail_raw_border.rs:5:31
+  |
+5 |     let _ = Box::new().border("#000000", 1.0);
+  |                               ^^^^^^^^^
+  = note: expected struct `gelv_token::token::Token<gelv_token::value::Color>`
+          found reference `&'static str`
+note: expected `Token<Length>`, found floating-point number
+ --> tests/ui/fail_raw_border.rs:5:42
+  |
+5 |     let _ = Box::new().border("#000000", 1.0);
+  |                                          ^^^
+  = note: expected struct `gelv_token::token::Token<gelv_token::value::Length>`
+               found type `{float}`
+note: method defined here
+ --> src/box_model.rs
+  |
+  | impl Box {
+...
+  |     pub fn border(mut self, color: Token<Color>, width: Token<Length>) -> Self {
+  |            ^^^^^^

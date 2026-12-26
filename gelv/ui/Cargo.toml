@@ -1,0 +1,32 @@
+[package]
+name = "gelv-ui"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# 确定性测试环境（真实窗口 render_to_image 截图与几何基线、输入脚本、宿主测量入口）。
+# 只给测试、示例与后续陈列室启用；不进入生产默认特性。
+test-support = ["dep:image", "gpui/test-support", "gpui_platform/test-support"]
+
+[dependencies]
+gelv-token = { path = "../token" }
+gelv-theme = { path = "../theme" }
+# 底座版本精确锁定；Windows 后端由 gpui_platform 选择 windows + d3d11 渲染器。
+gpui = { version = "=0.3.0" }
+gpui_platform = { version = "=0.3.0" }
+serde_json = "1.0.157"
+# gpui 的 open_window 返回 anyhow::Result；适配层内部按同一个错误类型传递，不进入公开 API。
+anyhow = "1"
+# 仅在 test-support 特性下使用：保存/比对基准 PNG 与差异图。
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+
+[dev-dependencies]
+# 自引用 dev-dependency：只为集成测试/示例打开 test-support 特性（不进入生产默认特性）。
+gelv-ui = { path = ".", features = ["test-support"] }
+trybuild = "1.0.128"

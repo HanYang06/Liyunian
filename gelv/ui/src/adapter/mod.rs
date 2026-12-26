@@ -1,0 +1,18 @@
+//! 私有 GPUI 0.3.0 适配层。
+//!
+//! 这是整个 `gelv-ui` crate 里**唯一**允许出现 `gpui` / `gpui_platform` 类型与函数的地方。
+//! 公共模块（`box_model`、`theme`、`metrics`、`geometry`、`time`、`tokens`、`host`）与
+//! 条件公开的 `testing` 都只通过这里的 crate 私有函数间接使用底座；API 封口守卫会检查公共代码
+//! 里不出现底座标识符。
+//!
+//! 模块分工：
+//! - [`app`]：宿主窗口入口、根视图 `UiRoot`、逐帧布局与渲染、读回截图；
+//! - [`fonts`]：从仓库 `assets/fonts/` 注册 13 个打包字体（开窗前完成）；
+//! - [`paint`]：把排布后的 Box 子树画成 GPUI 元素（绝对定位、物理像素吸附、边框圆角、矩形裁剪）；
+//! - [`test_support`]（仅 `test-support` 特性）：真实窗口测试会话、帧等待、输入事件派发与持续刷新驱动。
+
+pub(crate) mod app;
+pub(crate) mod fonts;
+pub(crate) mod paint;
+#[cfg(feature = "test-support")]
+pub(crate) mod test_support;

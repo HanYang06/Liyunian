@@ -1,0 +1,79 @@
+//! 理与念格律 UI 基座的公共原语入口（`gelv-ui`）。
+//!
+//! `gelv-ui` 是 M4 所有原语的共同地基：内部有一个**私有**的 GPUI 0.3.0 适配层
+//! （`adapter`、`contract` 模块不对外），公共 API 只暴露平台无关的类型、类型化 token 句柄、
+//! 已预热主题与测试环境；任何 GPUI 类型、原始样式字段与绘制接口都不会出现在页面可导入的
+//! 名字里（由 `tests/api_surface.rs` 的导出清单与 `tests/compile_fail.rs` 的 compile-fail 守卫）。
+//!
+//! # 公开模块
+//!
+//! - [`tokens`]：106 个标准语义角色的类型化 `Token<T>` 句柄；
+//! - [`theme`]：已预热主题的封口包装 [`Theme`]（显式传入，没有全局主题）；
+//! - [`metrics`]：单一有效缩放 [`UiScale`]（系统 DPI × 应用缩放）；
+//! - [`geometry`]：平台无关的 dp 几何值（[`Point`](geometry::Point)、[`Size`](geometry::Size)、[`Rect`](geometry::Rect)）；
+//! - [`time`]：可注入的 [`Clock`] 抽象、[`SystemClock`] 与测试用 [`ManualClock`]；
+//! - [`box_model`]：第一个公开绘制原语 [`Box`]（背景、边框、圆角、矩形裁剪、固定尺寸与偏移）；
+//! - [`testing`]（仅 `test-support` 特性）：真实窗口截图与几何读取、统一输入脚本、驻留测量；
+//! - [`Host`]：宿主入口，把显式主题与场景放进真实窗口运行。
+//!
+//! # 最小示例
+//!
+//! ```no_run
+//! use std::sync::Arc;
+//!
+//! use gelv_theme::{ThemeBundle, ThemeProfile};
+//! use gelv_token::{CssAdapter, KvAdapter};
+//! use gelv_ui::{Box, Host, SizeRule, Theme, tokens};
+//!
+//! # fn main() -> Result<(), std::boxed::Box<dyn std::error::Error>> {
+//! let adapter: Arc<dyn KvAdapter> = Arc::new(CssAdapter);
+//! let bundle = ThemeBundle::from_theme_dir("themes", &adapter);
+//! let theme = Theme::prepare(&bundle, ThemeProfile::Light)?;
+//! let scene = Box::new()
+//!     .background(tokens::BG_CANVAS)
+//!     .child(
+//!         Box::new()
+//!             .offset(tokens::SPACE_6, tokens::SPACE_6)
+//!             .width(SizeRule::fixed(tokens::SPACE_10))
+//!             .height(SizeRule::fixed(tokens::SPACE_10))
+//!             .background(tokens::BG_SURFACE)
+//!             .border(tokens::BORDER_DEFAULT, tokens::BORDER_1)
+//!             .radius(tokens::RADIUS_5),
+//!     );
+//! Host::new(theme, scene).with_app_scale(1.0).run()?;
+//! # Ok(())
+//! # }
+//! ```
+
+#![warn(missing_docs)]
+// 文档大量中英混排专有名词（GPUI、UiScale、字体族名、token key 等），中文语境下逐处加反引号
+// 只会把可读说明变成标记噪音；文档质量由 README 与测试守卫保证。
+#![allow(clippy::doc_markdown)]
+// 布局与几何在 dp（f64）、窗口逻辑像素（f32）与设备像素（i32）之间换算；每处转换都伴随
+// 显式 round/clamp，f64→f32/i32 的精度损失是有意且可测试的（见 contract::RenderContext）。
+#![allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+
+mod adapter;
+mod contract;
+mod error;
+mod host;
+
+pub mod box_model;
+pub mod geometry;
+pub mod metrics;
+#[cfg(feature = "test-support")]
+pub mod testing;
+pub mod theme;
+pub mod time;
+pub mod tokens;
+
+pub use box_model::{Box, SizeRule};
+pub use error::UiError;
+pub use host::Host;
+pub use metrics::UiScale;
+pub use theme::Theme;
+pub use time::{Clock, ManualClock, SystemClock};

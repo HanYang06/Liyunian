@@ -1,0 +1,13 @@
+error[E0603]: module `adapter` is private
+ --> tests/ui/fail_adapter_private.rs:3:22
+  |
+3 |     let _ = gelv_ui::adapter::fonts::PACKAGED_FONT_FILES;
+  |                      ^^^^^^^         ------------------- constant `PACKAGED_FONT_FILES` is not publicly re-exported
+  |                      |
+  |                      private module
+  |
+note: the module `adapter` is defined here
+ --> src/lib.rs
+  |
+  | mod adapter;
+  | ^^^^^^^^^^^

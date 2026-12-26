@@ -1,0 +1,200 @@
+//! 内部契约（crate 私有）：渲染上下文、布局上下文、元素树与响应模型。
+//!
+//! 这是各原语子系统共用的最小内部接口。底座类型只允许出现在 `adapter` 里；这里的类型
+//! 不接触 `gpui`，只持有主题快照引用与平台无关的度量换算。后续子系统（排版、布局、焦点、
+//! 滚动、浮层等）在这里扩展节点类型与响应模型，而不是各自发明第二套上下文。
+
+use gelv_token::{Color, Length, Token};
+
+use crate::box_model::{Box as GelvBox, LaidOutBox, layout};
+use crate::geometry::{Rect, Size};
+use crate::metrics::UiScale;
+use crate::theme::Theme;
+
+/// 渲染阶段的只读上下文：主题、单一有效 UiScale、系统 DPI 与窗口逻辑视口。
+///
+/// 适配器在每帧构造它；绘制与几何换算都从这里取换算规则，避免各处自行乘缩放。
+#[derive(Clone, Copy)]
+pub(crate) struct RenderContext<'a> {
+    theme: &'a Theme,
+    ui_scale: UiScale,
+    system_scale: f32,
+    viewport_logical: Size,
+}
+
+impl<'a> RenderContext<'a> {
+    /// 构造渲染上下文；`viewport_logical` 是窗口逻辑像素尺寸（已含系统 DPI 换算）。
+    pub(crate) fn new(
+        theme: &'a Theme,
+        ui_scale: UiScale,
+        system_scale: f32,
+        viewport_logical: Size,
+    ) -> Self {
+        Self {
+            theme,
+            ui_scale,
+            system_scale,
+            viewport_logical,
+        }
+    }
+
+    /// 当前主题（后续原语从这里取已准备快照；与 `LayoutContext` 共用同一份主题）。
+    #[allow(dead_code)]
+    pub(crate) fn theme(&self) -> &'a Theme {
+        self.theme
+    }
+
+    /// 单一有效 UiScale（dp → 物理像素）。
+    #[allow(dead_code)]
+    pub(crate) fn ui_scale(&self) -> UiScale {
+        self.ui_scale
+    }
+
+    /// 系统 DPI 缩放（GPUI 窗口的 `scale_factor()`）。
+    #[allow(dead_code)]
+    pub(crate) fn system_scale(&self) -> f32 {
+        self.system_scale
+    }
+
+    /// 窗口逻辑视口尺寸（逻辑像素）。
+    #[allow(dead_code)]
+    pub(crate) fn viewport_logical(&self) -> Size {
+        self.viewport_logical
+    }
+
+    /// 应用缩放：token dp → 窗口逻辑像素的倍数（`UiScale / 系统 DPI`）。
+    pub(crate) fn app_scale(&self) -> f64 {
+        self.ui_scale.effective_f64() / f64::from(self.system_scale)
+    }
+
+    /// 视口的有效 dp 尺寸：`窗口逻辑宽度 / 应用缩放`。布局断点比较也用它。
+    pub(crate) fn viewport_dp(&self) -> Size {
+        let app = self.app_scale();
+        Size::new(
+            self.viewport_logical.width / app,
+            self.viewport_logical.height / app,
+        )
+    }
+
+    /// 取颜色 token 的已解析 sRGB 值。
+    pub(crate) fn color(&self, token: Token<Color>) -> Color {
+        self.theme.snapshot().get(token)
+    }
+
+    /// 布局上下文（dp 视口 + 主题）；测量/排布阶段只读它，不读坐标。
+    pub(crate) fn layout_context(&self) -> LayoutContext<'a> {
+        LayoutContext::new(self.theme, self.viewport_dp())
+    }
+
+    /// 用当前上下文对场景求几何（dp）。
+    pub(crate) fn layout(&self, scene: &GelvBox) -> LaidOutBox {
+        layout(scene, &self.layout_context())
+    }
+
+    /// dp 换算成物理像素（未取整）。
+    pub(crate) fn physical_px(&self, dp: f64) -> f64 {
+        dp * self.ui_scale.effective_f64()
+    }
+
+    /// dp 换算成物理像素并取整（长度/线宽/圆角用）。
+    pub(crate) fn physical_len(&self, dp: f64) -> i32 {
+        self.physical_px(dp).round() as i32
+    }
+
+    /// 把 dp 矩形吸附到物理像素网格后得到设备像素矩形（整数）。
+    ///
+    /// 只钳制边到整数物理像素：`x`、`y`、右边缘、下边缘分别取整，再求宽高，
+    /// 以避免逐边累加误差（见 theme-metrics.md §4.1）。
+    pub(crate) fn physical_rect(&self, rect: Rect) -> PhysicalRect {
+        let x = self.physical_px(rect.origin.x).round() as i32;
+        let y = self.physical_px(rect.origin.y).round() as i32;
+        let right = self.physical_px(rect.right()).round() as i32;
+        let bottom = self.physical_px(rect.bottom()).round() as i32;
+        PhysicalRect {
+            x,
+            y,
+            width: (right - x).max(0),
+            height: (bottom - y).max(0),
+        }
+    }
+
+    /// 把物理像素值换算回 GPUI 窗口逻辑像素（绘图用）。
+    pub(crate) fn physical_to_logical(&self, physical: i32) -> f32 {
+        physical as f32 / self.system_scale
+    }
+}
+
+/// 物理像素矩形（整数，原点在窗口左上角）。只在适配器边界出现。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PhysicalRect {
+    /// 左边缘（物理像素）。
+    pub(crate) x: i32,
+    /// 上边缘（物理像素）。
+    pub(crate) y: i32,
+    /// 宽度（物理像素，非负）。
+    pub(crate) width: i32,
+    /// 高度（物理像素，非负）。
+    pub(crate) height: i32,
+}
+
+/// 布局阶段的只读上下文：主题快照与有效 dp 视口。
+///
+/// 测量不能读最终坐标、不能读兄弟位置、不能有副作用；这里只给主题取值与可用视口。
+#[derive(Clone, Copy)]
+pub(crate) struct LayoutContext<'a> {
+    theme: &'a Theme,
+    viewport_dp: Size,
+}
+
+impl<'a> LayoutContext<'a> {
+    /// 构造布局上下文。
+    pub(crate) fn new(theme: &'a Theme, viewport_dp: Size) -> Self {
+        Self { theme, viewport_dp }
+    }
+
+    /// 当前主题（供后续测量原语读取已解析的值）。
+    #[allow(dead_code)]
+    pub(crate) fn theme(&self) -> &'a Theme {
+        self.theme
+    }
+
+    /// 视口的有效 dp 尺寸。
+    pub(crate) fn viewport_dp(&self) -> Size {
+        self.viewport_dp
+    }
+
+    /// 取长度 token 的 dp 值。
+    pub(crate) fn length_dp(&self, token: Token<Length>) -> f64 {
+        self.theme.snapshot().get(token).dp()
+    }
+}
+
+/// 进入渲染树的元素节点。
+///
+/// 现在只有 Box；后续 Text、Image、Icon 等原语把分支加到这里，由 `adapter::paint` 对应补绘制，
+/// 公共 API 不暴露这棵树。
+#[derive(Clone, Debug)]
+#[allow(dead_code)]
+pub(crate) enum Node {
+    /// 一个已排布好的 Box 子树。
+    Box(LaidOutBox),
+}
+
+#[allow(dead_code)]
+impl Node {
+    /// 从公开的 Box 场景建立节点（当前切片唯一的节点类型）。
+    pub(crate) fn from_scene(scene: &GelvBox, render: &RenderContext<'_>) -> Self {
+        Self::Box(render.layout(scene))
+    }
+}
+
+/// 交互响应模型的最小占位：焦点/指针子系统接入时在这里补全。
+///
+/// 响应只在内核层流转，不进入公共 API；保留类型位置是为了让后续子系统有统一挂点，
+/// 而不是各自定义一套响应结构。
+#[derive(Clone, Copy, Debug, Default)]
+#[allow(dead_code)]
+pub(crate) struct Response {
+    /// 该节点当前是否持有焦点（焦点子系统接入后填充）。
+    pub(crate) focused: bool,
+}

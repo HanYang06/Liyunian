@@ -1,0 +1,21 @@
+{
+  "runner": "Windows 11；窗口 scale_factor=1.25（125% 显示）",
+  "logical_viewport": [
+    1280.0,
+    800.0
+  ],
+  "profiles": [
+    "light",
+    "dark",
+    "light-high",
+    "dark-high"
+  ],
+  "ui_scales": [
+    1.0,
+    1.25,
+    1.5,
+    2.0
+  ],
+  "fonts": "assets/fonts/ 13 个打包 TTF（开窗前注册）",
+  "notes": "同机同配置下逐字节比较（零容差）；跨机器/GPU/驱动时在固定 runner 重建基准后按 README 的容差策略比较。"
+}

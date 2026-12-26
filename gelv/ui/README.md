@@ -1,0 +1,191 @@
+# 格律 UI 基座（gelv-ui）—— M4 原语地基首段
+
+本 crate 是 M4 所有原语的共同地基：私有 GPUI 0.3.0 适配层 + 平台无关的公开原语层 + 确定性测试环境。它当前交付的是 M4 第 1 步的第一阶段（适配层边界、API 封口、截图与几何基线、输入脚本与可控时钟、第一个 Box 绘制原语、release 性能测量入口），不是完整的 M4。设计依据：[ui-foundation.md](../../docs/design/liyunian-gelv/ui-foundation.md)、[engineering-foundation.md](../../docs/design/liyunian-gelv/engineering-foundation.md)、[box-model.md](../../docs/design/liyunian-gelv/box-model.md)、[theme-metrics.md](../../docs/design/liyunian-gelv/theme-metrics.md)；M3 选型与交接事实见 [2026-12-26-base-selection.md](../../docs/notes/2026-12-26-base-selection.md)。
+
+## 1. 这一版交付了什么、还没做什么
+
+**已交付：**
+
+- 私有 GPUI 0.3.0 适配层：`gpui = "=0.3.0"`、`gpui_platform = "=0.3.0"`（Windows 上由 gpui_platform 选择 `gpui_platform_windows` + `gpui_renderer_d3d11`）；`test-support` 只通过本 crate 的 `test-support` 特性进入测试/示例构建（自引用 dev-dependency），默认依赖不启用测试特性。
+- 宿主入口 `Host`：显式 `Theme` + Box 场景 + 应用缩放（`with_app_scale`），`run()` 打开真实窗口直到关闭；13 个打包字体在开窗前从 `assets/fonts/` 注册（缺任一文件报错，不落系统字体）；当前固定 1280×800 逻辑视口。
+- 主题输入：`Theme` 包装真实 `PreparedTheme`/`ThemeSnapshot`（`Theme::prepare(&ThemeBundle, profile)` / `Theme::from_prepared`）；没有全局主题、没有静态“当前主题”。
+- `UiScale`：单一有效缩放 = 系统 DPI × 应用缩放；换算公式见 §2。
+- 第一个公开绘制原语 `Box`：背景 token、边框颜色 + 线宽 token、圆角 token、内边距 token、固定尺寸、显式偏移、矩形 clip、子 Box（语义见 §5）。
+- 四 profile × 四有效 UiScale 的截图 + 几何基线：16 张 PNG、16 份几何 JSON、1 份 manifest；每个用例同时断言几何不变量与像素探针（§6）。
+- 可控时钟 `Clock` / `SystemClock` / `ManualClock`（§7）。
+- 确定性测试环境（`testing`，`test-support` 特性）：`render_cases`（真实窗口 + `render_to_image`）、`run_input_script`（统一输入脚本：键盘/指针/滚轮 + 探针事件日志 + 延迟 + 帧节拍）、`run_hold`（性能驻留）、`load_png`/`save_png`/`diff_images`、`repository_theme`（§6–§8）。
+- API 封口守卫：导出清单快照、公共代码底座标识符扫描、公共签名裸值类型扫描、样式面签名白名单、trybuild compile-fail（GPUI 类型 / 私有模块 / 裸颜色 / 裸 padding / 裸圆角 / 裸尺寸 / 裸边框）与一条 pass 调用形状样例（§4）。
+- 模块地图与后续 subsystem 写作用域（§3）、如何新增原语/测试/基线（§4）、首轮 release 性能测量入口与数据（§8）。
+
+**还没做（由后续 subsystem owner 按 §3 的写作用域补）：** Box 测量/排布协议与 Hug/Fill/min-max/margin；颜色值层（sRGB 合成）；排版（字体回退、emoji 呈现路由、塑形、测量、基线、省略）；布局原语；焦点/键盘/指针与命中；文本编辑内核与接线；状态层与动效运行时；elevation 阴影；浮层宿主；滚动与虚拟化；语义树与 UIA；M5 的组件/陈列室；`component-api.md` §8 五段调用样例与组件精确签名冻结（依赖组件壳，属于后续任务；本任务只冻结了原语/宿主/工具层 API 与其调用形状）；性能预算冻结（首轮 release 基线已落盘，`budget.status = pending`，M5 前由 lead 按实测冻结）。
+
+## 2. 度量、缩放与换算（实现里唯一的一套公式）
+
+- `UiScale` 是**有效缩放**：`有效 UiScale = 系统 DPI × 应用缩放`；`物理像素 = token dp × UiScale.effective`。
+- GPUI 的逻辑坐标系已经扣除了系统 DPI：`窗口逻辑像素 = dp × 应用缩放 = dp × (UiScale / 系统 DPI)`；`物理像素 = 窗口逻辑像素 × 系统 DPI`。
+- 测试与基线固定**有效** UiScale ∈ {1.0, 1.25, 1.5, 2.0}；在 125% 显示的 runner 上（`system_scale = 1.25`）应用缩放分别是 {0.8, 1.0, 1.2, 1.6}（例如 `UiScale::from_app_scale(1.25, 0.8) = 1.0`），所以四档 UiScale 的基线不依赖 runner 的显示缩放（窗口逻辑视口固定 1280×800，读回图像 1600×1000）。
+- 布局的有效 dp 视口 = `窗口逻辑宽度 / 应用缩放`；根 Box 未指定尺寸时铺满它。§6 场景里的盒子位于固定 dp 坐标，因此物理尺寸随 UiScale 线性放大（例如 96dp 的盒子在 UiScale 2.0 下是 192 物理像素）。
+- 取整只发生在绘制边界：`RenderContext::physical_rect` 把 x、y、右、下边分别 `round(dp × effective)` 再求宽高；线宽 `round(border_dp × effective)`（配置了边框时至少 1 物理像素）；圆角 `round(radius_dp × effective)` 并夹到 `min(w,h)/2`；交给 GPUI 的逻辑像素 = 物理像素 / `system_scale`。布局几何全程 f64 dp，不逐步取整（theme-metrics §4.1）。
+- 主题取值全部经 `RenderContext` / `LayoutContext` 读已预热快照；渲染期间不读文件、不做字符串查找。
+
+## 3. 模块地图、所有权边界与后续 subsystem 写作用域
+
+| 模块 / 文件 | 可见性 | 现状 | 职责与后续 owner |
+| --- | --- | --- | --- |
+| `src/adapter/`（`mod.rs`、`app.rs`、`fonts.rs`、`paint.rs`、`test_support.rs`） | 私有 | 已实现 | 整个 crate 唯一允许出现 `gpui` / `gpui_platform` 的地方：宿主窗口入口与 `UiRoot`、字体注册、Box 绘制、测试会话驱动与帧等待。后续节点绘制由 `adapter/paint.rs` 增加分支（与 `contract` 同步改）；其他 subsystem 不要把 GPUI 类型带进来，绘制/平台能力找适配层 owner 协调 |
+| `src/contract/mod.rs` | 私有 | 最小契约已实现 | `RenderContext`（主题、有效 UiScale、系统 DPI、视口、物理取整、颜色取值）、`LayoutContext`（主题 + 有效 dp 视口）、`Node`（元素树：当前只有 `Box`）、`Response`（交互响应占位）。后续子系统在这里加节点变体与上下文方法（共享编辑点） |
+| `src/theme.rs` | 公开 | 已实现 | `Theme` 包装 `PreparedTheme`/`ThemeSnapshot`；`Theme::prepare` / `from_prepared`；无全局主题 |
+| `src/metrics.rs` | 公开 | 已实现 | `UiScale` 与换算契约；度量/颜色 owner 可在此加取整与逻辑单位 helper，或新开 `src/color.rs` |
+| `src/geometry.rs` | 公开 | 已实现 | 平台无关 dp 几何值 `Point` / `Size` / `Rect`（`right`、`bottom`、`inset`、`intersect`、`contains`） |
+| `src/time.rs` | 公开 | 已实现 | `Clock` trait、`SystemClock`（生产）、`ManualClock`（可控测试时钟）；动效运行时（`src/motion.rs`）消费 |
+| `src/tokens.rs` | 公开 | 已实现 106 个句柄 | 与 `gelv-theme` 的 `RoleInventory::standard()` 一一对应（单元测试核对数量/key）；新增角色顺序：设计文档 → `gelv/theme` 清单 → 此文件 |
+| `src/box_model.rs` | 公开 | Box 切片已实现 | 公开 `Box` / `SizeRule` + 私有几何（`BoxGeometry`、`BoxPaint`、`LaidOutBox`、`layout`、`place`）。后续 Box 核心/布局 owner 扩展 Hug/Fill、min/max、margin、measure/arrange；公开方法只增不改 |
+| `src/host.rs` | 公开（`Host` 根重导出） | 已实现 | 宿主入口；窗口大小、运行时切换、事件回调由后续任务追加 |
+| `src/testing.rs` | 公开（仅 `test-support`） | 已实现 | 测试环境公开 API：`render_cases`、`run_input_script`、`run_hold`、PNG/差分、几何报告、输入脚本类型、`repository_theme` |
+| `src/lib.rs`、`src/error.rs` | 公开/私有 | 已实现 | 公开模块与重导出清单（守卫快照对象）、`UiError` |
+
+**计划中、尚未创建的模块文件（后续 owner 各自独占新文件，互不冲突）：** `src/color.rs`（颜色值、语义角色解析、source-over 合成）、`src/typography.rs`（字体回退、emoji 呈现路由、塑形、断行、测量、基线、省略）、`src/layout.rs`（HStack / VStack / Grid / Spacer / Adaptive / SplitPane）、`src/focus.rs`（焦点模型、键盘分发、指针捕获与命中测试）、`src/text_input.rs`（编辑内核 + 接线）、`src/state.rs`（交互状态层）、`src/motion.rs`（动效运行时、过渡目录、减少动态效果）、`src/elevation.rs`（四级抬升与阴影）、`src/overlays.rs`（浮层宿主、锚定/避让、模态、焦点陷阱与归还）、`src/scroll.rs`（滚动状态、滚动条、虚拟化契约）、`src/semantics.rs`（格律语义树与 AccessKit/UIA 映射）。对应测试放 `tests/<subsystem>*.rs`，基线放 `tests/baselines/<subsystem>/`，性能场景在 `examples/perf_baseline.rs` 里加 mode。
+
+**共享编辑点（会被多个 subsystem 改动；动它们需要在任务里声明）：**
+
+- `src/lib.rs` + `tests/api_surface.rs` 的导出快照 + 本 README 的公开 API 清单：新增公开模块/名字三处同步并评审；
+- `tests/api_surface.rs` 的 `PUBLIC_FILES` 与 `STYLE_SURFACE_FILES`：新增公开源文件、原语/组件构造器文件必须登记，否则守卫漏检；
+- `src/contract/mod.rs` + `src/adapter/paint.rs`：新增节点类型及绘制分支；
+- `src/box_model.rs`：Box 公开方法与几何语义的扩展（只增方法/枚举变体，不改既有语义）；
+- `src/tokens.rs`：只有新增语义角色才改；
+- `gelv/ui/Cargo.toml` 与 `Cargo.lock`：依赖变更；GPUI 版本保持精确 pin；
+- `tests/baselines/**`：基准更新需评审（§6）。
+
+其余文件按子系统独占：不跨文件挪动别人的模块，不把底座类型带出 `adapter`，不绕过公开 API 给测试开暗门。
+
+## 4. 如何新增原语、测试与基线
+
+**新增原语：** (1) 先在设计文档对应条款落定；(2) 在 `src/contract/mod.rs` 给 `Node` 加节点变体（例如 `Text(..)`），并在 `src/adapter/paint.rs` 加绘制分支（GPUI 类型只留在 adapter）；(3) 公开构造器放独立子系统文件（如 `src/typography.rs`），参数只用 `Token<...>`、闭集枚举、结构布尔、子节点与纯文本内容；需要新文件就加进 `PUBLIC_FILES` 与 `STYLE_SURFACE_FILES`，同步 `src/lib.rs` 导出与本 README；(4) 加纯值/几何/截图测试；(5) 给 compile-fail 守卫加对应“裸样式必须不能编译”的样例；(6) 需要时在 `examples/perf_baseline.rs` 加性能场景。
+
+**新增测试：** 不弹窗的纯值与几何测试放 `tests/<name>.rs` 或单元测试；真实窗口测试用 `testing::render_cases` / `run_input_script` / `run_hold`；每个截图用例是一个 `RenderCase { name, theme, ui_scale, scene }`，建议沿用 `tests/screenshots.rs` 的流程：先收集所有失败 → 写诊断产物 → 测试最后一次性断言汇总。一个测试二进制只能启动一次 GPUI 应用（`application().run` 不重入），需要多个独立会话就拆成多个测试文件。
+
+**截图与几何基线：** 比较 `cargo test -p gelv-ui --test screenshots`；更新 `GELV_UPDATE_BASELINES=1 cargo test -p gelv-ui --test screenshots`，更新后必须复查 PNG 与几何 JSON 的变更原因（基准变更单独审阅，不能全量更新掩盖错误）。
+
+**API 封口守卫：** `cargo test -p gelv-ui --test api_surface --test compile_fail`。有意修改公开 API 后重新生成 trybuild 预期：`TRYBUILD=overwrite cargo test -p gelv-ui --test compile_fail`，逐条审阅 `tests/ui/*.stderr`。
+
+**性能：** `pwsh -NoProfile -File gelv/ui/scripts/perf-baseline.ps1`（构建 release 示例、跑 startup/switch/input/hold、外部采样内存、写 `perf/baseline.json`）；单跑 `target/release/examples/perf_baseline.exe --mode startup|switch|input|hold ...`。
+
+**标准检查（worktree 根目录）：** `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`、`cargo test --workspace --locked`、`cargo deny check`。
+
+## 5. 第一个公开绘制原语 `Box`（本切片语义）
+
+**公开 API：** `Box::new()`、`width(SizeRule)`、`height(SizeRule)`、`padding(Token<Length>)`（四边等宽）、`background(Token<Color>)`、`border(Token<Color>, Token<Length>)`（颜色与线宽必须一起给）、`radius(Token<Length>)`、`clip(bool)`、`offset(Token<Length>, Token<Length>)`、`child(Box)`、`children(impl IntoIterator<Item = Box>)`；`SizeRule::fixed(Token<Length>)`（枚举标 `non_exhaustive`，Hug/Fill 由后续任务追加变体）。所有视觉与几何参数都是 token 句柄或闭集枚举——没有裸颜色、裸 padding、裸圆角、裸尺寸、裸边框入口（compile-fail 见 §4 与 `tests/ui/`）。透明/无颜色用“不调用对应方法”表达，没有透明色字面量。
+
+**几何语义：** 根盒从 (0,0) 起，未指定宽高时铺满有效 dp 视口；其余盒子未指定宽高时为 0；子项 border box 原点 = 父 content box 原点 + 子项 `offset`（dp）。`border box = content box + 2 × (border + padding)`；`padding box` = border box 四边内缩边框宽度；`content box` = padding box 四边内缩 padding；圆角夹到 `min(w, h) / 2`（`RADIUS_FULL` 因此是完全圆）。
+
+**裁剪与圆角：** `clip(true)` 时子项画在一个定位在 padding box、带 `overflow_hidden` 的矩形容器里——只沿 padding box 的**矩形**边界裁剪，不切圆角；父级圆角不裁剪子内容（修订后的 box-model §2、§5）。`effective_clip` 记录本节点子树受到的有效裁剪（祖先裁剪与本盒 clip 的交集，dp 与物理像素各一份），未裁剪为 `None`。需要圆角内层的内容由内容自担同心内圆角或上层遮罩——本切片只如实画出矩形裁剪，不偷偷补圆角。
+
+**绘制顺序：** 先父项背景/边框/圆角，再子项（按加入顺序）；子项溢出且未开启 clip 时画在父盒外。绘制与几何共用同一份排布结果，不另算一套；`Host` 与测试环境用同一条 `paint::paint_scene` 路径。
+
+**明确未包含（后续 Box 核心 / 布局 / 排版 / 阴影 owner）：** Hug / Fill(weight)、min/max 约束、margin、兄弟排布与流内布局、基线、阴影、焦点环、文字与命中几何；`padding` 仅四边等宽；`offset` 当前是显式出流定位（布局原语接管流内排布后保留给出流场合）。根盒尺寸规则与未指定尺寸时的行为在 Box 核心任务里按 box-model §2.2 重写时会更新，公开构造器保持兼容。
+
+**适配层注意（延续 M3 证据）：** `Window::dispatch_keystroke` 在窗口脏时会同步 `draw()`，所以事件派发一律走 `AnyWindowHandle::update`（只借窗口、不借根视图租约），不要在持有根视图 `update` 的闭包里派发；绘制几何先吸附物理像素网格，再换算回 GPUI 逻辑像素。
+
+## 6. 确定性测试环境与基线结果
+
+**环境：** 真实 GPUI 窗口 + `Window::render_to_image()`（gpui 的 `test-support` 特性只由本 crate 的 `test-support` 特性开启，经自引用 dev-dependency 只作用于测试与示例；`cargo build -p gelv-ui` 默认不启用）。窗口固定 1280×800 逻辑像素、居中、标题「格律 — 测试窗口」；13 个打包字体在开窗前从 `assets/fonts/` 注册，缺任一文件即失败，不落系统字体；测试不读网络、不读用户配置、不读系统当前字体作为主字体。帧推进用 1ms 执行器轮询让出平台事件循环（真实窗口需要事件循环才能出帧），不是用固定 sleep 推进格律时间——状态/动效时间走可注入的 `Clock`。
+
+**用例：** 4 profile（light、dark、light-high、dark-high）× 4 有效 UiScale（1.0 / 1.25 / 1.5 / 2.0）= 16 个 `RenderCase`；同一会话复用同一个真实窗口：改根视图状态 → 等下一帧回调 → `render_to_image` 读回 → 附带几何报告与 `switch_ms`。
+
+**结果（本机 Windows 11、显示 125%、`system_scale = 1.25`、2026-12-26）：** 16/16 通过；每张图像 1600×1000；16 张基线 PNG 约 37–44 KB，16 份几何 JSON + `manifest.json` 位于 `tests/baselines/`；整份截图测试（会话 + 比较 + 两个纯值测试）约 3–6 秒；会话首帧约 185–195 ms（debug 测试进程，不是性能数字；release 性能见 §8）。
+
+**每个用例断言：**
+
+1. **基准比较：** 与已提交 PNG 逐像素比较（同机零容差：`diff_pixels = 0` 且尺寸一致）并且几何 JSON 语义相等（`serde_json::Value` 相等）。
+2. **几何：** 根、wrapper、A、芯片、B、B 子项、C、C 子项、D、D 子项的 dp 矩形逐项核对（期望值由真实 token 的 dp 值推导，不写死像素数）；所有节点满足 `border box = content + padding + border`、`clip_rect == padding box`（开启裁剪时）或为 `None`、`physical.border_box` / `physical.padding_box` = `round(dp × UiScale)` 规则、`physical.border_width_px`、`physical.radius_px`（含半边长夹取）、`physical.effective_clip` 与 dp 有效裁剪一致；B 与 D 的裁剪矩形等于各自 padding box；B 子项/D 子项的有效裁剪等于父 padding box 或父的有效裁剪（交集）。
+3. **像素探针（坐标由几何推导的物理像素）：** 画布背景（dp 600,400）；A 内容区背景、A padding 区背景、A 芯片中心；A 圆角外左上角像素是画布色；A 顶边直边边框环是 `BORDER_DEFAULT`；B 右边框环（子项被裁在 padding box 内、不盖边框）是 `BORDER_SUBTLE`；B padding 内子项颜色是 `INFO_DEFAULT`；B 盒外（dp +6）被裁到画布色；C 盒外（dp +6）溢出子项仍可见（`INFO_DEFAULT`）；C 盒内子项颜色；D 圆角外左上角像素是子方块 `DANGER_DEFAULT`（矩形裁剪不切圆角）；D 圆内顶部父背景 `BG_RAISED`；D 子方块内部 `DANGER_DEFAULT`。全部颜色取自真实主题快照的 token 值。
+
+**场景与基线：** 见 `tests/screenshots.rs::scene()` 的注释与 `tests/baselines/geometry/*.json`：A 表面卡片（`BG_SURFACE`、`BORDER_DEFAULT×BORDER_2`、`RADIUS_5`、`padding SPACE_4`，内含 `ACCENT_DEFAULT` 芯片）；B 裁剪溢出卡（`clip=true`，子项 96×32dp 被裁在 padding box 右边 239dp）；D 圆角父盒（`RADIUS_FULL` → 48dp 圆、`clip=true`）+ 左上角 32×32dp `DANGER_DEFAULT` 子方块（圆外仍可见）；C 相同样式但 `clip=false`（子项溢出到父盒外可见）。四 profile 只在颜色上不同、几何相同；四 UiScale 的几何（dp）相同、物理像素按 `UiScale` 线性放大。
+
+**失败产物与流程：** 任一断言失败时在 `target/gelv-ui-failures/<case>/` 写 `actual.png`、`diff.png`（差异像素亮红、相同像素黑）、`geometry.json`、`report.txt`（全部失败消息），测试汇总全部用例失败后再断言，不静默通过；`repository_themes_prepare_for_all_profiles` 另检查四个真实主题都能 prepare。
+
+**基准口径与跨机：** 同机同配置逐字节零容差；换机器/GPU/驱动/DPI 时，在固定 Windows runner 重建基准后用测试配置写明的像素容差比较（容差不在测试里临时放宽）；`manifest.json` 记录 runner（窗口 `scale_factor`）、逻辑视口、profile、缩放与字体。跨机器容差矩阵与 runner 切换流程尚未建立（遗留，见 §9）。截图里没有文字，D3D11 抗锯齿只影响圆角与边框边缘；探针只采样实心区域与远离圆角的直边，不依赖抗锯齿细节。
+
+**测试快捷键：** 普通比较 `cargo test -p gelv-ui --test screenshots`；更新基准 `GELV_UPDATE_BASELINES=1 cargo test -p gelv-ui --test screenshots`（会重写 `tests/baselines/screenshots/*.png`、`geometry/*.json` 与 `manifest.json`，需逐项审阅）。
+
+## 7. 统一输入脚本与可控时钟
+
+**输入脚本 `InputScript`：** `.key(&'static str)`（`Keystroke::parse` 语法；探针窗口把 `a` 绑定到探针动作 `ProbeKey`）、`.click(x_dp, y_dp)`（按顺序派发 MouseMove → MouseDown → MouseUp）、`.scroll(x_dp, y_dp, dy_dp)`（先 MouseMove 再滚轮，`dy` 为 dp、负值向上）。`InputStep` 标 `non_exhaustive`，IME 合成步骤由文本输入子系统追加。坐标 dp → 窗口逻辑像素按应用缩放换算。
+
+**`testing::run_input_script(theme, ui_scale, &script)`：** 打开真实探针窗口（根视图持有焦点，`key_context("GelvUiProbe")`，鼠标按下/释放与滚轮监听器——探针注册只在 `test-support` 构建里编译），逐步派发并等待下一帧回调，返回 `InputReport { first_frame_ms, system_scale, viewport_logical, events, steps, frame_intervals_ms }`：`events` 是探针日志（`key:probe`、`mouse_down@x,y`、`mouse_up@x,y`、`scroll@x,y:dy`，坐标换算回 dp 保留 1 位小数）；每一步 `latency_ms` 是派发到下一帧回调的毫秒数，`handled` 表示按键被绑定消费或探针记录了事件，`events_added` 是该步新增事件数；最后连续刷新 48 帧采集 `frame_intervals_ms`（47 个相邻间隔）。
+
+**测试 `tests/input_script.rs`：** `key("a") + click(24, 32) + scroll(48, 56, -40)` → 事件恰好是 `key:probe; mouse_down@24.0,32.0; mouse_up@24.0,32.0; scroll@48.0,56.0:-40.0`，三步全部 handled，每步延迟在 (0, 2000) ms，帧节拍平均在 (5, 105) ms（本机实测约 16.7 ms，即 60Hz vsync 量级）。这证明脚本走的是 GPUI 的真实分发路径（动作、命中盒悬停、滚轮），不是直接调用私有方法跳到终态。
+
+**时钟：** `time::Clock { fn now(&self) -> Duration }`；`SystemClock`（生产用真实单调时钟）与 `ManualClock`（可控测试时钟：`advance`/`set`，从不读真实时间，`Send + Sync`）。`tests/public_api.rs` 与 `time.rs` 单元测试验证 `ManualClock` 推进不需要真实等待、可作为 trait 对象使用、`SystemClock` 单调。动效运行时（`src/motion.rs`）尚未实现，时间注入契约已就位并且没有全局可变时钟。`testing::run_hold` 里的真实秒级等待只用于性能驻留测量，不用于确定性测试的时间推进。
+
+## 8. 性能测量入口与首轮 release 基线
+
+**入口：** `gelv/ui/examples/perf_baseline.rs`（必须用 release 构建；debug 数字不是性能数字）与 `gelv/ui/scripts/perf-baseline.ps1`（一键构建、跑各 mode、用 PowerShell 在进程外每 2 秒采样 WorkingSet64/PrivateMemorySize64、写 `gelv/ui/perf/baseline.json`；`-SkipBuild` 复用已有 release 产物）。
+
+**模式：** `--mode startup`（进程 main 入口在解析参数前记时 → 首次 `on_next_frame` 回调；脚本跑 3 次独立进程）；`--mode switch`（同一会话：light → dark → light-high → dark-high 切主题，再 light 100% → 125% → 150% → 200% 切有效 UiScale；每个用例记 `switch_ms` = 改根视图状态到下一帧回调，不含截图读回）；`--mode input`（20 步脚本：10 个 `a` 键 + 5 次点击 + 5 次滚轮；记延迟 avg/p50/p95/max 与 48 帧节拍）；`--mode hold --scenario idle|heavy --seconds 8`（idle = 一张卡片静止、不注册刷新循环；heavy = 512 个 Box 叠加并持续每帧重绘 8 秒；外部采样内存）。
+
+**首轮 release 数据（本机，2026-12-26；原始 JSON 含机器/构建/提交信息，见 `perf/baseline.json`）：**
+
+| 场景 | 首轮 release 实测（本机） | 说明 |
+| --- | --- | --- |
+| 启动到首帧（3 次独立进程） | 214.4 / 175.0 / 164.8 ms，avg **184.7 ms**（min 164.8 / max 214.4） | 进程 main 入口（解析参数前）→ 首次 `on_next_frame`；未清系统文件缓存；非严格冷启动 |
+| 主题切换 switch_ms | light→dark 0.07 / light-high 0.10 / dark-high 0.08 ms（首 case 1.85 ms 含初始状态同步） | 同一窗口改根视图状态 → 下一帧回调；不含截图读回；场景是一张卡片 |
+| 缩放切换 switch_ms | 100%→125% 0.12 / →150% 0.79 / →200% 2.40 ms | 同上；有效 UiScale 四档 |
+| 输入延迟（20 步：10 键 + 5 点击 + 5 滚轮） | avg **10.20 ms**，p50 11.07 / p95 14.74 / max 16.61 ms；20/20 handled | 合成事件派发 → 下一帧回调；含 GPUI 调度与呈现等待 |
+| 帧节拍（连续刷新 48 帧） | avg **16.64 ms**，p50 16.67 / p95 18.64 / max 19.20 ms | 真实窗口 D3D11 绘制节拍（约 60 Hz vsync） |
+| 空闲内存（idle，8 秒采样） | WorkingSet **128.9 MB**（2/4/6/8 s 恒定），Private **110.5 MB**，CPU 0.16 s/8 s，帧数 0 | 一张卡片静止，不注册刷新循环；PowerShell 外部采样 |
+| 重负载内存（heavy，512 个 Box 持续重绘 8 秒） | WorkingSet **137.8 MB**，Private **122.9 MB**，CPU **1.02 s/8 s**，帧数 **480** | 512 个叠加 Box 每帧重绘（≈60 fps）；内存不随持续重绘增长 |
+
+`perf/baseline.json` 的 `commit` 字段是测量时的 HEAD（`d4f5a42`，本任务改动尚未提交之前的基线提交）；基线数字由本次提交的 release 构建产生，机器为 i7-11800H / 16 逻辑核 / Windows 11 10.0.26300 / 显示 125%。与 M3 debug 数字（启动 ~961 ms、内存 ~174 MB）相比，release 启动与内存都明显更低——M3 数字只用于能力对照，不进入预算。
+
+**口径限制：** 这一轮只有 Box 原语——没有列表/排版/浮层组件；输入延迟仍是合成事件；重负载是 512 个 Box 叠加持续重绘，不是 10,000 项虚拟列表与长中文正文；等这些原语就绪后按 engineering-foundation §5 补齐全场景再冻结预算。`perf/baseline.json` 的 `budget.status = pending`（按任务约定，正式预算配置待原语更完整后由 lead 按实测冻结，M5 前冻结）。
+
+**目标硬约束（设计已定，后续实现保持）：** 空闲时不持续渲染（`run_hold` 的 idle 不注册刷新循环）；只有活动动画/过渡才请求帧；虚拟列表每帧工作量由可见 + overscan 决定、不随总项数线性增长。
+
+## 9. 已知限制与遗留
+
+- **字体与 emoji（M3 结论未变，本任务只注册字体、未做排版层）：** 打包字体只能作主字体（DirectWrite 回退只查系统集合）；`font.emoji` 的 Noto Color Emoji（CBDT/CBLC）在 GPUI 0.3.0 下光栅为空；emoji 没有呈现路由（`❤️` 等会被 Inter 单色字形吃掉）。排版层（`src/typography.rs`）需按 typography.md §2.2 做“打包字体作主字体分段 + 显式 emoji 呈现路由 + COLR/单色回退”；夹具与源码依据见 M3 交接 §6.3、`docs/notes/2026-12-26-gpui-arena.md`。
+- **Box 只是第一切片：** 没有测量/排布协议、Hug/Fill、min/max、margin、兄弟流布局、基线、阴影、焦点环、命中几何；`padding` 仅四边等宽；`offset` 是显式定位；根盒未指定尺寸时铺满视口、其余未指定为 0。这些由 Box 核心/布局任务扩展，公开 API 只增方法/枚举变体。
+- **裁剪只沿 padding box 矩形：** 圆角不裁剪子内容；填充到圆角外沿的内容需自担内圆角或上层遮罩（设计如此，不是缺陷）；`clip` 目前只影响绘制，命中测试裁剪、焦点环与阴影超出裁剪的规则随焦点/滚动/elevation 子系统补。
+- **宿主 `Host`：** 固定 1280×800 逻辑视口；只运行到窗口关闭；没有运行时切换主题/缩放、窗口大小改变、事件回调与多窗口；系统 DPI 只在开窗时读取（`WM_DPICHANGED` 后的重算未接，随 DPI/布局任务补）；Windows-first：真实窗口截图依赖可用交互桌面（GPUI 在 Windows 上没有无头渲染器）。
+- **测试环境：** `test-support` 通过自引用 dev-dependency 打开（`cargo test` 与示例启用；`cargo build -p gelv-ui` 默认不启用）；一个测试二进制只能 `application().run` 一次（多个窗口测试拆多个测试文件）；截图同机零容差，跨机/跨 GPU 容差矩阵未建立；基线在 125% 显示 runner 上生成，换 runner 需重建并评审。
+- **API 守卫是源码扫描 + 导出快照 + trybuild 的组合（不是 rustdoc JSON 解析）：** 宏生成的公开项不扫描（当前没有公开宏）；trait 方法靠通用 `fn` 扫描覆盖；新增公开模块/样式面文件必须登记进 `tests/api_surface.rs` 与 README。`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` 在根检查通过。
+- **本任务未做：** component-api §8 五段调用样例与组件精确签名冻结（依赖 M5 组件壳；本任务冻结的是原语/宿主/工具层 API 与调用形状——trybuild 的 pass 样例即原语调用形状）；颜色值层、排版、布局、焦点/指针、文本编辑、状态层、动效运行时、阴影、浮层、滚动虚拟化、语义树/UIA；性能预算配置冻结与完整场景性能（列表/长中文/浮层/可变高度）；跨显示器 DPI 重算与容差矩阵。
+- **依赖与共享文件：** 未改根 `Cargo.toml`、`gelv/token`、`gelv/theme`、`themes/`、`assets/`、`docs/design`、`AGENTS.md`、`docs/roadmap.md`、`docs/todo.md`。`gelv/ui/Cargo.toml` 依赖：`gelv-token`、`gelv-theme`（路径）、`gpui = "=0.3.0"`、`gpui_platform = "=0.3.0"`、`serde_json`、`anyhow`、可选 `image`（仅 `test-support`）；dev：`gelv-ui`（自引用，开 `test-support`）、`trybuild`。`Cargo.lock` 随之更新（本任务写作用域）。根 workspace 的 `gelv/*` glob 自动包含 `gelv/ui`。若要把版本锁进 workspace 依赖（M3 交接的提法），需要 lead 改根 `Cargo.toml`（本任务不碰）。
+
+## 10. 公开 API 清单（与导出快照一致）
+
+- **根重导出：** `Box`、`SizeRule`、`UiError`、`Host`、`UiScale`、`Theme`、`Clock`、`ManualClock`、`SystemClock`。
+- **`pub mod tokens`：** 106 个类型化 token 句柄——颜色 42、space 11、size 7、radius 7、border 3、opacity 7、duration 5、easing 4、layer 4、breakpoint 2、font 3、type 7、elevation 4。命名沿用 M3 擂台：`BG_CANVAS`、`BG_SURFACE`、`TEXT_PRIMARY`、`BORDER_DEFAULT`、`BORDER_SUBTLE`、`ACCENT_DEFAULT`、`DANGER_DEFAULT`、`INFO_DEFAULT`、`SPACE_3`、`SPACE_10`、`CONTROL_LG`、`RADIUS_5`、`RADIUS_FULL`、`BORDER_1`、`OPACITY_3`、`DURATION_FAST`、`EASING_STANDARD`、`LAYER_TOAST`、`BREAKPOINT_COMPACT`、`FONT_UI`、`TYPE_BODY`、`ELEVATION_RAISED` 等；`Token::key()` 给出角色 key。
+- **`pub mod theme`：** `Theme::from_prepared(PreparedTheme)`、`Theme::prepare(&ThemeBundle, ThemeProfile) -> Result<Theme, ThemeError>`、`profile()`、`snapshot()`（返回 `&ThemeSnapshot`，可用句柄取值）。
+- **`pub mod metrics`：** `UiScale::{ONE, new(effective), from_app_scale(system_dpi, app_scale), effective(), app_scale(system_dpi)}`、`Default`。
+- **`pub mod geometry`：** `Point { x, y }`、`Size { width, height }`、`Rect { origin, size }`（dp/f64；`new`、`right`、`bottom`、`inset`、`intersect`、`contains`）。
+- **`pub mod time`：** `Clock` trait、`SystemClock`、`ManualClock`。
+- **`pub mod box_model`：** `Box`（`new`、`width`、`height`、`padding`、`background`、`border`、`radius`、`clip`、`offset`、`child`、`children`）、`SizeRule::{fixed, Fixed(Token<Length>)}`。
+- **`pub mod testing`（仅 `#[cfg(feature = "test-support")]`）：** `repository_theme`、`repository_themes_dir`、`RenderCase`、`render_cases`、`RenderSession`、`RenderedCase`、`CapturedImage`、`GeometryReport`、`NodeGeometry`、`PhysicalGeometry`、`PixelRect`、`ImageDiff`、`diff_images`、`load_png`、`save_png`、`InputScript`、`InputStep`、`StepOutcome`、`InputReport`、`run_input_script`、`HoldReport`、`run_hold`。
+- **`Host`：** `Host::new(theme, scene)`、`with_app_scale(app_scale)`、`run() -> Result<(), UiError>`。
+- **`UiError`：** `message()`、`Display`、`Error`（适配层失败的可读描述；结构性主题错误用 `gelv_theme::ThemeError`，token 错误用 `gelv_token::TokenError`）。
+- **私有：** `adapter::*`（app / fonts / paint / test_support）、`contract::*`（RenderContext / LayoutContext / Node / Response）、`error`（UiError 定义）、`host`（Host 定义）。
+
+## 11. 命令速查（worktree 根目录）
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --locked
+cargo deny check
+
+# 单跑 gelv-ui
+cargo test -p gelv-ui --lib
+cargo test -p gelv-ui --test screenshots            # 16 个基线用例 + 主题 prepare
+GELV_UPDATE_BASELINES=1 cargo test -p gelv-ui --test screenshots   # 更新基线（需评审）
+cargo test -p gelv-ui --test input_script           # 输入脚本探针
+cargo test -p gelv-ui --test api_surface            # 导出/签名守卫
+cargo test -p gelv-ui --test compile_fail           # trybuild compile-fail + pass 样例
+cargo test -p gelv-ui --test public_api             # 公开值类型与时钟
+
+# release 性能基线（会短暂弹窗）
+pwsh -NoProfile -File gelv/ui/scripts/perf-baseline.ps1
+```
+
+PowerShell 里 `GELV_UPDATE_BASELINES` 用 `$env:GELV_UPDATE_BASELINES = 1` 设置。

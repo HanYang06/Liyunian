@@ -1,0 +1,5 @@
+error[E0425]: cannot find type `Window` in crate `gelv_ui`
+ --> tests/ui/fail_gpui_window_type.rs:3:28
+  |
+3 |     let _: Option<gelv_ui::Window> = None;
+  |                            ^^^^^^ not found in `gelv_ui`

@@ -1,0 +1,17 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail_raw_color_value.rs:5:35
+  |
+5 |     let _ = Box::new().background([255_u8, 0, 0, 255]);
+  |                        ---------- ^^^^^^^^^^^^^^^^^^^ expected `Token<Color>`, found `[u8; 4]`
+  |                        |
+  |                        arguments to this method are incorrect
+  |
+  = note: expected struct `gelv_token::token::Token<gelv_token::value::Color>`
+              found array `[u8; 4]`
+note: method defined here
+ --> src/box_model.rs
+  |
+  | impl Box {
+...
+  |     pub fn background(mut self, color: Token<Color>) -> Self {
+  |            ^^^^^^^^^^

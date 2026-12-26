@@ -1,0 +1,670 @@
+//! 确定性测试环境（`test-support` 特性）：真实窗口截图与几何、统一输入脚本、驻留测量入口。
+//!
+//! 只在测试、示例与后续陈列室启用（`test-support` 特性不在默认构建里）。这里的公开类型
+//! 全部是平台无关的值对象；GPUI 的窗口、图像读回与事件派发封在私有适配层里。
+//!
+//! 用法要点：
+//! - [`render_cases`] 打开一个真实窗口，按顺序切主题 / UiScale / 场景并读回图像与几何；
+//! - [`run_input_script`] 在探针窗口上派发键盘 / 指针 / 滚轮脚本并采集事件日志、延迟与帧节拍；
+//! - [`run_hold`] 保持窗口运行指定秒数（空闲或持续重绘），供外部进程采样内存；
+//! - [`save_png`] / [`load_png`] / [`diff_images`] 负责基准图的读写与逐像素比较；
+//! - [`repository_theme`] 用仓库真实 `themes/` 目录准备一个 profile 的主题。
+//!
+//! 真实窗口截图需要可用的交互桌面（Windows 上没有无头渲染器）；同机同配置下两次独立进程的
+//! 同一画面逐像素一致，失败诊断文件与基准更新流程见 `gelv/ui/README.md`。
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use gelv_theme::{ThemeBundle, ThemeProfile};
+use gelv_token::{CssAdapter, KvAdapter};
+
+use crate::UiError;
+use crate::adapter::test_support as raw;
+use crate::box_model::{Box as GelvBox, LaidOutBox};
+use crate::contract::RenderContext;
+use crate::geometry::{Rect, Size};
+use crate::metrics::UiScale;
+use crate::theme::Theme;
+
+/// 用仓库真实 `themes/` 目录（`base.css` + profile）准备一份主题。
+///
+/// 走真实 `ThemeBundle::prepare`（角色清单、引用残留、类型化预热、语义与对比度检查全部执行）；
+/// 失败时返回带原始错误信息的 [`UiError`]。
+///
+/// # Errors
+///
+/// 主题目录缺失或 prepare 任一阶段失败。
+pub fn repository_theme(profile: ThemeProfile) -> Result<Theme, UiError> {
+    let dir = repository_themes_dir();
+    let adapter: Arc<dyn KvAdapter> = Arc::new(CssAdapter);
+    let bundle = ThemeBundle::from_theme_dir(dir, &adapter);
+    Theme::prepare(&bundle, profile)
+        .map_err(|error| UiError::new(format!("准备仓库主题 {profile} 失败: {error}")))
+}
+
+/// 仓库 `themes/` 目录（`gelv/ui` 往上两级）。
+#[must_use]
+pub fn repository_themes_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes")
+}
+
+/// 一张读回的 RGBA 图像（测试环境值对象，不暴露底层图像库类型）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CapturedImage {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+}
+
+impl CapturedImage {
+    /// 由 RGBA 缓冲构造图像。
+    #[must_use]
+    pub fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Self {
+        Self {
+            width,
+            height,
+            rgba,
+        }
+    }
+
+    /// 图像宽度（物理像素）。
+    #[must_use]
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// 图像高度（物理像素）。
+    #[must_use]
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// 取某个像素的 RGBA；越界返回 `None`。
+    #[must_use]
+    pub fn pixel(&self, x: u32, y: u32) -> Option<[u8; 4]> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let offset = ((y * self.width + x) as usize) * 4;
+        let slice = self.rgba.get(offset..offset + 4)?;
+        Some([slice[0], slice[1], slice[2], slice[3]])
+    }
+
+    /// 整张图的 RGBA 缓冲（行优先，每像素 4 字节）。
+    #[must_use]
+    pub fn pixels(&self) -> &[u8] {
+        &self.rgba
+    }
+
+    /// 转成内部图像库类型（写 PNG 用）。
+    fn to_image(&self) -> Result<image::RgbaImage, UiError> {
+        image::RgbaImage::from_raw(self.width, self.height, self.rgba.clone())
+            .ok_or_else(|| UiError::new("图像缓冲长度与宽高不一致"))
+    }
+
+    /// 从内部图像库类型构造。
+    fn from_image(image: image::RgbaImage) -> Self {
+        let (width, height) = image.dimensions();
+        Self {
+            width,
+            height,
+            rgba: image.into_raw(),
+        }
+    }
+}
+
+/// 把图像写成 PNG 文件（父目录不存在时自动创建）。
+///
+/// # Errors
+///
+/// 缓冲不合法或写盘失败时返回 [`UiError`]。
+pub fn save_png(path: impl AsRef<Path>, image: &CapturedImage) -> Result<(), UiError> {
+    let path = path.as_ref();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| UiError::new(format!("创建目录失败 {}: {error}", parent.display())))?;
+    }
+    image
+        .to_image()?
+        .save(path)
+        .map_err(|error| UiError::new(format!("保存 PNG 失败 {}: {error}", path.display())))
+}
+
+/// 读取一张 PNG 作为 [`CapturedImage`]。
+///
+/// # Errors
+///
+/// 文件缺失或不是合法 PNG 时返回 [`UiError`]。
+pub fn load_png(path: impl AsRef<Path>) -> Result<CapturedImage, UiError> {
+    let path = path.as_ref();
+    let image = image::open(path)
+        .map_err(|error| UiError::new(format!("读取 PNG 失败 {}: {error}", path.display())))?
+        .to_rgba8();
+    Ok(CapturedImage::from_image(image))
+}
+
+/// 两张图的逐像素差异。
+#[derive(Clone, Debug)]
+pub struct ImageDiff {
+    /// 两张图尺寸是否一致。
+    pub same_size: bool,
+    /// 不同的像素数；尺寸不一致时为较大一张的像素总数。
+    pub diff_pixels: usize,
+    /// 任一通道的最大差值。
+    pub max_channel_diff: u8,
+    /// 差异图：相同像素为黑，不同像素为亮红；尺寸不一致时为实际图。
+    pub diff_image: CapturedImage,
+}
+
+/// 逐像素比较 `actual` 与 `expected`（同机逐字节基准用零容差断言）。
+#[must_use]
+pub fn diff_images(expected: &CapturedImage, actual: &CapturedImage) -> ImageDiff {
+    if expected.width != actual.width || expected.height != actual.height {
+        return ImageDiff {
+            same_size: false,
+            diff_pixels: expected
+                .width
+                .saturating_mul(expected.height)
+                .max(actual.width.saturating_mul(actual.height)) as usize,
+            max_channel_diff: u8::MAX,
+            diff_image: actual.clone(),
+        };
+    }
+    let mut diff_pixels = 0usize;
+    let mut max_channel_diff = 0u8;
+    let mut diff_rgba = vec![0u8; actual.rgba.len()];
+    for (index, (expected_px, actual_px)) in expected
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(actual.rgba.as_chunks::<4>().0.iter())
+        .enumerate()
+    {
+        if expected_px != actual_px {
+            diff_pixels += 1;
+            for channel in 0..4 {
+                let delta = expected_px[channel].abs_diff(actual_px[channel]);
+                max_channel_diff = max_channel_diff.max(delta);
+            }
+            diff_rgba[index * 4] = 255;
+            diff_rgba[index * 4 + 3] = 255;
+        }
+    }
+    ImageDiff {
+        same_size: true,
+        diff_pixels,
+        max_channel_diff,
+        diff_image: CapturedImage {
+            width: actual.width,
+            height: actual.height,
+            rgba: diff_rgba,
+        },
+    }
+}
+
+/// 渲染一个基线用例：主题 + 有效 UiScale + Box 场景。
+#[derive(Clone, Debug)]
+pub struct RenderCase {
+    /// 用例名（用于基准文件名与失败产物目录）。
+    pub name: String,
+    /// 已预热主题。
+    pub theme: Theme,
+    /// 有效 UiScale。
+    pub ui_scale: UiScale,
+    /// 场景根盒子。
+    pub scene: GelvBox,
+}
+
+/// 物理像素矩形（整数，原点在窗口左上角）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PixelRect {
+    /// 左边缘（物理像素）。
+    pub x: i32,
+    /// 上边缘（物理像素）。
+    pub y: i32,
+    /// 宽度（物理像素）。
+    pub width: i32,
+    /// 高度（物理像素）。
+    pub height: i32,
+}
+
+impl PixelRect {
+    /// 从内部物理像素矩形转换。
+    fn from_internal(rect: crate::contract::PhysicalRect) -> Self {
+        Self {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+        }
+    }
+
+    /// 转换为 JSON 值：`{ "x", "y", "width", "height" }`。
+    fn to_json(self) -> serde_json::Value {
+        serde_json::json!({
+            "x": self.x,
+            "y": self.y,
+            "width": self.width,
+            "height": self.height,
+        })
+    }
+}
+
+/// 一个节点的物理像素几何（绘制时实际使用的取整结果）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PhysicalGeometry {
+    /// 吸附到物理像素网格后的 border box。
+    pub border_box: PixelRect,
+    /// 吸附后的 padding box（裁剪容器位置）。
+    pub padding_box: PixelRect,
+    /// 吸附后的边框线宽（物理像素）。
+    pub border_width_px: i32,
+    /// 夹取并吸附后的圆角半径（物理像素）。
+    pub radius_px: i32,
+    /// 有效裁剪矩形（物理像素，祖先与本盒交集）；`None` 表示不裁剪。
+    pub effective_clip: Option<PixelRect>,
+}
+
+/// 一个 Box 节点的几何快照（dp 逻辑几何 + 物理像素几何）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeGeometry {
+    /// 节点路径：根为 `0`，子项为 `0.0`、`0.0.1` 等。
+    pub path: String,
+    /// border box（dp）。
+    pub border_box: Rect,
+    /// padding box（dp）。
+    pub padding_box: Rect,
+    /// content box（dp）。
+    pub content_box: Rect,
+    /// 本节点开启裁剪时的矩形（dp，等于 padding box）；否则 `None`。
+    pub clip_rect: Option<Rect>,
+    /// 本节点子树受到的有效裁剪（祖先裁剪与本盒 clip 的交集，dp）；`None` 表示不裁剪。
+    pub effective_clip: Option<Rect>,
+    /// 边框线宽（dp）。
+    pub border_width: f64,
+    /// 内边距（dp）。
+    pub padding: f64,
+    /// 夹取后的圆角（dp）。
+    pub radius: f64,
+    /// 是否裁剪子项。
+    pub clip: bool,
+    /// 背景颜色 token 的 key。
+    pub background: Option<String>,
+    /// 边框颜色 token 的 key。
+    pub border_color: Option<String>,
+    /// 物理像素几何。
+    pub physical: PhysicalGeometry,
+}
+
+fn rect_json(rect: Rect) -> serde_json::Value {
+    serde_json::json!({
+        "x": rect.origin.x,
+        "y": rect.origin.y,
+        "width": rect.size.width,
+        "height": rect.size.height,
+    })
+}
+
+fn optional_rect_json(rect: Option<Rect>) -> serde_json::Value {
+    rect.map_or(serde_json::Value::Null, rect_json)
+}
+
+impl NodeGeometry {
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "path": self.path,
+            "border_box": rect_json(self.border_box),
+            "padding_box": rect_json(self.padding_box),
+            "content_box": rect_json(self.content_box),
+            "clip_rect": optional_rect_json(self.clip_rect),
+            "effective_clip": optional_rect_json(self.effective_clip),
+            "border_width": self.border_width,
+            "padding": self.padding,
+            "radius": self.radius,
+            "clip": self.clip,
+            "background": self.background,
+            "border_color": self.border_color,
+            "physical": {
+                "border_box": self.physical.border_box.to_json(),
+                "padding_box": self.physical.padding_box.to_json(),
+                "border_width_px": self.physical.border_width_px,
+                "radius_px": self.physical.radius_px,
+                "effective_clip": self
+                    .physical
+                    .effective_clip
+                    .map_or(serde_json::Value::Null, PixelRect::to_json),
+            },
+        })
+    }
+}
+
+/// 一个用例的几何快照：dp 逻辑几何与物理像素几何，可导出为 JSON 当基线。
+#[derive(Clone, Debug, PartialEq)]
+pub struct GeometryReport {
+    /// 主题 profile 名（如 `light`）。
+    pub profile: String,
+    /// 有效 UiScale。
+    pub ui_scale: f32,
+    /// 系统 DPI 缩放（窗口 `scale_factor()`）。
+    pub system_scale: f32,
+    /// 窗口逻辑视口（逻辑像素）。
+    pub viewport_logical: Size,
+    /// 图像尺寸（物理像素）。
+    pub image_size: (u32, u32),
+    /// 全部节点，按先序排列。
+    pub nodes: Vec<NodeGeometry>,
+}
+
+impl GeometryReport {
+    /// 导出为稳定 JSON 值（基准文件用）。
+    #[must_use]
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "profile": self.profile,
+            "ui_scale": self.ui_scale,
+            "system_scale": self.system_scale,
+            "viewport_logical": {
+                "width": self.viewport_logical.width,
+                "height": self.viewport_logical.height,
+            },
+            "image_size": [self.image_size.0, self.image_size.1],
+            "nodes": self.nodes.iter().map(NodeGeometry::to_json).collect::<Vec<_>>(),
+        })
+    }
+
+    /// 按路径查找节点。
+    #[must_use]
+    pub fn node(&self, path: &str) -> Option<&NodeGeometry> {
+        self.nodes.iter().find(|node| node.path == path)
+    }
+}
+
+/// 一个用例的渲染结果。
+#[derive(Clone, Debug)]
+pub struct RenderedCase {
+    /// 用例名。
+    pub name: String,
+    /// profile 名。
+    pub profile: String,
+    /// 有效 UiScale。
+    pub ui_scale: UiScale,
+    /// 读回的 RGBA 图像。
+    pub image: CapturedImage,
+    /// 几何快照。
+    pub geometry: GeometryReport,
+    /// 从改主题/UiScale/场景到下一帧回调的毫秒数（含该帧渲染与调度，不含读回截图）。
+    pub switch_ms: f64,
+}
+
+/// 一次渲染会话的结果。
+#[derive(Clone, Debug)]
+pub struct RenderSession {
+    /// 系统 DPI 缩放。
+    pub system_scale: f32,
+    /// 窗口逻辑视口。
+    pub viewport_logical: Size,
+    /// 进程内起点到首个 `on_next_frame` 回调的毫秒数。
+    pub first_frame_ms: f64,
+    /// 按输入顺序排列的用例结果。
+    pub cases: Vec<RenderedCase>,
+}
+
+fn collect_geometry(
+    render: &RenderContext<'_>,
+    node: &LaidOutBox,
+    path: &str,
+    out: &mut Vec<NodeGeometry>,
+) {
+    let border_px = render.physical_rect(node.geometry.border_box);
+    let padding_px = render.physical_rect(node.geometry.padding_box);
+    let radius_px = render
+        .physical_len(node.paint.radius)
+        .min(border_px.width.min(border_px.height) / 2);
+    out.push(NodeGeometry {
+        path: path.to_string(),
+        border_box: node.geometry.border_box,
+        padding_box: node.geometry.padding_box,
+        content_box: node.geometry.content_box,
+        clip_rect: node.geometry.clip_rect,
+        effective_clip: node.geometry.effective_clip,
+        border_width: node.paint.border_width,
+        padding: node.paint.padding,
+        radius: node.paint.radius,
+        clip: node.geometry.clip_rect.is_some(),
+        background: node.paint.background.map(|token| token.key().to_string()),
+        border_color: node.paint.border_color.map(|token| token.key().to_string()),
+        physical: PhysicalGeometry {
+            border_box: PixelRect::from_internal(border_px),
+            padding_box: PixelRect::from_internal(padding_px),
+            border_width_px: render.physical_len(node.paint.border_width),
+            radius_px,
+            effective_clip: node
+                .geometry
+                .effective_clip
+                .map(|rect| PixelRect::from_internal(render.physical_rect(rect))),
+        },
+    });
+    for (index, child) in node.children.iter().enumerate() {
+        collect_geometry(render, child, &format!("{path}.{index}"), out);
+    }
+}
+
+/// 打开一个真实窗口，按顺序渲染全部用例并读回图像、几何与切换耗时。
+///
+/// 会话开始时注册 13 个打包字体；每个用例复用同一窗口，改根视图状态后等下一帧回调再截图。
+///
+/// # Errors
+///
+/// 字体缺失、窗口创建、帧等待或截图读回失败时返回 [`UiError`]。
+pub fn render_cases(cases: Vec<RenderCase>) -> Result<RenderSession, UiError> {
+    let names: Vec<String> = cases.iter().map(|case| case.name.clone()).collect();
+    let inputs: Vec<raw::RenderCaseRaw> = cases
+        .into_iter()
+        .map(|case| raw::RenderCaseRaw {
+            theme: case.theme,
+            ui_scale: case.ui_scale,
+            scene: case.scene,
+        })
+        .collect();
+    let session = raw::run_render_session(inputs)?;
+    let mut rendered = Vec::with_capacity(session.cases.len());
+    for (name, case) in names.into_iter().zip(session.cases) {
+        let image = CapturedImage::from_image(case.image);
+        let image_size = (image.width(), image.height());
+        let profile = case.theme.profile();
+        let render = RenderContext::new(
+            &case.theme,
+            case.ui_scale,
+            session.system_scale,
+            session.viewport_logical,
+        );
+        let mut nodes = Vec::new();
+        collect_geometry(&render, &case.layout, "0", &mut nodes);
+        let geometry = GeometryReport {
+            profile: profile.name().to_string(),
+            ui_scale: case.ui_scale.effective(),
+            system_scale: session.system_scale,
+            viewport_logical: session.viewport_logical,
+            image_size,
+            nodes,
+        };
+        rendered.push(RenderedCase {
+            name,
+            profile: profile.name().to_string(),
+            ui_scale: case.ui_scale,
+            image,
+            geometry,
+            switch_ms: case.switch_ms,
+        });
+    }
+    Ok(RenderSession {
+        system_scale: session.system_scale,
+        viewport_logical: session.viewport_logical,
+        first_frame_ms: session.first_frame_ms,
+        cases: rendered,
+    })
+}
+
+/// 输入脚本的一步。
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum InputStep {
+    /// 一个按键（`Keystroke::parse` 语法，如 `a`、`ctrl-a`）；探针窗口只绑定了 `a`。
+    Key(&'static str),
+    /// 在给定 dp 坐标左键点击（先移动、按下、再释放）。
+    Click {
+        /// 横坐标（dp）。
+        x: f64,
+        /// 纵坐标（dp）。
+        y: f64,
+    },
+    /// 在给定 dp 坐标滚动（`dy` 为 dp，负值向上）。
+    Scroll {
+        /// 横坐标（dp）。
+        x: f64,
+        /// 纵坐标（dp）。
+        y: f64,
+        /// 纵向滚动量（dp）。
+        dy: f64,
+    },
+}
+
+/// 统一输入事件脚本：一串按键、点击与滚轮步骤，交给 [`run_input_script`] 派发。
+#[derive(Clone, Debug, Default)]
+pub struct InputScript {
+    steps: Vec<InputStep>,
+}
+
+impl InputScript {
+    /// 空脚本。
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 追加一个按键步骤。
+    #[must_use]
+    pub fn key(mut self, keystroke: &'static str) -> Self {
+        self.steps.push(InputStep::Key(keystroke));
+        self
+    }
+
+    /// 追加一个点击步骤（dp 坐标）。
+    #[must_use]
+    pub fn click(mut self, x: f64, y: f64) -> Self {
+        self.steps.push(InputStep::Click { x, y });
+        self
+    }
+
+    /// 追加一个滚轮步骤（dp 坐标与纵向增量）。
+    #[must_use]
+    pub fn scroll(mut self, x: f64, y: f64, dy: f64) -> Self {
+        self.steps.push(InputStep::Scroll { x, y, dy });
+        self
+    }
+
+    /// 已追加的步骤。
+    #[must_use]
+    pub fn steps(&self) -> &[InputStep] {
+        &self.steps
+    }
+}
+
+/// 输入脚本一步的执行结果。
+#[derive(Clone, Debug)]
+pub struct StepOutcome {
+    /// 步骤的可读描述（如 `key:a`、`click@24.0,32.0`）。
+    pub description: String,
+    /// 派发到下一帧回调的毫秒数。
+    pub latency_ms: f64,
+    /// 事件是否被处理（按键被绑定消费，或探针记录了事件）。
+    pub handled: bool,
+    /// 该步在下一帧前新增的探针事件数。
+    pub events_added: usize,
+}
+
+/// 输入探针会话的结果。
+#[derive(Clone, Debug)]
+pub struct InputReport {
+    /// 进程内起点到首个 `on_next_frame` 回调的毫秒数。
+    pub first_frame_ms: f64,
+    /// 系统 DPI 缩放。
+    pub system_scale: f32,
+    /// 窗口逻辑视口。
+    pub viewport_logical: Size,
+    /// 探针记录的完整事件日志（key / mouse_down / mouse_up / scroll，坐标为 dp）。
+    pub events: Vec<String>,
+    /// 各步骤结果。
+    pub steps: Vec<StepOutcome>,
+    /// 连续刷新 48 帧的相邻帧回调间隔（毫秒）。
+    pub frame_intervals_ms: Vec<f64>,
+}
+
+/// 在真实探针窗口上派发输入脚本，采集事件日志、每步延迟与帧节拍。
+///
+/// # Errors
+///
+/// 字体、窗口、`Keystroke::parse` 或等待帧失败时返回 [`UiError`]。
+pub fn run_input_script(
+    theme: Theme,
+    ui_scale: UiScale,
+    script: &InputScript,
+) -> Result<InputReport, UiError> {
+    let raw = raw::run_input_session(theme, ui_scale, script)?;
+    Ok(InputReport {
+        first_frame_ms: raw.first_frame_ms,
+        system_scale: raw.system_scale,
+        viewport_logical: raw.viewport_logical,
+        events: raw.events,
+        steps: raw
+            .steps
+            .into_iter()
+            .map(|step| StepOutcome {
+                description: step.description,
+                latency_ms: step.latency_ms,
+                handled: step.handled,
+                events_added: step.events_added,
+            })
+            .collect(),
+        frame_intervals_ms: raw.frame_intervals_ms,
+    })
+}
+
+/// 驻留会话的结果。
+#[derive(Clone, Debug)]
+pub struct HoldReport {
+    /// 进程内起点到首个 `on_next_frame` 回调的毫秒数。
+    pub first_frame_ms: f64,
+    /// `heavy` 时实际发生的帧数；空闲时为 0。
+    pub frames: u64,
+    /// 系统 DPI 缩放。
+    pub system_scale: f32,
+    /// 窗口逻辑视口。
+    pub viewport_logical: Size,
+}
+
+/// 保持真实窗口运行 `seconds` 秒（`heavy` 时每帧刷新重绘），供外部进程采样内存。
+///
+/// 本函数会真实等待指定秒数（性能测量用途，不是确定性测试的时间推进）；确定性测试使用
+/// `Clock` 而不是等待真实时间。
+///
+/// # Errors
+///
+/// 字体、窗口或持续刷新启动失败时返回 [`UiError`]。
+pub fn run_hold(
+    theme: Theme,
+    ui_scale: UiScale,
+    scene: GelvBox,
+    heavy: bool,
+    seconds: u64,
+) -> Result<HoldReport, UiError> {
+    let raw = raw::run_hold_session(theme, ui_scale, scene, heavy, seconds)?;
+    Ok(HoldReport {
+        first_frame_ms: raw.first_frame_ms,
+        frames: raw.frames,
+        system_scale: raw.system_scale,
+        viewport_logical: raw.viewport_logical,
+    })
+}
