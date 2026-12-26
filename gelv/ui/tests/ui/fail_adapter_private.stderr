@@ -1,0 +1,26 @@
+error[E0423]: cannot find value `UiRoot` in `gelv_ui::adapter::app`
+ --> tests/ui/fail_adapter_private.rs:3:36
+  |
+3 |     let _ = gelv_ui::adapter::app::UiRoot;
+  |                                    ^^^^^^
+  |
+ ::: src/adapter/app.rs
+  |
+  | pub(crate) struct UiRoot {
+  | ------------------------ `gelv_ui::adapter::app::UiRoot` defined here
+  |
+  = note: a struct named `gelv_ui::adapter::app::UiRoot` exists in another namespace
+
+error[E0603]: module `adapter` is private
+ --> tests/ui/fail_adapter_private.rs:3:22
+  |
+3 |     let _ = gelv_ui::adapter::app::UiRoot;
+  |                      ^^^^^^^  --- module `app` is not publicly re-exported
+  |                      |
+  |                      private module
+  |
+note: the module `adapter` is defined here
+ --> src/lib.rs
+  |
+  | mod adapter;
+  | ^^^^^^^^^^^

@@ -1,0 +1,560 @@
+#![allow(
+    clippy::doc_markdown,
+    clippy::too_many_lines,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+//! API 封口守卫：
+//! 1. 导出清单快照：lib.rs 的公开模块与根重导出只允许清单里的名字（新增公开入口必须显式更新这里并评审）；
+//! 2. 公共代码扫描：去掉注释与字符串后，公共文件里不得出现任何 GPUI/底座标识符；
+//! 3. 公共签名扫描：不接受裸 token 值类型（Color/Length/...，只能出现在 Token<...> 里）；
+//! 4. 样式面签名白名单：原语构造器（目前是 box_model.rs，后续 primitives/components 模块必须加入
+//!    STYLE_SURFACE_FILES）只接受 token 句柄、闭集枚举、结构布尔与子 Box，拒绝数字、字符串与值类型；
+//! 5. adapter / contract 两个私有模块不得对外公开。
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::PathBuf;
+
+fn src_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")
+}
+
+fn read_public_file(name: &str) -> String {
+    let path = src_dir().join(name);
+    fs::read_to_string(&path).unwrap_or_else(|error| panic!("读取公共源文件 {name} 失败: {error}"))
+}
+
+/// 公共 API 所在的源文件清单；新增公开模块时必须把文件加进来。
+const PUBLIC_FILES: [&str; 10] = [
+    "lib.rs",
+    "box_model.rs",
+    "error.rs",
+    "geometry.rs",
+    "host.rs",
+    "metrics.rs",
+    "theme.rs",
+    "time.rs",
+    "tokens.rs",
+    "testing.rs",
+];
+
+/// 样式面文件：公开原语/组件的构造器只能接受 token 句柄与闭集语义参数。
+const STYLE_SURFACE_FILES: [&str; 1] = ["box_model.rs"];
+
+/// 底座与底层绘制类型的标识符（去掉注释/字符串后不得出现在公共文件里）。
+const FORBIDDEN_BASE_IDENTIFIERS: [&str; 34] = [
+    "gpui",
+    "gpui_platform",
+    "Window",
+    "WindowHandle",
+    "AnyWindowHandle",
+    "AsyncApp",
+    "App",
+    "Entity",
+    "Context",
+    "Element",
+    "AnyElement",
+    "IntoElement",
+    "Styled",
+    "Stateful",
+    "Div",
+    "Hsla",
+    "Rgba",
+    "Pixels",
+    "Bounds",
+    "FocusHandle",
+    "MouseButton",
+    "Keystroke",
+    "PlatformInput",
+    "QuitMode",
+    "KeyBinding",
+    "Render",
+    "FontId",
+    "Font",
+    "FontFallbacks",
+    "ClipboardItem",
+    "Application",
+    "EntityInputHandler",
+    "div",
+    "px",
+];
+
+/// 裸 token 值类型：只允许写成 Token<T> 的泛型实参，不得作为公共签名的参数/返回类型。
+const FORBIDDEN_VALUE_TYPES: [&str; 10] = [
+    "Color",
+    "Length",
+    "SignedLength",
+    "Number",
+    "Easing",
+    "FontStack",
+    "TextStyle",
+    "Elevation",
+    "ShadowLayer",
+    "Hsla",
+];
+
+fn is_ident_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn identifiers(code: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let chars: Vec<char> = code.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_ascii_alphabetic() || chars[i] == '_' {
+            let start = i;
+            while i < chars.len() && is_ident_char(chars[i]) {
+                i += 1;
+            }
+            out.push(chars[start..i].iter().collect());
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// 去掉注释与字符串/字符字面量，只保留代码（换行保留以维持行号）。
+fn strip_non_code(source: &str) -> String {
+    let chars: Vec<char> = source.chars().collect();
+    let mut out = String::with_capacity(source.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
+            while i < chars.len() && chars[i] != '\n' {
+                out.push(' ');
+                i += 1;
+            }
+        } else if c == '/' && i + 1 < chars.len() && chars[i + 1] == '*' {
+            out.push(' ');
+            out.push(' ');
+            i += 2;
+            let mut depth = 1;
+            while i < chars.len() && depth > 0 {
+                if chars[i] == '/' && i + 1 < chars.len() && chars[i + 1] == '*' {
+                    depth += 1;
+                    out.push(' ');
+                    out.push(' ');
+                    i += 2;
+                } else if chars[i] == '*' && i + 1 < chars.len() && chars[i + 1] == '/' {
+                    depth -= 1;
+                    out.push(' ');
+                    out.push(' ');
+                    i += 2;
+                } else {
+                    out.push(if chars[i] == '\n' { '\n' } else { ' ' });
+                    i += 1;
+                }
+            }
+        } else if c == 'r' && i + 1 < chars.len() && (chars[i + 1] == '"' || chars[i + 1] == '#') {
+            let mut j = i + 1;
+            let mut hashes = 0;
+            while j < chars.len() && chars[j] == '#' {
+                hashes += 1;
+                j += 1;
+            }
+            if j < chars.len() && chars[j] == '"' {
+                for _ in i..=j {
+                    out.push(' ');
+                }
+                i = j + 1;
+                while i < chars.len() {
+                    if chars[i] == '"' {
+                        let mut k = i + 1;
+                        let mut got = 0;
+                        while k < chars.len() && chars[k] == '#' && got < hashes {
+                            got += 1;
+                            k += 1;
+                        }
+                        if got == hashes {
+                            for _ in i..k {
+                                out.push(' ');
+                            }
+                            i = k;
+                            break;
+                        }
+                    }
+                    out.push(if chars[i] == '\n' { '\n' } else { ' ' });
+                    i += 1;
+                }
+                continue;
+            }
+            out.push(c);
+            i += 1;
+        } else if c == '"' {
+            out.push(' ');
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == '\\' && i + 1 < chars.len() {
+                    out.push(' ');
+                    out.push(' ');
+                    i += 2;
+                    continue;
+                }
+                let current = chars[i];
+                out.push(if current == '\n' { '\n' } else { ' ' });
+                i += 1;
+                if current == '"' {
+                    break;
+                }
+            }
+        } else if c == '\'' {
+            if i + 2 < chars.len() && chars[i + 2] == '\'' {
+                for _ in i..i + 3 {
+                    out.push(' ');
+                }
+                i += 3;
+            } else if i + 1 < chars.len() && chars[i + 1] == '\\' {
+                let mut j = i + 2;
+                while j < chars.len() && chars[j] != '\'' {
+                    j += 1;
+                }
+                let end = (j + 1).min(chars.len());
+                for _ in i..end {
+                    out.push(' ');
+                }
+                i = end;
+            } else {
+                out.push(c);
+                i += 1;
+            }
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// fn 关键字前是否是 pub（允许 pub const fn / pub async fn）。
+fn is_public_fn(code: &str, fn_pos: usize) -> bool {
+    let mut rest = code[..fn_pos].trim_end();
+    loop {
+        let stripped = ["const", "async"].into_iter().find_map(|qualifier| {
+            rest.strip_suffix(qualifier).and_then(|before| {
+                let before = before.trim_end();
+                if before.len() < rest.len() - qualifier.len() && !before.ends_with(is_ident_char) {
+                    Some(before)
+                } else {
+                    None
+                }
+            })
+        });
+        match stripped {
+            Some(before) => rest = before,
+            None => break,
+        }
+    }
+    rest.ends_with("pub")
+        && rest[..rest.len().saturating_sub(3)]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !is_ident_char(c))
+}
+
+/// 收集所有 fn 签名（含 trait 方法与私有函数）：返回 (是否 pub, 函数名, 签名剩余部分到花括号或分号)。
+fn fn_signatures(code: &str) -> Vec<(bool, String, String)> {
+    let chars: Vec<char> = code.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 2 < chars.len() {
+        let boundary = (i == 0 || !is_ident_char(chars[i - 1]))
+            && chars[i] == 'f'
+            && chars[i + 1] == 'n'
+            && !is_ident_char(chars[i + 2]);
+        if boundary {
+            let mut j = i + 2;
+            while j < chars.len() && chars[j].is_whitespace() {
+                j += 1;
+            }
+            let name_start = j;
+            while j < chars.len() && is_ident_char(chars[j]) {
+                j += 1;
+            }
+            let name: String = chars[name_start..j].iter().collect();
+            let mut k = j;
+            let mut signature = String::new();
+            while k < chars.len() && chars[k] != '{' && chars[k] != ';' {
+                signature.push(chars[k]);
+                k += 1;
+            }
+            let before: String = chars[..i].iter().collect();
+            out.push((is_public_fn(&before, before.len()), name, signature));
+            i = k.max(i + 1);
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// 只保留签名里的类型文本：参数名剥离、self 参数跳过、返回类型保留。
+fn signature_type_text(signature: &str) -> String {
+    let chars: Vec<char> = signature.chars().collect();
+    let Some(open) = chars.iter().position(|c| *c == '(') else {
+        return signature.to_string();
+    };
+    let mut depth = 0usize;
+    let mut close = None;
+    for (index, c) in chars.iter().enumerate().skip(open) {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(index);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(close) = close else {
+        return signature.to_string();
+    };
+    let params: String = chars[open + 1..close].iter().collect();
+    let mut types = String::new();
+    let mut current = String::new();
+    let mut depth = 0i32;
+    let mut parts = Vec::new();
+    for c in params.chars() {
+        match c {
+            '(' | '<' | '[' => {
+                depth += 1;
+                current.push(c);
+            }
+            ')' | '>' | ']' => {
+                depth -= 1;
+                current.push(c);
+            }
+            ',' if depth == 0 => {
+                parts.push(std::mem::take(&mut current));
+            }
+            _ => current.push(c),
+        }
+    }
+    parts.push(current);
+    for part in parts {
+        let trimmed = part.trim();
+        if trimmed.is_empty() || trimmed == "self" || trimmed == "mut self" {
+            continue;
+        }
+        if let Some((_name, ty)) = trimmed.split_once(':') {
+            types.push(' ');
+            types.push_str(ty);
+        } else {
+            types.push(' ');
+            types.push_str(trimmed);
+        }
+    }
+    let rest: String = chars[close + 1..].iter().collect();
+    if let Some((_, return_type)) = rest.split_once("->") {
+        types.push(' ');
+        types.push_str(return_type);
+    }
+    types
+}
+
+/// 从签名里去掉 Token<...> 泛型段，只留其余类型文本。
+fn strip_token_generics(signature: &str) -> String {
+    let chars: Vec<char> = signature.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let is_token = chars[i..].starts_with(&['T', 'o', 'k', 'e', 'n', '<']);
+        if is_token {
+            let mut depth = 1;
+            i += 6;
+            while i < chars.len() && depth > 0 {
+                match chars[i] {
+                    '<' => depth += 1,
+                    '>' => depth -= 1,
+                    _ => {}
+                }
+                i += 1;
+            }
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+#[test]
+fn export_list_matches_frozen_snapshot() {
+    let lib = strip_non_code(&read_public_file("lib.rs"));
+    let mut pub_modules: BTreeSet<String> = BTreeSet::new();
+    let mut pub_uses: BTreeSet<String> = BTreeSet::new();
+    for line in lib.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("pub mod ") {
+            pub_modules.insert(rest.trim_end_matches(';').to_string());
+        }
+        if trimmed.starts_with("pub use ") && trimmed.ends_with(';') {
+            pub_uses.insert(trimmed.to_string());
+        }
+    }
+    let expected_modules: BTreeSet<String> = [
+        "box_model",
+        "geometry",
+        "metrics",
+        "testing",
+        "theme",
+        "time",
+        "tokens",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+    assert_eq!(
+        pub_modules, expected_modules,
+        "公开模块清单变了：新增/删除公开模块必须同步更新导出快照并评审"
+    );
+    let expected_uses: BTreeSet<String> = [
+        "pub use box_model::{Box, SizeRule};",
+        "pub use error::UiError;",
+        "pub use host::Host;",
+        "pub use metrics::UiScale;",
+        "pub use theme::Theme;",
+        "pub use time::{Clock, ManualClock, SystemClock};",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+    assert_eq!(
+        pub_uses, expected_uses,
+        "根重导出清单变了：新增/删除公开名字必须同步更新导出快照并评审"
+    );
+    // testing 模块只能由 test-support 特性开启。
+    let raw_lib = read_public_file("lib.rs");
+    assert!(
+        raw_lib.contains("#[cfg(feature = \"test-support\")]\npub mod testing;"),
+        "testing 模块必须由 test-support 特性门控"
+    );
+    // adapter 与 contract 只能私有。
+    assert!(lib.contains("mod adapter;"), "adapter 必须以私有模块声明");
+    assert!(lib.contains("mod contract;"), "contract 必须以私有模块声明");
+    for forbidden in [
+        "pub mod adapter",
+        "pub mod contract",
+        "pub use adapter",
+        "pub use contract",
+    ] {
+        assert!(
+            !lib.contains(forbidden),
+            "底座适配层不得公开：发现 [{forbidden}]"
+        );
+    }
+}
+
+#[test]
+fn public_code_never_mentions_backend_types_or_draw_entrypoints() {
+    let forbidden: BTreeSet<&str> = FORBIDDEN_BASE_IDENTIFIERS.into_iter().collect();
+    let mut violations = Vec::new();
+    for file in PUBLIC_FILES {
+        let code = strip_non_code(&read_public_file(file));
+        for identifier in identifiers(&code) {
+            if forbidden.contains(identifier.as_str()) {
+                violations.push(format!("{file}: [{identifier}]"));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "公共代码里出现了底座/绘制标识符（页面可导入的名字里不得有 GPUI 类型或绘制入口）:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn public_signatures_never_expose_bare_token_value_types() {
+    let forbidden: BTreeSet<&str> = FORBIDDEN_VALUE_TYPES.into_iter().collect();
+    let mut violations = Vec::new();
+    for file in PUBLIC_FILES {
+        let code = strip_non_code(&read_public_file(file));
+        for (_, name, signature) in fn_signatures(&code) {
+            let stripped = strip_token_generics(&signature_type_text(&signature));
+            for identifier in identifiers(&stripped) {
+                if forbidden.contains(identifier.as_str()) {
+                    violations.push(format!("{file}: fn {name} 暴露了裸值类型 [{identifier}]"));
+                }
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "公共签名只能按 Token<...> 接受值类型，不得直接暴露裸 Color/Length 等:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn style_surface_builders_only_accept_token_handles_and_closed_types() {
+    // 样式面签名里去掉 Token<...> 后，只允许出现这些标识符（外加函数名本身）。
+    let allowed: BTreeSet<&str> = [
+        "self",
+        "mut",
+        "Box",
+        "SizeRule",
+        "bool",
+        "impl",
+        "IntoIterator",
+        "Item",
+        "where",
+        "Sized",
+        "Clone",
+    ]
+    .into_iter()
+    .collect();
+    let keywords: BTreeSet<&str> = ["pub", "const", "fn", "Self", "async", "move"]
+        .into_iter()
+        .collect();
+    let mut violations = Vec::new();
+    for file in STYLE_SURFACE_FILES {
+        let code = strip_non_code(&read_public_file(file));
+        for (is_public, name, signature) in fn_signatures(&code) {
+            if !is_public {
+                continue;
+            }
+            let stripped = strip_token_generics(&signature_type_text(&signature));
+            for identifier in identifiers(&stripped) {
+                if identifier == name || keywords.contains(identifier.as_str()) {
+                    continue;
+                }
+                if !allowed.contains(identifier.as_str()) {
+                    violations.push(format!(
+                        "{file}: fn {name} 的参数/返回类型里出现了非白名单标识符 [{identifier}]（裸样式入口？）"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "原语构造器只能接受 token 句柄、闭集枚举、结构布尔与子 Box（传裸颜色/裸 padding/裸圆角必须不能编译）:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn private_internal_modules_are_the_only_place_with_backend_code() {
+    // 反向确认：adapter 目录确实使用了 gpui（它不是空壳），而公共文件一个都没有。
+    let adapter_files: Vec<String> = fs::read_dir(src_dir().join("adapter"))
+        .expect("adapter 目录存在")
+        .filter_map(std::result::Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(adapter_files.iter().any(|name| name == "app.rs"));
+    assert!(adapter_files.iter().any(|name| name == "paint.rs"));
+    assert!(adapter_files.iter().any(|name| name == "fonts.rs"));
+    let adapter_code = read_public_file("adapter/app.rs") + &read_public_file("adapter/paint.rs");
+    assert!(
+        adapter_code.contains("gpui"),
+        "adapter 模块应是对 GPUI 的真实封装"
+    );
+}

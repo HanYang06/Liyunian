@@ -1,0 +1,5 @@
+error[E0433]: cannot find `gpui` in `gelv_ui`
+ --> tests/ui/fail_gpui_module.rs:3:22
+  |
+3 |     let _ = gelv_ui::gpui::Window;
+  |                      ^^^^ could not find `gpui` in `gelv_ui`

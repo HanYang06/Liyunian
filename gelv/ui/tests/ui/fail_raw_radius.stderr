@@ -1,0 +1,17 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail_raw_radius.rs:5:31
+  |
+5 |     let _ = Box::new().radius(8.0);
+  |                        ------ ^^^ expected `Token<Length>`, found floating-point number
+  |                        |
+  |                        arguments to this method are incorrect
+  |
+  = note: expected struct `gelv_token::token::Token<gelv_token::value::Length>`
+               found type `{float}`
+note: method defined here
+ --> src/box_model.rs
+  |
+  | impl Box {
+...
+  |     pub fn radius(mut self, radius: Token<Length>) -> Self {
+  |            ^^^^^^

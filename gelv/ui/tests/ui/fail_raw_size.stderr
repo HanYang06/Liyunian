@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail_raw_size.rs:5:30
+  |
+5 |     let _ = Box::new().width(96.0);
+  |                        ----- ^^^^ expected `SizeRule`, found floating-point number
+  |                        |
+  |                        arguments to this method are incorrect
+  |
+note: method defined here
+ --> src/box_model.rs
+  |
+  | impl Box {
+...
+  |     pub fn width(mut self, rule: SizeRule) -> Self {
+  |            ^^^^^

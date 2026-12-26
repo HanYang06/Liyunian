@@ -1,0 +1,23 @@
+#![allow(clippy::doc_markdown)]
+//! 编译期封口守卫（trybuild）：
+//! - 外部代码经 gelv-ui 使用 GPUI 类型、或访问私有 adapter 模块必须不能编译；
+//! - 向公开原语传裸颜色、裸 padding、裸圆角、裸尺寸、裸边框必须不能编译；
+//! - 只用公开 token 句柄与闭集参数的调用必须能编译并运行（pass 样例即调用形状验收）。
+//!
+//! 预期错误在 tests/ui/*.stderr；有意修改公开 API 时用 `TRYBUILD=overwrite cargo test -p gelv-ui --test compile_fail`
+//! 重新生成并逐条审阅。
+
+#[test]
+fn api_sealing_compile_failures_hold() {
+    let cases = trybuild::TestCases::new();
+    cases.compile_fail("tests/ui/fail_gpui_window_type.rs");
+    cases.compile_fail("tests/ui/fail_gpui_module.rs");
+    cases.compile_fail("tests/ui/fail_adapter_private.rs");
+    cases.compile_fail("tests/ui/fail_raw_color.rs");
+    cases.compile_fail("tests/ui/fail_raw_color_value.rs");
+    cases.compile_fail("tests/ui/fail_raw_padding.rs");
+    cases.compile_fail("tests/ui/fail_raw_radius.rs");
+    cases.compile_fail("tests/ui/fail_raw_size.rs");
+    cases.compile_fail("tests/ui/fail_raw_border.rs");
+    cases.pass("tests/ui/pass_box_public_api.rs");
+}
