@@ -31,7 +31,7 @@ fn read_public_file(name: &str) -> String {
 }
 
 /// 公共 API 所在的源文件清单；新增公开模块时必须把文件加进来。
-const PUBLIC_FILES: [&str; 11] = [
+const PUBLIC_FILES: [&str; 12] = [
     "lib.rs",
     "box_model.rs",
     "error.rs",
