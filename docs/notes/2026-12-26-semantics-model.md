@@ -243,3 +243,12 @@ cargo deny check
 - 修改 `gelv/ui/README.md`：`1 已交付/还没做、`3 模块地图与计划清单、`9 已知限制、`10 公开 API、`11 命令。
 - 新增本记录 `docs/notes/2026-12-26-semantics-model.md`。
 - 未改：`gelv/ui/Cargo.toml`/`Cargo.lock`（无需新依赖）、`adapter/`、`contract/`、`paint`、`box_model.rs`、`theme.rs`、`metrics.rs`、`tokens.rs`、`testing.rs`，根 `Cargo.toml`/`Cargo.lock`、`gelv/token`、`gelv/theme`、`themes/`、`assets/`、`AGENTS.md`、`docs/roadmap.md`、`docs/todo.md`、`docs/design/`。
+## 9. 与 main 的合并
+
+- 功能提交：`a5fa815`（`feat(semantics): 平台无关无障碍语义树模型、动作分发与确定性快照`，7 个文件，+4,929/−7）。
+- 提交前 main 已前进到 `12ab31b`（文档状态更新），分支快进合入无冲突；随后 main 又合入 `8033b3b merge: task/m4-motion`（动效运行时，触及 `lib.rs`、`tests/api_surface.rs`、`README.md` 三个共享编辑点），按任务要求在分支上 `git merge main`（不 rebase）解决冲突：
+  - `gelv/ui/src/lib.rs`：同时保留 `pub mod motion;` 与 `pub mod semantics;`，两侧的模块文档条目与 `motion` 根重导出都保留；`semantics` 不加重导出。
+  - `gelv/ui/tests/api_surface.rs`：`PUBLIC_FILES` 同时登记 `motion.rs` 与 `semantics.rs`（12 项）；导出模块快照同时含 `motion`/`semantics`；保留 `motion` 的根重导出快照；底座禁词表沿用本任务的调整（加 `accesskit`/`accesskit_windows`、移除裸 `Window`）并保留 `motion` 的改动。
+  - `gelv/ui/README.md`：模块地图保留 `motion` 与 `semantics` 两行；“计划中模块”删除 `motion` 与 `semantics` 并注明两者已交付（语义树平台桥仍待接 adapter）；“还没做”合并动效运行时已交付的措辞与语义树平台桥的措辞；“已知限制”同时保留动效与语义树两条；“本任务未做”取 main 的更新版并把“语义树/UIA”改为“语义树的平台桥/UIA（语义模型已交付）”；命令速查同时保留 `motion` 与 `semantics` 测试命令；`pub mod motion` 与 `pub mod semantics` 的公开 API 清单都在。
+- 合并后复跑（worktree 根目录）：`cargo fmt --all -- --check` 通过；`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` 通过；`cargo test --workspace --locked` 全部通过（gelv-ui：api_surface 5、motion 14、semantics 19、semantics_snapshot 5 以及原有截图/输入/compile-fail 等）；`cargo deny check` 通过（advisories/bans/licenses/sources ok）。定向：`cargo test -p gelv-ui --test semantics --test semantics_snapshot --test api_surface --test motion` 全过。
+- 未 push、未合并进 main；等 lead 审查后按指示 `git merge --no-ff` 并清理 worktree（保留分支）。

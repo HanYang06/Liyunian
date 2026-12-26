@@ -13,12 +13,13 @@
 - 第一个公开绘制原语 `Box`：背景 token、边框颜色 + 线宽 token、圆角 token、内边距 token、固定尺寸、显式偏移、矩形 clip、子 Box（语义见 §5）。
 - 四 profile × 四有效 UiScale 的截图 + 几何基线：16 张 PNG、16 份几何 JSON、1 份 manifest；每个用例同时断言几何不变量与像素探针（§6）。
 - 可控时钟 `Clock` / `SystemClock` / `ManualClock`（§7）。
+- 动效运行时 `motion`：`TransitionRuntime`（时间只来自注入的 `Clock`，时长/缓动只来自主题 token；每个 track 同时只有一段过渡；完成事件轮询；`retarget` 从当前值平滑续接；`cancel`/`remove` 清理语义；`ReducedMotion` 注入后立即切换）与 15 项标准过渡目录 `StandardTransition`（§7、§10）。
 - 确定性测试环境（`testing`，`test-support` 特性）：`render_cases`（真实窗口 + `render_to_image`）、`run_input_script`（统一输入脚本：键盘/指针/滚轮 + 探针事件日志 + 延迟 + 帧节拍）、`run_hold`（性能驻留）、`load_png`/`save_png`/`diff_images`、`repository_theme`（§6–§8）。
 - 平台无关的无障碍语义树模型 `semantics`：稳定节点 ID、28 个闭集角色、状态/动作、label/description/error/controls 关系、模态与显式 inert 的可访问范围、唯一焦点、语义动作分发（`ActionRequest`/`ActionHandler`）与确定性快照（结构体、JSON 值、固定字段顺序 JSON 文本），覆盖虚拟列表完整计数与 0 起索引；平台桥（GPUI AccessKit/UIA）由后续任务接入（§9）。
 - API 封口守卫：导出清单快照、公共代码底座标识符扫描、公共签名裸值类型扫描、样式面签名白名单、trybuild compile-fail（GPUI 类型 / 私有模块 / 裸颜色 / 裸 padding / 裸圆角 / 裸尺寸 / 裸边框）与一条 pass 调用形状样例（§4）。
 - 模块地图与后续 subsystem 写作用域（§3）、如何新增原语/测试/基线（§4）、首轮 release 性能测量入口与数据（§8）。
 
-**还没做（由后续 subsystem owner 按 §3 的写作用域补）：** Box 测量/排布协议与 Hug/Fill/min-max/margin；颜色值层（sRGB 合成）；排版（字体回退、emoji 呈现路由、塑形、测量、基线、省略）；布局原语；焦点/键盘/指针与命中；文本编辑内核与接线；状态层与动效运行时；elevation 阴影；浮层宿主；滚动与虚拟化；语义树的平台桥（GPUI AccessKit/UIA 映射与真实窗口冒烟；语义模型本身已交付）；M5 的组件/陈列室；`component-api.md` §8 五段调用样例与组件精确签名冻结（依赖组件壳，属于后续任务；本任务只冻结了原语/宿主/工具层 API 与其调用形状）；性能预算冻结（首轮 release 基线已落盘，`budget.status = pending`，M5 前由 lead 按实测冻结）。
+**还没做（由后续 subsystem owner 按 §3 的写作用域补）：** Box 测量/排布协议与 Hug/Fill/min-max/margin；颜色值层（sRGB 合成）；排版（字体回退、emoji 呈现路由、塑形、测量、基线、省略）；布局原语；焦点/键盘/指针与命中；文本编辑内核与接线；状态层与动效运行时；elevation 阴影；浮层宿主；滚动与虚拟化；语义树的平台桥（GPUI AccessKit/UIA 映射与真实窗口冒烟；语义模型本身已交付）；M5 的组件/陈列室；`component-api.md` §8 五段调用样例与组件精确签名冻结（依赖组件壳，属于后续任务；本任务只冻结了原语/宿主/工具层 API 与调用形状）；性能预算冻结（首轮 release 基线已落盘，`budget.status = pending`，M5 前由 lead 按实测冻结）。
 
 ## 2. 度量、缩放与换算（实现里唯一的一套公式）
 
@@ -39,6 +40,7 @@
 | `src/metrics.rs` | 公开 | 已实现 | `UiScale` 与换算契约；度量/颜色 owner 可在此加取整与逻辑单位 helper，或新开 `src/color.rs` |
 | `src/geometry.rs` | 公开 | 已实现 | 平台无关 dp 几何值 `Point` / `Size` / `Rect`（`right`、`bottom`、`inset`、`intersect`、`contains`） |
 | `src/time.rs` | 公开 | 已实现 | `Clock` trait、`SystemClock`（生产）、`ManualClock`（可控测试时钟）；动效运行时（`src/motion.rs`）消费 |
+| `src/motion.rs` | 公开 | 已实现 | 平台无关动效运行时：`TransitionRuntime`、`TransitionTokens`、`EasingCurve`、`DurationRole`/`EasingRole`、`TransitionTiming`、`TransitionStatus`、`TransitionView`、`CompletedTransition`、`Track`、`Interpolate`、`ReducedMotion`、`StandardTransition`；只描述时间、曲线与动效性质，不消费颜色/状态（状态层、浮层、滚动、进度组件接入） |
 | `src/tokens.rs` | 公开 | 已实现 106 个句柄 | 与 `gelv-theme` 的 `RoleInventory::standard()` 一一对应（单元测试核对数量/key）；新增角色顺序：设计文档 → `gelv/theme` 清单 → 此文件 |
 | `src/box_model.rs` | 公开 | Box 切片已实现 | 公开 `Box` / `SizeRule` + 私有几何（`BoxGeometry`、`BoxPaint`、`LaidOutBox`、`layout`、`place`）。后续 Box 核心/布局 owner 扩展 Hug/Fill、min/max、margin、measure/arrange；公开方法只增不改 |
 | `src/semantics.rs` | 公开 | 已实现（模型层；平台桥未接） | 平台无关语义树：`NodeId` 稳定 ID、`Role` 28 个闭集角色、`States`/`Action`、`Relation` 关联、`PixelBounds`（物理像素）、`Collection`、`RangeValue`、`TreeBuilder`→`SemanticTree`、`ActionHandler` 分发、`Snapshot`（结构体 / JSON 值 / 固定字段 JSON 文本）。UIA/AccessKit 平台桥由适配层后续接入 |
@@ -46,7 +48,7 @@
 | `src/testing.rs` | 公开（仅 `test-support`） | 已实现 | 测试环境公开 API：`render_cases`、`run_input_script`、`run_hold`、PNG/差分、几何报告、输入脚本类型、`repository_theme` |
 | `src/lib.rs`、`src/error.rs` | 公开/私有 | 已实现 | 公开模块与重导出清单（守卫快照对象）、`UiError` |
 
-**计划中、尚未创建的模块文件（后续 owner 各自独占新文件，互不冲突）：** `src/color.rs`（颜色值、语义角色解析、source-over 合成）、`src/typography.rs`（字体回退、emoji 呈现路由、塑形、断行、测量、基线、省略）、`src/layout.rs`（HStack / VStack / Grid / Spacer / Adaptive / SplitPane）、`src/focus.rs`（焦点模型、键盘分发、指针捕获与命中测试）、`src/text_input.rs`（编辑内核 + 接线）、`src/state.rs`（交互状态层）、`src/motion.rs`（动效运行时、过渡目录、减少动态效果）、`src/elevation.rs`（四级抬升与阴影）、`src/overlays.rs`（浮层宿主、锚定/避让、模态、焦点陷阱与归还）、`src/scroll.rs`（滚动状态、滚动条、虚拟化契约）。`src/semantics.rs` 的语义模型已交付；AccessKit/UIA 平台映射仍待接入 adapter（不新建公开模块）。对应测试放 `tests/<subsystem>*.rs`，基线放 `tests/baselines/<subsystem>/`，性能场景在 `examples/perf_baseline.rs` 里加 mode。
+**计划中、尚未创建的模块文件（后续 owner 各自独占新文件，互不冲突）：** `src/color.rs`（颜色值、语义角色解析、source-over 合成）、`src/typography.rs`（字体回退、emoji 呈现路由、塑形、断行、测量、基线、省略）、`src/layout.rs`（HStack / VStack / Grid / Spacer / Adaptive / SplitPane）、`src/focus.rs`（焦点模型、键盘分发、指针捕获与命中测试）、`src/text_input.rs`（编辑内核 + 接线）、`src/state.rs`（交互状态层）、`src/elevation.rs`（四级抬升与阴影）、`src/overlays.rs`（浮层宿主、锚定/避让、模态、焦点陷阱与归还）、`src/scroll.rs`（滚动状态、滚动条、虚拟化契约）。`src/motion.rs` 的动效运行时与 `src/semantics.rs` 的语义模型已交付；AccessKit/UIA 平台映射仍待接入 adapter（不新建公开模块）。对应测试放 `tests/<subsystem>*.rs`，基线放 `tests/baselines/<subsystem>/`，性能场景在 `examples/perf_baseline.rs` 里加 mode。
 
 **共享编辑点（会被多个 subsystem 改动；动它们需要在任务里声明）：**
 
@@ -118,7 +120,15 @@
 
 **测试 `tests/input_script.rs`：** `key("a") + click(24, 32) + scroll(48, 56, -40)` → 事件恰好是 `key:probe; mouse_down@24.0,32.0; mouse_up@24.0,32.0; scroll@48.0,56.0:-40.0`，三步全部 handled，每步延迟在 (0, 2000) ms，帧节拍平均在 (5, 105) ms（本机实测约 16.7 ms，即 60Hz vsync 量级）。这证明脚本走的是 GPUI 的真实分发路径（动作、命中盒悬停、滚轮），不是直接调用私有方法跳到终态。
 
-**时钟：** `time::Clock { fn now(&self) -> Duration }`；`SystemClock`（生产用真实单调时钟）与 `ManualClock`（可控测试时钟：`advance`/`set`，从不读真实时间，`Send + Sync`）。`tests/public_api.rs` 与 `time.rs` 单元测试验证 `ManualClock` 推进不需要真实等待、可作为 trait 对象使用、`SystemClock` 单调。动效运行时（`src/motion.rs`）尚未实现，时间注入契约已就位并且没有全局可变时钟。`testing::run_hold` 里的真实秒级等待只用于性能驻留测量，不用于确定性测试的时间推进。
+**时钟：** `time::Clock { fn now(&self) -> Duration }`；`SystemClock`（生产用真实单调时钟）与 `ManualClock`（可控测试时钟：`advance`/`set`，从不读真实时间，`Send + Sync`）。`tests/public_api.rs` 与 `time.rs` 单元测试验证 `ManualClock` 推进不需要真实等待、可作为 trait 对象使用、`SystemClock` 单调。**动效运行时（`motion`）：** `TransitionRuntime<V: Interpolate = f64>` 用 `TransitionRuntime::new(&theme, clock, ReducedMotion)` 创建，内部只保存 `Arc<dyn Clock + Send + Sync>` 与从主题九个动效 token 解析出的 `TransitionTokens`；没有全局时钟、全局主题或单例，两个运行器互不影响。`track(track, from, to, timing)` 在注入时钟的当前时间开始一段过渡（同一 track 的新 `track` 替换旧过渡，旧过渡被静默取消）；`retarget(track, to, timing)` 先把旧过渡推进到当前时钟并读取当前值，再从该值平滑续接到新目标（不跳回起点，旧的在途过渡不产生完成事件；若旧过渡其实已到点则先正常完成）；`tick(now)` 推进全部运行中的过渡，到点精确落到目标；`cancel(track)` 冻结当前值且不产生完成事件；`remove(track)` 用于组件卸载，返回最后值并丢弃该 track 尚未拉取的完成事件。状态为 `running` / `completed` / `cancelled`，`transition(track)` 给出 `from`/`to`/`value`/`start`/`duration`/`progress`/`eased`/`timing`/`status` 的只读快照。完成事件由 `poll_completed()` 拉取（每段至多一次）；`is_idle()` 为真表示没有活动过渡，`next_deadline()` 给出运行中过渡最早结束的绝对时间，静止时为 `None`——宿主只在这些情况请求帧。
+
+**时长与缓动：** `DurationRole`（instant / fast / normal / slow / deliberate）与 `EasingRole`（standard / enter / exit / linear）是 `motion.duration.*`、`motion.easing.*` token 的闭集角色；公开入口只接受角色、`TransitionTiming` 或目录条目，没有裸毫秒或自定义贝塞尔。`EasingCurve::sample` 对 cubic-bezier 做二分求值（端点精确、越界夹取、NaN 落在起点、允许 y 过冲不夹取），`linear` 恒等曲线直接返回进度；曲线由 `TransitionTokens::from_theme` 从主题 `Easing` token 复制四个控制参数。
+
+**减少动态效果：** `ReducedMotion::{Full, Reduced}` 由宿主/系统显式注入，运行器不读取系统。选择 `Reduced` 时所有过渡立即到达目标（等价 `instant` 的零时长，不产生活动帧）；运行中途切到 `Reduced` 会让所有运行中的过渡立即落到各自目标并入队一次完成事件；切回 `Full` 只影响之后新建的过渡。motion.md §6 允许的“极短透明度变化或立即切换”里，本实现统一选择立即切换（不发明没有 token 的“最短过渡”）；不定进度等必要的忙碌反馈由组件以静态表达保留。
+
+**标准过渡目录：** `StandardTransition` 定义 15 项：hover / pressed / selected / disabled（fast + standard）、focus-ring（instant + linear，立即显示不延迟）、overlay-enter（normal + enter）、overlay-exit（fast + exit）、tooltip-enter（normal + enter）、tooltip-hide（fast + exit）、toast-enter（normal + enter）、toast-exit（fast + exit）、scrollbar-fade（fast + exit）、scroll-to（deliberate + standard，受距离限制的上界，滚动子系统按距离用同一组角色缩短）、progress-loop（slow + linear，`loops()` 为真）、layout-resize（deliberate + standard，默认不用、可中断）。`spatial()` / `loops()` 标出涉及空间几何或连续循环的条目，供组件在减少动态效果下提供静态替代线索；目录不消费颜色或状态层。
+
+`testing::run_hold` 里的真实秒级等待只用于性能驻留测量，不用于确定性测试的时间推进。过程记录见 [2026-12-26-motion-runtime.md](../../docs/notes/2026-12-26-motion-runtime.md)。
 
 ## 8. 性能测量入口与首轮 release 基线
 
@@ -145,22 +155,24 @@
 - **字体与 emoji（本任务只动态注册字体、未做排版层）：** 字体资产已由 main 的 task-24 切换为 **Twemoji Mozilla（COLRv0，COLR 可在 GPUI 0.3.0 绘制）作为 `font.emoji` 首族 + Noto Emoji 单色回退**；原 Noto Color Emoji（CBDT/CBLC）因 GPUI 0.3.0 只处理 COLR、光栅为空而移除（历史依据见 `docs/notes/2026-12-26-emoji-asset-switch.md`、`docs/notes/2026-12-26-emoji-colr-probe.md`、`docs/notes/2026-12-26-gpui-arena.md`）。适配层 `fonts.rs` 不写死文件名，资产与主题族名切换自动跟随。仍未做的是排版层：打包字体只能作主字体（DirectWrite 回退只查系统集合）、emoji 呈现序列需显式路由到 `font.emoji`（`❤️` 等无路由会被 Inter 单色吃掉）、emoji run 固定 400 字重、Twemoji 缺键帽 `1️⃣` 等已知缺口与单色回退策略——这些由 `src/typography.rs` 按 typography.md §2.2 与 emoji 切换记录实现。
 - **Box 只是第一切片：** 没有测量/排布协议、Hug/Fill、min/max、margin、兄弟流布局、基线、阴影、焦点环、命中几何；`padding` 仅四边等宽；`offset` 是显式定位；根盒未指定尺寸时铺满视口、其余未指定为 0。这些由 Box 核心/布局任务扩展，公开 API 只增方法/枚举变体。
 - **裁剪只沿 padding box 矩形：** 圆角不裁剪子内容；填充到圆角外沿的内容需自担内圆角或上层遮罩（设计如此，不是缺陷）；`clip` 目前只影响绘制，命中测试裁剪、焦点环与阴影超出裁剪的规则随焦点/滚动/elevation 子系统补。
+- **动效运行时：** 平台无关部分已实现（§7）。宿主尚未检测系统“减少动态效果”并注入 `ReducedMotion`，适配层也尚未按 `is_idle` / `next_deadline` 调度动画帧；状态层、浮层、滚动条与进度组件还没有消费运行器；`Interpolate` 只内置 `f32` / `f64`，颜色与点位由对应值类型实现；`ScrollTo` 的距离限时由滚动子系统按角色构造 `TransitionTiming`，`ProgressLoop` 的循环节奏由进度组件驱动；缓动曲线只有主题四个角色，不开放自定义曲线；主题切换是整快照替换，切换后需要新建运行器（不在两套 token 间插值）。
 - **宿主 `Host`：** 固定 1280×800 逻辑视口；只运行到窗口关闭；没有运行时切换主题/缩放、窗口大小改变、事件回调与多窗口；系统 DPI 只在开窗时读取（`WM_DPICHANGED` 后的重算未接，随 DPI/布局任务补）；Windows-first：真实窗口截图依赖可用交互桌面（GPUI 在 Windows 上没有无头渲染器）。
 - **测试环境：** `test-support` 通过自引用 dev-dependency 打开（`cargo test` 与示例启用；`cargo build -p gelv-ui` 默认不启用）；一个测试二进制只能 `application().run` 一次（多个窗口测试拆多个测试文件）；截图同机零容差，跨机/跨 GPU 容差矩阵未建立；基线在 125% 显示 runner 上生成，换 runner 需重建并评审。
 - **API 守卫是源码扫描 + 导出快照 + trybuild 的组合（不是 rustdoc JSON 解析）：** 宏生成的公开项不扫描（当前没有公开宏）；trait 方法靠通用 `fn` 扫描覆盖；新增公开模块/样式面文件必须登记进 `tests/api_surface.rs` 与 README。`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` 在根检查通过。
 - **语义树（本切片只交付模型层，未接平台桥）：** `semantics` 提供稳定 ID、闭集角色/状态/动作、关系、模态/inert 可访问范围、唯一焦点、动作分发与确定性快照；28 个角色按 accessibility.md §2 与 GPUI 0.3.0→AccessKit 0.24→UIA 可用角色取交集（对照表见 [2026-12-26-semantics-model.md](../../docs/notes/2026-12-26-semantics-model.md)）。尚未完成：adapter 把快照映射成 GPUI AccessKit 节点并把平台动作接回 `ActionHandler`；真实窗口 UIA/Narrator 冒烟。已知平台差异：GPUI 0.3.0 的 `aria_*` 没有 disabled/required/invalid/read-only/busy/modal/live/multiselectable 与关系 setter，桥接层需扩展适配层或记录缺口；`Dialog` 在 UIA 中是顶层 `Window`；静态文本必须显式建 `Text`/`Heading` 节点（GPUI 不会自动暴露）；`Collection::index` 是 0 起，UIA/ARIA 用 1 起；模型层校验通过不等于真实 UIA 已验证。
-- **本任务未做：** component-api §8 五段调用样例与组件精确签名冻结（依赖 M5 组件壳；本任务冻结的是原语/宿主/工具层 API 与调用形状——trybuild 的 pass 样例即原语调用形状）；颜色值层、排版、布局、焦点/指针、文本编辑、状态层、动效运行时、阴影、浮层、滚动虚拟化、语义树的平台桥/UIA（语义模型已交付）；性能预算配置冻结与完整场景性能（列表/长中文/浮层/可变高度）；跨显示器 DPI 重算与容差矩阵。
+- **本任务未做：** component-api §8 五段调用样例与组件精确签名冻结（依赖 M5 组件壳；本任务冻结的是原语/宿主/工具层 API 与调用形状——trybuild 的 pass 样例即原语调用形状）；颜色值层、排版、布局、焦点/指针、文本编辑、状态层、阴影、浮层、滚动虚拟化、语义树的平台桥/UIA（语义模型已交付）；性能预算配置冻结与完整场景性能（列表/长中文/浮层/可变高度）；跨显示器 DPI 重算与容差矩阵。
 - **依赖与共享文件：** 未改根 `Cargo.toml`、`gelv/token`、`gelv/theme`、`themes/`、`assets/`、`docs/design`、`AGENTS.md`、`docs/roadmap.md`、`docs/todo.md`。`gelv/ui/Cargo.toml` 依赖：`gelv-token`、`gelv-theme`（路径）、`gpui = "=0.3.0"`、`gpui_platform = "=0.3.0"`、`serde_json`、`anyhow`、可选 `image`（仅 `test-support`）；dev：`gelv-ui`（自引用，开 `test-support`）、`trybuild`。`Cargo.lock` 随之更新（本任务写作用域）。字体不列文件名，运行时扫描 `assets/fonts/`（当前 7 族 13 个 TTF）；本任务已合入 main 的 Twemoji Mozilla / Noto Emoji 资产切换（merge 无冲突）。根 workspace 的 `gelv/*` glob 自动包含 `gelv/ui`。若要把版本锁进 workspace 依赖（M3 交接的提法），需要 lead 改根 `Cargo.toml`（本任务不碰）。
 
 ## 10. 公开 API 清单（与导出快照一致）
 
-- **根重导出：** `Box`、`SizeRule`、`UiError`、`Host`、`UiScale`、`Theme`、`Clock`、`ManualClock`、`SystemClock`。
+- **根重导出：** `Box`、`SizeRule`、`UiError`、`Host`、`UiScale`、`Theme`、`Clock`、`ManualClock`、`SystemClock`、`TransitionRuntime`、`TransitionTokens`、`TransitionTiming`、`TransitionStatus`、`TransitionView`、`CompletedTransition`、`EasingCurve`、`DurationRole`、`EasingRole`、`ReducedMotion`、`StandardTransition`、`Track`、`Interpolate`。
 - **`pub mod tokens`：** 106 个类型化 token 句柄——颜色 42、space 11、size 7、radius 7、border 3、opacity 7、duration 5、easing 4、layer 4、breakpoint 2、font 3、type 7、elevation 4。命名沿用 M3 擂台：`BG_CANVAS`、`BG_SURFACE`、`TEXT_PRIMARY`、`BORDER_DEFAULT`、`BORDER_SUBTLE`、`ACCENT_DEFAULT`、`DANGER_DEFAULT`、`INFO_DEFAULT`、`SPACE_3`、`SPACE_10`、`CONTROL_LG`、`RADIUS_5`、`RADIUS_FULL`、`BORDER_1`、`OPACITY_3`、`DURATION_FAST`、`EASING_STANDARD`、`LAYER_TOAST`、`BREAKPOINT_COMPACT`、`FONT_UI`、`TYPE_BODY`、`ELEVATION_RAISED` 等；`Token::key()` 给出角色 key。
 - **`pub mod semantics`：** `SNAPSHOT_SCHEMA`、`NodeId`（`new`/`as_str`/`child`）、`Role`（28 个角色、`ALL`、`as_str`、`allows`）、`Action`（10 个动作、`ALL`、`as_str`）、`ToggleState`（`Off`/`On`/`Mixed`、`as_str`、`From<bool>`）、`Live`（`Off`/`Polite`/`Assertive`、`as_str`）、`States`（focused/disabled/selected/checked/pressed/expanded/required/invalid/modal/read_only/busy/multiselectable/live）、`Relation`（`Label`/`Description`/`Error`/`Controls`、`as_str`）、`PixelBounds`（`new`/`from_dp`）、`Collection`（`container`/`item`）、`RangeValue`（`new`/`indeterminate`/`step`）、`Node` 构建器（parent/name/description/help/value/states/action/bounds/collection/range/level/labelled_by/described_by/error_message/controls 与状态修饰方法）、`TreeBuilder`（`new`/`add`/`focus`/`inert`/`build`）、`SemanticTree`（`snapshot`/`dispatch`）、`Snapshot`（`root`/`focus`/`modal`/`nodes`/`node`/`accessible_nodes`/`to_json_value`/`to_json_string`）、`NodeSnapshot`（公开字段）、`ActionValue`/`ActionRequest`/`ActionOutcome`/`ActionHandler`、`SemanticError`/`SemanticErrorKind`。
 - **`pub mod theme`：** `Theme::from_prepared(PreparedTheme)`、`Theme::prepare(&ThemeBundle, ThemeProfile) -> Result<Theme, ThemeError>`、`profile()`、`snapshot()`（返回 `&ThemeSnapshot`，可用句柄取值）。
 - **`pub mod metrics`：** `UiScale::{ONE, new(effective), from_app_scale(system_dpi, app_scale), effective(), app_scale(system_dpi)}`、`Default`。
 - **`pub mod geometry`：** `Point { x, y }`、`Size { width, height }`、`Rect { origin, size }`（dp/f64；`new`、`right`、`bottom`、`inset`、`intersect`、`contains`）。
 - **`pub mod time`：** `Clock` trait、`SystemClock`、`ManualClock`。
+- **`pub mod motion`：** `TransitionRuntime`（`new`、`tokens`、`track`、`retarget`、`cancel`、`remove`、`clear`、`tick`、`poll_completed`、`status`、`value`、`transition`、`active_count`、`track_count`、`pending_completion_count`、`is_idle`、`next_deadline`、`set_reduced_motion`、`reduced_motion`）、`TransitionTokens`（`from_theme`、`duration`、`easing`、`sample`）、`EasingCurve`（`sample`、`control_points`）、`DurationRole`（`ALL`、`name`、`token`）、`EasingRole`（`ALL`、`name`、`token`）、`TransitionTiming`（`new`、`duration`、`easing`）、`ReducedMotion`（`from_flag`、`is_reduced`、`name`）、`StandardTransition`（`ALL`、`name`、`timing`、`spatial`、`loops`）、`Track`（`new`、`name`）、`TransitionStatus`（`name`、`is_running`、`is_finished`）、`CompletedTransition { track, value }`、`TransitionView { from, to, value, start, duration, progress, eased, timing, status }`、`Interpolate`。
 - **`pub mod box_model`：** `Box`（`new`、`width`、`height`、`padding`、`background`、`border`、`radius`、`clip`、`offset`、`child`、`children`）、`SizeRule::{fixed, Fixed(Token<Length>)}`。
 - **`pub mod testing`（仅 `#[cfg(feature = "test-support")]`）：** `repository_theme`、`repository_themes_dir`、`RenderCase`、`render_cases`、`RenderSession`、`RenderedCase`、`CapturedImage`、`GeometryReport`、`NodeGeometry`、`PhysicalGeometry`、`PixelRect`、`ImageDiff`、`diff_images`、`load_png`、`save_png`、`InputScript`、`InputStep`、`StepOutcome`、`InputReport`、`run_input_script`、`HoldReport`、`run_hold`。
 - **`Host`：** `Host::new(theme, scene)`、`with_app_scale(app_scale)`、`run() -> Result<(), UiError>`。
@@ -184,6 +196,8 @@ cargo test -p gelv-ui --test api_surface            # 导出/签名守卫
 cargo test -p gelv-ui --test compile_fail           # trybuild compile-fail + pass 样例
 cargo test -p gelv-ui --test public_api             # 公开值类型与时钟
 cargo test -p gelv-ui --test semantics --test semantics_snapshot   # 语义树模型与快照（纯 CPU）
+cargo test -p gelv-ui --test motion                 # 动效运行时集成测试
+cargo test -p gelv-ui --lib                         # 含缓动求值 / 目录 / 零时长等动效单元测试
 
 # release 性能基线（会短暂弹窗）
 pwsh -NoProfile -File gelv/ui/scripts/perf-baseline.ps1
