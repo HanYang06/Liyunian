@@ -9,14 +9,19 @@
 //!
 //! - [`tokens`]：106 个标准语义角色的类型化 `Token<T>` 句柄；
 //! - [`theme`]：已预热主题的封口包装 [`Theme`]（显式传入，没有全局主题）；
-//! - [`metrics`]：单一有效缩放 [`UiScale`]（系统 DPI × 应用缩放）；
+//! - [`metrics`]：单一有效缩放 [`UiScale`]（系统 DPI × 应用缩放）与 DPI/应用缩放变化后的数值重算 [`UiScale::recompute`]；
 //! - [`geometry`]：平台无关的 dp 几何值（[`Point`](geometry::Point)、[`Size`](geometry::Size)、[`Rect`](geometry::Rect)）；
 //! - [`time`]：可注入的 [`Clock`] 抽象、[`SystemClock`] 与测试用 [`ManualClock`]；
 //! - [`motion`]：动效运行时 [`TransitionRuntime`]（时间只来自注入时钟、时长/缓动只来自主题 token、
 //!   中断重定向、完成事件拉取、减少动态效果）与标准过渡目录 [`StandardTransition`]；
 //! - [`box_model`]：第一个公开绘制原语 [`Box`]（背景、边框、圆角、矩形裁剪、固定尺寸与偏移）；
-//! - [`testing`]（仅 `test-support` 特性）：真实窗口截图与几何读取、统一输入脚本、驻留测量；
+//! - `testing`（仅 `test-support` 特性；条件公开模块，故不作 intra-doc 链接）：真实窗口截图与几何读取、统一输入脚本、驻留测量；
 //! - [`Host`]：宿主入口，把显式主题与场景放进真实窗口运行。
+//!
+//! 颜色值（带 alpha 的 sRGB）、sRGB 编码值上的 source-over 合成与 WCAG 相对亮度/对比度辅助封在
+//! crate 私有的 `color` 模块里。页面与公共样式面仍然只接收 `Token<Color>`，不导出裸颜色或混合结果；
+//! `Box` 的背景与边框在渲染上下文里经 `ThemeSnapshot` 解析成该值类型后交给适配层，半透明颜色由
+//! GPUI 的 D3D11 路径在 sRGB 编码值上混合（像素探针见 `tests/color_blending.rs`）。
 //!
 //! # 最小示例
 //!
@@ -60,6 +65,7 @@
 )]
 
 mod adapter;
+mod color;
 mod contract;
 mod error;
 mod host;
