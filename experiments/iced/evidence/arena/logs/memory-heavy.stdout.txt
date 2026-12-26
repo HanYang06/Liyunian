@@ -1,0 +1,2 @@
+ARENA_READY pid=9960 mode=stay profile=light scene=scrolled boot_ms=27.5
+ARENA_FIRST_VIEW_MS: 1300.9

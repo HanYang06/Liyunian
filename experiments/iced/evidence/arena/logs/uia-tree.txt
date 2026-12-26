@@ -1,0 +1,19 @@
+pid=17768 top_level_windows=11
+window hwnd=91228996 visible=True title=[iced arena] class=[Window Class]
+window hwnd=3017674 visible=False title=[__wglDummyWindowFodder] class=[NVOpenGLPbuffer]
+window hwnd=30475448 visible=False title=[NVOGLDC invisible] class=[NVOpenGLPbuffer]
+window hwnd=23135450 visible=False title=[wgpu Device Class 7ff6d4f12430] class=[wgpu Device Class 7ff6d4f12430]
+window hwnd=13633850 visible=True title=[] class=[Winit Thread Event Target]
+window hwnd=39848938 visible=True title=[] class=[PseudoConsoleWindow]
+window hwnd=21891504 visible=False title=[MSCTFIME UI] class=[MSCTFIME UI]
+window hwnd=6619796 visible=False title=[Default IME] class=[IME]
+window hwnd=8520242 visible=False title=[Default IME] class=[IME]
+window hwnd=14486126 visible=False title=[Default IME] class=[IME]
+window hwnd=7277614 visible=False title=[Default IME] class=[IME]
+visible_arena_windows=1
+root.control_type=ControlType.Window root.name=[iced arena] root.class=[Window Class]
+descendant_count=0
+ControlType.Button count=0
+ControlType.Edit count=0
+ControlType.Text count=0
+control_view_first_child=False

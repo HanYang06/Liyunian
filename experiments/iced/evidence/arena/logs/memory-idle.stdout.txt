@@ -1,0 +1,2 @@
+ARENA_READY pid=25472 mode=stay profile=light scene=workspace boot_ms=33.3
+ARENA_FIRST_VIEW_MS: 1976.2

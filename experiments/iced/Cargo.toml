@@ -1,5 +1,5 @@
-# iced 0.14 能力预检的一次性实验工作区。
+# iced 0.14 能力预检与 M3 擂台的一次性实验工作区。
 # 独立于仓库根 workspace：不加入根成员、不改根 Cargo.toml 与 Cargo.lock。
 [workspace]
 resolver = "3"
-members = ["precheck"]
+members = ["precheck", "arena"]

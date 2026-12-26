@@ -1,0 +1,21 @@
+warning: variable does not need to be mutable
+    --> arena\src\page.rs:1251:9
+     |
+1251 |     let mut children: Vec<El> = vec![
+     |         ----^^^^^^^^
+     |         |
+     |         help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `s5`
+    --> arena\src\page.rs:1157:9
+     |
+1157 |     let s5 = theme.dp(tokens::SPACE_5);
+     |         ^^ help: if this is intentional, prefix it with an underscore: `_s5`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `iced-arena` (lib) generated 2 warnings (run `cargo fix --lib -p iced-arena` to apply 2 suggestions)
+warning: `iced-arena` (lib test) generated 2 warnings (2 duplicates)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.29s

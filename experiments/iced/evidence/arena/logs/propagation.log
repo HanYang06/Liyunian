@@ -1,0 +1,25 @@
+{
+  "mode": "propagation",
+  "override_css": ":root {\n    --color-accent-default: #b45309;\n    --color-accent-hover: #92400e;\n    --space-5: 20dp;\n    --radius-4: 16dp;\n}",
+  "changed_colors": [
+    "color.accent.default",
+    "color.accent.hover"
+  ],
+  "changed_lengths": [
+    "radius.4",
+    "space.5"
+  ],
+  "screenshots": {
+    "normal": "screenshots/propagation-light-normal-100.png",
+    "override": "screenshots/propagation-light-override-100.png",
+    "normal_sha256": "1c26b310caff5d37f6adf107fa362e2beeaa96929d7b8d5cd2864d4f553ef4d0",
+    "override_sha256": "7320470e11d8c7104de0316b0859578d493e8931cf616cf24a4d19e642cb9030"
+  },
+  "pixel_diff": {
+    "different_pixels": 33873,
+    "total_abs_diff": 9375804,
+    "max_channel_diff": 224,
+    "total_pixels": 960000
+  },
+  "notes": "override 源只改 4 个 token（accent.default、accent.hover、space.5、radius.4）；accent 色块/按钮/选中态与间距/圆角变化体现在截图像素差里。"
+}

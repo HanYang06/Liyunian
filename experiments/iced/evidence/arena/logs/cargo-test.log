@@ -1,0 +1,90 @@
+   Compiling iced-precheck v0.0.0 (D:\Project\Liyunian-worktrees\m3-iced-arena\experiments\iced\precheck)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.84s
+     Running unittests src\lib.rs (target\debug\deps\iced_arena-8c4ad41011f3d601.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\arena.rs (target\debug\deps\arena-ed1ef9f23f328809.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\state.rs (target\debug\deps\state-77a4ecd4efff33b2.exe)
+
+running 3 tests
+test edit_field_history_records_undo_redo ... ok
+test state_machine_undo_redo_and_overlays ... ok
+test virtual_list_jump_keeps_realization_bounded ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running unittests src\lib.rs (target\debug\deps\iced_precheck-9510c5b81a347ee9.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\bench-list.rs (target\debug\deps\bench_list-e79f39c766513f47.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\main.rs (target\debug\deps\iced_precheck-4cdbd90859993869.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\os-probe.rs (target\debug\deps\os_probe-3f04c4f8637e1758.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\screenshots.rs (target\debug\deps\screenshots-0cf317f722749680.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\layout.rs (target\debug\deps\layout-5e14f14f16e38bb4.exe)
+
+running 3 tests
+test layout_geometry_probe ... ok
+test shadow_does_not_change_layout_and_child_is_clamped ... ok
+test typography_geometry_probe ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+     Running tests\scrollable.rs (target\debug\deps\scrollable-035ec29d26e1d402.exe)
+
+running 1 test
+test scrollable_wheel_updates_translation_and_reports_viewport ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests\text_input.rs (target\debug\deps\text_input-e47b2ec1ebb4adf8.exe)
+
+running 3 tests
+test grapheme_editing_and_selection ... ok
+test ime_preedit_commit_and_cancel ... ok
+test undo_redo_absent_in_builtin_text_input ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+   Doc-tests iced_arena
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests iced_precheck
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

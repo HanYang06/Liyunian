@@ -1,0 +1,24 @@
+{
+  "mode": "memory",
+  "note": "真实窗口（iced 0.14 wgpu 窗口 + tiny-skia 编译；系统 DPI 1.0 的窗口 1200x800）；idle = 主工作区顶部；heavy = 收件箱跳到第 9000 项附近。只测进程工作集/私有内存，不含 GPU 专用显存。",
+  "scenarios": [
+    {
+      "scenario": "idle",
+      "ready": true,
+      "pid": 25472,
+      "working_set_mb": 274.3,
+      "private_mb": 316.9,
+      "paged_mb": 316.9,
+      "cpu_seconds": 1.11
+    },
+    {
+      "scenario": "heavy",
+      "ready": true,
+      "pid": 9960,
+      "working_set_mb": 274.5,
+      "private_mb": 316.5,
+      "paged_mb": 316.5,
+      "cpu_seconds": 1.09
+    }
+  ]
+}
