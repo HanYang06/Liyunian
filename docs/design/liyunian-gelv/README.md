@@ -15,7 +15,7 @@
 
 ## 数据与度量
 
-- [tokens.md](tokens.md) — Token 运行时。Token<T> 句柄、原 token、KV adapter、合并覆盖、引用、预热与 ThemeSnapshot。
+- [tokens.md](tokens.md) — Token 运行时。Token<T> 句柄、原 token、KV adapter、CSS 规范主题写法、复合值、合并覆盖、引用、预热与 ThemeSnapshot。
 - [theme-metrics.md](theme-metrics.md) — 主题 profile、度量 token 族、逻辑单位、缩放、取整与初版刻度。
 
 ## 几何与文本

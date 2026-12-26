@@ -54,8 +54,8 @@ default / hover / pressed / focus-visible / disabled / selected / loading / inva
 ### Text
 
 - 作用：展示静态纯文本；由排版层排版。
-- 变体：heading、title、body、bodyStrong、label、caption、code，对应 type.* 角色。
-- 可调：tone（primary、secondary、muted、disabled、onAccent、danger 等语义色）、align、wrap、max_lines、overflow（Clip/Ellipsis）。
+- 变体：heading、title、body、bodystrong、label、caption、code，对应 type.* 角色。
+- 可调：tone（primary、secondary、muted、disabled、onAccent、danger 等语义色；tone `onAccent` 取 `color.text.onaccent`）、align、wrap、max_lines、overflow（Clip/Ellipsis）。
 - 事件：无；不可聚焦；不接受编辑输入。需要可编辑用文本输入组件，需要可点击用 Button。
 - 无障碍：静态文本语义；装饰性文字可显式隐藏。Tone 不改变语义角色，disabled tone 不能替代真正禁用控件。
 

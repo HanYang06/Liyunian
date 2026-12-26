@@ -27,38 +27,64 @@ v0 定义四个等级；它们由语义角色命名，不用像素、模糊值�
 
 Toast 使用 overlay 阴影但进入更高层；是否模态由 overlays 决定，不由阴影决定。若以后发现四级不够，先改设计文档和语义，不能临时多写一个数字级别。
 
-一个 elevation token 是复合值，至少包含：
+一个 elevation token 是复合 token（`Elevation`，CSS 类型标签 `elevation`），包含：
 
-- shadow：阴影层列表；
-- surface：配对的背景语义角色（color.bg.*）；
-- border：可选的边界语义角色（color.border.*）。
+- shadow：阴影层列表，每层是一个 `shadow-layer` 复合值（§3）；
+- surface：配对的背景语义角色的引用（`color.bg.*`）；
+- border：可选的边界语义角色的引用（`color.border.*`）；省略表示没有边界。
 
-Surface 组件选等级时一起应用背景、边界和阴影，不允许组件把 elevation.modal 的阴影与 color.bg.surface 的背景乱配。
+`surface`、`border` 必须是对颜色 token 的引用，不能内联色值；`shadow` 里的 `color` 也一样。配对的表面与边界由主题给出；它们是否属于 `color.bg.*` / `color.border.*` 语义组、以及与等级的正确配对（[color-surfaces.md](color-surfaces.md) §4），由主题检查负责，token 运行时保证引用存在并解析为颜色。Surface 组件选等级时一起应用背景、边界和阴影，不允许组件把 elevation.modal 的阴影与 color.bg.surface 的背景乱配。
 
 ## 3. 阴影配方
 
-一个阴影配方由多个 ShadowLayer 组成。每层字段：
+一个阴影配方由多个 `ShadowLayer` 组成。每层写成 `shadow-layer` 复合值，字段：
 
-| 字段 | 含义 |
-| --- | --- |
-| offset_x | 水平偏移，逻辑长度，可正可负 |
-| offset_y | 垂直偏移，逻辑长度，可正可负 |
-| blur | 高斯模糊的标准差 sigma，逻辑长度，>= 0 |
-| spread | 模糊前把投影形状向外扩张（正）或向内收缩（负）的逻辑长度 |
-| color | 语义颜色 token（可含 alpha）；不写裸 rgba |
+| 字段 | 含义 | 类型 |
+| --- | --- | --- |
+| offset_x | 水平偏移 | `SignedLength`，dp，可正可负 |
+| offset_y | 垂直偏移 | `SignedLength`，dp，可正可负 |
+| blur | 高斯模糊的标准差 sigma | `Length`，dp，>= 0 |
+| spread | 模糊前把投影形状向外扩张（正）或向内收缩（负）的长度 | `SignedLength`，dp，可正可负 |
+| color | 语义颜色 token 的引用，可含 alpha | `Color`，必须是引用；不写裸色值或 rgba |
 
-示意（不是最终数值）：
+`elevation.*` 的 `shadow` 字段是 `shadow-layer` 的列表：每项必须是 `shadow-layer` 复合值，或解析后为它的引用。完整的 CSS 方言与字段规则见 [tokens.md](tokens.md) §3.4 与 §3.7。规范写法（示意，不是最终数值）：
 
-~~~text
-elevation.raised = {
-  shadow = [
-    { offset_x = 0dp, offset_y = 1dp, blur = 2dp, spread = 0dp, color = color.shadow.contact },
-    { offset_x = 0dp, offset_y = 4dp, blur = 12dp, spread = -2dp, color = color.shadow.ambient }
-  ],
-  surface = color.bg.raised,
-  border = color.border.subtle
+~~~css
+:root {
+    --elevation-raised: elevation(
+        shadow: [
+            shadow-layer(offset_x: 0dp, offset_y: 1dp, blur: 2dp, spread: 0dp, color: var(--color-shadow-contact)),
+            shadow-layer(offset_x: 0dp, offset_y: 4dp, blur: 12dp, spread: -2dp, color: var(--color-shadow-ambient))
+        ],
+        surface: var(--color-bg-raised),
+        border: var(--color-border-subtle)
+    );
+    --elevation-flat: elevation(
+        shadow: [],
+        surface: var(--color-bg-canvas)
+    );
 }
 ~~~
+
+JSON/TOML 的等价写法用 `$type` 与 `$ref`：
+
+~~~json
+{
+  "elevation": {
+    "raised": {
+      "$type": "elevation",
+      "shadow": [
+        { "$type": "shadow-layer", "offset_x": "0dp", "offset_y": "1dp", "blur": "2dp", "spread": "0dp", "color": { "$ref": "color.shadow.contact" } },
+        { "$type": "shadow-layer", "offset_x": "0dp", "offset_y": "4dp", "blur": "12dp", "spread": "-2dp", "color": { "$ref": "color.shadow.ambient" } }
+      ],
+      "surface": { "$ref": "color.bg.raised" },
+      "border": { "$ref": "color.border.subtle" }
+    }
+  }
+}
+~~~
+
+`elevation.*` 的字段在类型层校验：缺少 `shadow` 或 `surface`、未知字段、字段类型不符、`surface`/`border`/`color` 不是引用、列表项不是 `shadow-layer`、引用目标缺失或成环，都会在主题启用前失败，错误带 key 与字段路径（例如 `shadow[0].spread`）。`shadow` 可以是空列表（flat 没有阴影层）；`border` 省略表示没有边界。
 
 - raised、overlay、modal 至少有“接触阴影 + 环境阴影”两层：一层紧贴表面给边缘，一层更软更宽给距离感。层数保持少而可控。
 - flat 没有阴影层；它的结构靠背景/边框区分。
@@ -71,7 +97,7 @@ elevation.raised = {
 - **Light**：阴影用较低 alpha 的暖/冷灰黑色；边界保持轻；过渡要柔和，避免硬边灰块。
 - **Dark**：阴影的可辨识度降低，不能作为唯一分离手段。抬起表面同时使用更亮的表面色和细描边，阴影保持克制；底色不用纯黑堆叠。
 - **High contrast**：以明确的边框、更强文字与焦点环表达层级；阴影可减弱或只保留极少轮廓。等级语义不变，视觉配方可以变。
-- 每个 profile 都完整定义四个等级；缺等级或 shadow 层引用缺失都是主题失败。
+- 每个 profile 都完整定义四个等级；缺等级、字段缺失、字段类型不符或 shadow 层引用缺失都是主题失败。
 - 主题只改值，不改等级名和组件代码。
 
 ## 5. 绘制契约
@@ -104,8 +130,8 @@ elevation.raised = {
 
 ## 8. 验收
 
-- 四个等级在所有主题 profile 下存在并解析；surface 与 border 角色存在于对应主题。
-- raised、overlay、modal 至少两层阴影；各层偏移/模糊/扩散/颜色合法；不能有裸 rgba 或未知颜色引用。
+- 四个等级在所有主题 profile 下存在并解析；`shadow`、`surface`、`border` 字段合法；`surface` 与 `border` 引用对应主题里的颜色角色，阴影的 `color` 引用 `color.shadow.*` 等颜色角色。
+- raised、overlay、modal 至少两层阴影；各层偏移与 `spread` 可为负但有限，`blur` 非负；颜色来自颜色 token 引用，没有裸色值或未知引用。
 - 圆角、缩放 125%/150%/200%、裁剪父容器、滚动容器、嵌套浮层的阴影显示符合约定。
 - 阴影不改变布局矩形、命中区域、Tab 顺序和滚动范围；clip 下不会出现假外溢。
 - 暗色/高对比主题下，抬起层级仍能靠表面色调与边界识别，不是只靠阴影。
@@ -117,5 +143,6 @@ elevation.raised = {
 - 圆角、裁剪与几何：[box-model.md](box-model.md)
 - 浮层层序与焦点：[overlays.md](overlays.md)
 - 抬升变化的动效约束：[motion.md](motion.md)
+- 复合值写法、字段类型与错误路径：[tokens.md](tokens.md) §3.7
 - 组件如何使用 elevation： [kernel-components.md](kernel-components.md)
 

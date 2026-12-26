@@ -16,7 +16,7 @@
 ## 2. 颜色值与合成
 
 - v0 的颜色模型是 **sRGB，带 alpha**；不做广色域、HDR、线性显示或渐变空间变体。
-- Token 文件里的规范写法是十六进制 #RRGGBB 或 #RRGGBBAA。转换后是带 alpha 的 sRGB 值，分量归一化到 0..1，非法值直接报错，不夹取了事。
+- 颜色值的规范写法是十六进制 #RRGGBB 或 #RRGGBBAA：CSS 主题里直接写该字面量（`--color-bg-canvas: #FFFFFF;`），JSON/TOML 兼容源里写等价字符串（`"#FFFFFF"`）。转换后是带 alpha 的 sRGB 值，分量归一化到 0..1，非法值直接报错，不夹取了事。
 - 混合统一按 **sRGB 编码值上的 source-over** 计算：out = src * a + dst * (1 - a)。渲染器必须产生一致的结果；若底层 GPU 默认在线性空间混合，适配器负责转换或提供等效路径，并以跨底座截图验证后才可修改本约定。
 - 不靠运行时变亮/变暗/自动反转生成状态色。状态色是显式 token；同一个颜色在不同背景上的可读性需要被明确设计。
 - 透明度属于颜色或 opacity token；禁止在组件里随意写 rgba 数字调透明度。
@@ -43,10 +43,10 @@
 
 | 角色组 | 内容 |
 | --- | --- |
-| color.text.* | primary、secondary、muted、disabled、inverse、onAccent；正文按语义选择 |
+| color.text.* | primary、secondary、muted、disabled、inverse、onaccent；正文按语义选择 |
 | color.border.* | subtle、default、strong；分隔线与输入框边界 |
-| color.focus.* | ring、ringOffset；焦点环专用，不借用普通边框 |
-| color.accent.* | default、hover、pressed、onAccent；主强调色 |
+| color.focus.* | ring、ringoffset；焦点环专用，不借用普通边框 |
+| color.accent.* | default、hover、pressed、onaccent；主强调色 |
 | color.danger.* | default、hover、pressed、on；危险操作/错误 |
 | color.warning.*、color.success.*、color.info.* | 各自的语义组；存在且对比度受检 |
 | color.selection.* | 文本选区背景与文字颜色 |
@@ -132,7 +132,7 @@
 
 - **Elevation**：阴影颜色使用 color token；Surface 的表面、边框和阴影必须来自配对的 elevation token，不由组件自由组合。
 - **Focus**：焦点环使用 color.focus.*，绘制位置/形状由 focus 文档管。
-- **Typography**：文字用 color.text.* / onAccent 等语义色，Text 接收语义 tone 而非颜色。
+- **Typography**：文字用 color.text.* 的语义角色（包括 color.text.onaccent），Text 接收语义 tone（`onAccent` 取 color.text.onaccent）而非颜色。
 - **Overlays**：scrim 与 overlay 背景固定角色；层顺序由 overlay 管理，不由颜色深浅推断。
 - **Accessibility**：对比度、非颜色依赖、状态语义都由本文与 accessibility 共同验收。
 

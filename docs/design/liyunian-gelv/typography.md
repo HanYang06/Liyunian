@@ -30,7 +30,7 @@
 ### 2.2 注册与回退
 
 - 字体注册表以字体族名、字重、字形风格为索引；主题通过 token 引用族名，不直接引用文件路径。
-- 每个族有一个有序回退链：覆盖拉丁、中文、符号、emoji；逐字形按链取第一个存在的字形。
+- 每个族有一个有序回退链：覆盖拉丁、中文、符号、emoji；逐字形按链取第一个存在的字形。字体角色由 `FontStack` token 承载：有序字体族名列表，例如 `font.ui = ["Inter", "Noto Sans SC", "sans-serif"]`；列表顺序就是回退顺序，通用族名作为普通字符串放在末尾。
 - 主题在启动渲染前让主 UI 字体就绪，避免首屏先用系统字体再闪成 UI 字体造成布局跳动。字体加载失败必须报错，不能默默换字体。
 - 中文字体与拉丁字体混排时，以脚本分段回退；不把一个中文字符塞进拉丁字体碰运气。
 - 字重按数值定义（如 400、500、600）。缺少指定字重时在同族中选择最近可用字重，并在调试阶段显式警告；合成粗体默认不启用。
@@ -38,15 +38,17 @@
 
 ## 3. 排版角色与 token
 
-排版角色是复合 token（TextStyle），由以下字段组成：
+排版角色是复合 token（`TextStyle`，CSS 类型标签 `text-style`），由以下字段组成：
 
-~~~text
-font.family   字体角色或字体族 token
-font.size     字号（逻辑单位 dp）
-font.weight   字重数值
-line.height   行高（逻辑单位 dp）
-tracking      字距（逻辑单位 dp）
-~~~
+| 字段 | 含义 | 类型 |
+| --- | --- | --- |
+| font_family | 字体角色 token 的引用，例如 `var(--font-ui)` | `FontStack` 引用；必须引用 `font.*` 字体角色 token |
+| font_size | 字号（逻辑单位 dp） | `Length`，非负 |
+| font_weight | 字重数值 | `FontWeight`，1..=1000 的整数 |
+| line_height | 行高（逻辑单位 dp） | `Length`，非负 |
+| tracking | 字距（逻辑单位 dp） | `SignedLength`，可负 |
+
+字体角色（`font.ui`、`font.mono`、`font.emoji`）是 `FontStack` token：有序的字体族名列表，代表完整的回退链，条目顺序与通用族名都来自主题文件。`FontFamily` 只表示单个族名，不承载链。
 
 角色按用途命名，不按字体或字号命名。初版角色：
 
@@ -55,12 +57,28 @@ tracking      字距（逻辑单位 dp）
 | type.heading | 页面或大区标题 | 22 / 32 / 600 |
 | type.title | 面板、区块标题 | 16 / 24 / 600 |
 | type.body | 默认正文 | 14 / 22 / 400 |
-| type.bodyStrong | 正文强调 | 14 / 22 / 600 |
+| type.bodystrong | 正文强调 | 14 / 22 / 600 |
 | type.label | 控件、表单标签 | 13 / 18 / 500 |
 | type.caption | 时间、元信息、说明 | 12 / 18 / 400 |
 | type.code | 代码、等宽数据 | 13 / 20 / 400，Mono |
 
-初值是 token 数据，可以随视觉调整而变；角色名是语义契约。需要一个新角色时增加 token，不允许页面里出现裸 font.size 或临时 TextStyle。
+角色在主题文件里写成带类型标签的复合值，字段名与 JSON/TOML 的 `$type` 写法一致：
+
+~~~css
+--font-ui: ["Inter", "Noto Sans SC", "sans-serif"];
+
+--type-body: text-style(
+    font_family: var(--font-ui),
+    font_size: 14dp,
+    font_weight: 400,
+    line_height: 22dp,
+    tracking: 0dp
+);
+~~~
+
+JSON/TOML 的等价写法是 `$type = "text-style"` 的对象，引用写成 `$ref`；字段类型、缺失与错误规则见 [tokens.md](tokens.md) §3.7。
+
+初值是 token 数据，可以随视觉调整而变；角色名是语义契约。需要一个新角色时增加 token，不允许页面里出现裸字号数值或临时 TextStyle。
 
 ## 4. 文字布局模型
 
@@ -111,7 +129,7 @@ tracking      字距（逻辑单位 dp）
 
 ## 5. 绘制和颜色
 
-- Text 组件接受语义 tone，例如 primary、secondary、muted、disabled、onAccent、danger；最终从 color.text.* 语义角色选择。页面不传裸颜色。
+- Text 组件接受语义 tone，例如 primary、secondary、muted、disabled、onAccent、danger；最终从 color.text.* 语义角色选择（tone `onAccent` 取 `color.text.onaccent`）。页面不传裸颜色。
 - 文本绘制在设备像素比例下进行，不把文本先排成位图再拉伸；缩放/DPI 变化后重新塑形与栅格化。
 - 字形抗锯齿与次像素定位由底座负责；排版层只保证几何与字形运行正确。
 - 文本选择高亮属于输入/选择状态，使用 color.selection.*；不是排版角色的一部分。
@@ -121,7 +139,7 @@ tracking      字距（逻辑单位 dp）
 
 Text 是排版层暴露的展示组件：
 
-- 语义构造器：Text::heading、Text::title、Text::body、Text::caption、Text::code（与 type.* 角色映射）。
+- 语义构造器：Text::heading、Text::title、Text::body、Text::bodystrong、Text::label、Text::caption、Text::code（与 type.* 角色映射）。
 - 可调项只限：tone、align、wrap strategy、max_lines、overflow；不允许直接设置字体族、字号、字重、行高、字距。
 - 不接收回车提交、焦点或编辑事件；它只是可读文字。
 - 文本为空时的处理由调用方决定；Text 不自动显示占位符。

@@ -47,7 +47,7 @@ v0 的主题由两个轴组成：
 | radius.* | 圆角刻度 | radius.2、radius.full | 本文 |
 | border.* | 线宽 | border.hairline、border.thick | 本文 |
 | type.* | 完整排版角色（复合值） | type.body、type.title | typography.md |
-| elevation.* | 抬升/阴影角色（复合值） | elevation.raised、elevation.popover | elevation.md |
+| elevation.* | 抬升/阴影角色（复合值） | elevation.raised、elevation.overlay | elevation.md |
 | motion.* | 时长与缓动 | motion.duration.fast、motion.easing.standard | motion.md |
 | layer.* | 浮层层级 | layer.popover、layer.modal | overlays.md |
 | layout.* | 响应式断点等布局 token | layout.breakpoint.compact、layout.breakpoint.expanded | layout-responsive.md |
@@ -69,7 +69,7 @@ v0 的主题由两个轴组成：
 ### 4.2 缩放和取整的责任
 
 - 转换在渲染适配器边界发生；布局、组件、Token 文件都写逻辑值。
-- 所有缩放后的几何必须非负且有限；除阴影偏移等明确允许负号的类型外，长度 token 不接受负值。
+- 所有缩放后的几何必须非负且有限；普通长度（`Length`）不接受负值，只有阴影偏移、`spread` 与字距使用单独的 `SignedLength`（见 [tokens.md](tokens.md) §3.7）。
 - 窗口跨不同 DPI 显示器时，整窗重建布局约束；不允许只缩一部分组件。
 - 缩放导致布局放不下时，由布局层的 min/max 与滚动/换行解决，不能用“整体缩到放得下”掩盖。
 
@@ -79,7 +79,7 @@ v0 只支持统一 UI 缩放（系统 DPI × 应用缩放），并保证至少 1
 
 ## 5. 初版度量刻度
 
-下面是一组可实施的初值，均存放在 token 文件里，可以整体调值；引擎不得硬编码这些数值。
+下面按 `key = 值` 列出初值，均存放在 token 文件里，可以整体调值；它们在主题文件里按 [tokens.md](tokens.md) §3.4 的 CSS 方言写成 `--token-name: value;`。引擎不得硬编码这些数值。
 
 ### 5.1 间距 space
 
@@ -158,7 +158,7 @@ opacity.6 = 1
 ## 6. 语义命名约定
 
 - 原始刻度只存在于主题值文件；组件和页面应使用语义角色或刻度 token。
-- 语义角色按“用途/角色”命名，不按“看起来是什么”命名。例如 color.text.secondary 而不是 lightGray；elevation.popover 而不是 shadowBig。
+- 语义角色按“用途/角色”命名，不按“看起来是什么”命名。例如 color.text.secondary 而不是 lightGray；elevation.overlay 而不是 shadowBig（浮层的层级 token 是同级的 layer.popover）。
 - 不按页面造 token（如 mailSidebarBackground）。页面需要的新语义若可复用，回格律登记；否则用现有语义组合。
 - 同一语义在所有主题中必须存在；原始调色板 token 不要求跨主题一致。
 - 所有视觉相关 token 的值都是 Token 文件中的值，不进入组件的硬编码常量。
@@ -169,7 +169,7 @@ opacity.6 = 1
 
 1. [tokens.md](tokens.md) 的预热全部通过；本文定义的所有必需语义角色都被解析。
 2. 文本与背景的对比度达到色文档列出的门槛；高对比主题达到其更高门槛。
-3. 度量刻度有限、非负（除明确允许的偏移），并且语义尺寸不越过布局约束的极限。
+3. 度量刻度有限；普通长度非负，只有明确允许偏移的字段使用 `SignedLength`，并且语义尺寸不越过布局约束的极限。
 4. 每个主题的语义角色与其它主题一一对应；缺角色不是用 fallback 补，而是失败。
 5. 主题切换后焦点环、选中态、抬起面仍可辨识；这由主题验收截图检查。
 
@@ -177,7 +177,7 @@ opacity.6 = 1
 
 - 布局只消费逻辑长度与约束，不解释颜色或主题模式。
 - 阴影是复合值 token，不是度量刻度；它引用颜色与长度，由 elevation 文档定义。
-- 排版角色是复合值 token，包含字体族、字号、行高、字重、字距；由 typography 文档定义。
+- 排版角色是复合值 token，包含字体角色（`FontStack` 引用）、字号、行高、字重、字距；由 typography 文档定义。
 - 亮/暗主题只改变语义 token 的值，不改变间距、尺寸结构；同一布局在换主题后几何不变。
 
 ## 9. 验收
