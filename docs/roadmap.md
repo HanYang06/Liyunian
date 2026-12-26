@@ -11,17 +11,17 @@
 - 设计文档：`docs/design/liyunian-gelv/` 下的 25 份，覆盖 Token 运行时、主题度量、盒模型/布局/排版/文本输入、颜色/抬升、焦点/无障碍/浮层/滚动/动效、内核组件、工程基座，以及图标集、图像资源、字段框架、RadioGroup、Listbox、Toast 六份组件规格。
 - Token 核：`gelv/token/` 的 M1.5 已完成；复合值（`text-style`、`shadow-layer`、`elevation`）、CSS 规范适配器与 JSON/TOML 兼容、`ParseContext` 嵌套引用与字段路径错误、`SignedLength`、`FontStack` 都在，独立验收 37 条测试与标准 Cargo 检查通过（tokens.md §9 第 8 条 rust-analyzer 人工核对留在杂项）。
 - 主题数据与工具：`themes/base.css` 有 64 条声明（50 标量 + 4 elevation + 7 type + 3 font），四份颜色 profile 各 42 个 `color.*`；`assets/fonts/` 有 13 个 OFL TTF 与许可证/选型报告；`gelv/theme/` 提供 106 个必需角色清单、引用/角色/语义检查、对比度矩阵、清单导出与真实 CSS 接入。M2 独立验收已通过：真实主题无夹具四 profile prepare、106 角色、对比度/语义/导出与失败路径全部核对，19 条独立验收测试通过。
-- 底座预检：GPUI 0.3.0 与 iced 0.14 的报告与实验工作区已入库；GPUI 有 AccessKit/UIA、Gaussian sigma+spread 阴影、`uniform_list`，但需 Rust 1.101.0、圆角裁剪子内容有缺口、无原生 HTML 嵌入；iced 无内置无障碍/圆角裁剪/虚拟化，阴影无 spread，截图以 tiny-skia 为基准。
-- 仓库是标准 Cargo workspace：根 `Cargo.toml` 是 `Liyunian` 入口包与 workspace 根，成员是 `gelv/*`；根工具链 Rust 1.99.0（GPUI 实验目录单独 pin 1.101.0），edition 2024。
+- 底座：M3 选型完成，UI 底座定为 **GPUI 0.3.0**（`gpui_platform = "=0.3.0"`，Windows D3D11 后端）；选型报告在 `docs/notes/2026-12-26-base-selection.md`，设计文档已同步底座决定与应对（圆角自担、字体分段回退与 emoji 路由、截图环境、无障碍、邮件正文降级）。GPUI 有 AccessKit/UIA、Gaussian sigma+spread 阴影、`uniform_list`；已知缺口按报告与设计条款处理。
+- 仓库是标准 Cargo workspace：根 `Cargo.toml` 是 `Liyunian` 入口包与 workspace 根，成员是 `gelv/*`；根工具链 Rust 1.101.0（GPUI 0.3.0 要求），edition 2024。
 
 还缺的：
 
-- **M3 底座还没选。** 两侧擂台正在用真实 token 核与主题搭同一张模拟页面；之后出选型报告并拍板。
+- **M3 独立验收还没关闭**（verifier 进行中）。
 - **M4–M6 还没开始**：基座原语、内核组件与陈列室、集成样例。
 - **开源协议与版权声明还没定**（需要项目作者拍板）。
 - **rust-analyzer 人工核对还没做**（tokens.md §9 第 8 条）。
 
-所以当前顺序：完成 M3 擂台/选型报告并选定底座 → 按依赖铺 M4 基座原语 → M5 内核组件与陈列室 → M6 集成样例与业务页面。
+所以当前顺序：关闭 M3 独立验收 → 按依赖铺 M4 基座原语 → M5 内核组件与陈列室 → M6 集成样例与业务页面。
 
 已经定下的两个取舍：主题规范格式用受限的 CSS 自定义属性方言（`themes/*.css`：`:root` 规则、`--token-name: value;` 声明、`var(--token)` 引用，不引入选择器、级联与继承；复合值用带类型的值形式），JSON 与 TOML 适配器只保留兼容测试与内嵌源用法；目标平台先按 Windows 做，已有的测试镜像与 UIA/Narrator 验收都按 Windows 来，以后扩平台再说。
 
@@ -48,7 +48,7 @@
 
 ## 当前推进
 
-M1.5 与 M2 均已通过独立验收；M3 的 GPUI 与 iced 擂台正在 `experiments/` 各自的工作区里用真实的 token 核与 `themes/` 搭同一张模拟页面，预检结论见 `docs/notes/` 的两份 precheck 记录。底座定下来后，M4 按原语子系统分线并行：适配层与测试环境、度量与颜色、Box 与排版、布局、焦点键盘与指针、文本输入、状态层与动效、抬升与阴影、浮层、滚动与虚拟化；每个子系统一个所有者。M5 按四批做，同批组件分给不同任务，陈列室与基线随组件一起交付。
+M1.5 与 M2 均已通过独立验收；M3 选型完成（GPUI 0.3.0），选型报告与设计文档同步已入库，独立验收进行中。M4 从 `gelv/ui` 的私有 GPUI 适配层与确定性测试环境开始，按原语子系统分线并行：适配层与测试环境、度量与颜色、Box 与排版、布局、焦点键盘与指针、文本输入、状态层与动效、抬升与阴影、浮层、滚动与虚拟化；每个子系统一个所有者。M5 按四批做，同批组件分给不同任务，陈列室与基线随组件一起交付。
 
 ## M1.5 · 复合值契约
 

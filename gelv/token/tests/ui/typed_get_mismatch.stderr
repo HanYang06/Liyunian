@@ -11,5 +11,7 @@ error[E0308]: mismatched types
 note: method defined here
   --> src/snapshot.rs
    |
+   | impl ThemeSnapshot {
+...
    |     pub fn get<T: TokenValue>(&self, token: Token<T>) -> T {
    |            ^^^
