@@ -31,7 +31,7 @@ fn read_public_file(name: &str) -> String {
 }
 
 /// 公共 API 所在的源文件清单；新增公开模块时必须把文件加进来。
-const PUBLIC_FILES: [&str; 12] = [
+const PUBLIC_FILES: [&str; 13] = [
     "lib.rs",
     "box_model.rs",
     "error.rs",
@@ -39,6 +39,7 @@ const PUBLIC_FILES: [&str; 12] = [
     "host.rs",
     "metrics.rs",
     "motion.rs",
+    "semantics.rs",
     "theme.rs",
     "time.rs",
     "tokens.rs",
@@ -49,11 +50,17 @@ const PUBLIC_FILES: [&str; 12] = [
 /// 样式面文件：公开原语/组件的构造器只能接受 token 句柄与闭集语义参数。
 const STYLE_SURFACE_FILES: [&str; 2] = ["box_model.rs", "typography.rs"];
 
-/// 底座与底层绘制类型的标识符（去掉注释/字符串后不得出现在公共文件里）。
-const FORBIDDEN_BASE_IDENTIFIERS: [&str; 34] = [
+/// 底座与底层绘制/语义桥 crate 的标识符（去掉注释/字符串后不得出现在公共文件里）。
+///
+/// 说明：不单列裸 "Window"——公共语义词汇里的 `Role::Window` 是 UIA/AccessKit 的窗口角色，
+/// 不是 GPUI 的 `Window` 类型；真正的 GPUI 窗口类型只能经 `gpui`/`gpui_platform` 路径或
+/// 私有 adapter 导入（前者已禁，后者由导出快照与私有模块断言拦住）。新增 `accesskit` /
+/// `accesskit_windows` 是为了让语义模型与平台桥保持隔离（公共 API 不出现桥 crate 类型）。
+const FORBIDDEN_BASE_IDENTIFIERS: [&str; 35] = [
     "gpui",
     "gpui_platform",
-    "Window",
+    "accesskit",
+    "accesskit_windows",
     "WindowHandle",
     "AnyWindowHandle",
     "AsyncApp",
@@ -410,6 +417,7 @@ fn export_list_matches_frozen_snapshot() {
         "geometry",
         "metrics",
         "motion",
+        "semantics",
         "testing",
         "theme",
         "time",
