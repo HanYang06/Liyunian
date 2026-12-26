@@ -8,7 +8,7 @@ use gelv_token::{Color, Length, Token};
 
 use crate::box_model::{Box as GelvBox, LaidOutBox, layout};
 use crate::color::{self, Srgb};
-use crate::geometry::{Rect, Size};
+use crate::geometry::{Point, Rect, Size};
 pub(crate) use crate::metrics::PhysicalRect;
 use crate::metrics::UiScale;
 use crate::theme::Theme;
@@ -178,20 +178,106 @@ impl<'a> LayoutContext<'a> {
 
 /// 进入渲染树的元素节点。
 ///
-/// 现在只有 Box；后续 Text、Image、Icon 等原语把分支加到这里，由 `adapter::paint` 对应补绘制，
+/// 已有 Box 与 Text；后续 Image、Icon 等原语把分支加到这里，由 `adapter::paint` 对应补绘制，
 /// 公共 API 不暴露这棵树。
 #[derive(Clone, Debug)]
 #[allow(dead_code)]
 pub(crate) enum Node {
     /// 一个已排布好的 Box 子树。
-    Box(LaidOutBox),
+    ///
+    /// 用 `Box` 装箱：Box 核心加入测量/排布协议后 `LaidOutBox` 变大，避免整个枚举随最大变体变宽
+    ///（`clippy::large_enum_variant`）；节点仍在渲染期一次性构造，装箱开销可忽略。
+    Box(Box<LaidOutBox>),
+    /// 一个文本节点（可重复塑形的数据；绘制分支在 `adapter::paint::paint_text`）。
+    Text(TextNode),
 }
 
 #[allow(dead_code)]
 impl Node {
     /// 从公开的 Box 场景建立节点（当前切片唯一的节点类型）。
     pub(crate) fn from_scene(scene: &GelvBox, render: &RenderContext<'_>) -> Self {
-        Self::Box(render.layout(scene))
+        Self::Box(Box::new(render.layout(scene)))
+    }
+
+    /// 把文本节点包成渲染树节点。
+    pub(crate) fn from_text(node: TextNode) -> Self {
+        Self::Text(node)
+    }
+
+    /// 取文本节点的数据；非文本节点返回 `None`。
+    pub(crate) fn as_text(&self) -> Option<&TextNode> {
+        match self {
+            Self::Text(node) => Some(node),
+            Self::Box(_) => None,
+        }
+    }
+}
+
+/// 文本 run 的显式塑形输入：主字体族名、字重与语义颜色 token。
+///
+/// 这里不做字体选择、回退链遍历或 emoji 呈现序列路由——那些是排版层（`typography`）的职责：
+/// 它产出每行每段的 run 计划（哪一段用 `FontStack` 的哪个族、emoji 呈现序列标 `emoji: true`），
+/// 适配层只按调用方显式给出的 family / weight / 字号塑形。`family` 必须是文本系统里真实存在
+/// 的具体族名（例如 `FontStack` 里的 `Inter`、`Noto Sans SC`、`Twemoji Mozilla`），不能是
+/// `sans-serif` 这类通用别名；打包字体只能作为主字体（DirectWrite 回退只查系统集合）。
+#[derive(Clone, Debug)]
+pub(crate) struct TextRunSpec {
+    /// 该 run 的文本（UTF-8；不含换行符，换行由行计划拆好）。
+    pub(crate) text: String,
+    /// 显式主字体族名（来自主题 FontStack 的某一项）。
+    pub(crate) family: String,
+    /// 字重数值（1..=1000，如 400/500/600）。
+    pub(crate) weight: u16,
+    /// 语义颜色 token；塑形时按当前主题解析成实际颜色写入字形运行。
+    pub(crate) color: Token<Color>,
+    /// 是否是 emoji 呈现序列 run（由排版层路由到 `font.emoji` 后标记）。
+    /// 为 `true` 时适配层强制以 400 字重塑形（M3 实测：DirectWrite 会对单字面彩色字体模拟加粗）。
+    pub(crate) emoji: bool,
+}
+
+/// 一行文本的 run 计划（显式行；断行由排版层负责，适配层不自动换行）。
+#[derive(Clone, Debug)]
+pub(crate) struct TextLineSpec {
+    /// 这一行的 run，按从左到右顺序；文本不得含换行符。
+    pub(crate) runs: Vec<TextRunSpec>,
+}
+
+/// 一次文本塑形的平台无关请求（行计划 + 字号 + 行高，单位 dp）。
+///
+/// 由排版层产出、交给 `adapter::text::TextShaper::shape` 塑形；适配层不负责断行、字体回退
+/// 与 emoji 路由。塑形结果里的宽/高/首行基线都换算回 dp。
+#[derive(Clone, Debug)]
+pub(crate) struct ShapeRequest {
+    /// 显式行列表（每行的 run 已经由排版层按脚本/emoji 分段选好主字体）。
+    pub(crate) lines: Vec<TextLineSpec>,
+    /// 字号（dp，主题 TextStyle 的 font_size 经排版层换算后的值）。
+    pub(crate) font_size: f64,
+    /// 行高（dp，主题 TextStyle 的 line_height）。
+    pub(crate) line_height: f64,
+}
+
+/// 文本节点：可重复塑形的数据（[`ShapeRequest`]）+ 在窗口坐标系中的位置与可选矩形裁剪。
+///
+/// 节点不缓存 GPUI 塑形结果：每次渲染由适配器用当前窗口文本系统重新塑形（窗口/字体/主题变化
+/// 后自然生效），绘制时用同一份 `RenderContext` 取色与换算缩放。
+#[derive(Clone, Debug)]
+pub(crate) struct TextNode {
+    /// 塑形请求（行/run 计划、字号、行高）。
+    pub(crate) request: ShapeRequest,
+    /// 首行行盒左上角（dp，窗口坐标；与 Box 同一坐标体系）。
+    pub(crate) origin: Point,
+    /// 本节点的矩形裁剪（dp，窗口坐标）；`None` 表示不裁剪。
+    pub(crate) clip: Option<Rect>,
+}
+
+impl TextNode {
+    /// 构造文本节点。
+    pub(crate) fn new(request: ShapeRequest, origin: Point, clip: Option<Rect>) -> Self {
+        Self {
+            request,
+            origin,
+            clip,
+        }
     }
 }
 

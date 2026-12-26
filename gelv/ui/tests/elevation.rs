@@ -269,10 +269,10 @@ fn expect_shadow_below(
     let mut saw_darker = false;
     for dp in [0.0_f64, 1.0, 2.0, 4.0] {
         let y = bb.y + bb.height + (dp * effective).round() as i32;
-        if let Some(actual) = sample(image, x, y, label, failures) {
-            if rgb_sum(actual) < rgb_sum(canvas) {
-                saw_darker = true;
-            }
+        if let Some(actual) = sample(image, x, y, label, failures)
+            && rgb_sum(actual) < rgb_sum(canvas)
+        {
+            saw_darker = true;
         }
     }
     if !saw_darker {
@@ -287,12 +287,11 @@ fn node<'a>(
     path: &str,
     failures: &mut Vec<String>,
 ) -> Option<&'a gelv_ui::testing::NodeGeometry> {
-    match report.node(path) {
-        Some(node) => Some(node),
-        None => {
-            failures.push(format!("缺少几何节点 {path}"));
-            None
-        }
+    if let Some(node) = report.node(path) {
+        Some(node)
+    } else {
+        failures.push(format!("缺少几何节点 {path}"));
+        None
     }
 }
 
@@ -511,12 +510,11 @@ fn verify_case(
         inner_probe_y,
         "clip 内子阴影",
         failures,
-    ) {
-        if rgb_sum(actual) >= rgb_sum(subtle) {
-            failures.push(format!(
-                "父 padding 区内子盒右侧应有可见阴影：实际 {actual:?}，BG_SUBTLE={subtle:?}"
-            ));
-        }
+    ) && rgb_sum(actual) >= rgb_sum(subtle)
+    {
+        failures.push(format!(
+            "父 padding 区内子盒右侧应有可见阴影：实际 {actual:?}，BG_SUBTLE={subtle:?}"
+        ));
     }
     // 父盒外侧：阴影被祖先矩形 clip 裁掉，必须回到 canvas 色（无泄露）。
     for dp in [3.0_f64, 8.0, 16.0] {

@@ -9,6 +9,8 @@
 //! - [`app`]：宿主窗口入口、根视图 `UiRoot`、逐帧布局与渲染、读回截图；
 //! - [`fonts`]：从仓库 `assets/fonts/` 注册 13 个打包字体（开窗前完成）；
 //! - [`paint`]：把排布后的 Box 子树画成 GPUI 元素（绝对定位、物理像素吸附、边框圆角、矩形裁剪）；
+//! - [`text`]：按显式 font family / weight / 字号对 run 塑形、测量（宽/高/首行基线）并生成可绘制字形运行；
+//!   提供打包字体族/覆盖查询的私有入口（不做字体选择、回退路由或断行——那是排版层的职责）；
 //! - [`test_support`]（仅 `test-support` 特性）：真实窗口测试会话、帧等待、输入事件派发与持续刷新驱动。
 
 pub(crate) mod app;
@@ -16,3 +18,4 @@ pub(crate) mod fonts;
 pub(crate) mod paint;
 #[cfg(feature = "test-support")]
 pub(crate) mod test_support;
+pub(crate) mod text;

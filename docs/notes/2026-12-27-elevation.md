@@ -1,6 +1,6 @@
 # 格律抬升与阴影记录（2026-12-27）
 
-任务：M4 第 8 步「抬升与阴影」（task-36，Timeline tree=tree-d6410adbbe657be9，tasks=m4-elevation）。工作树 `D:/Project/Liyunian-worktrees/m4-elevation`，分支 `task/m4-elevation`，从 main `06083f4` 切出。本文件是过程与决策记录；当前事实以 `gelv/ui/README.md` §5/§6/§9 与代码为准。
+任务：M4 第 8 步「抬升与阴影」（task-36，Timeline tree=tree-d6410adbbe657be9，tasks=m4-elevation）。工作树 `D:/Project/Liyunian-worktrees/m4-elevation`，分支 `task/m4-elevation`，从 main `06083f4` 切出。本文件是过程与决策记录；当前事实以 `gelv/ui/README.md` §5/§7/§10 与代码为准。
 
 ## 1. 交付内容
 
@@ -68,7 +68,25 @@ elevation token 只携带 `border` 颜色引用，不携带线宽。按任务授
 - 编译期守卫：新增 `fail_raw_elevation`（`.elevation(2.0)` 期望 `Token<Elevation>`，found floating-point number）与 `fail_elevation_private`（`use gelv_ui::elevation;` 私有模块不可导入）及 `.stderr`；`pass_box_public_api` 覆盖四个等级 token 的调用形状；`api_surface` 5+1 项通过。
 - 最终标准检查（合并 main 后）：见本记录末尾。
 
-## 6. 遗留与风险
+## 6. 合并 main 与冲突解决（2026-12-27）
+
+本任务开始时 main 在 `06083f4`；工作期间 main 前进到 `e36a1df`（合入 `typography` 排版核心、适配层文本切片 `adapter/text.rs` + `Node::Text`、`semantics` 语义树模型、运行时契约文档与 `Cargo.lock` 变更）。先在 `06083f4` 上提交抬升实现（`25eaea9`），再 `git merge main`（不 rebase），冲突解决如下：
+
+- `gelv/ui/src/adapter/paint.rs`：只冲突文件头 `use gpui::{...}` 一行——合并为同时引入我们的 `BoxShadow` 与 main 的 `TextAlign, canvas, point`；文件其余部分自动合并成功：main 的 `paint_text` 文本绘制分支与我们的 `elevation` 配对背景/边框、阴影绘制代码共存，`append_node` 的阴影/裁剪结构未受影响。
+- `gelv/ui/src/lib.rs`：公开模块文档列表冲突——保留 main 的 `typography`、`semantics` 条目，同时保留 `box_model`/`motion`/`elevation` 说明；`mod elevation;` 与模块声明自动合并。
+- `gelv/ui/tests/compile_fail.rs`：编译失败清单冲突——同时保留我们的 `fail_raw_elevation`、`fail_elevation_private` 与 main 的 `fail_text_raw_style`；pass 样例两者都保留。
+- `gelv/ui/README.md`：main 新增 §6 文本适配层、§13 排版核心并把测试环境/限制/API/命令顺延为 §7/§10/§11/§12；逐处合并保留双方事实：开头与 §1 交付清单（Box/抬升/文本适配/排版/语义）、§3 模块表（Box 行含 elevation、加入 typography/semantics 行，移除已交付的 elevation 计划项）、§5‘绘制接线与基线’（`BoxPaint.elevation` + 文本分支见 §6，基线引用改 §7）、§10 限制（保留 main 的字体/文本/语义条目与我们的 Box/裁剪/抬升条目及 motion/host/test/API 条目）、§11 API 清单（`box_model` 加 `elevation`，保留 `typography`/`testing` 文本条目，私有清单同时含 `text` 与 `elevation`）；清理了合并产生的重复开头段落。
+- `gelv/ui/src/contract/mod.rs`、`src/box_model.rs`、`tests/api_surface.rs`、`tests/testing.rs`、`Cargo.toml`、`Cargo.lock` 自动合并成功：main 的文本契约/测试环境/排版依赖与我们的 `RenderContext::shadow_logical_px`、`BoxPaint.elevation`、`elevation_layer_stays_crate_private` 守卫共存。
+- 既有 16 张 Box 基线、main 的 5 张文本基线与本任务的 16 张抬升基线在合并后全部复跑通过；`Cargo.lock` 只包含 main 引入的排版依赖（本任务没有新增依赖）。
+
+合并后的标准检查：`cargo fmt --all -- --check` 通过；`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` 通过（先修掉测试里 3 处 `collapsible_if`/`single_match_else`）；`cargo deny check` 通过；`cargo test --workspace --locked` 结果见下方。
+
+合并后各测试结果：
+
+- `cargo test -p gelv-ui --locked`（全部）：库单元测试（含 elevation 3 项）通过、`api_surface` 7、`box_core` 10、`color_blending` 1、`compile_fail`（17 个样例全部符合预期，含新增 2 个抬升样例与 main 的文本样例）、`elevation` 2、`input_script` 1、`metrics_scale` 5、`motion` 14、`public_api` 4、`screenshots` 2、`text_*`/`typography*`/`semantics*` 等 main 既有测试通过、doctests 通过。
+- `cargo test --workspace --locked`：全部通过；旧 16 张 Box PNG/几何 JSON 基线与新 16 张抬升 PNG 基线均零差异（详见最终回复）。
+
+## 7. 遗留与风险
 
 - v0 只做外阴影；不做内阴影、文字阴影或自定义阴影 API。阴影层列表顺序即绘制顺序已写入 README；若将来希望“第一层在上”的 CSS 语义，需要先改设计/主题约定再改映射（当前四个 profile 的两个颜色同色相不同 alpha，顺序影响可忽略）。
 - 配对边框按 Box 盒模型参与内缩与 Hug 尺寸；若后续 Surface 组件要求 elevation 不改变任何内部布局，需要先更新 box-model/Surface 设计后再调整边框参与方式。
