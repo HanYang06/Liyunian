@@ -16,11 +16,13 @@
 - 四 profile × 四有效 UiScale 的截图 + 几何基线：16 张 PNG、16 份几何 JSON、1 份 manifest；每个用例同时断言几何不变量与像素探针（§7）。
 - 可控时钟 `Clock` / `SystemClock` / `ManualClock`（§8）。
 - 动效运行时 `motion`：`TransitionRuntime`（时间只来自注入的 `Clock`，时长/缓动只来自主题 token；每个 track 同时只有一段过渡；完成事件轮询；`retarget` 从当前值平滑续接；`cancel`/`remove` 清理语义；`ReducedMotion` 注入后立即切换）与 15 项标准过渡目录 `StandardTransition`（§8、§11）。
+- 平台无关的无障碍语义树模型 `semantics`：稳定节点 ID、28 个闭集角色、状态/动作、label/description/error/controls 关系、模态与显式 inert 的可访问范围、唯一焦点、语义动作分发（`ActionRequest`/`ActionHandler`）与确定性快照（结构体、JSON 值、固定字段顺序 JSON 文本），覆盖虚拟列表完整计数与 0 起索引；平台桥（GPUI AccessKit/UIA）由后续任务接入（§10）。
 - 确定性测试环境（`testing`，`test-support` 特性）：`render_cases`（真实窗口 + `render_to_image`）、`run_input_script`（统一输入脚本：键盘/指针/滚轮 + 探针事件日志 + 延迟 + 帧节拍）、`run_hold`（性能驻留）、`render_text_cases`（文本渲染 + 塑形测量报告）、`load_png`/`save_png`/`diff_images`、`repository_theme`（§7–§9）。
 - API 封口守卫：导出清单快照、公共代码底座标识符扫描、公共签名裸值类型扫描、样式面签名白名单、trybuild compile-fail（GPUI 类型 / 私有模块 / 裸颜色 / 裸 padding / 裸圆角 / 裸尺寸 / 裸边框）与一条 pass 调用形状样例（§4）。
 - 模块地图与后续 subsystem 写作用域（§3）、如何新增原语/测试/基线（§4）、首轮 release 性能测量入口与数据（§9）。
 
-**还没做（由后续 subsystem owner 按 §3 的写作用域补）：** 布局原语 HStack/VStack/Grid/Spacer/Adaptive/SplitPane（下一任务，走 §5 的 `ChildLayout` 钩子与 `allocate_fill`）；排版核心与适配层的集成（`typography::Shaper` 实现、`Text`→`Node::Text`/Box 叶测量；平台无关核心见 §13，适配层的 GPUI 塑形/测量/绘制与 `Node::Text` 见 §6）与图片节点绘制；焦点/键盘/指针接线与命中调度；文本编辑内核与接线；状态层运行时（将来消费 `color.rs` 的合成/对比度辅助与 `motion` 运行时）；elevation 阴影；浮层宿主；滚动与虚拟化；语义树与 UIA；M5 的组件/陈列室；`component-api.md` §8 五段调用样例与组件精确签名冻结（依赖组件壳，属于后续任务；本任务只冻结了原语/宿主/工具层 API 与其调用形状）；性能预算冻结（首轮 release 基线已落盘，`budget.status = pending`，M5 前由 lead 按实测冻结）。
+**还没做（由后续 subsystem owner 按 §3 的写作用域补）：** 布局原语 HStack/VStack/Grid/Spacer/Adaptive/SplitPane（下一任务，走 §5 的 `ChildLayout` 钩子与 `allocate_fill`）；排版核心与适配层的集成（`typography::Shaper` 实现、`Text`→`Node::Text`/Box 叶测量；平台无关核心见 §13，适配层的 GPUI 塑形/测量/绘制与 `Node::Text` 见 §6）与图片节点绘制；焦点/键盘/指针接线与命中调度；文本编辑内核与接线；状态层运行时（将来消费 `color.rs` 的合成/对比度辅助与 `motion` 运行时）；elevation 阴影；浮层宿主；滚动与虚拟化；语义树的平台桥（GPUI AccessKit/UIA 映射与真实窗口冒烟；语义模型本身已交付）；M5 的组件/陈列室；`component-api.md` §8 五段调用样例与组件精确签名冻结（依赖组件壳，属于后续任务；本任务只冻结了原语/宿主/工具层 API 与其调用形状）；性能预算冻结（首轮 release 基线已落盘，`budget.status = pending`，M5 前由 lead 按实测冻结）。
+
 ## 2. 度量、缩放与换算（实现里唯一的一套公式）
 
 - `UiScale` 是**有效缩放**：`有效 UiScale = 系统 DPI × 应用缩放`；`物理像素 = token dp × UiScale.effective`。
@@ -47,11 +49,12 @@
 | `src/tokens.rs` | 公开 | 已实现 106 个句柄 | 与 `gelv-theme` 的 `RoleInventory::standard()` 一一对应（单元测试核对数量/key）；新增角色顺序：设计文档 → `gelv/theme` 清单 → 此文件 |
 | `src/box_model.rs` | 公开 | Box 核心已实现 | 公开 `Box` / `SizeRule` / `FillWeight` / `Margin` / `LeafMeasure` 与协议值对象（`Constraints`、`MeasureResult`、`IntrinsicSize`、`Overflow`、`BoxGeometry`、`LaidOutBox`）；内部测量/排布（`measure_box`、`arrange_box`、`layout`）、`ChildLayout` 排列钩子与 `allocate_fill`（下一任务布局原语复用）。后续只增方法与枚举变体，不改既有几何语义 |
 | `src/typography.rs` | 公开 | 平台无关核心已实现（§13） | 字体目录与覆盖、字体选择与 emoji 呈现路由、断行/测量/省略算法、`Text` 语义构建器与 `Shaper` trait；GPUI 塑形/绘制/`Node::Text` 由适配层文本切片任务接入 |
+| `src/semantics.rs` | 公开 | 已实现（模型层；平台桥未接） | 平台无关语义树：`NodeId` 稳定 ID、`Role` 28 个闭集角色、`States`/`Action`、`Relation` 关联、`PixelBounds`（物理像素）、`Collection`、`RangeValue`、`TreeBuilder`→`SemanticTree`、`ActionHandler` 分发、`Snapshot`（结构体 / JSON 值 / 固定字段 JSON 文本）。UIA/AccessKit 平台桥由适配层后续接入 |
 | `src/host.rs` | 公开（`Host` 根重导出） | 已实现 | 宿主入口；窗口大小、运行时切换、事件回调由后续任务追加 |
 | `src/testing.rs` | 公开（仅 `test-support`） | 已实现 | 测试环境公开 API：`render_cases`、`render_text_cases`（文本渲染 + 文本测量报告）、`run_input_script`、`run_hold`、PNG/差分、几何报告、输入脚本类型、`repository_theme` |
 | `src/lib.rs`、`src/error.rs` | 公开/私有 | 已实现 | 公开模块与重导出清单（守卫快照对象）、`UiError` |
 
-**计划中、尚未创建的模块文件（后续 owner 各自独占新文件，互不冲突）：** `src/layout.rs`（HStack / VStack / Grid / Spacer / Adaptive / SplitPane）、`src/focus.rs`（焦点模型、键盘分发、指针捕获与命中测试）、`src/text_input.rs`（编辑内核 + 接线）、`src/state.rs`（交互状态层）、`src/elevation.rs`（四级抬升与阴影）、`src/overlays.rs`（浮层宿主、锚定/避让、模态、焦点陷阱与归还）、`src/scroll.rs`（滚动状态、滚动条、虚拟化契约）、`src/semantics.rs`（格律语义树与 AccessKit/UIA 映射）。对应测试放 `tests/<subsystem>*.rs`，基线放 `tests/baselines/<subsystem>/`，性能场景在 `examples/perf_baseline.rs` 里加 mode。
+**计划中、尚未创建的模块文件（后续 owner 各自独占新文件，互不冲突）：** `src/layout.rs`（HStack / VStack / Grid / Spacer / Adaptive / SplitPane）、`src/focus.rs`（焦点模型、键盘分发、指针捕获与命中测试）、`src/text_input.rs`（编辑内核 + 接线）、`src/state.rs`（交互状态层）、`src/elevation.rs`（四级抬升与阴影）、`src/overlays.rs`（浮层宿主、锚定/避让、模态、焦点陷阱与归还）、`src/scroll.rs`（滚动状态、滚动条、虚拟化契约）。`src/color.rs`（颜色值层）、`src/motion.rs`（动效运行时）、`src/typography.rs`（平台无关排版核心 + 适配层文本切片）与 `src/semantics.rs`（语义模型）已交付；语义树 AccessKit/UIA 平台映射仍待接入 adapter（不新建公开模块）。对应测试放 `tests/<subsystem>*.rs`，基线放 `tests/baselines/<subsystem>/`，性能场景在 `examples/perf_baseline.rs` 里加 mode。
 
 **共享编辑点（会被多个 subsystem 改动；动它们需要在任务里声明）：**
 
@@ -215,7 +218,8 @@
 - **宿主 `Host`：** 固定 1280×800 逻辑视口；只运行到窗口关闭；没有运行时切换主题/缩放、窗口大小改变、事件回调与多窗口；系统 DPI 只在开窗时读取。`UiScale::recompute` 提供 DPI 或应用缩放变化后的纯数值重算（保留或替换应用缩放），但 `WM_DPICHANGED`/宿主缩放切换与整窗重建的事件接线尚未接入；Windows-first：真实窗口截图与像素探针依赖可用交互桌面（GPUI 在 Windows 上没有无头渲染器）。
 - **测试环境：** `test-support` 通过自引用 dev-dependency 打开（`cargo test` 与示例启用；`cargo build -p gelv-ui` 默认不启用）；一个测试二进制只能 `application().run` 一次（多个窗口测试拆多个测试文件）；截图同机零容差，跨机/跨 GPU 容差矩阵未建立；基线在 125% 显示 runner 上生成，换 runner 需重建并评审。
 - **API 守卫是源码扫描 + 导出快照 + trybuild 的组合（不是 rustdoc JSON 解析）：** 宏生成的公开项不扫描（当前没有公开宏）；trait 方法靠通用 `fn` 扫描覆盖；新增公开模块/样式面文件必须登记进 `tests/api_surface.rs` 与 README。`color.rs` 保持 crate 私有，由 `color_value_layer_stays_crate_private` 守卫；`Srgb` 与混合结果不出现在公开 API。`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` 在根检查通过。
-- **尚未交付的 M4 能力：** component-api §8 五段调用样例与组件精确签名冻结（依赖 M5 组件壳）；排版核心与适配层的集成（`typography::Shaper` 实现、`Text`→`Node::Text`/Box 叶测量；平台无关核心见 §13、适配层塑形/测量/绘制见 §6）；布局原语；焦点/键盘/指针与命中；文本编辑内核与接线；状态层运行时（将来消费 `color.rs` 的合成/对比度辅助与 `motion` 运行时）；elevation 阴影；浮层宿主；滚动与虚拟化；语义树与 UIA；性能预算配置冻结与完整场景性能（列表/长中文/浮层/可变高度）；跨显示器 DPI 事件接线与跨机容差矩阵。`color.rs` 的合成/WCAG 辅助目前只有单元测试与像素探针调用，状态层运行时接入后才会在生产路径消费（模块暂时整体放行 `dead_code`）。
+- **语义树（本切片只交付模型层，未接平台桥）：** `semantics` 提供稳定 ID、闭集角色/状态/动作、关系、模态/inert 可访问范围、唯一焦点、动作分发与确定性快照；28 个角色按 accessibility.md §2 与 GPUI 0.3.0→AccessKit 0.24→UIA 可用角色取交集（对照表见 [2026-12-26-semantics-model.md](../../docs/notes/2026-12-26-semantics-model.md)）。尚未完成：adapter 把快照映射成 GPUI AccessKit 节点并把平台动作接回 `ActionHandler`；真实窗口 UIA/Narrator 冒烟。已知平台差异：GPUI 0.3.0 的 `aria_*` 没有 disabled/required/invalid/read-only/busy/modal/live/multiselectable 与关系 setter，桥接层需扩展适配层或记录缺口；`Dialog` 在 UIA 中是顶层 `Window`；静态文本必须显式建 `Text`/`Heading` 节点（GPUI 不会自动暴露）；`Collection::index` 是 0 起，UIA/ARIA 用 1 起；模型层校验通过不等于真实 UIA 已验证。
+- **尚未交付的 M4 能力：** component-api §8 五段调用样例与组件精确签名冻结（依赖 M5 组件壳）；排版核心与适配层的集成（`typography::Shaper` 实现、`Text`→`Node::Text`/Box 叶测量；平台无关核心见 §13、适配层塑形/测量/绘制见 §6）；布局原语；焦点/键盘/指针与命中；文本编辑内核与接线；状态层运行时（将来消费 `color.rs` 的合成/对比度辅助与 `motion` 运行时）；elevation 阴影；浮层宿主；滚动与虚拟化；语义树的平台桥/UIA（语义模型已交付）；性能预算配置冻结与完整场景性能（列表/长中文/浮层/可变高度）；跨显示器 DPI 事件接线与跨机容差矩阵。`color.rs` 的合成/WCAG 辅助目前只有单元测试与像素探针调用，状态层运行时接入后才会在生产路径消费（模块暂时整体放行 `dead_code`）。
 - **混合空间的验证范围：** sRGB 编码值 source-over 的结论来自 GPUI 0.3.0 在 Windows 上的 D3D11 渲染路径（`B8G8R8A8_UNORM` + `SRC_ALPHA`/`INV_SRC_ALPHA`）与本机真实窗口像素探针（`tests/color_blending.rs`，四 profile × 九种表面/状态层组合，实测与独立计算的 sRGB 期望最大偏差 1 个 8 位单位）；跨 GPU、跨驱动、跨底座或 GPUI 之后改变混合路径的情况尚未验证，按 color-surfaces §2 需要截图回归后才能修改约定。
 - **依赖与共享文件：** 未改根 `Cargo.toml`、`gelv/token`、`gelv/theme`、`themes/`、`assets/`、`docs/design`、`AGENTS.md`、`docs/roadmap.md`、`docs/todo.md`。`gelv/ui/Cargo.toml` 依赖：`gelv-token`、`gelv-theme`（路径）、`gpui = "=0.3.0"`、`gpui_platform = "=0.3.0"`、`serde_json`、`anyhow`、`ttf-parser = "0.25.1"`、`unicode-linebreak = "0.1.5"`、`unicode-segmentation = "1.14.0"`、可选 `image`（仅 `test-support`）；dev：`gelv-ui`（自引用，开 `test-support`）、`trybuild`。后三者版本与 Cargo.lock 中已有传递依赖对齐，`Cargo.lock` 随之更新（本任务写作用域）。字体不列文件名，运行时扫描 `assets/fonts/`（当前 7 族 13 个 TTF），资产切换自动跟随。根 workspace 的 `gelv/*` glob 自动包含 `gelv/ui`；把版本锁进 workspace 依赖需要改根 `Cargo.toml`。
 
@@ -223,6 +227,7 @@
 
 - **根重导出：** `Box`、`SizeRule`、`UiError`、`Host`、`UiScale`、`Theme`、`Clock`、`ManualClock`、`SystemClock`、`TransitionRuntime`、`TransitionTokens`、`TransitionTiming`、`TransitionStatus`、`TransitionView`、`CompletedTransition`、`EasingCurve`、`DurationRole`、`EasingRole`、`ReducedMotion`、`StandardTransition`、`Track`、`Interpolate`、`Text`、`TextAlign`、`TextOverflow`、`TextRole`、`TextTone`、`WrapStrategy`。
 - **`pub mod tokens`：** 106 个类型化 token 句柄——颜色 42、space 11、size 7、radius 7、border 3、opacity 7、duration 5、easing 4、layer 4、breakpoint 2、font 3、type 7、elevation 4。命名沿用 M3 擂台：`BG_CANVAS`、`BG_SURFACE`、`TEXT_PRIMARY`、`BORDER_DEFAULT`、`BORDER_SUBTLE`、`ACCENT_DEFAULT`、`DANGER_DEFAULT`、`INFO_DEFAULT`、`SPACE_3`、`SPACE_10`、`CONTROL_LG`、`RADIUS_5`、`RADIUS_FULL`、`BORDER_1`、`OPACITY_3`、`DURATION_FAST`、`EASING_STANDARD`、`LAYER_TOAST`、`BREAKPOINT_COMPACT`、`FONT_UI`、`TYPE_BODY`、`ELEVATION_RAISED` 等；`Token::key()` 给出角色 key。
+- **`pub mod semantics`：** `SNAPSHOT_SCHEMA`、`NodeId`（`new`/`as_str`/`child`）、`Role`（28 个角色、`ALL`、`as_str`、`allows`）、`Action`（10 个动作、`ALL`、`as_str`）、`ToggleState`（`Off`/`On`/`Mixed`、`as_str`、`From<bool>`）、`Live`（`Off`/`Polite`/`Assertive`、`as_str`）、`States`（focused/disabled/selected/checked/pressed/expanded/required/invalid/modal/read_only/busy/multiselectable/live）、`Relation`（`Label`/`Description`/`Error`/`Controls`、`as_str`）、`PixelBounds`（`new`/`from_dp`）、`Collection`（`container`/`item`）、`RangeValue`（`new`/`indeterminate`/`step`）、`Node` 构建器（parent/name/description/help/value/states/action/bounds/collection/range/level/labelled_by/described_by/error_message/controls 与状态修饰方法）、`TreeBuilder`（`new`/`add`/`focus`/`inert`/`build`）、`SemanticTree`（`snapshot`/`dispatch`）、`Snapshot`（`root`/`focus`/`modal`/`nodes`/`node`/`accessible_nodes`/`to_json_value`/`to_json_string`）、`NodeSnapshot`（公开字段）、`ActionValue`/`ActionRequest`/`ActionOutcome`/`ActionHandler`、`SemanticError`/`SemanticErrorKind`。
 - **`pub mod theme`：** `Theme::from_prepared(PreparedTheme)`、`Theme::prepare(&ThemeBundle, ThemeProfile) -> Result<Theme, ThemeError>`、`profile()`、`snapshot()`（返回 `&ThemeSnapshot`，可用句柄取值）。
 - **`pub mod metrics`：** `UiScale::{ONE, new(effective), from_app_scale(system_dpi, app_scale), recompute(previous_system_dpi, new_system_dpi, app_scale_override: Option<f32>), effective(), app_scale(system_dpi)}`、`Default`。取整、物理像素吸附、`border_px`、`hairline_px`、`radius_px` 与物理↔逻辑换算是 crate 私有实现，由 `contract::RenderContext` 委托调用。
 - **`pub mod geometry`：** `Point { x, y }`、`Size { width, height }`、`Rect { origin, size }`（dp/f64；`new`、`right`、`bottom`、`inset`、`intersect`、`contains`）。
@@ -256,6 +261,7 @@ cargo test -p gelv-ui --test input_script           # 输入脚本探针
 cargo test -p gelv-ui --test api_surface            # 导出/签名守卫（含 color 私有守卫）
 cargo test -p gelv-ui --test compile_fail           # trybuild compile-fail + pass 样例
 cargo test -p gelv-ui --test public_api             # 公开值类型与时钟
+cargo test -p gelv-ui --test semantics --test semantics_snapshot   # 语义树模型与快照（纯 CPU）
 cargo test -p gelv-ui --test color_blending         # 半透明状态层 sRGB source-over 像素探针（真实窗口）
 cargo test -p gelv-ui --test metrics_scale          # 公开 UiScale 合成与 DPI/缩放重算 helper
 cargo test -p gelv-ui --test motion                 # 动效运行时集成测试
