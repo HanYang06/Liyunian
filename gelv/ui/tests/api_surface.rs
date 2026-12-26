@@ -759,3 +759,38 @@ fn color_value_layer_stays_crate_private() {
         "color.rs 保持 crate 私有，不列入公共源文件清单"
     );
 }
+
+#[test]
+fn state_layer_stays_crate_private() {
+    // 交互状态机、状态层合成与过渡权重只服务 crate 内消费者（Box / 组件 / 焦点与指针接线）；
+    // 页面不直接持有状态机或裸颜色，state 模块不公开、不进入 PUBLIC_FILES。
+    let lib = strip_non_code(&read_public_file("lib.rs"));
+    assert!(
+        lib.contains("mod state;"),
+        "状态层模块应以私有模块声明：mod state;"
+    );
+    for forbidden in ["pub mod state", "pub use state", "pub use crate::state"] {
+        assert!(
+            !lib.contains(forbidden),
+            "状态层不得公开：发现 [{forbidden}]"
+        );
+    }
+    let state_path = src_dir().join("state.rs");
+    assert!(state_path.exists(), "src/state.rs 应存在并保持私有");
+    assert!(
+        !PUBLIC_FILES.contains(&"state.rs"),
+        "state.rs 保持 crate 私有，不列入公共源文件清单"
+    );
+    // 状态层不接触底座：私有源文件里也不得出现 GPUI 标识符（平台能力只能经 adapter）。
+    let state = strip_non_code(
+        &fs::read_to_string(&state_path)
+            .expect("读取 state.rs 失败")
+            .replace("\r\n", "\n"),
+    );
+    for identifier in ["gpui", "gpui_platform", "Hsla", "Rgba", "Pixels", "Window"] {
+        assert!(
+            !identifiers(&state).iter().any(|found| found == identifier),
+            "状态层不得依赖底座标识符 [{identifier}]（平台能力由 adapter/焦点/绘制消费者负责）"
+        );
+    }
+}

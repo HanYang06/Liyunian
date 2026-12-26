@@ -25,6 +25,16 @@
 //! `Box` 的背景与边框在渲染上下文里经 `ThemeSnapshot` 解析成该值类型后交给适配层，半透明颜色由
 //! GPUI 的 D3D11 路径在 sRGB 编码值上混合（像素探针见 `tests/color_blending.rs`）。
 //!
+//! 交互状态机与状态层着色封在 crate 私有的 `state` 模块里：`InteractionState` 把输入事件（悬停进入/离开、
+//! 按下/松开、焦点/失焦、属性变化、窗口失焦、卸载）映射到 hover / pressed / selected / focus-visible /
+//! disabled / loading / invalid 七个状态并立即成立；`StateLayer` 用 `motion` 的 `StandardTransition`
+//! （Hover / Pressed / Selected / Disabled / FocusRing）把五个状态权重过渡到绘制值；`paint_state` 经 `color`
+//! 的 sRGB source-over 合成可绘制颜色（中性表面用 `color.state.*` 共享状态层，强调/危险表面用各自语义组的
+//! hover/pressed 角色，disabled 在中性表面用 `color.state.disabled`、在强调/危险表面用 `color.bg.disabled`，
+//! 前景用 `color.text.disabled`，不做整控件乘 opacity）。
+//! 页面不直接持有状态机或裸颜色；本模块不做 GPUI 绘制、焦点遍历或指针命中，事件来源与 Box/组件消费由
+//! 后续任务接线。
+//!
 //! # 最小示例
 //!
 //! ```no_run
@@ -71,6 +81,7 @@ mod color;
 mod contract;
 mod error;
 mod host;
+mod state;
 
 pub mod box_model;
 pub mod geometry;
