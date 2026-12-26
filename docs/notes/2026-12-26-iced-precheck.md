@@ -239,3 +239,51 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/run-precheck.ps1
 
 **结论**：
 
+- **RGBA 外部缓冲显示可行且像素精确**：tiny-skia 下四个象限中心分别为 [255,0,0,255]、[0,255,0,255]、[0,0,255,255]、[255,255,255,255]，画布外 (286,70)=[236,239,244]；没有颜色空间/预乘偏移。`image` 组件支持 `width/height/content_fit/filter_method/scale/crop/border_radius` 等，适合作为“外部渲染器 → 像素缓冲 → 贴图”的桥。
+- iced 0.14 **没有 HTML/webview/富文本渲染组件**，也没有公开 `iced_wgpu::Renderer` 的 `device()/queue()/adapter()`（只有 `new` 与 `screenshot` 等）；`iced_widget::shader` 提供自定义 wgpu 管线（`Program/Pipeline/Primitive/Storage`，依赖 wgpu 后端），可以在 iced 的设备/队列里做自定义 shader，但要把一个自己持有 wgpu 设备的第三方 HTML 引擎（如 Blitz）直接接进来，需要它能在 iced 的设备上渲染或共享纹理，iced 没有这样的集成接口/示例；跨设备共享纹理也不可行。
+- 因此实际路线：外部 HTML 引擎把正文渲染到离屏纹理/像素缓冲 → 回读成 RGBA → `Handle::from_rgba` 显示。对静态邮件阅读可行（滚动由 iced 滚动容器负责，内容尺寸随图片固定）；但邮件正文的选区/复制、链接点击、查找、图片加载、缩放后的清晰度（图片放大是位图缩放）、无障碍都需要在格律层做命中映射/交互，复杂度高。另一条路是把 HTML 引擎的渲染接到 iced 的自定义 shader/自建 wgpu 壳里，成本更高。
+- 结论：**M3 不应假设 iced 能原生嵌入邮件正文**。建议在 M3 报告中明确早期降级策略（静态图片或纯文本显示；或 HTML→图片离线渲染缓存），并把“交互式邮件正文渲染”作为上层独立子系统的后续验证项。本次只验证了 RGBA 桥，未验证任何 HTML 引擎的嵌入（Blitz 等未纳入实验）。
+
+**证据**：[embed-1x-tiny-skia.png](../../experiments/iced/evidence/screenshots/embed-1x-tiny-skia.png)、[screenshots-tiny-skia.json](../../experiments/iced/evidence/logs/screenshots-tiny-skia.json) 的 `pixel_probes.embed`。
+
+## 6. 未验证项与阻塞项
+
+未自动验证 / 需人工或后续验证的事项：
+
+1. **真实微软拼音 IME 交互**：组字显示（窗口壳覆盖层是否与控件风格一致）、候选框位置、组字中按 Enter/Esc/数字/方向键/退格是否被 iced 或应用快捷键抢走、组合期间失焦/切回的提交或取消、选区被 preedit 替换。当前只有事件层模拟与源码判断；需要在 `--page forms` 的真实窗口里用微软拼音人工确认（组字期间按键守卫是重点风险）。
+2. **text_input 的 Ctrl+C/V/X 真实剪贴板路径**：只验证了 iced 剪贴板 API 的写读（PASS）与源码路径；没有自动化键盘组合到真实剪贴板。人工在 `--page forms` 里验证即可。
+3. **多显示器 DPI 切换与 200% 系统 DPI 真实窗口**：无头渲染只覆盖 scale_factor 1.0–2.0 的给定值；跨显示器拖动窗口、`Rescaled` 后重建与 hairline/亚像素取整未验证。
+4. **跨机器/跨 GPU 的截图确定性**：只在本机同一驱动下测了两种后端与跨进程；不同 GPU/驱动/系统字体的差异未验。建议 M3 在固定 Windows 镜像上确定基准与容差，并使用随包字体。
+5. **Narrator / 真实读屏**：UIA 树为空已经说明未做桥时不可用；做了 AccessKit 桥之后的 Narrator 冒烟属于 M4/M5 的验收，不在本次预检。
+6. **HTML 引擎嵌入**：只验证 RGBA 桥；未验证 Blitz 或其他引擎的离屏渲染到 iced 的集成、性能与交互成本。
+7. **真实窗口滚轮/触控板/滚动条拖拽/键盘滚动**：无头滚轮测试通过；`PostMessageW` 合成 `WM_MOUSEWHEEL` 未生效（自动化限制），真实窗口需人工按 README 验证。
+8. **固定字体资产**：未选定/打包开源 CJK 字体；当前证据依赖系统 Microsoft YaHei UI，不能作为跨机器基线。字体选型与许可证待主题任务/作者决定。
+
+阻塞项（需要设计决定或 lead 决策）：
+
+- **阴影契约 vs iced 内置阴影**：Gaussian sigma + spread 无法开箱满足（见 5.6）。需要决定改 elevation.md/接受近似，还是投入自建 shader/绘制层。
+- **圆角裁剪**：iced 没有；需要决定 M4 Box 绘制层自建方案与成本。（同理，焦点环“不被圆角/滚动吞掉”的绘制层）。
+- **AccessKit/UIA 桥**：需要决定自建 AccessKit Windows 适配器（通过 `raw_id`）还是 vendor iced_winit；工作量与风险进选型报告。
+- **邮件正文早期降级**：建议明确接受降级，避免在 M3 之后才发现。
+- **字体资产**：需要作者/主题任务定 CJK 字体与许可证，才能建立可移植的截图基线。
+
+## 7. 证据索引
+
+- 版本/环境：`evidence/version/crates-io-query.json`、`resolved-versions.txt`、`evidence/logs/environment.txt`
+- 截图（tiny-skia 1x/2x，8 个页面）：`evidence/screenshots/*-tiny-skia.png`；wgpu 对比图 `*-compare-wgpu.png` / wgpu 主图 `*-wgpu.png`
+- 截图数据：`evidence/logs/screenshots-tiny-skia-run{1,2}.json`、`screenshots-wgpu-run{1,2}.json`、`determinism-across-process.txt`、`determinism-wgpu-across-process.txt`
+- 几何与溢出：`layout-geometry.json`、`layout-overflow.json`、`typography-geometry.json`
+- IME/编辑：`ime.json`、`grapheme-selection.json`、`undo-redo.json`
+- 滚动/基准：`scrollable.json`、`list-bench.json`、`scroll-probe.txt`
+- 系统设置：`os-motion.json`
+- 真实窗口：`clipboard-selftest.stdout.txt`、`uia-tree.txt`、`uia-probe.log`
+- 源码检索：`accesskit-grep.txt`、`reduced-motion-grep.txt`、`ellipsis-grep.txt`
+- 测试日志：`cargo-test.log`；构建日志 `01-cargo-fetch.log`、`02-cargo-build-lib.log`
+
+证据均为本实验在工作树上运行生成的原始输出，除 4 处人工整理的说明（`scroll-probe.txt`、`README`、本记录、`determinism-*.txt` 的脚本汇总）外未加工。
+
+## 8. 本次变更
+
+- 新增实验工作区：`experiments/iced/`（`Cargo.toml`、`Cargo.lock`、`precheck/`、`scripts/`、`evidence/`、`README.md`）。
+- 新增本记录：`docs/notes/2026-12-26-iced-precheck.md`。
+- 未改：根 `Cargo.toml`、根 `Cargo.lock`、`AGENTS.md`、`docs/roadmap.md`、`docs/todo.md`、任何设计文档、`gelv/` 下的生产代码。
