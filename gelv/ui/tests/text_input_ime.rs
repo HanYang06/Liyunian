@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use gelv_ui::text_input::{EditCommand, Motion, Selection, TextInputState};
+use gelv_ui::text_input::{EditCommand, Motion, Selection, TextInputModel};
 
 /// 固定时间点（毫秒）。
 fn at(ms: u64) -> Duration {
@@ -22,7 +22,7 @@ fn paste(text: &str) -> EditCommand {
 
 #[test]
 fn preedit_never_enters_text_history_or_version() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.set_text("abc");
     state.set_caret(1);
     let version = state.version();
@@ -81,7 +81,7 @@ fn preedit_never_enters_text_history_or_version() {
 
 #[test]
 fn commit_replaces_selection_as_one_group_and_restores_reversed_selection_on_undo() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.set_text("hello world");
     state.set_selection(11, 6);
     let version = state.version();
@@ -113,7 +113,7 @@ fn commit_replaces_selection_as_one_group_and_restores_reversed_selection_on_und
 
 #[test]
 fn cancel_and_empty_commit_leave_buffer_history_and_selection_unchanged() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.set_text("abc");
     state.set_selection(0, 2);
     let version = state.version();
@@ -153,7 +153,7 @@ fn cancel_and_empty_commit_leave_buffer_history_and_selection_unchanged() {
 
 #[test]
 fn commit_that_matches_selected_text_collapses_selection_without_history() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.set_text("abc");
     state.set_selection(1, 2);
     let version = state.version();
@@ -171,7 +171,7 @@ fn commit_that_matches_selected_text_collapses_selection_without_history() {
 
 #[test]
 fn blur_commits_or_cancels_preedit_and_breaks_typing_group() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.set_text("a");
     state.set_caret(1);
     state.begin_composition();
@@ -186,7 +186,7 @@ fn blur_commits_or_cancels_preedit_and_breaks_typing_group() {
     assert_eq!(state.text(), "a中x");
     assert_eq!(state.undo_depth(), 2);
 
-    let mut cancelled = TextInputState::new();
+    let mut cancelled = TextInputModel::new();
     cancelled.set_text("ab");
     cancelled.set_selection(0, 1);
     cancelled.begin_composition();
@@ -200,7 +200,7 @@ fn blur_commits_or_cancels_preedit_and_breaks_typing_group() {
     assert_eq!(cancelled.undo_depth(), 0);
 
     // 没有组字时 blur 只断开连续键入合并。
-    let mut plain = TextInputState::new();
+    let mut plain = TextInputModel::new();
     plain.apply(insert("a"), at(0));
     plain.blur(false);
     plain.apply(insert("b"), at(1));
@@ -210,7 +210,7 @@ fn blur_commits_or_cancels_preedit_and_breaks_typing_group() {
 
 #[test]
 fn editing_and_clipboard_commands_are_ignored_while_composing() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.set_text("abc");
     state.set_selection(0, 2);
     state.begin_composition();
@@ -250,7 +250,7 @@ fn editing_and_clipboard_commands_are_ignored_while_composing() {
 
 #[test]
 fn selection_and_movement_commands_commit_preedit_before_applying() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.set_text("abc");
     state.set_caret(1);
     state.begin_composition();
@@ -272,7 +272,7 @@ fn selection_and_movement_commands_commit_preedit_before_applying() {
     assert_eq!(state.text(), "abc");
     assert_eq!(state.selection(), Selection::new(1, 1));
 
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.set_text("ab");
     state.set_caret(2);
     state.begin_composition();
@@ -281,7 +281,7 @@ fn selection_and_movement_commands_commit_preedit_before_applying() {
     assert_eq!(state.text(), "ab中");
     assert_eq!(state.selection(), Selection::new(0, 5));
 
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.set_text("abc");
     state.set_caret(0);
     state.begin_composition();
@@ -292,7 +292,7 @@ fn selection_and_movement_commands_commit_preedit_before_applying() {
     assert!(outcome.text_changed());
     assert!(outcome.composition_changed());
 
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.set_text("hello");
     state.set_selection(1, 3);
     state.begin_composition();
@@ -304,7 +304,7 @@ fn selection_and_movement_commands_commit_preedit_before_applying() {
 
 #[test]
 fn preedit_caret_is_normalized_to_grapheme_boundaries() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.begin_composition();
     state.update_preedit("a\u{0301}b", Some(1));
     assert_eq!(state.composition().expect("composing").caret(), 0);
@@ -321,7 +321,7 @@ fn preedit_caret_is_normalized_to_grapheme_boundaries() {
 
 #[test]
 fn update_preedit_auto_begins_at_current_selection() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.set_text("ab");
     state.set_caret(1);
     let outcome = state.update_preedit("x", None);
@@ -337,7 +337,7 @@ fn update_preedit_auto_begins_at_current_selection() {
 
 #[test]
 fn composition_respects_single_line_normalization_on_commit() {
-    let mut state = TextInputState::single_line();
+    let mut state = TextInputModel::single_line();
     state.begin_composition();
     state.update_preedit("a\tb", None);
     // preedit 本身保持 IME 提供的文本；提交进入缓冲区时执行单行规范化。

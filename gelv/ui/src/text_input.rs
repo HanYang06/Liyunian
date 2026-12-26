@@ -15,8 +15,8 @@
 //!
 //! 任何文本改变都经过事务式编辑并遵守一套撤销规则：连续键入在光标不移动、未跨行且停顿小于
 //! [`UNDO_MERGE_INTERVAL`] 时合并为一个撤销组；粘贴、替换选区、删除选区、换行与输入法一次提交
-//! 各自成组；新编辑清空重做栈。显式 [`TextInputState::begin_transaction`] /
-//! [`TextInputState::commit_transaction`] / [`TextInputState::abort_transaction`] 可把多条命令合并成
+//! 各自成组；新编辑清空重做栈。显式 [`TextInputModel::begin_transaction`] /
+//! [`TextInputModel::commit_transaction`] / [`TextInputModel::abort_transaction`] 可把多条命令合并成
 //! 一个原子组：提交时只生成一个撤销组，放弃时把文本、选区、组合状态、历史与合并状态恢复到开始前。
 //!
 //! # 输入法（IME）
@@ -25,21 +25,26 @@
 //! preedit 内的光标和已提交缓冲区中将被替换的区间。提交时把 preedit 作为一次整体编辑写入（一个撤销
 //! 组、一次文本改变）；取消时丢弃 preedit。组字期间的选区/光标操作与移动命令会先提交当前组字，再从
 //! 提交后的位置执行；插入、删除、粘贴、剪切、复制、撤销、重做在组字期间被忽略，由接线层先把 IME
-//! 事件交给本模块的提交/取消或继续让输入法消费。失去焦点时由接线层选择提交或取消（[`TextInputState::blur`]）。
+//! 事件交给本模块的提交/取消或继续让输入法消费。失去焦点时由接线层选择提交或取消（[`TextInputModel::blur`]）。
 //!
-//! # 结果与版本号
+//! # 命名
+//!
+//! 本模块的纯值内核类型是 [`TextInputModel`]（`&mut self` 值语义）。设计 text-input.md §2.3 的
+//! `TextInputState` 是父层或组件持有的编辑会话句柄（一个缓冲区同一时间只有一个所有者），由后续
+//! 接线任务作为共享句柄落地并包装本内核；本模块不预定义该句柄。
+//!//! # 结果与版本号
 //!
 //! 每个命令或编辑方法返回 [`EditOutcome`]：`text_changed` 只在已提交文本改变时为真（对应
 //! on_change 的条件），`selection_changed` 对应选区/光标变化，`composition_changed` 对应需要重绘的
-//! preedit 变化，`clipboard` 携带复制/剪切的纯文本数据。[`TextInputState::version`] 是单调递增的
+//! preedit 变化，`clipboard` 携带复制/剪切的纯文本数据。[`TextInputModel::version`] 是单调递增的
 //! 文本版本号，`selection_version` 单独跟踪选区变化；preedit 更新不改变两者。事务中的命令各自返回其
 //! 净变化，接线层应在提交或放弃事务后决定是否发 on_change，避免对已放弃的中间编辑发事件。
 //!
 //! # 尚未由内核承担的部分
 //!
 //! 视觉行（软换行）的上下移动与“目标列”保持、指针坐标到文本偏移的映射、IME 候选框定位、自动滚动、
-//! 剪贴板 IPC 与按键映射都需要排版层或平台接线；内核提供已归一化的偏移接口 [`TextInputState::set_caret`]
-//! 与 [`TextInputState::set_selection`]，以及逻辑行首尾与文档首尾的移动命令。
+//! 剪贴板 IPC 与按键映射都需要排版层或平台接线；内核提供已归一化的偏移接口 [`TextInputModel::set_caret`]
+//! 与 [`TextInputModel::set_selection`]，以及逻辑行首尾与文档首尾的移动命令。
 
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -55,7 +60,7 @@ pub const DEFAULT_UNDO_LIMIT: usize = 100;
 
 /// 一次选区：`anchor` 是固定端，`focus` 是活动端；两者相等时是插入光标。
 ///
-/// 值本身不校验边界；[`TextInputState`] 在设置选区时把端点夹到文本范围并吸附到 grapheme 边界。
+/// 值本身不校验边界；[`TextInputModel`] 在设置选区时把端点夹到文本范围并吸附到 grapheme 边界。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Selection {
     anchor: usize,
@@ -243,7 +248,7 @@ impl Composition {
 /// 每个输入控件显式持有一个实例，同一缓冲区只有一个所有者；没有全局“当前输入框”。它包含文本、
 /// 选区、版本号、撤销/重做栈、显式事务与输入法组字会话。
 #[derive(Debug)]
-pub struct TextInputState {
+pub struct TextInputModel {
     text: String,
     selection: Selection,
     version: u64,
@@ -257,13 +262,13 @@ pub struct TextInputState {
     transaction: Option<TransactionSnapshot>,
 }
 
-impl Default for TextInputState {
+impl Default for TextInputModel {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl TextInputState {
+impl TextInputModel {
     /// 创建空的多行编辑会话（用于 TextArea），默认撤销上限 [`DEFAULT_UNDO_LIMIT`]。
     #[must_use]
     pub fn new() -> Self {

@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use gelv_ui::text_input::{EditCommand, Selection, TextInputState};
+use gelv_ui::text_input::{EditCommand, Selection, TextInputModel};
 
 /// 固定时间点（毫秒）。
 fn at(ms: u64) -> Duration {
@@ -22,7 +22,7 @@ fn paste(text: &str) -> EditCommand {
 
 #[test]
 fn typing_merges_within_window_and_breaks_on_pause() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.apply(insert("a"), at(0));
     state.apply(insert("b"), at(100));
     state.apply(insert("c"), at(599));
@@ -59,7 +59,7 @@ fn typing_merges_within_window_and_breaks_on_pause() {
 
 #[test]
 fn backward_time_breaks_merge() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.apply(insert("a"), at(1000));
     state.apply(insert("b"), at(500));
     assert_eq!(state.text(), "ab");
@@ -68,7 +68,7 @@ fn backward_time_breaks_merge() {
 
 #[test]
 fn cursor_movement_breaks_merge_but_noop_selection_does_not() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.apply(insert("ab"), at(0));
     // 光标已经在该位置：无变化的选区命令不断开合并。
     state.set_caret(2);
@@ -89,7 +89,7 @@ fn cursor_movement_breaks_merge_but_noop_selection_does_not() {
     assert_eq!(state.selection(), Selection::new(2, 2));
 
     // 选区变化（全选）同样断开，替换选区的编辑是独立组。
-    let mut selected = TextInputState::new();
+    let mut selected = TextInputModel::new();
     selected.apply(insert("ab"), at(0));
     selected.apply(EditCommand::SelectAll, at(100));
     selected.apply(insert("c"), at(101));
@@ -102,7 +102,7 @@ fn cursor_movement_breaks_merge_but_noop_selection_does_not() {
 
 #[test]
 fn newline_paste_and_delete_are_independent_groups() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.apply(insert("ab"), at(0));
     state.apply(EditCommand::InsertNewline, at(10));
     state.apply(insert("c"), at(11));
@@ -118,7 +118,7 @@ fn newline_paste_and_delete_are_independent_groups() {
     assert_eq!(state.text(), "ab\n");
 
     // 粘贴即使紧跟在键入之后、且光标未动，也是独立组。
-    let mut pasted = TextInputState::new();
+    let mut pasted = TextInputModel::new();
     pasted.apply(insert("a"), at(0));
     pasted.apply(paste("b"), at(1));
     pasted.apply(insert("c"), at(2));
@@ -126,7 +126,7 @@ fn newline_paste_and_delete_are_independent_groups() {
     assert_eq!(pasted.undo_depth(), 3);
 
     // 删除选区是独立组，并恢复选区方向。
-    let mut deleted = TextInputState::new();
+    let mut deleted = TextInputModel::new();
     deleted.apply(insert("abc"), at(0));
     deleted.set_selection(0, 1);
     deleted.apply(EditCommand::Delete, at(10));
@@ -143,7 +143,7 @@ fn newline_paste_and_delete_are_independent_groups() {
 
 #[test]
 fn redo_clears_on_new_edit_and_survives_selection_and_copy() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.set_text("hello");
     state.apply(insert("!"), at(0));
     state.apply(EditCommand::Undo, at(0));
@@ -170,7 +170,7 @@ fn redo_clears_on_new_edit_and_survives_selection_and_copy() {
 
 #[test]
 fn undo_limit_trims_oldest_groups_and_zero_disables_history() {
-    let mut state = TextInputState::new().with_undo_limit(2);
+    let mut state = TextInputModel::new().with_undo_limit(2);
     state.apply(paste("a"), at(0));
     state.apply(paste("b"), at(0));
     state.apply(paste("c"), at(0));
@@ -190,7 +190,7 @@ fn undo_limit_trims_oldest_groups_and_zero_disables_history() {
     state.apply(EditCommand::Redo, at(0));
     assert_eq!(state.text(), "abc");
 
-    let mut zero = TextInputState::new().with_undo_limit(0);
+    let mut zero = TextInputModel::new().with_undo_limit(0);
     zero.apply(paste("a"), at(0));
     assert_eq!(zero.text(), "a");
     assert_eq!(zero.undo_depth(), 0);
@@ -203,7 +203,7 @@ fn undo_limit_trims_oldest_groups_and_zero_disables_history() {
 
 #[test]
 fn programmatic_text_and_replace_with_history() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.apply(paste("abc"), at(0));
     state.apply(EditCommand::Undo, at(0));
     let outcome = state.set_text("xyz\r\nw");
@@ -223,12 +223,12 @@ fn programmatic_text_and_replace_with_history() {
     assert_eq!(state.undo_depth(), 0);
 
     // 单行 set_text 同样规范化换行与制表符。
-    let mut single = TextInputState::single_line();
+    let mut single = TextInputModel::single_line();
     single.set_text("a\r\nb\tc");
     assert_eq!(single.text(), "a b c");
 
     // replace_text_with_history 是可撤销的一次编辑。
-    let mut replaceable = TextInputState::new();
+    let mut replaceable = TextInputModel::new();
     replaceable.apply(paste("abc"), at(0));
     replaceable.set_caret(0);
     let outcome = replaceable.replace_text_with_history("def\nghi");
@@ -246,7 +246,7 @@ fn programmatic_text_and_replace_with_history() {
 
 #[test]
 fn transaction_commit_is_one_group_and_ignores_undo_redo_set_text() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.set_text("hello");
     state.set_caret(5);
     assert!(state.begin_transaction());
@@ -288,14 +288,14 @@ fn transaction_commit_is_one_group_and_ignores_undo_redo_set_text() {
     assert_eq!(state.selection(), Selection::new(1, 1));
 
     // 没有事务时 commit/abort 无效果。
-    let mut fresh = TextInputState::new();
+    let mut fresh = TextInputModel::new();
     assert!(!fresh.commit_transaction().text_changed());
     assert!(!fresh.abort_transaction().text_changed());
 }
 
 #[test]
 fn transaction_abort_restores_text_selection_history_and_composition() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.apply(paste("a"), at(0));
     state.apply(paste("b"), at(1));
     state.apply(EditCommand::Undo, at(2));
@@ -333,7 +333,7 @@ fn transaction_abort_restores_text_selection_history_and_composition() {
 
 #[test]
 fn selection_only_transaction_creates_no_history_and_keeps_redo() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.apply(paste("a"), at(0));
     state.apply(paste("b"), at(1));
     state.apply(EditCommand::Undo, at(2));

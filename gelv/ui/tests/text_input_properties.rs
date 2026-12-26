@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use gelv_ui::text_input::{EditCommand, Motion, Selection, TextInputState};
+use gelv_ui::text_input::{EditCommand, Motion, Selection, TextInputModel};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// 固定种子的 xorshift64* 伪随机数发生器；不依赖外部随机源。
@@ -70,7 +70,7 @@ fn grapheme_boundaries(text: &str) -> Vec<usize> {
 }
 
 /// 每次操作后都必须成立的结构性不变量。
-fn assert_invariants(state: &TextInputState, context: &str) {
+fn assert_invariants(state: &TextInputModel, context: &str) {
     let text = state.text();
     assert!(!text.contains('\r'), "{context}: CR 未规范化: {text:?}");
     if !state.is_multiline() {
@@ -170,9 +170,9 @@ fn random_edit_sequences_keep_text_selection_and_composition_valid() {
     for trial in 0..24u64 {
         let multiline = trial % 2 == 0;
         let mut state = if multiline {
-            TextInputState::new().with_undo_limit(6)
+            TextInputModel::new().with_undo_limit(6)
         } else {
-            TextInputState::single_line().with_undo_limit(6)
+            TextInputModel::single_line().with_undo_limit(6)
         };
         let mut time_ms = 0u64;
         let mut last_version = state.version();
@@ -257,7 +257,7 @@ fn random_edit_sequences_keep_text_selection_and_composition_valid() {
 fn random_single_edits_are_reversible_by_undo_and_redo() {
     let mut rng = Rng(0x0bad_c0de_1234_5678);
     for _ in 0..400 {
-        let mut state = TextInputState::new().with_undo_limit(16);
+        let mut state = TextInputModel::new().with_undo_limit(16);
         state.set_text(random_text(&mut rng, 6));
         let length = state.len();
         state.set_selection(rng.below(length + 1), rng.below(length + 1));
@@ -310,7 +310,7 @@ fn random_single_edits_are_reversible_by_undo_and_redo() {
 fn random_multi_step_histories_undo_and_redo_all_the_way_back_and_forth() {
     let mut rng = Rng(0x1234_5678_9abc_def0);
     for _ in 0..80 {
-        let mut state = TextInputState::new().with_undo_limit(32);
+        let mut state = TextInputModel::new().with_undo_limit(32);
         let mut snapshots: Vec<(String, Selection)> = Vec::new();
         snapshots.push((state.text().to_owned(), state.selection()));
         for _ in 0..12 {

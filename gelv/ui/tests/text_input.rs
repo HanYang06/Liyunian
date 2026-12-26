@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use gelv_ui::text_input::{EditCommand, Motion, Selection, TextInputState};
+use gelv_ui::text_input::{EditCommand, Motion, Selection, TextInputModel};
 
 /// 测试用固定时间点。
 fn at(ms: u64) -> Duration {
@@ -22,7 +22,7 @@ fn paste(text: &str) -> EditCommand {
 
 #[test]
 fn insert_normalizes_newlines_and_honors_single_line_rules() {
-    let mut multi = TextInputState::new();
+    let mut multi = TextInputModel::new();
     let outcome = multi.apply(insert("a\r\nb\rc\nd\te"), at(0));
     assert_eq!(multi.text(), "a\nb\nc\nd\te");
     assert_eq!(multi.caret(), multi.len());
@@ -31,7 +31,7 @@ fn insert_normalizes_newlines_and_honors_single_line_rules() {
     assert!(outcome.clipboard().is_none());
     assert_eq!(outcome.version(), multi.version());
 
-    let mut single = TextInputState::single_line();
+    let mut single = TextInputModel::single_line();
     single.apply(insert("a\r\nb\rc\nd\te"), at(0));
     assert_eq!(single.text(), "a b c d e");
     assert!(!single.text().contains('\n'));
@@ -49,7 +49,7 @@ fn grapheme_editing_never_splits_clusters() {
     // A + 中 + e + 组合音标 + ZWJ 家庭 + 键帽 1️⃣。
     let sample = "A中e\u{0301}👨\u{200d}👩\u{200d}👧\u{200d}👦1\u{fe0f}\u{20e3}";
     assert_eq!(sample.len(), 39);
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.apply(insert(sample), at(0));
     assert_eq!(state.caret(), 39);
 
@@ -125,7 +125,7 @@ fn grapheme_editing_never_splits_clusters() {
 
 #[test]
 fn selection_normalizes_offsets_and_preserves_direction() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.set_text("a\u{0301}b中文");
     // 边界：0、3（a+组合音标）、4（b）、7（中）、10（文）。
     state.set_caret(1);
@@ -154,7 +154,7 @@ fn selection_normalizes_offsets_and_preserves_direction() {
     assert_eq!(state.selected_text(), "a\u{0301}b中");
 
     // 空串上的任何偏移都归一化为 0。
-    let mut empty = TextInputState::new();
+    let mut empty = TextInputModel::new();
     empty.set_selection(9, 4);
     assert_eq!(empty.selection(), Selection::new(0, 0));
     empty.apply(EditCommand::SelectAll, at(0));
@@ -166,7 +166,7 @@ fn selection_normalizes_offsets_and_preserves_direction() {
 
 #[test]
 fn movement_covers_grapheme_word_line_and_extension() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.set_text("hello world\n第二行");
     assert_eq!(state.len(), 21);
 
@@ -326,7 +326,7 @@ fn movement_covers_grapheme_word_line_and_extension() {
 
 #[test]
 fn editing_commands_replace_selection_and_handle_edges() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     // 空缓冲区上的删除与全选都不改变文本或版本。
     for command in [
         EditCommand::Backspace,
@@ -390,7 +390,7 @@ fn editing_commands_replace_selection_and_handle_edges() {
 
 #[test]
 fn newline_insertion_and_single_line_rules() {
-    let mut multi = TextInputState::new();
+    let mut multi = TextInputModel::new();
     multi.set_text("ab");
     multi.set_caret(1);
     let outcome = multi.apply(EditCommand::InsertNewline, at(0));
@@ -404,7 +404,7 @@ fn newline_insertion_and_single_line_rules() {
     assert_eq!(multi.text(), "\n\nb");
     assert_eq!(multi.caret(), 1);
 
-    let mut single = TextInputState::single_line();
+    let mut single = TextInputModel::single_line();
     single.set_text("ab");
     single.set_caret(1);
     let outcome = single.apply(EditCommand::InsertNewline, at(0));
@@ -417,7 +417,7 @@ fn newline_insertion_and_single_line_rules() {
 
 #[test]
 fn paste_and_insert_respect_mode_and_ignore_empty_paste() {
-    let mut multi = TextInputState::new();
+    let mut multi = TextInputModel::new();
     multi.set_text("hello");
     multi.set_selection(1, 4);
     let outcome = multi.apply(paste("i\r\nj"), at(0));
@@ -425,7 +425,7 @@ fn paste_and_insert_respect_mode_and_ignore_empty_paste() {
     assert_eq!(multi.caret(), 4);
     assert!(outcome.text_changed());
 
-    let mut single = TextInputState::single_line();
+    let mut single = TextInputModel::single_line();
     single.apply(paste("a\r\n\tb"), at(0));
     assert_eq!(single.text(), "a  b");
     assert_eq!(single.caret(), 4);
@@ -443,7 +443,7 @@ fn paste_and_insert_respect_mode_and_ignore_empty_paste() {
 
 #[test]
 fn copy_and_cut_return_pure_clipboard_data() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.set_text("hello world");
     state.set_selection(6, 11);
     let version = state.version();
@@ -478,7 +478,7 @@ fn copy_and_cut_return_pure_clipboard_data() {
 
 #[test]
 fn select_all_and_version_counters_track_text_and_selection_separately() {
-    let mut state = TextInputState::new();
+    let mut state = TextInputModel::new();
     state.set_text("abc");
     assert_eq!(state.version(), 1);
     let selection_version = state.selection_version();
@@ -525,7 +525,7 @@ fn select_all_and_version_counters_track_text_and_selection_separately() {
     assert_eq!(state.selection(), Selection::new(4, 4));
 
     // 插入不会拆开 grapheme；把组合音标插在基字符后时光标落在 cluster 末尾。
-    let mut combining = TextInputState::new();
+    let mut combining = TextInputModel::new();
     combining.set_text("a");
     combining.set_caret(1);
     combining.apply(insert("\u{0301}"), at(0));

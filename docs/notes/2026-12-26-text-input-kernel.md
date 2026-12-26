@@ -6,7 +6,7 @@
 
 ## 1. 范围与结论
 
-`gelv/ui/src/text_input.rs` 实现 `TextInputState` 及其配套值类型，不依赖 GPUI，不调用 OS 剪贴板，不接收窗口/IME 事件，不做绘制。键盘/指针/IME 事件到 `EditCommand` 或组字方法的映射、剪贴板 IPC、排版层行盒、指针坐标映射、候选框定位、自动滚动、绘制与无障碍语义均不在本任务范围内。公开 API 经 `lib.rs` 导出 `pub mod text_input`，同步更新 `tests/api_surface.rs` 的公开文件清单与导出模块快照，README §1/§3/§9/§10 更新。
+`gelv/ui/src/text_input.rs` 实现 `TextInputModel` 及其配套值类型，不依赖 GPUI，不调用 OS 剪贴板，不接收窗口/IME 事件，不做绘制。键盘/指针/IME 事件到 `EditCommand` 或组字方法的映射、剪贴板 IPC、排版层行盒、指针坐标映射、候选框定位、自动滚动、绘制与无障碍语义均不在本任务范围内。公开 API 经 `lib.rs` 导出 `pub mod text_input`，同步更新 `tests/api_surface.rs` 的公开文件清单与导出模块快照，README §1/§3/§9/§10 更新。
 
 ## 2. 关键决定
 
@@ -61,11 +61,17 @@
 - 每个命令/编辑方法返回 `EditOutcome { text_changed, selection_changed, composition_changed, version, selection, clipboard }`：`text_changed` 对应未来 on_change 的触发条件；纯选区/光标变化、preedit 更新、复制、被忽略的命令均为 false。
 - 接线层可在命令返回后按 `text_changed` 调 on_change、按 `selection_changed`/`composition_changed` 请求重绘；事务中的命令各自返回净变化，接线层应在 `commit_transaction`/`abort_transaction` 后统一决定是否发 on_change，避免对已放弃的中间编辑发事件。
 
+### 2.8 命名：内核值类型 `TextInputModel` 与后续共享句柄 `TextInputState`
+
+- 内核纯值类型命名为 `TextInputModel`（`&mut self` 值语义，按值持有/移动）。原名 `TextInputState` 与设计 [text-input.md §2.3](../design/liyunian-gelv/text-input.md) 已冻结的组件 API 契约撞名：设计里的 `TextInputState` 是父层或组件持有的**编辑会话句柄**（一个缓冲区同一时间只有一个所有者，最终共享句柄形态），由后续 M4 文本输入接线任务落地。
+- 后续接线任务的 `TextInputState`（父层共享句柄）将包装 `TextInputModel`：句柄负责与 GPUI 事件、焦点、剪贴板、排版行盒和重绘的接线，`TextInputModel` 继续承担纯逻辑的文本缓冲、选区、编辑命令、撤销/重做、事务与 IME 组字会话状态。本任务不改动设计文档，也不预先实现该句柄。
+- 改名只涉及类型名及其构造/方法的调用点、文档与测试；行为、公开 API 语义与测试断言不变。`Selection`、`Composition`、`Motion`、`EditCommand`、`EditOutcome` 等名称不变。
+
 ## 3. 接口清单
 
 公开模块 `gelv_ui::text_input`：
 
-- `TextInputState`：`new`（多行）、`single_line`、`with_undo_limit`、`apply(EditCommand, Duration)`、`set_caret`、`set_selection`、`begin_composition`、`update_preedit`、`commit_composition`、`cancel_composition`、`blur`、`set_text`、`replace_text_with_history`、`begin_transaction`、`commit_transaction`、`abort_transaction`；只读 `text`、`len`、`is_empty`、`selection`、`caret`、`selected_text`、`version`、`selection_version`、`is_composing`、`composition`、`in_transaction`、`undo_depth`、`redo_depth`、`undo_limit`、`is_multiline`。
+- `TextInputModel`：`new`（多行）、`single_line`、`with_undo_limit`、`apply(EditCommand, Duration)`、`set_caret`、`set_selection`、`begin_composition`、`update_preedit`、`commit_composition`、`cancel_composition`、`blur`、`set_text`、`replace_text_with_history`、`begin_transaction`、`commit_transaction`、`abort_transaction`；只读 `text`、`len`、`is_empty`、`selection`、`caret`、`selected_text`、`version`、`selection_version`、`is_composing`、`composition`、`in_transaction`、`undo_depth`、`redo_depth`、`undo_limit`、`is_multiline`。
 - `Selection`：`new`、`anchor`、`focus`、`range`、`is_collapsed`。
 - `Composition`：`preedit`、`caret`、`range`。
 - `Motion`：`PrevGrapheme`、`NextGrapheme`、`PrevWord`、`NextWord`、`LineStart`、`LineEnd`、`DocumentStart`、`DocumentEnd`。
@@ -85,6 +91,7 @@
 
 ## 5. 接线余项（留给后续任务）
 
+- 落地设计 text-input.md §2.3 的 `TextInputState`（父层持有的编辑会话句柄，最终共享句柄形态）：作为包装本任务纯值内核 `TextInputModel` 的接线层状态句柄，由 M4 文本输入接线任务实现。
 - 键盘事件到 `EditCommand`/`Motion` 的映射与快捷键分发；输入法事件到 `begin_composition`/`update_preedit`/`commit_composition`/`cancel_composition`/`blur` 的映射；候选窗口定位与 IME 未消费按键的优先级（组字期间应用快捷键不抢触发，内核已忽略组字中的编辑/历史/剪贴板命令）。
 - 系统剪贴板读写（把 `EditOutcome::clipboard()` 写回平台，粘贴时调用 `Paste`）；纯文本与富文本回退策略。
 - 排版层行盒映射：视觉行上下移动、目标列保持、指针坐标到字节偏移的最近 grapheme 边界映射、双击选词/三击选行、拖出视口继续追踪；内核已提供归一化的 `set_caret`/`set_selection` 与逻辑行首尾命令。
