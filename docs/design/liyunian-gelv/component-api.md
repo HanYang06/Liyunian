@@ -39,11 +39,9 @@ Button::primary("保存")
 ~~~rust
 VStack::new()
     .gap(tokens::SPACE_3)
-    .children([
-        Text::title("收件箱"),
-        Text::body("还有 3 封未读邮件。"),
-        Button::secondary("整理").on_press(Msg::TidyInbox),
-    ])
+    .child(Text::title("收件箱"))
+    .child(Text::body("还有 3 封未读邮件。"))
+    .child(Button::secondary("整理").on_press(Msg::TidyInbox))
 ~~~
 
 ~~~rust
@@ -55,7 +53,7 @@ Dialog::new("删除这封邮件？")
     ])
 ~~~
 
-以上是语法示意，不是最终函数签名。
+以上调用形式就是冻结的公共形状：精确的 Rust 签名、句柄类型、槽位类型与回调的消息边界见[组件 API 契约记录](../../notes/2026-12-26-component-api-contract.md)。异构子元素用 `.child(...)` 逐个追加，`.children(...)` 接受同类型数组或迭代器。
 
 ### 3.2 规则
 
@@ -156,13 +154,15 @@ Button::primary("发送")
 - 新场景必须改基座吗？只有真正的原语缺失才允许。
 - rust-analyzer 能补全构造器、变体、方法、槽位和事件吗？能，才算合格。
 
-这五段样例是底座确定后冻结组件 API 的验收样例：在 M4 适配层边界任务中用 GPUI 0.3.0 实际底座验证同一段调用语法能成立，并写入契约与测试。若为了迁就底座要漏出底座类型或破坏调用形式，就不合格。
+这五段样例是组件 API 的验收样例：精确的 Rust 签名、句柄归属、事件与消息边界、槽位类型以及每段样例依赖的 M4/M5 符号记录在[组件 API 契约记录](../../notes/2026-12-26-component-api-contract.md)中；样例在 M5 组件壳落地后成为 `gelv/components/tests/component_api_samples.rs` 的编译验收测试。页面调用中不出现裸样式或底座类型；若为了迁就底座要漏出底座类型或破坏调用形式，就不合格。
 
-## 9. 底座确定后冻结的细节
+## 9. 冻结的 API 契约
 
-- 回调的精确签名、消息类型是否泛型、与异步执行模型的接线。
-- 子元素用泛型还是 trait object；槽位的具体 Rust 类型。
-- 文本、滚动与浮层打开状态由父层持有；具体 Rust 句柄类型与传递方式。
-- 个别构造器与函数命名。
+组件 API 的精确 Rust 签名、消息与事件边界、句柄归属与五段样例的完整调用代码记录在[组件 API 契约记录](../../notes/2026-12-26-component-api-contract.md)中。以下形状已经冻结，M4 原语与 M5 内核组件按它实现：
 
-**语义契约已经确定：调用形式、状态流向、事件边界、组合方式、封口与开放层。** 文本、滚动与浮层打开状态由父层持有，适配层内部的焦点句柄与视图重建不泄漏给页面。底座已定为 GPUI 0.3.0（见 [../../notes/2026-12-26-base-selection.md](../../notes/2026-12-26-base-selection.md)）；上述字面细节在 M4 适配层边界任务中冻结并写入契约，五段调用样例同时成为该任务的验收样例。
+- **页面元素**：所有布局原语与组件都转换成同一个平台无关的 `Element<M>`；`M` 是页面自定义的消息类型，组件在 `M` 上泛型，回调返回 `M`。页面从不接触渲染器类型或 GPUI 类型，公共签名也不出现 trait object 形式的子元素或回调。
+- **回调**：无载荷动作直接接收消息值（`on_press(Msg::Save)`、`on_submit(Msg::Send)`、`on_resize`/`on_reset`/`on_scroll`/`on_load`/`on_error` 等）；带载荷动作接收把载荷映射为消息的函数（`on_change(next)`、`on_select(key)`、`on_dismiss(reason)`、`on_open_change(open)` 等），可以直接传枚举元组变体构造器（如 `Msg::Changed`）。回调只返回消息，不返回执行结果、不等待异步；反馈由下一次渲染的属性回到组件。
+- **子元素与槽位**：容器与单槽位接收 `impl Into<Element<M>>`，列表槽位接收 `impl IntoIterator<Item = impl Into<Element<M>>>`；组件的命名槽位使用具体元素类型（如 Dialog 的 `body`、`actions`，ListRow 的 `leading`、`trailing`）。页面写 `.child(...)` 链逐个追加异构子元素，`.children(...)` 接受同类型数组或迭代器。
+- **句柄归属**：需要句柄的交互状态由父层持有并传入可克隆、内部可变的句柄：文本缓冲是 `TextInputState`，滚动是 `ScrollState`，虚拟列表按 key 定位另有 `VirtualListState<K>`，可拖拽分隔是 `SplitState`，浮层打开是父层的 `bool` 属性（`.open(bool)`，由 `on_open_change`/`on_dismiss` 报告请求），Toast 的队列与计时属于 `ToastHostState<M>` 宿主句柄。业务选择（`checked`、`value`、`selected`、`selected_key`）是父层属性；焦点、hover、pressed、roving 活动项、拖拽与浮层退场属于组件上下文或运行时内部，不暴露句柄。
+- **无障碍名称**：无可见文本的控件接收不可为空的 `AccessibleName`；可见文本即名称来源。空名称、空标签、重复选项值、重复 key、把多行 `TextInputState` 绑给 `TextField` 等作者错误由组件校验以可读的 `UiError` 报告。
+- **封口**：公开 API 不出现 GPUI 类型、原始样式、裸颜色、裸尺寸、裸时长；布局原语只接收几何 token 句柄，颜色、字体、圆角、阴影、动效由组件语义变体决定。焦点句柄与视图重建留在适配层内部，不泄漏给页面。底座是 GPUI 0.3.0（见[选型记录](../../notes/2026-12-26-base-selection.md)），不是页面契约的一部分。
