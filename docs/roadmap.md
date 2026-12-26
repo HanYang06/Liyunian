@@ -8,17 +8,17 @@
 
 已经有的：
 
-- 设计文档：`docs/design/liyunian-gelv/` 下的 25 份，覆盖 Token 运行时、主题度量、盒模型/布局/排版/文本输入、颜色/抬升、焦点/无障碍/浮层/滚动/动效、内核组件、工程基座，以及图标集、图像资源、字段框架、RadioGroup、Listbox、Toast 六份组件规格。
+- 设计文档：`docs/design/liyunian-gelv/` 下的 26 份，覆盖 Token 运行时、主题度量、盒模型/布局/排版/文本输入、颜色/抬升、焦点/无障碍/浮层/滚动/动效、内核组件、组件运行时与页面元素树、工程基座，以及图标集、图像资源、字段框架、RadioGroup、Listbox、Toast 六份组件规格。
 - Token 核：`gelv/token/` 的 M1.5 已完成；复合值（`text-style`、`shadow-layer`、`elevation`）、CSS 规范适配器与 JSON/TOML 兼容、`ParseContext` 嵌套引用与字段路径错误、`SignedLength`、`FontStack` 都在，独立验收 37 条测试与标准 Cargo 检查通过（tokens.md §9 第 8 条 rust-analyzer 人工核对留在杂项）。
 - 主题数据与工具：`themes/base.css` 有 64 条声明（50 标量 + 4 elevation + 7 type + 3 font），四份颜色 profile 各 42 个 `color.*`；`assets/fonts/` 有 13 个 OFL TTF 与许可证/选型报告；`gelv/theme/` 提供 106 个必需角色清单、引用/角色/语义检查、对比度矩阵、清单导出与真实 CSS 接入。M2 独立验收已通过：真实主题无夹具四 profile prepare、106 角色、对比度/语义/导出与失败路径全部核对，19 条独立验收测试通过。
 - 底座：M3 选型完成，UI 底座定为 **GPUI 0.3.0**（`gpui_platform = "=0.3.0"`，Windows D3D11 后端）；选型报告在 `docs/notes/2026-12-26-base-selection.md`，设计文档已同步底座决定与应对（圆角自担、字体分段回退与 emoji 路由、截图环境、无障碍、邮件正文降级）。GPUI 有 AccessKit/UIA、Gaussian sigma+spread 阴影、`uniform_list`；已知缺口按报告与设计条款处理。
 - M4 适配层首段已合入 `main`：`gelv/ui` 有私有 GPUI 0.3.0 适配层（GPUI 类型只在 `adapter` 内）、公共 API 封口守卫（导出清单快照、源码扫描、裸值类型扫描、trybuild compile-fail）、动态扫描 `assets/fonts` 的字体注册、四 profile × 四有效 UiScale 的 16 张截图与几何基线、统一输入脚本、可控时钟、首版 Box（背景/边框/圆角/矩形裁剪/固定尺寸与偏移）、release 性能基线测量入口（`perf/baseline.json`，`budget.status = pending`）。
-- M4 已落地的子系统：颜色与度量（`color.rs` sRGB/source-over/语义解析/WCAG 辅助，`metrics.rs` 取整/hairline/圆角/`UiScale::recompute`，36 个真实窗口半透明像素探针对齐 sRGB source-over）；Box 核心（测量/排布协议、Hug/Fill/Fixed、min/max、margin、clip 与命中共用几何、基线、出流、`LeafMeasure`）；动效运行时（`motion.rs`：Clock 驱动、重定向、减少动态效果、标准过渡目录）；文本输入内核（`text_input.rs`：`TextInputModel`，grapheme/选区/命令/撤销重做/事务/IME 会话，未接线）；组件 API 精确契约（`docs/notes/2026-12-26-component-api-contract.md` 与 component-api/kernel-components/overlays 同步，冻结 `Element<M>` 形状；编译验证待 M5 组件壳）。
+- M4 已落地的子系统：颜色与度量（`color.rs` sRGB/source-over/语义解析/WCAG 辅助，`metrics.rs` 取整/hairline/圆角/`UiScale::recompute`，36 个真实窗口半透明像素探针对齐 sRGB source-over）；Box 核心（测量/排布协议、Hug/Fill/Fixed、min/max、margin、clip 与命中共用几何、基线、出流、`LeafMeasure`）；动效运行时（`motion.rs`：Clock 驱动、重定向、减少动态效果、标准过渡目录）；文本输入内核（`text_input.rs`：`TextInputModel`，grapheme/选区/命令/撤销重做/事务/IME 会话，未接线）；排版核心与适配层文本（`typography.rs` 字体目录/覆盖/emoji 呈现路由/断行/省略/`Text` 原语，`adapter/text.rs` + `Node::Text` 塑形/测量/绘制、5 张文本基线与 `TextShaper`；两者集成进行中）；无障碍语义模型（`semantics.rs` 平台无关语义树、角色/状态/动作、确定性快照与虚拟列表语义；UIA/AccessKit 桥未接）；组件 API 精确契约与组件运行时契约（`docs/notes/2026-12-26-component-api-contract.md`、`component-runtime.md` / `docs/notes/2026-12-27-element-runtime-contract.md`，冻结 `Element<M>`、`Pressable`/`FocusScope`/`TextInput` 原语与 `ViewHost`/`MessageSender`；实现待后续任务）。
 - 仓库是标准 Cargo workspace：根 `Cargo.toml` 是 `Liyunian` 入口包与 workspace 根，成员是 `gelv/*`；根工具链 Rust 1.101.0（GPUI 0.3.0 要求），edition 2024。
 
 还缺的：
 
-- **M4 正在铺开**：排版（字体策略/断行/测量与适配层塑形绘制）、布局原语、焦点/键盘/指针、无障碍语义树与 UIA 桥、文本输入接线、状态层、抬升与阴影、浮层、滚动与虚拟化、图像资源、元素树与组件运行时（`Element<M>` 宿主）都还没完成；性能预算冻结也还没做。
+- **M4 正在铺开**：排版集成（`Text`→`Node::Text`/Box `LeafMeasure`）、布局原语、焦点/键盘/指针的适配接线、UIA/AccessKit 桥、文本输入接线、状态层、抬升与阴影、浮层、滚动与虚拟化、图像资源、元素树与组件运行时（`Element<M>`、`ViewHost`、测试扩展）都还没完成；性能预算冻结也还没做。
 - **M5–M6 还没开始**：内核组件与陈列室、集成样例。
 - **开源协议与版权声明还没定**（需要项目作者拍板）。
 - **rust-analyzer 人工核对还没做**（tokens.md §9 第 8 条）。
@@ -109,7 +109,7 @@ M1.5、M2、M3 均已通过独立验收；底座定为 GPUI 0.3.0，选型报告
 8. **抬升与阴影。** 颜色、Box 圆角和裁剪、M3 核实过的阴影渲染能力之后，再做四级 elevation；阴影与表面色调、细边线配对。涉及滚动容器、嵌套浮层、裁剪父容器的验收等滚动与浮层就绪后再做。
 9. **浮层。** 浮层宿主与层级，锚定、边界避让、翻转/平移与视口约束，生命周期与关闭原因（Esc、点击外部、按下释放不误关），模态遮罩、焦点陷阱、初始焦点与归还、背景 inert，无障碍语义，退场动效，内部超长内容滚动。依赖 Box 几何、焦点、无障碍、动效与颜色/阴影。
 10. **滚动与虚拟化。** ScrollState、裁剪视口、滚轮/触控板/键盘滚动，滚动条（指针捕获与动效淡出），焦点滚入视野与滚动锚定，虚拟化契约（稳定 key、可变高度测量修正、逻辑焦点与选区保持、无障碍总数与索引），最后是 VirtualList 机制。浮层和滚动会互相用到：滚动里开浮层、浮层关闭回到同一逻辑项，契约先定，交叉验收等两边都落地后再做。
-11. **元素树与组件运行时。** 组件 API 契约把页面元素统一为 `Element<M>`，并需要 `view(&S) -> Element<M>` / `update(&mut S, M)` 的宿主入口、消息分发、重建保持、校验与无障碍/焦点/文本输入/滚动/浮层的接线；运行时契约与实现拆分见 `docs/notes/` 的运行时记录与对应设计条款。图像资源（来源句柄、异步解码与取消、窗口内存缓存、失败记录与拟合几何）是 M5 `Image` 的前置，按 `image-assets.md` 实施。
+11. **元素树与组件运行时。** 组件 API 契约把页面元素统一为 `Element<M>`，交互原语为 `Pressable`/`FocusScope`/`TextInput`，宿主入口为 `ViewHost<S, M>` 与 `MessageSender<M>`，`view(&S) -> Element<M>` / `update(&mut S, M, &MessageSender<M>)` 驱动消息分发、重建保持、校验与无障碍/焦点/文本输入/滚动/浮层的接线；设计与拆分见 `docs/design/liyunian-gelv/component-runtime.md` 与 `docs/notes/2026-12-27-element-runtime-contract.md`（任务：`m4-element`、`m4-layout`、`m4-host-runtime`、`m4-testing-extension`、`m4-interaction`、`m4-text-wiring`、`m4-uia` 等）。图像资源（来源句柄、异步解码与取消、窗口内存缓存、失败记录与拟合几何）是 M5 `Image` 的前置，按 `image-assets.md` 实施。
 
 做完的样子：各子系统设计文档里的机制条款通过；用只依赖公开原语和原语级 API 的夹具或薄样例（例如用原语搭出的表单布局与列表骨架，不依赖 M5 的组件）验证键盘能走通、中文能输入、四主题和 100–200% 缩放成立。写成组件行为的条款（菜单/Select、TextField、VirtualList 组件壳、嵌套浮层等）归 M5，对应组件交付时验证。
 
