@@ -31,8 +31,8 @@ use crate::source::ThemeSource;
 /// 后挂载的同名 key 覆盖先挂载的。角色清单默认是 [`RoleInventory::standard`]，对比度策略默认是
 /// [`ContrastPolicy::wcag`]。
 ///
-/// 额外共享源用于给真实主题补上尚未落盘到 `themes/` 的共享角色（例如 `font.*` 落盘前的 inline 字体夹具），
-/// 或把共享主题拆成多份文件；配色角色仍必须在每个 profile 源里各自声明。
+/// 额外共享源用于在 base 之后、profile 之前补充或覆盖共享角色（例如测试里的 inline CSS 字体夹具），或把共享
+/// 主题拆成多份文件；配色角色仍必须在每个 profile 源里各自声明。
 #[derive(Clone)]
 pub struct ThemeBundle {
     // 共享 base 源：度量、动效、排版、抬升等非配色角色。
@@ -70,8 +70,8 @@ impl ThemeBundle {
     /// 追加一份额外共享源，返回新输入。
     ///
     /// 共享源按添加顺序挂在 base 之后、profile 之前；可以覆盖 base 的同名 key，也可以补齐 base 缺失的
-    /// 共享角色（例如把尚未落盘的 `font.*` 以 inline CSS 夹具补上）。共享源里落在语义族命名空间却不在
-    /// 清单中的 key 同样报未登记角色，语义命名空间规则不因来源而放宽。
+    /// 共享角色（例如用 inline CSS 字体夹具补字体栈）。共享源里落在语义族命名空间却不在清单中的 key 同样
+    /// 报未登记角色，语义命名空间规则不因来源而放宽。
     #[must_use]
     pub fn with_shared_source(mut self, source: ThemeSource) -> Self {
         self.shared.push(source);
@@ -82,8 +82,8 @@ impl ThemeBundle {
     ///
     /// 文件名是规范主题格式（受限 CSS 自定义属性方言）的约定，与仓库 `themes/` 的布局一致：
     /// `base.css`、`light.css`、`dark.css`、`light-high.css`、`dark-high.css`。`adapter` 负责解释这些
-    /// `.css` 文件的内容；内置的 [`CssAdapter`](gelv_token::CssAdapter) 直接可用。若某些共享角色尚未写进
-    /// `themes/`，可用 [`with_shared_source`](Self::with_shared_source) 追加临时夹具源，而不修改主题文件。
+    /// `.css` 文件的内容；内置的 [`CssAdapter`](gelv_token::CssAdapter) 直接可用。若要补齐或覆盖某个共享
+    /// 角色，可用 [`with_shared_source`](Self::with_shared_source) 追加共享源，而不修改主题文件。
     /// 文件缺失、格式错误、角色、语义与对比度问题都由 [`prepare`](Self::prepare) /
     /// [`prepare_all`](Self::prepare_all) 统一报告。
     #[must_use]

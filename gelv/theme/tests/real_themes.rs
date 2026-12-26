@@ -1,6 +1,8 @@
 //! 真实 `themes/` 集成：`CssAdapter` + `ThemeBundle::from_theme_dir` 读取 `base.css` 与四份配色。
 //!
-//! 字体角色由字体 lane 落盘前，用 inline CSS 夹具作为额外共享源补上 `font.*`；夹具不改 `themes/`。
+//! `themes/base.css` 已包含 `font.*` 字体角色（`font.ui` / `font.mono` / `font.emoji`），真实主题目录不带任何
+//! 夹具即可四 profile 通过。`real_themes_prepare_with_inline_font_fixture` 仍用 inline CSS 夹具作为额外共享源，
+//! 覆盖 `with_shared_source` 链路（夹具不改 `themes/`）。
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -235,7 +237,7 @@ fn real_themes_without_font_fixture_reflect_font_status() {
             assert!(theme.semantics_report().is_ok());
         }
     } else {
-        // font.* 尚未落盘：真实主题目录只缺三个字体角色；其余角色、引用扫描没有问题。
+        // 若检出尚未落盘 font.*：真实主题目录只缺三个字体角色；其余角色、引用扫描没有问题。
         let error = bundle
             .prepare(ThemeProfile::Light)
             .expect_err("font.* are not in themes/base.css yet");
