@@ -94,7 +94,9 @@ Closed -> Opening（已测量定位，等待展示） -> Open -> Closing -> Clos
 
 ### 6.2 关闭原因
 
-至少区分：Escape、OutsidePress、AnchorLost、TriggerActivated、Programmatic。组件在关闭回调中把原因给上层；业务逻辑按原因决定是否提交/取消。不要用单一的 on_close() 让上层猜。
+至少区分：Escape、OutsidePress、AnchorLost、TriggerActivated、CloseButton、Programmatic。组件在关闭回调中把原因给上层；业务逻辑按原因决定是否提交/取消。不要用单一的 on_close() 让上层猜。
+
+关闭请求经动作事件表达：同一关闭请求只发一个关闭事件——组件设置了 on_dismiss 时只发 on_dismiss(reason)，否则发 on_open_change(false)；打开请求只走 on_open_change(true)。打开与关闭由动作事件报告请求，父层仍是打开状态（open 属性）的所有者，并在下一次渲染把它传回组件。
 
 ### 6.3 防误触
 
