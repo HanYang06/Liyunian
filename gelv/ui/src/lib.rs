@@ -19,6 +19,7 @@
 //! - [`typography`]：平台无关的排版核心——字体目录与覆盖、字体选择与 emoji 呈现路由、断行/测量/省略算法与 [`Text`] 原语；
 //! - [`semantics`]：平台无关的无障碍语义树模型（稳定节点 ID、闭集角色/状态/动作、关系、模态与 inert、动作分发与确定性快照）；
 //! - `testing`（仅 `test-support` 特性；条件公开模块，故不作 intra-doc 链接）：真实窗口截图与几何读取、统一输入脚本、驻留测量；
+//! - [`text_input`]：纯逻辑的文本输入编辑内核 [`TextInputModel`](text_input::TextInputModel)（grapheme 边界、选区、编辑命令、撤销重做、事务与输入法组字会话；接线由后续任务补）；
 //! - [`Host`]：宿主入口，把显式主题与场景放进真实窗口运行。
 //!
 //! 颜色值（带 alpha 的 sRGB）、sRGB 编码值上的 source-over 合成与 WCAG 相对亮度/对比度辅助封在
@@ -80,6 +81,7 @@ pub mod motion;
 pub mod semantics;
 #[cfg(feature = "test-support")]
 pub mod testing;
+pub mod text_input;
 pub mod theme;
 pub mod time;
 pub mod tokens;
