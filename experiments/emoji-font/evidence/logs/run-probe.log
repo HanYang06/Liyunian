@@ -1,0 +1,18 @@
+   Compiling emoji-colr-probe v0.0.0 (D:\Project\Liyunian-worktrees\m4-emoji-font\experiments\emoji-font\probe)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.56s
+scenario=colr-fixtures scale=1.25 image=1250x825 saved=true path=D:\Project\Liyunian-worktrees\m4-emoji-font\experiments\emoji-font\evidence\screenshots\colr-fixtures.png json=D:\Project\Liyunian-worktrees\m4-emoji-font\experiments\emoji-font\evidence\analysis\colr-fixtures.json
+colr-fixtures: rows=13 bands=1 ink=1 solid_color=0 blank=[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12] tofu_zero=True
+scenario=mono-fixtures scale=1.25 image=1250x825 saved=true path=D:\Project\Liyunian-worktrees\m4-emoji-font\experiments\emoji-font\evidence\screenshots\mono-fixtures.png json=D:\Project\Liyunian-worktrees\m4-emoji-font\experiments\emoji-font\evidence\analysis\mono-fixtures.json
+mono-fixtures: rows=13 bands=13 ink=13 solid_color=0 blank=[] tofu_zero=False
+scenario=colr-sizes scale=1.25 image=1750x525 saved=true path=D:\Project\Liyunian-worktrees\m4-emoji-font\experiments\emoji-font\evidence\screenshots\colr-sizes.png json=D:\Project\Liyunian-worktrees\m4-emoji-font\experiments\emoji-font\evidence\analysis\colr-sizes.json
+colr-sizes: rows=4 bands=4 ink=4 solid_color=0 blank=[] tofu_zero=True
+scenario=mono-sizes scale=1.25 image=1750x375 saved=true path=D:\Project\Liyunian-worktrees\m4-emoji-font\experiments\emoji-font\evidence\screenshots\mono-sizes.png json=D:\Project\Liyunian-worktrees\m4-emoji-font\experiments\emoji-font\evidence\analysis\mono-sizes.json
+mono-sizes: rows=2 bands=2 ink=2 solid_color=0 blank=[] tofu_zero=False
+scenario=colr-weights scale=1.25 image=1750x475 saved=true path=D:\Project\Liyunian-worktrees\m4-emoji-font\experiments\emoji-font\evidence\screenshots\colr-weights.png json=D:\Project\Liyunian-worktrees\m4-emoji-font\experiments\emoji-font\evidence\analysis\colr-weights.json
+colr-weights: rows=3 bands=3 ink=3 solid_color=0 blank=[] tofu_zero=True
+scenario=twemoji-fixtures scale=1.25 image=1250x825 saved=true path=D:\Project\Liyunian-worktrees\m4-emoji-font\experiments\emoji-font\evidence\screenshots\twemoji-fixtures.png json=D:\Project\Liyunian-worktrees\m4-emoji-font\experiments\emoji-font\evidence\analysis\twemoji-fixtures.json
+twemoji-fixtures: rows=13 bands=12 ink=12 solid_color=11 blank=[3] tofu_zero=True
+scenario=twemoji-sizes scale=1.25 image=1750x525 saved=true path=D:\Project\Liyunian-worktrees\m4-emoji-font\experiments\emoji-font\evidence\screenshots\twemoji-sizes.png json=D:\Project\Liyunian-worktrees\m4-emoji-font\experiments\emoji-font\evidence\analysis\twemoji-sizes.json
+twemoji-sizes: rows=4 bands=4 ink=4 solid_color=4 blank=[] tofu_zero=True
+scenario=twemoji-weights scale=1.25 image=1750x475 saved=true path=D:\Project\Liyunian-worktrees\m4-emoji-font\experiments\emoji-font\evidence\screenshots\twemoji-weights.png json=D:\Project\Liyunian-worktrees\m4-emoji-font\experiments\emoji-font\evidence\analysis\twemoji-weights.json
+twemoji-weights: rows=3 bands=3 ink=3 solid_color=3 blank=[] tofu_zero=True

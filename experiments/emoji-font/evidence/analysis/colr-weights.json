@@ -1,0 +1,690 @@
+{
+  "scenario": "colr-weights",
+  "os": "windows",
+  "gpui": "0.3.0",
+  "font_family_primary": "Noto Color Emoji",
+  "window": {
+    "bounds": "Bounds { origin: Point { x: 68px, y: 230.4px }, size: Size { 1400px × 380px } }",
+    "viewport": "Size { 1400px × 380px }",
+    "scale_factor": 1.25
+  },
+  "noto_font_names_visible": [
+    "Noto Color Emoji",
+    "Noto Emoji",
+    "Noto Sans SC",
+    "Noto Serif SC"
+  ],
+  "font_files": [
+    {
+      "file": "Noto-COLRv1.ttf",
+      "expected_family": "Noto Color Emoji",
+      "bytes": 5038236
+    },
+    {
+      "file": "NotoEmoji-Regular.ttf",
+      "expected_family": "Noto Emoji",
+      "bytes": 886936
+    },
+    {
+      "file": "Twemoji.Mozilla.ttf",
+      "expected_family": "Twemoji Mozilla",
+      "bytes": 1474284
+    }
+  ],
+  "screenshot": "evidence/screenshots/colr-weights.png",
+  "image": {
+    "width": 1750,
+    "height": 475
+  },
+  "save_ok": true,
+  "rows": [
+    {
+      "text": "❤️ ⚠️ ☀️ 1️⃣ 🇨🇳 👍🏽 👨‍👩‍👧‍👦 🧑‍💻 ⭐ ✅ ❌ ｜ ✓ ❤",
+      "family": "Noto Color Emoji",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 32.0,
+      "weight": 400.0,
+      "width": 1060.09375,
+      "ascent": 34.53125,
+      "descent": 8.140625,
+      "runs": [
+        {
+          "family": "Noto Color Emoji",
+          "glyph_count": 22,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 3740,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 6,
+              "x": 39.84375,
+              "is_emoji": false
+            },
+            {
+              "id": 3646,
+              "byte_index": 7,
+              "x": 79.6875,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 13,
+              "x": 119.53125,
+              "is_emoji": false
+            },
+            {
+              "id": 3588,
+              "byte_index": 14,
+              "x": 159.375,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 20,
+              "x": 199.21875,
+              "is_emoji": false
+            },
+            {
+              "id": 20,
+              "byte_index": 21,
+              "x": 239.0625,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 28,
+              "x": 278.90625,
+              "is_emoji": false
+            },
+            {
+              "id": 3811,
+              "byte_index": 29,
+              "x": 318.75,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 37,
+              "x": 358.59375,
+              "is_emoji": false
+            },
+            {
+              "id": 597,
+              "byte_index": 38,
+              "x": 398.4375,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 46,
+              "x": 438.28125,
+              "is_emoji": false
+            },
+            {
+              "id": 923,
+              "byte_index": 47,
+              "x": 478.125,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 72,
+              "x": 517.96875,
+              "is_emoji": false
+            },
+            {
+              "id": 3087,
+              "byte_index": 73,
+              "x": 557.8125,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 84,
+              "x": 597.65625,
+              "is_emoji": false
+            },
+            {
+              "id": 3756,
+              "byte_index": 85,
+              "x": 637.5,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 88,
+              "x": 677.34375,
+              "is_emoji": false
+            },
+            {
+              "id": 3695,
+              "byte_index": 89,
+              "x": 717.1875,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 92,
+              "x": 757.03125,
+              "is_emoji": false
+            },
+            {
+              "id": 3733,
+              "byte_index": 93,
+              "x": 796.875,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 96,
+              "x": 836.71875,
+              "is_emoji": false
+            }
+          ]
+        },
+        {
+          "family": "<unknown>",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 955,
+              "byte_index": 97,
+              "x": 876.5625,
+              "is_emoji": false
+            }
+          ]
+        },
+        {
+          "family": "Noto Color Emoji",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 1,
+              "byte_index": 100,
+              "x": 908.5625,
+              "is_emoji": false
+            }
+          ]
+        },
+        {
+          "family": "<unknown>",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 16272,
+              "byte_index": 101,
+              "x": 948.40625,
+              "is_emoji": false
+            }
+          ]
+        },
+        {
+          "family": "Noto Color Emoji",
+          "glyph_count": 2,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 1,
+              "byte_index": 104,
+              "x": 980.40625,
+              "is_emoji": false
+            },
+            {
+              "id": 3740,
+              "byte_index": 105,
+              "x": 1020.25,
+              "is_emoji": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "❤️ ⚠️ ☀️ 1️⃣ 🇨🇳 👍🏽 👨‍👩‍👧‍👦 🧑‍💻 ⭐ ✅ ❌ ｜ ✓ ❤",
+      "family": "Noto Color Emoji",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 32.0,
+      "weight": 500.0,
+      "width": 1060.09375,
+      "ascent": 34.53125,
+      "descent": 8.140625,
+      "runs": [
+        {
+          "family": "Noto Color Emoji",
+          "glyph_count": 22,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 3740,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 6,
+              "x": 39.84375,
+              "is_emoji": false
+            },
+            {
+              "id": 3646,
+              "byte_index": 7,
+              "x": 79.6875,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 13,
+              "x": 119.53125,
+              "is_emoji": false
+            },
+            {
+              "id": 3588,
+              "byte_index": 14,
+              "x": 159.375,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 20,
+              "x": 199.21875,
+              "is_emoji": false
+            },
+            {
+              "id": 20,
+              "byte_index": 21,
+              "x": 239.0625,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 28,
+              "x": 278.90625,
+              "is_emoji": false
+            },
+            {
+              "id": 3811,
+              "byte_index": 29,
+              "x": 318.75,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 37,
+              "x": 358.59375,
+              "is_emoji": false
+            },
+            {
+              "id": 597,
+              "byte_index": 38,
+              "x": 398.4375,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 46,
+              "x": 438.28125,
+              "is_emoji": false
+            },
+            {
+              "id": 923,
+              "byte_index": 47,
+              "x": 478.125,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 72,
+              "x": 517.96875,
+              "is_emoji": false
+            },
+            {
+              "id": 3087,
+              "byte_index": 73,
+              "x": 557.8125,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 84,
+              "x": 597.65625,
+              "is_emoji": false
+            },
+            {
+              "id": 3756,
+              "byte_index": 85,
+              "x": 637.5,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 88,
+              "x": 677.34375,
+              "is_emoji": false
+            },
+            {
+              "id": 3695,
+              "byte_index": 89,
+              "x": 717.1875,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 92,
+              "x": 757.03125,
+              "is_emoji": false
+            },
+            {
+              "id": 3733,
+              "byte_index": 93,
+              "x": 796.875,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 96,
+              "x": 836.71875,
+              "is_emoji": false
+            }
+          ]
+        },
+        {
+          "family": "<unknown>",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 955,
+              "byte_index": 97,
+              "x": 876.5625,
+              "is_emoji": false
+            }
+          ]
+        },
+        {
+          "family": "Noto Color Emoji",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 1,
+              "byte_index": 100,
+              "x": 908.5625,
+              "is_emoji": false
+            }
+          ]
+        },
+        {
+          "family": "<unknown>",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 16272,
+              "byte_index": 101,
+              "x": 948.40625,
+              "is_emoji": false
+            }
+          ]
+        },
+        {
+          "family": "Noto Color Emoji",
+          "glyph_count": 2,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 1,
+              "byte_index": 104,
+              "x": 980.40625,
+              "is_emoji": false
+            },
+            {
+              "id": 3740,
+              "byte_index": 105,
+              "x": 1020.25,
+              "is_emoji": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "❤️ ⚠️ ☀️ 1️⃣ 🇨🇳 👍🏽 👨‍👩‍👧‍👦 🧑‍💻 ⭐ ✅ ❌ ｜ ✓ ❤",
+      "family": "Noto Color Emoji",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 32.0,
+      "weight": 600.0,
+      "width": 1060.09375,
+      "ascent": 34.53125,
+      "descent": 8.140625,
+      "runs": [
+        {
+          "family": "Noto Color Emoji",
+          "glyph_count": 22,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 3740,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 6,
+              "x": 39.84375,
+              "is_emoji": false
+            },
+            {
+              "id": 3646,
+              "byte_index": 7,
+              "x": 79.6875,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 13,
+              "x": 119.53125,
+              "is_emoji": false
+            },
+            {
+              "id": 3588,
+              "byte_index": 14,
+              "x": 159.375,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 20,
+              "x": 199.21875,
+              "is_emoji": false
+            },
+            {
+              "id": 20,
+              "byte_index": 21,
+              "x": 239.0625,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 28,
+              "x": 278.90625,
+              "is_emoji": false
+            },
+            {
+              "id": 3811,
+              "byte_index": 29,
+              "x": 318.75,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 37,
+              "x": 358.59375,
+              "is_emoji": false
+            },
+            {
+              "id": 597,
+              "byte_index": 38,
+              "x": 398.4375,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 46,
+              "x": 438.28125,
+              "is_emoji": false
+            },
+            {
+              "id": 923,
+              "byte_index": 47,
+              "x": 478.125,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 72,
+              "x": 517.96875,
+              "is_emoji": false
+            },
+            {
+              "id": 3087,
+              "byte_index": 73,
+              "x": 557.8125,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 84,
+              "x": 597.65625,
+              "is_emoji": false
+            },
+            {
+              "id": 3756,
+              "byte_index": 85,
+              "x": 637.5,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 88,
+              "x": 677.34375,
+              "is_emoji": false
+            },
+            {
+              "id": 3695,
+              "byte_index": 89,
+              "x": 717.1875,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 92,
+              "x": 757.03125,
+              "is_emoji": false
+            },
+            {
+              "id": 3733,
+              "byte_index": 93,
+              "x": 796.875,
+              "is_emoji": false
+            },
+            {
+              "id": 1,
+              "byte_index": 96,
+              "x": 836.71875,
+              "is_emoji": false
+            }
+          ]
+        },
+        {
+          "family": "<unknown>",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 951,
+              "byte_index": 97,
+              "x": 876.5625,
+              "is_emoji": false
+            }
+          ]
+        },
+        {
+          "family": "Noto Color Emoji",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 1,
+              "byte_index": 100,
+              "x": 908.5625,
+              "is_emoji": false
+            }
+          ]
+        },
+        {
+          "family": "<unknown>",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 16272,
+              "byte_index": 101,
+              "x": 948.40625,
+              "is_emoji": false
+            }
+          ]
+        },
+        {
+          "family": "Noto Color Emoji",
+          "glyph_count": 2,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 1,
+              "byte_index": 104,
+              "x": 980.40625,
+              "is_emoji": false
+            },
+            {
+              "id": 3740,
+              "byte_index": 105,
+              "x": 1020.25,
+              "is_emoji": false
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

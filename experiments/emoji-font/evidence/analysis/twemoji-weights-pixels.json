@@ -1,0 +1,517 @@
+{
+  "scenario": "twemoji-weights",
+  "screenshot": "evidence/screenshots/twemoji-weights.png",
+  "image": [
+    1750,
+    475
+  ],
+  "background_rgb": [
+    255,
+    255,
+    255
+  ],
+  "thresholds": {
+    "ink": 12,
+    "chromatic": 32,
+    "solid_color_chroma": 40,
+    "solid_color_neighbors": 6,
+    "solid_color_pixel_threshold": 20,
+    "row_layout": {
+      "padding": 24.0,
+      "gap": 12.0,
+      "line_height_factor": 1.4
+    }
+  },
+  "summary": {
+    "expected_row_count": 3,
+    "detected_band_count": 3,
+    "detected_bands": [
+      [
+        39,
+        85
+      ],
+      [
+        110,
+        156
+      ],
+      [
+        181,
+        227
+      ]
+    ],
+    "rows_with_ink": 3,
+    "rows_with_solid_color_ink": 3,
+    "rows_with_chromatic_pixels": 3,
+    "blank_rows": [],
+    "no_solid_color_rows": [],
+    "total_ink_pixels": 35120,
+    "total_flat_color_pixels": 23265,
+    "all_shaped_tofu_zero": true,
+    "ink_scanlines_outside_row_boxes": 0
+  },
+  "rows": [
+    {
+      "ink_pixels": 11551,
+      "chromatic_pixels": 10766,
+      "flat_color_pixels": 7662,
+      "gray_pixels": 785,
+      "ink_bbox": [
+        30,
+        39,
+        772,
+        85
+      ],
+      "mean_chromatic_rgb": [
+        214.7,
+        132.6,
+        80.2
+      ],
+      "top_colors": [
+        {
+          "rgb_bucket": "d24",
+          "count": 2400
+        },
+        {
+          "rgb_bucket": "fa3",
+          "count": 1563
+        },
+        {
+          "rgb_bucket": "7b5",
+          "count": 1304
+        },
+        {
+          "rgb_bucket": "d21",
+          "count": 1041
+        },
+        {
+          "rgb_bucket": "da8",
+          "count": 674
+        },
+        {
+          "rgb_bucket": "fc4",
+          "count": 652
+        }
+      ],
+      "index": 0,
+      "text": "❤️ ⚠️ ☀️ 1️⃣ 🇨🇳 👍🏽 👨‍👩‍👧‍👦 🧑‍💻 ⭐ ✅ ❌ ｜ ✓ ❤",
+      "family": "Twemoji Mozilla",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 32.0,
+      "weight": 400.0,
+      "row_box_y": [
+        30,
+        86
+      ],
+      "overlapping_bands": [
+        [
+          39,
+          85
+        ]
+      ],
+      "shaped_tofu_glyphs": 0,
+      "shaped_families": [
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "<unknown>",
+        "<unknown>",
+        "<unknown>",
+        "<unknown>",
+        "Twemoji Mozilla"
+      ],
+      "shaped_glyph_ids": [
+        167,
+        3,
+        111,
+        3,
+        58,
+        3,
+        6,
+        20,
+        3,
+        1830,
+        3,
+        5137,
+        3,
+        6000,
+        3,
+        11735,
+        3,
+        181,
+        3,
+        142,
+        3,
+        160,
+        3,
+        955,
+        3,
+        16272,
+        3,
+        167
+      ],
+      "shaped_is_emoji": [
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true
+      ],
+      "has_ink": true,
+      "has_chromatic_pixels": true,
+      "has_solid_color_ink": true
+    },
+    {
+      "ink_pixels": 11551,
+      "chromatic_pixels": 10766,
+      "flat_color_pixels": 7662,
+      "gray_pixels": 785,
+      "ink_bbox": [
+        30,
+        110,
+        772,
+        156
+      ],
+      "mean_chromatic_rgb": [
+        214.7,
+        132.6,
+        80.2
+      ],
+      "top_colors": [
+        {
+          "rgb_bucket": "d24",
+          "count": 2400
+        },
+        {
+          "rgb_bucket": "fa3",
+          "count": 1563
+        },
+        {
+          "rgb_bucket": "7b5",
+          "count": 1304
+        },
+        {
+          "rgb_bucket": "d21",
+          "count": 1041
+        },
+        {
+          "rgb_bucket": "da8",
+          "count": 674
+        },
+        {
+          "rgb_bucket": "fc4",
+          "count": 652
+        }
+      ],
+      "index": 1,
+      "text": "❤️ ⚠️ ☀️ 1️⃣ 🇨🇳 👍🏽 👨‍👩‍👧‍👦 🧑‍💻 ⭐ ✅ ❌ ｜ ✓ ❤",
+      "family": "Twemoji Mozilla",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 32.0,
+      "weight": 500.0,
+      "row_box_y": [
+        101,
+        157
+      ],
+      "overlapping_bands": [
+        [
+          110,
+          156
+        ]
+      ],
+      "shaped_tofu_glyphs": 0,
+      "shaped_families": [
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "<unknown>",
+        "<unknown>",
+        "<unknown>",
+        "<unknown>",
+        "Twemoji Mozilla"
+      ],
+      "shaped_glyph_ids": [
+        167,
+        3,
+        111,
+        3,
+        58,
+        3,
+        6,
+        20,
+        3,
+        1830,
+        3,
+        5137,
+        3,
+        6000,
+        3,
+        11735,
+        3,
+        181,
+        3,
+        142,
+        3,
+        160,
+        3,
+        955,
+        3,
+        16272,
+        3,
+        167
+      ],
+      "shaped_is_emoji": [
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true
+      ],
+      "has_ink": true,
+      "has_chromatic_pixels": true,
+      "has_solid_color_ink": true
+    },
+    {
+      "ink_pixels": 12018,
+      "chromatic_pixels": 11105,
+      "flat_color_pixels": 7941,
+      "gray_pixels": 913,
+      "ink_bbox": [
+        30,
+        181,
+        774,
+        227
+      ],
+      "mean_chromatic_rgb": [
+        215.6,
+        132.0,
+        78.6
+      ],
+      "top_colors": [
+        {
+          "rgb_bucket": "d24",
+          "count": 2500
+        },
+        {
+          "rgb_bucket": "fa3",
+          "count": 1702
+        },
+        {
+          "rgb_bucket": "7b5",
+          "count": 1312
+        },
+        {
+          "rgb_bucket": "d21",
+          "count": 1054
+        },
+        {
+          "rgb_bucket": "da8",
+          "count": 686
+        },
+        {
+          "rgb_bucket": "fc4",
+          "count": 683
+        }
+      ],
+      "index": 2,
+      "text": "❤️ ⚠️ ☀️ 1️⃣ 🇨🇳 👍🏽 👨‍👩‍👧‍👦 🧑‍💻 ⭐ ✅ ❌ ｜ ✓ ❤",
+      "family": "Twemoji Mozilla",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 32.0,
+      "weight": 600.0,
+      "row_box_y": [
+        172,
+        228
+      ],
+      "overlapping_bands": [
+        [
+          181,
+          227
+        ]
+      ],
+      "shaped_tofu_glyphs": 0,
+      "shaped_families": [
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "Twemoji Mozilla",
+        "<unknown>",
+        "<unknown>",
+        "<unknown>",
+        "<unknown>",
+        "<unknown>",
+        "Twemoji Mozilla"
+      ],
+      "shaped_glyph_ids": [
+        167,
+        3,
+        111,
+        3,
+        58,
+        3,
+        6,
+        20,
+        3,
+        1830,
+        3,
+        5137,
+        3,
+        6000,
+        3,
+        11735,
+        3,
+        181,
+        3,
+        142,
+        3,
+        160,
+        3,
+        951,
+        3,
+        16272,
+        3,
+        167
+      ],
+      "shaped_is_emoji": [
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true
+      ],
+      "has_ink": true,
+      "has_chromatic_pixels": true,
+      "has_solid_color_ink": true
+    }
+  ],
+  "zoom": "evidence/screenshots/twemoji-weights-zoom.png"
+}

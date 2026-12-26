@@ -1,0 +1,568 @@
+{
+  "scenario": "colr-fixtures",
+  "screenshot": "evidence/screenshots/colr-fixtures.png",
+  "image": [
+    1250,
+    825
+  ],
+  "background_rgb": [
+    255,
+    255,
+    255
+  ],
+  "thresholds": {
+    "ink": 12,
+    "chromatic": 32,
+    "solid_color_chroma": 40,
+    "solid_color_neighbors": 6,
+    "solid_color_pixel_threshold": 20,
+    "row_layout": {
+      "padding": 24.0,
+      "gap": 12.0,
+      "line_height_factor": 1.4
+    }
+  },
+  "summary": {
+    "expected_row_count": 13,
+    "detected_band_count": 1,
+    "detected_bands": [
+      [
+        591,
+        606
+      ]
+    ],
+    "rows_with_ink": 1,
+    "rows_with_solid_color_ink": 0,
+    "rows_with_chromatic_pixels": 1,
+    "blank_rows": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      12
+    ],
+    "no_solid_color_rows": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "total_ink_pixels": 71,
+    "total_flat_color_pixels": 0,
+    "all_shaped_tofu_zero": true,
+    "ink_scanlines_outside_row_boxes": 0
+  },
+  "rows": [
+    {
+      "ink_pixels": 0,
+      "chromatic_pixels": 0,
+      "flat_color_pixels": 0,
+      "gray_pixels": 0,
+      "ink_bbox": null,
+      "mean_chromatic_rgb": null,
+      "top_colors": [],
+      "index": 0,
+      "text": "❤️",
+      "family": "Noto Color Emoji",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "row_box_y": [
+        30,
+        65
+      ],
+      "overlapping_bands": [],
+      "shaped_tofu_glyphs": 0,
+      "shaped_families": [
+        "Noto Color Emoji"
+      ],
+      "shaped_glyph_ids": [
+        3740
+      ],
+      "shaped_is_emoji": [
+        false
+      ],
+      "has_ink": false,
+      "has_chromatic_pixels": false,
+      "has_solid_color_ink": false
+    },
+    {
+      "ink_pixels": 0,
+      "chromatic_pixels": 0,
+      "flat_color_pixels": 0,
+      "gray_pixels": 0,
+      "ink_bbox": null,
+      "mean_chromatic_rgb": null,
+      "top_colors": [],
+      "index": 1,
+      "text": "⚠️",
+      "family": "Noto Color Emoji",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "row_box_y": [
+        80,
+        115
+      ],
+      "overlapping_bands": [],
+      "shaped_tofu_glyphs": 0,
+      "shaped_families": [
+        "Noto Color Emoji"
+      ],
+      "shaped_glyph_ids": [
+        3646
+      ],
+      "shaped_is_emoji": [
+        false
+      ],
+      "has_ink": false,
+      "has_chromatic_pixels": false,
+      "has_solid_color_ink": false
+    },
+    {
+      "ink_pixels": 0,
+      "chromatic_pixels": 0,
+      "flat_color_pixels": 0,
+      "gray_pixels": 0,
+      "ink_bbox": null,
+      "mean_chromatic_rgb": null,
+      "top_colors": [],
+      "index": 2,
+      "text": "☀️",
+      "family": "Noto Color Emoji",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "row_box_y": [
+        130,
+        165
+      ],
+      "overlapping_bands": [],
+      "shaped_tofu_glyphs": 0,
+      "shaped_families": [
+        "Noto Color Emoji"
+      ],
+      "shaped_glyph_ids": [
+        3588
+      ],
+      "shaped_is_emoji": [
+        false
+      ],
+      "has_ink": false,
+      "has_chromatic_pixels": false,
+      "has_solid_color_ink": false
+    },
+    {
+      "ink_pixels": 0,
+      "chromatic_pixels": 0,
+      "flat_color_pixels": 0,
+      "gray_pixels": 0,
+      "ink_bbox": null,
+      "mean_chromatic_rgb": null,
+      "top_colors": [],
+      "index": 3,
+      "text": "1️⃣",
+      "family": "Noto Color Emoji",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "row_box_y": [
+        180,
+        215
+      ],
+      "overlapping_bands": [],
+      "shaped_tofu_glyphs": 0,
+      "shaped_families": [
+        "Noto Color Emoji"
+      ],
+      "shaped_glyph_ids": [
+        20
+      ],
+      "shaped_is_emoji": [
+        false
+      ],
+      "has_ink": false,
+      "has_chromatic_pixels": false,
+      "has_solid_color_ink": false
+    },
+    {
+      "ink_pixels": 0,
+      "chromatic_pixels": 0,
+      "flat_color_pixels": 0,
+      "gray_pixels": 0,
+      "ink_bbox": null,
+      "mean_chromatic_rgb": null,
+      "top_colors": [],
+      "index": 4,
+      "text": "🇨🇳",
+      "family": "Noto Color Emoji",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "row_box_y": [
+        230,
+        265
+      ],
+      "overlapping_bands": [],
+      "shaped_tofu_glyphs": 0,
+      "shaped_families": [
+        "Noto Color Emoji"
+      ],
+      "shaped_glyph_ids": [
+        3811
+      ],
+      "shaped_is_emoji": [
+        false
+      ],
+      "has_ink": false,
+      "has_chromatic_pixels": false,
+      "has_solid_color_ink": false
+    },
+    {
+      "ink_pixels": 0,
+      "chromatic_pixels": 0,
+      "flat_color_pixels": 0,
+      "gray_pixels": 0,
+      "ink_bbox": null,
+      "mean_chromatic_rgb": null,
+      "top_colors": [],
+      "index": 5,
+      "text": "👍🏽",
+      "family": "Noto Color Emoji",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "row_box_y": [
+        280,
+        315
+      ],
+      "overlapping_bands": [],
+      "shaped_tofu_glyphs": 0,
+      "shaped_families": [
+        "Noto Color Emoji"
+      ],
+      "shaped_glyph_ids": [
+        597
+      ],
+      "shaped_is_emoji": [
+        false
+      ],
+      "has_ink": false,
+      "has_chromatic_pixels": false,
+      "has_solid_color_ink": false
+    },
+    {
+      "ink_pixels": 0,
+      "chromatic_pixels": 0,
+      "flat_color_pixels": 0,
+      "gray_pixels": 0,
+      "ink_bbox": null,
+      "mean_chromatic_rgb": null,
+      "top_colors": [],
+      "index": 6,
+      "text": "👨‍👩‍👧‍👦",
+      "family": "Noto Color Emoji",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "row_box_y": [
+        330,
+        365
+      ],
+      "overlapping_bands": [],
+      "shaped_tofu_glyphs": 0,
+      "shaped_families": [
+        "Noto Color Emoji"
+      ],
+      "shaped_glyph_ids": [
+        923
+      ],
+      "shaped_is_emoji": [
+        false
+      ],
+      "has_ink": false,
+      "has_chromatic_pixels": false,
+      "has_solid_color_ink": false
+    },
+    {
+      "ink_pixels": 0,
+      "chromatic_pixels": 0,
+      "flat_color_pixels": 0,
+      "gray_pixels": 0,
+      "ink_bbox": null,
+      "mean_chromatic_rgb": null,
+      "top_colors": [],
+      "index": 7,
+      "text": "🧑‍💻",
+      "family": "Noto Color Emoji",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "row_box_y": [
+        380,
+        415
+      ],
+      "overlapping_bands": [],
+      "shaped_tofu_glyphs": 0,
+      "shaped_families": [
+        "Noto Color Emoji"
+      ],
+      "shaped_glyph_ids": [
+        3087
+      ],
+      "shaped_is_emoji": [
+        false
+      ],
+      "has_ink": false,
+      "has_chromatic_pixels": false,
+      "has_solid_color_ink": false
+    },
+    {
+      "ink_pixels": 0,
+      "chromatic_pixels": 0,
+      "flat_color_pixels": 0,
+      "gray_pixels": 0,
+      "ink_bbox": null,
+      "mean_chromatic_rgb": null,
+      "top_colors": [],
+      "index": 8,
+      "text": "⭐",
+      "family": "Noto Color Emoji",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "row_box_y": [
+        430,
+        465
+      ],
+      "overlapping_bands": [],
+      "shaped_tofu_glyphs": 0,
+      "shaped_families": [
+        "Noto Color Emoji"
+      ],
+      "shaped_glyph_ids": [
+        3756
+      ],
+      "shaped_is_emoji": [
+        false
+      ],
+      "has_ink": false,
+      "has_chromatic_pixels": false,
+      "has_solid_color_ink": false
+    },
+    {
+      "ink_pixels": 0,
+      "chromatic_pixels": 0,
+      "flat_color_pixels": 0,
+      "gray_pixels": 0,
+      "ink_bbox": null,
+      "mean_chromatic_rgb": null,
+      "top_colors": [],
+      "index": 9,
+      "text": "✅",
+      "family": "Noto Color Emoji",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "row_box_y": [
+        480,
+        515
+      ],
+      "overlapping_bands": [],
+      "shaped_tofu_glyphs": 0,
+      "shaped_families": [
+        "Noto Color Emoji"
+      ],
+      "shaped_glyph_ids": [
+        3695
+      ],
+      "shaped_is_emoji": [
+        false
+      ],
+      "has_ink": false,
+      "has_chromatic_pixels": false,
+      "has_solid_color_ink": false
+    },
+    {
+      "ink_pixels": 0,
+      "chromatic_pixels": 0,
+      "flat_color_pixels": 0,
+      "gray_pixels": 0,
+      "ink_bbox": null,
+      "mean_chromatic_rgb": null,
+      "top_colors": [],
+      "index": 10,
+      "text": "❌",
+      "family": "Noto Color Emoji",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "row_box_y": [
+        530,
+        565
+      ],
+      "overlapping_bands": [],
+      "shaped_tofu_glyphs": 0,
+      "shaped_families": [
+        "Noto Color Emoji"
+      ],
+      "shaped_glyph_ids": [
+        3733
+      ],
+      "shaped_is_emoji": [
+        false
+      ],
+      "has_ink": false,
+      "has_chromatic_pixels": false,
+      "has_solid_color_ink": false
+    },
+    {
+      "ink_pixels": 71,
+      "chromatic_pixels": 56,
+      "flat_color_pixels": 0,
+      "gray_pixels": 15,
+      "ink_bbox": [
+        35,
+        591,
+        49,
+        606
+      ],
+      "mean_chromatic_rgb": [
+        143.0,
+        143.9,
+        150.0
+      ],
+      "top_colors": [
+        {
+          "rgb_bucket": "612",
+          "count": 3
+        },
+        {
+          "rgb_bucket": "fea",
+          "count": 2
+        },
+        {
+          "rgb_bucket": "cff",
+          "count": 2
+        },
+        {
+          "rgb_bucket": "ffc",
+          "count": 2
+        },
+        {
+          "rgb_bucket": "832",
+          "count": 2
+        },
+        {
+          "rgb_bucket": "49d",
+          "count": 2
+        }
+      ],
+      "index": 11,
+      "text": "✓",
+      "family": "Noto Color Emoji",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "row_box_y": [
+        580,
+        615
+      ],
+      "overlapping_bands": [
+        [
+          591,
+          606
+        ]
+      ],
+      "shaped_tofu_glyphs": 0,
+      "shaped_families": [
+        "<unknown>"
+      ],
+      "shaped_glyph_ids": [
+        16272
+      ],
+      "shaped_is_emoji": [
+        false
+      ],
+      "has_ink": true,
+      "has_chromatic_pixels": true,
+      "has_solid_color_ink": false
+    },
+    {
+      "ink_pixels": 0,
+      "chromatic_pixels": 0,
+      "flat_color_pixels": 0,
+      "gray_pixels": 0,
+      "ink_bbox": null,
+      "mean_chromatic_rgb": null,
+      "top_colors": [],
+      "index": 12,
+      "text": "❤",
+      "family": "Noto Color Emoji",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "row_box_y": [
+        630,
+        665
+      ],
+      "overlapping_bands": [],
+      "shaped_tofu_glyphs": 0,
+      "shaped_families": [
+        "Noto Color Emoji"
+      ],
+      "shaped_glyph_ids": [
+        3740
+      ],
+      "shaped_is_emoji": [
+        false
+      ],
+      "has_ink": false,
+      "has_chromatic_pixels": false,
+      "has_solid_color_ink": false
+    }
+  ],
+  "zoom": "evidence/screenshots/colr-fixtures-zoom.png"
+}
