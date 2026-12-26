@@ -1,0 +1,22 @@
+{
+  "runner": "Windows 11；窗口 scale_factor=1.25（125% 显示）",
+  "logical_viewport": [
+    1280.0,
+    800.0
+  ],
+  "profiles": [
+    "light",
+    "dark",
+    "light-high",
+    "dark-high"
+  ],
+  "ui_scales": [
+    1.0,
+    1.25,
+    1.5,
+    2.0
+  ],
+  "fonts": "assets/fonts/ 动态扫描全部 TTF（开窗前注册）",
+  "scene": "flat 在 BG_SURFACE 父面内；raised/overlay/modal 64×64dp 圆角 16dp clip 各含一个 accent 子块；祖先 clip 容器内含 overlay 子盒",
+  "notes": "同机同配置逐字节零容差；阴影按逻辑 dp × 应用缩放交给 GPUI BoxShadow，由 D3D11 路径按系统 DPI 重算；换 runner 需重建并逐张评审。"
+}

@@ -16,12 +16,16 @@
 //!   中断重定向、完成事件拉取、减少动态效果）与标准过渡目录 [`StandardTransition`]；
 //! - [`box_model`]：公开绘制原语 [`Box`] 与测量/排布协议（背景、边框、圆角、矩形裁剪、Hug/Fill/Fixed、
 //!   min/max、margin、裁剪与命中、基线、出流，以及 [`LeafMeasure`](box_model::LeafMeasure) 叶测量扩展点）；
-//! - `testing`（仅 `test-support` 特性；条件公开模块，故不作 intra-doc 链接）：真实窗口截图与几何读取、统一输入脚本、驻留测量；//! - [`Host`]：宿主入口，把显式主题与场景放进真实窗口运行。
+//! - `testing`（仅 `test-support` 特性；条件公开模块，故不作 intra-doc 链接）：真实窗口截图与几何读取、统一输入脚本、驻留测量；
+//! - [`Host`]：宿主入口，把显式主题与场景放进真实窗口运行。
 //!
 //! 颜色值（带 alpha 的 sRGB）、sRGB 编码值上的 source-over 合成与 WCAG 相对亮度/对比度辅助封在
 //! crate 私有的 `color` 模块里。页面与公共样式面仍然只接收 `Token<Color>`，不导出裸颜色或混合结果；
 //! `Box` 的背景与边框在渲染上下文里经 `ThemeSnapshot` 解析成该值类型后交给适配层，半透明颜色由
 //! GPUI 的 D3D11 路径在 sRGB 编码值上混合（像素探针见 `tests/color_blending.rs`）。
+//! 抬升与阴影的解析同样封在 crate 私有的 `elevation` 模块里：页面只能经
+//! [`Box::elevation`](box_model::Box::elevation) 选语义等级 token，不导出裸阴影、模糊或偏移；
+//! 适配层把解析出的多层外阴影按逻辑单位交给 GPUI 的 `BoxShadow`（`blur_radius` 即高斯 σ）。
 //!
 //! # 最小示例
 //!
@@ -67,6 +71,7 @@
 mod adapter;
 mod color;
 mod contract;
+mod elevation;
 mod error;
 mod host;
 

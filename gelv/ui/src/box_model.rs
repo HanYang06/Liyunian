@@ -25,13 +25,17 @@
 //! 出流定位；`.out_of_flow(x, y)` 是 box-model §6 的出流入口，相对包含盒 **padding box 原点** 定位。
 //! 两者都不参与兄弟测量/排布、不进入父盒 Hug 尺寸与基线；区别与适用场合见 `gelv/ui/README.md` §5/§9。
 //! 圆角只作用在盒子自己的背景与边框上，不改变矩形裁剪与命中范围（见 box-model.md §2、§5）。
+//! `.elevation(Token<Elevation>)` 按 elevation.md §2–§5 统一应用语义等级的配对表面、可选边界与
+//! 外阴影：边框颜色与背景色由等级配对决定（不允许组件把 modal 阴影与别的 surface 乱配），阴影
+//! 由适配层画在 border box 之外，不进入布局、命中、滚动范围或绘制顺序。
 
 use std::fmt;
 use std::sync::Arc;
 
-use gelv_token::{Color, Length, Token};
+use gelv_token::{Color, Elevation, Length, Token};
 
 use crate::contract::LayoutContext;
+use crate::elevation;
 use crate::geometry::{Point, Rect, Size};
 use crate::theme::Theme;
 
@@ -358,6 +362,7 @@ pub struct Box {
     pub(crate) padding: Option<Token<Length>>,
     pub(crate) background: Option<Token<Color>>,
     pub(crate) border_color: Option<Token<Color>>,
+    pub(crate) elevation: Option<Token<Elevation>>,
     pub(crate) border_width: Option<Token<Length>>,
     pub(crate) radius: Option<Token<Length>>,
     pub(crate) clip: bool,
@@ -382,6 +387,7 @@ impl fmt::Debug for Box {
             .field("padding", &self.padding)
             .field("background", &self.background)
             .field("border_color", &self.border_color)
+            .field("elevation", &self.elevation)
             .field("border_width", &self.border_width)
             .field("radius", &self.radius)
             .field("clip", &self.clip)
@@ -503,6 +509,23 @@ impl Box {
     pub fn border(mut self, color: Token<Color>, width: Token<Length>) -> Self {
         self.border_color = Some(color);
         self.border_width = Some(width);
+        self
+    }
+
+    /// 按语义抬升等级统一应用配对表面、可选边界与外阴影（`elevation.flat/raised/overlay/modal`）。
+    ///
+    /// - 背景与边框颜色来自等级 token 的配对角色（`color.bg.*` 与可选 `color.border.*`），不再使用
+    ///   `.background` / `.border` 的颜色；组件不能把 `elevation.modal` 的阴影与别的表面背景乱配。
+    /// - 等级带边界时，边框线宽按 Box 的 border token 规则取：优先用 `.border(color, width)` 里的
+    ///   线宽 token，未配置时取 `border.1`（1dp）；等级不带边界（flat）时不画边框、线宽为 0。
+    /// - 阴影画在 border box 之外，遵守本盒圆角；不被本盒 `clip` 裁掉，但会被祖先的矩形 clip 裁掉。
+    /// - 不改变 border box 尺寸、位置、命中矩形、滚动范围与绘制顺序；外层布局尺寸与未加 elevation 时
+    ///   相同。配对边框按 Box 盒模型规则参与内容内缩（与 `.border` 一致），因此内容区会按边框宽度收窄；
+    ///   Hug 尺寸也按 Box 规则包含边框。
+    /// - 同一盒多次调用时最后一次生效；边界的省略不改变本盒的 `radius`。
+    #[must_use]
+    pub fn elevation(mut self, elevation: Token<Elevation>) -> Self {
+        self.elevation = Some(elevation);
         self
     }
 
@@ -636,6 +659,8 @@ pub(crate) struct BoxPaint {
     pub(crate) padding: f64,
     /// 夹取后的圆角（dp）。
     pub(crate) radius: f64,
+    /// 解析后的语义抬升（配对表面、可选边界与阴影层）；`None` 表示未设置 elevation。
+    pub(crate) elevation: Option<elevation::ResolvedElevation>,
 }
 
 /// 排布后的 Box 子树：几何、绘制参数与子项。
@@ -991,7 +1016,10 @@ fn measure_box_inner(
     ctx: &LayoutContext<'_>,
     root: bool,
 ) -> MeasureResult {
-    let border_width = finite_len(node.border_width.map_or(0.0, |token| ctx.length_dp(token)));
+    let resolved_elevation = node
+        .elevation
+        .map(|token| elevation::resolve(ctx.theme().snapshot(), token));
+    let border_width = effective_border_width(node, resolved_elevation.as_ref(), ctx);
     let padding = finite_len(node.padding.map_or(0.0, |token| ctx.length_dp(token)));
     let inset = border_width + padding;
     let outer = OuterBounds::resolve(node, constraints, ctx);
@@ -1247,6 +1275,31 @@ fn arrange_explicit_children(
         .collect()
 }
 
+/// elevation 下的有效边框线宽（dp）。
+///
+/// 设置 elevation 时，背景与边框颜色只来自等级配对；边框线宽用 Box 的 border token 规则：
+/// 等级带边框时取 `.border` 配置的线宽 token，未配置时取 `border.1`（1dp）；等级没有边框（flat）
+/// 时线宽为 0，避免把不配对的 `.border` 带进几何。未设置 elevation 时按原来的 `.border` 线宽。
+fn effective_border_width(
+    node: &Box,
+    resolved_elevation: Option<&elevation::ResolvedElevation>,
+    ctx: &LayoutContext<'_>,
+) -> f64 {
+    match resolved_elevation {
+        Some(resolved) => {
+            if resolved.border.is_some() {
+                finite_len(node.border_width.map_or_else(
+                    || ctx.length_dp(crate::tokens::BORDER_1),
+                    |token| ctx.length_dp(token),
+                ))
+            } else {
+                0.0
+            }
+        }
+        None => finite_len(node.border_width.map_or(0.0, |token| ctx.length_dp(token))),
+    }
+}
+
 /// 按给定最终 border box 排布一个盒子及其子树；子项排列钩子存在时交给钩子，否则用显式定位。
 pub(crate) fn arrange_box(
     node: &Box,
@@ -1268,7 +1321,10 @@ pub(crate) fn arrange_box(
         0.0
     };
     let border_box = Rect::new(origin_x, origin_y, width, height);
-    let border_width = finite_len(node.border_width.map_or(0.0, |token| ctx.length_dp(token)));
+    let resolved_elevation = node
+        .elevation
+        .map(|token| elevation::resolve(ctx.theme().snapshot(), token));
+    let border_width = effective_border_width(node, resolved_elevation.as_ref(), ctx);
     let padding = finite_len(node.padding.map_or(0.0, |token| ctx.length_dp(token)));
     let padding_box = border_box.inset(border_width);
     let content_box = padding_box.inset(padding);
@@ -1277,12 +1333,18 @@ pub(crate) fn arrange_box(
     let hit_rect = hit_rect_for(border_box, inherited_clip);
     let raw_radius = finite_len(node.radius.map_or(0.0, |token| ctx.length_dp(token)));
     let radius = raw_radius.clamp(0.0, width.min(height) / 2.0);
+    let (background, border_color) = if resolved_elevation.is_some() {
+        (None, None)
+    } else {
+        (node.background, node.border_color)
+    };
     let paint = BoxPaint {
-        background: node.background,
-        border_color: node.border_color,
+        background,
+        border_color,
         border_width,
         padding,
         radius,
+        elevation: resolved_elevation,
     };
     let children = if let Some(child_layout) = &node.layout {
         child_layout.arrange(&node.children, content_box, effective_clip, ctx)

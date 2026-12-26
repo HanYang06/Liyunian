@@ -1,0 +1,11 @@
+error[E0603]: module `elevation` is private
+ --> tests/ui/fail_elevation_private.rs:2:14
+  |
+2 | use gelv_ui::elevation;
+  |              ^^^^^^^^^ private module
+  |
+note: the module `elevation` is defined here
+ --> src/lib.rs
+  |
+  | mod elevation;
+  | ^^^^^^^^^^^^^

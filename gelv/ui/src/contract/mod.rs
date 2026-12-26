@@ -65,7 +65,6 @@ impl<'a> RenderContext<'a> {
     }
 
     /// 应用缩放：token dp → 窗口逻辑像素的倍数（`UiScale / 系统 DPI`）。
-    #[allow(dead_code)]
     pub(crate) fn app_scale(&self) -> f64 {
         self.ui_scale.app_scale_f64(self.system_scale)
     }
@@ -81,6 +80,14 @@ impl<'a> RenderContext<'a> {
     /// 角色解析集中在 `color::resolve`：页面不接触这个值类型，绘制分支只用它做转换与混合。
     pub(crate) fn color(&self, token: Token<Color>) -> Srgb {
         color::resolve(self.theme.snapshot(), token)
+    }
+
+    /// 把阴影长度（dp）换算成 GPUI 窗口逻辑像素（不吸附物理像素）。
+    ///
+    /// 偏移、高斯标准差 σ 与 spread 都用这一条换算：`dp × 应用缩放`，GPUI 的 D3D11 路径再按
+    /// 系统 DPI 还原到物理像素，即 `dp × UiScale.effective`；100%–200% 缩放下每次按逻辑单位重算。
+    pub(crate) fn shadow_logical_px(&self, dp: f64) -> f32 {
+        crate::elevation::shadow_logical_px(dp, self.app_scale())
     }
 
     /// 布局上下文（dp 视口 + 主题）；测量/排布阶段只读它，不读坐标。
@@ -153,8 +160,7 @@ impl<'a> LayoutContext<'a> {
         Self { theme, viewport_dp }
     }
 
-    /// 当前主题（供后续测量原语读取已解析的值）。
-    #[allow(dead_code)]
+    /// 当前主题（供测量/排布阶段读取已解析的值，例如在排布时解析 elevation 配对）。
     pub(crate) fn theme(&self) -> &'a Theme {
         self.theme
     }
