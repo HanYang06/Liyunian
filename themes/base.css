@@ -7,10 +7,10 @@
  *
  * 标量数值取自 theme-metrics.md §5、motion.md §2、overlays.md §3.1 与
  * layout-responsive.md §8.2 的初版刻度，未改动任何初值。颜色在各 profile
- * 文件中定义；font.* 与 type.* 由后续任务补入。border.hairline 由渲染适配层
+ * 文件中定义；font.* 由后续字体任务补入，type.* 排版角色见文件末尾。border.hairline 由渲染适配层
  * 按 1 物理像素解释，是保留语义，不写进主题文件。
  *
- * 文件末尾的 elevation.* 四级配方按 elevation.md §2–§4 写成复合值：阴影
+ * elevation.* 四级配方按 elevation.md §2–§4 写成复合值：阴影
  * 几何在四个 profile 间共享，明暗与对比度差异由 color.shadow.* 的 alpha
  * 处理；surface、border 与阴影 color 全部引用颜色角色，不内联色值。
  */
@@ -118,5 +118,61 @@
         ],
         surface: var(--color-bg-modal),
         border: var(--color-border-subtle)
+    );
+
+    /*
+     * 排版角色（typography.md §3）：七个 TextStyle 复合值，四个 profile 共用。
+     * 字号、行高与字重按文档初版刻度，tracking 统一为 0dp。
+     * font_family 引用 font.* 字体角色：code 用 font.mono，其余用 font.ui；
+     * font.ui 与 font.mono 由后续字体任务写入本文件，二者落盘前主题不能完整 prepare。
+     */
+    --type-heading: text-style(
+        font_family: var(--font-ui),
+        font_size: 22dp,
+        font_weight: 600,
+        line_height: 32dp,
+        tracking: 0dp
+    );
+    --type-title: text-style(
+        font_family: var(--font-ui),
+        font_size: 16dp,
+        font_weight: 600,
+        line_height: 24dp,
+        tracking: 0dp
+    );
+    --type-body: text-style(
+        font_family: var(--font-ui),
+        font_size: 14dp,
+        font_weight: 400,
+        line_height: 22dp,
+        tracking: 0dp
+    );
+    --type-bodystrong: text-style(
+        font_family: var(--font-ui),
+        font_size: 14dp,
+        font_weight: 600,
+        line_height: 22dp,
+        tracking: 0dp
+    );
+    --type-label: text-style(
+        font_family: var(--font-ui),
+        font_size: 13dp,
+        font_weight: 500,
+        line_height: 18dp,
+        tracking: 0dp
+    );
+    --type-caption: text-style(
+        font_family: var(--font-ui),
+        font_size: 12dp,
+        font_weight: 400,
+        line_height: 18dp,
+        tracking: 0dp
+    );
+    --type-code: text-style(
+        font_family: var(--font-mono),
+        font_size: 13dp,
+        font_weight: 400,
+        line_height: 20dp,
+        tracking: 0dp
     );
 }
