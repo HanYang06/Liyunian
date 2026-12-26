@@ -1,0 +1,610 @@
+{
+  "all_pass": true,
+  "checks": [
+    {
+      "name": "css_json_toml_same_scalars",
+      "pass": true,
+      "detail": {
+        "css": {
+          "source_kind": "css",
+          "color_bg_canvas": "#f2f0ebff",
+          "space_3_dp": 8.0,
+          "radius_4_dp": 8.0,
+          "duration_fast_ms": 90.0,
+          "opacity_4": 0.5,
+          "font_ui": [
+            "Inter",
+            "Noto Sans SC",
+            "sans-serif"
+          ]
+        },
+        "json": {
+          "source_kind": "json",
+          "color_bg_canvas": "#f2f0ebff",
+          "space_3_dp": 8.0,
+          "radius_4_dp": 8.0,
+          "duration_fast_ms": 90.0,
+          "opacity_4": 0.5,
+          "font_ui": [
+            "Inter",
+            "Noto Sans SC",
+            "sans-serif"
+          ]
+        },
+        "toml": {
+          "source_kind": "toml",
+          "color_bg_canvas": "#f2f0ebff",
+          "space_3_dp": 8.0,
+          "radius_4_dp": 8.0,
+          "duration_fast_ms": 90.0,
+          "opacity_4": 0.5,
+          "font_ui": [
+            "Inter",
+            "Noto Sans SC",
+            "sans-serif"
+          ]
+        }
+      }
+    },
+    {
+      "name": "four_profiles_prepare_with_real_font_roles",
+      "pass": true,
+      "detail": [
+        {
+          "easing_standard_cubic_bezier": [
+            0.2,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "font_ui": [
+            "Inter",
+            "Noto Sans SC",
+            "Noto Sans Math",
+            "Noto Sans Symbols 2",
+            "Noto Color Emoji",
+            "Noto Emoji",
+            "Segoe UI Symbol",
+            "Segoe UI Emoji",
+            "Microsoft YaHei UI",
+            "SimSun-ExtB",
+            "sans-serif"
+          ],
+          "font_mono": [
+            "JetBrains Mono",
+            "Noto Sans SC",
+            "Noto Sans Math",
+            "Noto Sans Symbols 2",
+            "Noto Color Emoji",
+            "Noto Emoji",
+            "Consolas",
+            "Segoe UI Symbol",
+            "Segoe UI Emoji",
+            "Microsoft YaHei UI",
+            "SimSun-ExtB",
+            "monospace"
+          ],
+          "font_emoji_first": "Noto Color Emoji",
+          "type_refs_resolve_to_font_roles": true,
+          "profile": "light",
+          "canvas": "#f2f0ebff",
+          "surface": "#fbfaf8ff",
+          "accent": "#2d5bb8ff",
+          "text_primary": "#1d1b18ff",
+          "space_5_dp": 16.0,
+          "radius_4_dp": 8.0,
+          "font_ui_first": "Inter",
+          "type_body_size_dp": 14.0,
+          "type_body_line_height_dp": 22.0,
+          "elevation_raised_shadows": 2,
+          "elevation_raised_surface_matches": true,
+          "elevation_raised_border_matches": true,
+          "elevation_raised_contact_matches": true,
+          "references_resolve": {
+            "onaccent": true,
+            "inverse": true,
+            "ringoffset": true
+          },
+          "ok": true
+        },
+        {
+          "easing_standard_cubic_bezier": [
+            0.2,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "font_ui": [
+            "Inter",
+            "Noto Sans SC",
+            "Noto Sans Math",
+            "Noto Sans Symbols 2",
+            "Noto Color Emoji",
+            "Noto Emoji",
+            "Segoe UI Symbol",
+            "Segoe UI Emoji",
+            "Microsoft YaHei UI",
+            "SimSun-ExtB",
+            "sans-serif"
+          ],
+          "font_mono": [
+            "JetBrains Mono",
+            "Noto Sans SC",
+            "Noto Sans Math",
+            "Noto Sans Symbols 2",
+            "Noto Color Emoji",
+            "Noto Emoji",
+            "Consolas",
+            "Segoe UI Symbol",
+            "Segoe UI Emoji",
+            "Microsoft YaHei UI",
+            "SimSun-ExtB",
+            "monospace"
+          ],
+          "font_emoji_first": "Noto Color Emoji",
+          "type_refs_resolve_to_font_roles": true,
+          "profile": "dark",
+          "canvas": "#111110ff",
+          "surface": "#1b1a17ff",
+          "accent": "#7aa2ffff",
+          "text_primary": "#f2f0eaff",
+          "space_5_dp": 16.0,
+          "radius_4_dp": 8.0,
+          "font_ui_first": "Inter",
+          "type_body_size_dp": 14.0,
+          "type_body_line_height_dp": 22.0,
+          "elevation_raised_shadows": 2,
+          "elevation_raised_surface_matches": true,
+          "elevation_raised_border_matches": true,
+          "elevation_raised_contact_matches": true,
+          "references_resolve": {
+            "onaccent": true,
+            "inverse": true,
+            "ringoffset": true
+          },
+          "ok": true
+        },
+        {
+          "easing_standard_cubic_bezier": [
+            0.2,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "font_ui": [
+            "Inter",
+            "Noto Sans SC",
+            "Noto Sans Math",
+            "Noto Sans Symbols 2",
+            "Noto Color Emoji",
+            "Noto Emoji",
+            "Segoe UI Symbol",
+            "Segoe UI Emoji",
+            "Microsoft YaHei UI",
+            "SimSun-ExtB",
+            "sans-serif"
+          ],
+          "font_mono": [
+            "JetBrains Mono",
+            "Noto Sans SC",
+            "Noto Sans Math",
+            "Noto Sans Symbols 2",
+            "Noto Color Emoji",
+            "Noto Emoji",
+            "Consolas",
+            "Segoe UI Symbol",
+            "Segoe UI Emoji",
+            "Microsoft YaHei UI",
+            "SimSun-ExtB",
+            "monospace"
+          ],
+          "font_emoji_first": "Noto Color Emoji",
+          "type_refs_resolve_to_font_roles": true,
+          "profile": "light-high",
+          "canvas": "#ffffffff",
+          "surface": "#ffffffff",
+          "accent": "#143f8fff",
+          "text_primary": "#000000ff",
+          "space_5_dp": 16.0,
+          "radius_4_dp": 8.0,
+          "font_ui_first": "Inter",
+          "type_body_size_dp": 14.0,
+          "type_body_line_height_dp": 22.0,
+          "elevation_raised_shadows": 2,
+          "elevation_raised_surface_matches": true,
+          "elevation_raised_border_matches": true,
+          "elevation_raised_contact_matches": true,
+          "references_resolve": {
+            "onaccent": true,
+            "inverse": true,
+            "ringoffset": true
+          },
+          "ok": true
+        },
+        {
+          "easing_standard_cubic_bezier": [
+            0.2,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "font_ui": [
+            "Inter",
+            "Noto Sans SC",
+            "Noto Sans Math",
+            "Noto Sans Symbols 2",
+            "Noto Color Emoji",
+            "Noto Emoji",
+            "Segoe UI Symbol",
+            "Segoe UI Emoji",
+            "Microsoft YaHei UI",
+            "SimSun-ExtB",
+            "sans-serif"
+          ],
+          "font_mono": [
+            "JetBrains Mono",
+            "Noto Sans SC",
+            "Noto Sans Math",
+            "Noto Sans Symbols 2",
+            "Noto Color Emoji",
+            "Noto Emoji",
+            "Consolas",
+            "Segoe UI Symbol",
+            "Segoe UI Emoji",
+            "Microsoft YaHei UI",
+            "SimSun-ExtB",
+            "monospace"
+          ],
+          "font_emoji_first": "Noto Color Emoji",
+          "type_refs_resolve_to_font_roles": true,
+          "profile": "dark-high",
+          "canvas": "#0d0d0dff",
+          "surface": "#161616ff",
+          "accent": "#9dc0ffff",
+          "text_primary": "#ffffffff",
+          "space_5_dp": 16.0,
+          "radius_4_dp": 8.0,
+          "font_ui_first": "Inter",
+          "type_body_size_dp": 14.0,
+          "type_body_line_height_dp": 22.0,
+          "elevation_raised_shadows": 2,
+          "elevation_raised_surface_matches": true,
+          "elevation_raised_border_matches": true,
+          "elevation_raised_contact_matches": true,
+          "references_resolve": {
+            "onaccent": true,
+            "inverse": true,
+            "ringoffset": true
+          },
+          "ok": true
+        }
+      ]
+    },
+    {
+      "name": "mount_order_later_overrides_earlier",
+      "pass": true,
+      "detail": {
+        "normal": {
+          "accent": "#2d5bb8ff",
+          "space_5_dp": 16.0,
+          "radius_4_dp": 8.0
+        },
+        "override_last": {
+          "accent": "#b45309ff",
+          "space_5_dp": 20.0,
+          "radius_4_dp": 16.0
+        },
+        "override_first_then_light": {
+          "accent": "#2d5bb8ff",
+          "space_5_dp": 16.0,
+          "radius_4_dp": 8.0
+        }
+      }
+    },
+    {
+      "name": "prepare_rejects_missing_token",
+      "pass": true,
+      "detail": {
+        "stage": "prepare",
+        "message": "required token is missing",
+        "key": "color.does.not.exist",
+        "expected_type": "Color",
+        "raw_summary": null
+      }
+    },
+    {
+      "name": "prepare_rejects_missing_reference_target",
+      "pass": true,
+      "detail": {
+        "stage": "merge",
+        "message": "reference target `font.ui` is missing (reached from `type.body`)",
+        "key": "type.body",
+        "expected_type": "TextStyle",
+        "raw_summary": "text-style with 5 field(s)"
+      }
+    },
+    {
+      "name": "prepare_rejects_wrong_type",
+      "pass": true,
+      "detail": {
+        "stage": "prepare",
+        "message": "length must use the `dp` unit (for example `8dp`), got `#f2f0eb`",
+        "key": "color.bg.canvas",
+        "expected_type": "Length",
+        "raw_summary": "string \"#f2f0eb\""
+      }
+    },
+    {
+      "name": "json_source_rejects_wrong_type",
+      "pass": true,
+      "detail": {
+        "stage": "prepare",
+        "message": "expected a hex color string (#RRGGBB or #RRGGBBAA), got number 42",
+        "key": "color.bg.canvas",
+        "expected_type": "Color",
+        "raw_summary": "number 42"
+      }
+    },
+    {
+      "name": "override_changes_exactly_expected_tokens",
+      "pass": true,
+      "detail": {
+        "override_css": ":root {\n    --color-accent-default: #b45309;\n    --color-accent-hover: #92400e;\n    --space-5: 20dp;\n    --radius-4: 16dp;\n}",
+        "changed_color_tokens": [
+          "color.accent.default",
+          "color.accent.hover"
+        ],
+        "changed_length_tokens": [
+          "space.5",
+          "radius.4"
+        ],
+        "derived_text_onaccent_followed": false,
+        "expected_changed": [
+          "color.accent.default",
+          "color.accent.hover",
+          "space.5",
+          "radius.4"
+        ]
+      }
+    },
+    {
+      "name": "light_and_dark_differ_in_all_color_tokens",
+      "pass": true,
+      "detail": {
+        "differing": 39,
+        "total": 39
+      }
+    }
+  ],
+  "profiles": [
+    {
+      "easing_standard_cubic_bezier": [
+        0.2,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "font_ui": [
+        "Inter",
+        "Noto Sans SC",
+        "Noto Sans Math",
+        "Noto Sans Symbols 2",
+        "Noto Color Emoji",
+        "Noto Emoji",
+        "Segoe UI Symbol",
+        "Segoe UI Emoji",
+        "Microsoft YaHei UI",
+        "SimSun-ExtB",
+        "sans-serif"
+      ],
+      "font_mono": [
+        "JetBrains Mono",
+        "Noto Sans SC",
+        "Noto Sans Math",
+        "Noto Sans Symbols 2",
+        "Noto Color Emoji",
+        "Noto Emoji",
+        "Consolas",
+        "Segoe UI Symbol",
+        "Segoe UI Emoji",
+        "Microsoft YaHei UI",
+        "SimSun-ExtB",
+        "monospace"
+      ],
+      "font_emoji_first": "Noto Color Emoji",
+      "type_refs_resolve_to_font_roles": true,
+      "profile": "light",
+      "canvas": "#f2f0ebff",
+      "surface": "#fbfaf8ff",
+      "accent": "#2d5bb8ff",
+      "text_primary": "#1d1b18ff",
+      "space_5_dp": 16.0,
+      "radius_4_dp": 8.0,
+      "font_ui_first": "Inter",
+      "type_body_size_dp": 14.0,
+      "type_body_line_height_dp": 22.0,
+      "elevation_raised_shadows": 2,
+      "elevation_raised_surface_matches": true,
+      "elevation_raised_border_matches": true,
+      "elevation_raised_contact_matches": true,
+      "references_resolve": {
+        "onaccent": true,
+        "inverse": true,
+        "ringoffset": true
+      },
+      "ok": true
+    },
+    {
+      "easing_standard_cubic_bezier": [
+        0.2,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "font_ui": [
+        "Inter",
+        "Noto Sans SC",
+        "Noto Sans Math",
+        "Noto Sans Symbols 2",
+        "Noto Color Emoji",
+        "Noto Emoji",
+        "Segoe UI Symbol",
+        "Segoe UI Emoji",
+        "Microsoft YaHei UI",
+        "SimSun-ExtB",
+        "sans-serif"
+      ],
+      "font_mono": [
+        "JetBrains Mono",
+        "Noto Sans SC",
+        "Noto Sans Math",
+        "Noto Sans Symbols 2",
+        "Noto Color Emoji",
+        "Noto Emoji",
+        "Consolas",
+        "Segoe UI Symbol",
+        "Segoe UI Emoji",
+        "Microsoft YaHei UI",
+        "SimSun-ExtB",
+        "monospace"
+      ],
+      "font_emoji_first": "Noto Color Emoji",
+      "type_refs_resolve_to_font_roles": true,
+      "profile": "dark",
+      "canvas": "#111110ff",
+      "surface": "#1b1a17ff",
+      "accent": "#7aa2ffff",
+      "text_primary": "#f2f0eaff",
+      "space_5_dp": 16.0,
+      "radius_4_dp": 8.0,
+      "font_ui_first": "Inter",
+      "type_body_size_dp": 14.0,
+      "type_body_line_height_dp": 22.0,
+      "elevation_raised_shadows": 2,
+      "elevation_raised_surface_matches": true,
+      "elevation_raised_border_matches": true,
+      "elevation_raised_contact_matches": true,
+      "references_resolve": {
+        "onaccent": true,
+        "inverse": true,
+        "ringoffset": true
+      },
+      "ok": true
+    },
+    {
+      "easing_standard_cubic_bezier": [
+        0.2,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "font_ui": [
+        "Inter",
+        "Noto Sans SC",
+        "Noto Sans Math",
+        "Noto Sans Symbols 2",
+        "Noto Color Emoji",
+        "Noto Emoji",
+        "Segoe UI Symbol",
+        "Segoe UI Emoji",
+        "Microsoft YaHei UI",
+        "SimSun-ExtB",
+        "sans-serif"
+      ],
+      "font_mono": [
+        "JetBrains Mono",
+        "Noto Sans SC",
+        "Noto Sans Math",
+        "Noto Sans Symbols 2",
+        "Noto Color Emoji",
+        "Noto Emoji",
+        "Consolas",
+        "Segoe UI Symbol",
+        "Segoe UI Emoji",
+        "Microsoft YaHei UI",
+        "SimSun-ExtB",
+        "monospace"
+      ],
+      "font_emoji_first": "Noto Color Emoji",
+      "type_refs_resolve_to_font_roles": true,
+      "profile": "light-high",
+      "canvas": "#ffffffff",
+      "surface": "#ffffffff",
+      "accent": "#143f8fff",
+      "text_primary": "#000000ff",
+      "space_5_dp": 16.0,
+      "radius_4_dp": 8.0,
+      "font_ui_first": "Inter",
+      "type_body_size_dp": 14.0,
+      "type_body_line_height_dp": 22.0,
+      "elevation_raised_shadows": 2,
+      "elevation_raised_surface_matches": true,
+      "elevation_raised_border_matches": true,
+      "elevation_raised_contact_matches": true,
+      "references_resolve": {
+        "onaccent": true,
+        "inverse": true,
+        "ringoffset": true
+      },
+      "ok": true
+    },
+    {
+      "easing_standard_cubic_bezier": [
+        0.2,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "font_ui": [
+        "Inter",
+        "Noto Sans SC",
+        "Noto Sans Math",
+        "Noto Sans Symbols 2",
+        "Noto Color Emoji",
+        "Noto Emoji",
+        "Segoe UI Symbol",
+        "Segoe UI Emoji",
+        "Microsoft YaHei UI",
+        "SimSun-ExtB",
+        "sans-serif"
+      ],
+      "font_mono": [
+        "JetBrains Mono",
+        "Noto Sans SC",
+        "Noto Sans Math",
+        "Noto Sans Symbols 2",
+        "Noto Color Emoji",
+        "Noto Emoji",
+        "Consolas",
+        "Segoe UI Symbol",
+        "Segoe UI Emoji",
+        "Microsoft YaHei UI",
+        "SimSun-ExtB",
+        "monospace"
+      ],
+      "font_emoji_first": "Noto Color Emoji",
+      "type_refs_resolve_to_font_roles": true,
+      "profile": "dark-high",
+      "canvas": "#0d0d0dff",
+      "surface": "#161616ff",
+      "accent": "#9dc0ffff",
+      "text_primary": "#ffffffff",
+      "space_5_dp": 16.0,
+      "radius_4_dp": 8.0,
+      "font_ui_first": "Inter",
+      "type_body_size_dp": 14.0,
+      "type_body_line_height_dp": 22.0,
+      "elevation_raised_shadows": 2,
+      "elevation_raised_surface_matches": true,
+      "elevation_raised_border_matches": true,
+      "elevation_raised_contact_matches": true,
+      "references_resolve": {
+        "onaccent": true,
+        "inverse": true,
+        "ringoffset": true
+      },
+      "ok": true
+    }
+  ]
+}
+wrote D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\precheck\../evidence\arena\analysis\tokens.json

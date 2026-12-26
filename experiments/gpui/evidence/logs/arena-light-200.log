@@ -1,0 +1,25 @@
+{
+  "mode": "shot",
+  "out": "light-200",
+  "screenshot": "D:\\Project\\Liyunian-worktrees\\m3-gpui-arena\\experiments\\gpui\\precheck\\../evidence\\arena\\screenshots\\light-200.png",
+  "profile": "light",
+  "ui_scale": 2.0,
+  "scale_factor": 1.25,
+  "viewport_logical": {
+    "w": 1280.0,
+    "h": 800.0
+  },
+  "window_bounds_logical": {
+    "x": 128.0,
+    "y": 20.0,
+    "w": 1280.0,
+    "h": 800.0
+  },
+  "image": {
+    "w": 1600,
+    "h": 1000
+  },
+  "selected": 0,
+  "rows_built": 60,
+  "wheel_steps": 0
+}

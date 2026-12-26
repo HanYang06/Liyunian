@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use anyhow::Context as _;
 use gpui::App;
 
+pub mod arena;
 pub mod input_example;
 
 /// 预检使用的固定字体文件（Noto Sans SC 可变字体，OFL 许可，本机 Windows 自带）。

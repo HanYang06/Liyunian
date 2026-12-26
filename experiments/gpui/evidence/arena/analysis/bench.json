@@ -1,0 +1,62 @@
+{
+  "mode": "bench",
+  "out": "bench",
+  "profile": "light",
+  "ui_scale": 1.0,
+  "typing": {
+    "description": "40 次合成按键（a/backspace 交替，经 dispatch_keystroke 进入 TextInput 的 IME/替换路径）从 dispatch 到 on_next_frame 回调的毫秒延迟（含 GPUI 帧调度/呈现等待）",
+    "latency_ms": {
+      "count": 40,
+      "avg": 6.858412499999998,
+      "p50": 7.3408,
+      "p95": 9.9802,
+      "max": 10.2901,
+      "min": 1.6287
+    },
+    "capture_len_initial": 0,
+    "capture_len_max_during_typing": 1,
+    "capture_len_final": 0,
+    "typing_reached_input": true
+  },
+  "frame_cadence": {
+    "description": "连续失效重绘时相邻 on_next_frame 回调的间隔（每帧回调内自查并 refresh），反映 GPUI 在本机的绘制节拍",
+    "frames_requested": 48,
+    "frames_seen": 48,
+    "interval_ms": {
+      "count": 47,
+      "avg": 16.682602127659578,
+      "p50": 16.732400000000013,
+      "p95": 17.46510000000012,
+      "max": 19.202600000000075,
+      "min": 13.964699999999993
+    }
+  },
+  "scroll": {
+    "description": "48 步滚动（每步 -90px，作用于收件箱列表），dispatch→帧回调延迟与帧回调间隔；frame_interval_ms 含测量脚本每步等待 4ms 与 1ms 轮询的唤醒开销，纯帧节拍见 frame_cadence",
+    "steps": 48,
+    "delta_px_per_step": -90.0,
+    "latency_ms": {
+      "count": 48,
+      "avg": 7.717325,
+      "p50": 8.2823,
+      "p95": 14.0113,
+      "max": 15.9843,
+      "min": 0.1799
+    },
+    "frame_interval_ms": {
+      "count": 47,
+      "avg": 31.912438297872352,
+      "p50": 33.149099999999976,
+      "p95": 34.55840000000012,
+      "max": 49.801099999999906,
+      "min": 17.3827
+    },
+    "rows_built_total": 663,
+    "rows_built_per_frame_avg": 13.8125
+  },
+  "jump_to_9000": {
+    "latency_ms": 1.1488,
+    "rows_built": 13,
+    "selected_after_jump": 9000
+  }
+}

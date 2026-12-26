@@ -1,0 +1,25 @@
+{
+  "mode": "shot",
+  "out": "light-compact-bottom",
+  "screenshot": "D:\\Project\\Liyunian-worktrees\\m3-gpui-arena\\experiments\\gpui\\precheck\\../evidence\\arena\\screenshots\\light-compact-bottom.png",
+  "profile": "light",
+  "ui_scale": 1.0,
+  "scale_factor": 1.25,
+  "viewport_logical": {
+    "w": 600.0,
+    "h": 800.0
+  },
+  "window_bounds_logical": {
+    "x": 468.0,
+    "y": 20.0,
+    "w": 600.0,
+    "h": 800.0
+  },
+  "image": {
+    "w": 750,
+    "h": 1000
+  },
+  "selected": 0,
+  "rows_built": 0,
+  "wheel_steps": 80
+}

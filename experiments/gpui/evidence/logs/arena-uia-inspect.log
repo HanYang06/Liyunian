@@ -1,0 +1,23 @@
+window: name=Gelv Arena - GPUI pid=31688 rect=151,-13,1618,1047
+[PASS] initial_application_label 
+[PASS] initial_reader_group 
+[PASS] initial_no_static_text_nodes GPUI 0.3.0 仅暴露带 role/aria_label 的节点，观察项
+[PASS] initial_first_item_selected 
+[PASS] initial_list_role 
+[PASS] initial_first_list_item 
+[PASS] initial_palette_button 
+[PASS] initial_delete_button 
+[PASS] initial_input_edit 
+[PASS] initial_profile_tabs 
+[PASS] palette_opened_event 
+[PASS] palette_dialog_visible 
+[PASS] palette_is_separate_uia_window Role::Dialog 在 UIA 树里表现为顶层 Window
+[PASS] palette_commands_present 
+[PASS] dark_profile_command_event 
+[PASS] palette_closed_after_command 
+[PASS] modal_opened_event 
+[PASS] modal_dialog_visible 
+[PASS] modal_is_separate_uia_window 
+[PASS] modal_closed_event 
+[PASS] modal_removed_after_cancel 
+UIA checks: 21 total, 0 failed
