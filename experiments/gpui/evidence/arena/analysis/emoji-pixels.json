@@ -1,0 +1,63 @@
+{
+  "mode": "pixels",
+  "out": "emoji-pixels",
+  "screenshot": "D:\\Project\\Liyunian-worktrees\\m3-gpui-arena\\experiments\\gpui\\evidence\\arena\\screenshots\\light-100.png",
+  "image_size": [
+    1600,
+    1000
+  ],
+  "reader_column_x": [
+    414,
+    1140
+  ],
+  "scan_y": [
+    262,
+    368
+  ],
+  "text_bands": [
+    [
+      280,
+      300
+    ],
+    [
+      324,
+      343
+    ]
+  ],
+  "ui_chain_line": {
+    "y_band": [
+      280,
+      300
+    ],
+    "ink_pixels": 3343,
+    "vivid_colored_components": [
+      {
+        "area_px": 62,
+        "bbox": [
+          733,
+          282,
+          740,
+          290
+        ],
+        "mean_rgb": [
+          242,
+          182,
+          66
+        ]
+      }
+    ],
+    "description": "邮件正文中的“Emoji 夹具”行，走 type.body → font.ui 链"
+  },
+  "emoji_role_line": {
+    "y_band": [
+      324,
+      343
+    ],
+    "label_end_x": 689,
+    "ink_pixels": 1553,
+    "ink_pixels_right_of_label": 0,
+    "vivid_colored_components_right_of_label": [],
+    "description": "“Emoji 角色（font.emoji 链）”行；标签右侧应出现 emoji，墨迹为 0 表示完全没有画出字形"
+  },
+  "notes": "墨迹 = 与白色背景任一通道差 > 24 的像素；彩色字形 = 色度 ≥ 70 的连通块（面积 ≥ 15），含完整 3×3 实心区域且平均色色度 ≥ 100、最亮通道 ≥ 200；该条件在正文对照行/标签行均不误中。"
+}

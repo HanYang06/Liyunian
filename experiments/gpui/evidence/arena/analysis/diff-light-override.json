@@ -1,0 +1,20 @@
+{
+  "mode": "diff",
+  "out": "diff-light-override",
+  "a": "D:\\Project\\Liyunian-worktrees\\m3-gpui-arena\\experiments\\gpui\\evidence\\arena\\screenshots\\light-100.png",
+  "b": "D:\\Project\\Liyunian-worktrees\\m3-gpui-arena\\experiments\\gpui\\evidence\\arena\\screenshots\\light-override.png",
+  "same_size": true,
+  "a_size": [
+    1600,
+    1000
+  ],
+  "b_size": [
+    1600,
+    1000
+  ],
+  "total_pixels": 1600000,
+  "diff_pixels": 251435,
+  "diff_ratio": 0.157146875,
+  "max_channel_diff": 246,
+  "sum_abs_channel_diff": 55631529
+}

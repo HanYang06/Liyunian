@@ -1,0 +1,74 @@
+PASS  tokens.all_pass  
+PASS  tokens.css_json_toml_same_scalars  
+PASS  tokens.four_profiles_prepare_with_real_font_roles  
+PASS  tokens.mount_order_later_overrides_earlier  
+PASS  tokens.prepare_rejects_missing_token  
+PASS  tokens.prepare_rejects_missing_reference_target  
+PASS  tokens.prepare_rejects_wrong_type  
+PASS  tokens.json_source_rejects_wrong_type  
+PASS  tokens.override_changes_exactly_expected_tokens  
+PASS  tokens.light_and_dark_differ_in_all_color_tokens  
+PASS  fonts.probe_ran  
+PASS  fonts.weight_distinct.Inter  213.98/215.94/217.87
+PASS  fonts.weight_distinct.Noto_Sans_SC  211.89/216.24/219.02
+PASS  fonts.weight_distinct.JetBrains_Mono  182.4/182.4/182.4
+PASS  fonts.emoji_fixture_no_tofu  tofu=0
+PASS  fonts.ui_chain_any_emoji_flag  ui_chain_any_is_emoji=True
+PASS  fonts.packaged_noto_fallbacks_unused_in_ui_chain  ui_chain_used=Inter,Segoe UI Symbol,Segoe UI Emoji
+PASS  fonts.emoji_role_primary_noto_color_emoji  emoji_role_used=Noto Color Emoji,Noto Sans SC
+PASS  fonts.emoji_role_no_tofu  tofu=0
+PASS  fonts.legacy_weight_family_names_absent  present=
+PASS  fonts.cjk_falls_back_to_noto_sans_sc  cjk_families=Inter,Noto Sans SC
+PASS  fonts.cjk_no_tofu  tofu=0
+PASS  fonts.cjk_fallback_weight_follows  li_glyph_bounds_h_20px=16.82/17.04/17.16
+PASS  fonts.weight_distinct_signals_recorded  Inter:advance_width+h_glyph_bounds; Noto Sans SC:advance_width+h_glyph_bounds; JetBrains Mono:h_glyph_bounds
+PASS  shot.light-100  
+PASS  shot.dark-100  
+PASS  shot.light-high-100  
+PASS  shot.dark-high-100  
+PASS  shot.light-125  
+PASS  shot.light-150  
+PASS  shot.light-200  
+PASS  shot.light-compact  
+PASS  shot.light-compact-bottom  
+PASS  shot.light-override  
+PASS  shot.light-palette  
+PASS  shot.light-modal  
+PASS  shot.dark-toast  
+PASS  shot.light-100-run2  
+PASS  pixels.ui_chain_emoji_ink  ink=3343
+PASS  pixels.ui_chain_has_colored_glyph  colored_components=1 areas=62
+PASS  pixels.emoji_role_line_label_ink  label_ink=1553
+PASS  pixels.emoji_role_line_blank_right_of_label  right_of_label_ink=0 label_end_x=689
+PASS  determinism.light-100-png  diff_pixels=0
+PASS  themes.light_vs_dark_differs  diff_ratio=0.99991
+PASS  tokens.override_propagates_to_pixels  diff_pixels=251435
+PASS  tokens.profile_switch_same_geometry  light=1600x1000 dark=1600x1000
+PASS  startup.first_frame_measured  avg_ms=961.4
+PASS  bench.typing_samples  count=40 avg=6.86ms p95=9.98ms
+PASS  bench.scroll_samples  count=48 avg=7.72ms p95=14.01ms rows_per_frame_avg=13.81
+PASS  bench.jump_to_9000_virtualized  rows_built=13 latency=1.15ms
+PASS  memory.idle  working_set_mb=174 private_mb=202.5
+PASS  memory.heavy  working_set_mb=172.4 private_mb=202.2
+PASS  uia.initial_application_label  
+PASS  uia.initial_reader_group  
+PASS  uia.initial_no_static_text_nodes  
+PASS  uia.initial_first_item_selected  
+PASS  uia.initial_list_role  
+PASS  uia.initial_first_list_item  
+PASS  uia.initial_palette_button  
+PASS  uia.initial_delete_button  
+PASS  uia.initial_input_edit  
+PASS  uia.initial_profile_tabs  
+PASS  uia.palette_opened_event  
+PASS  uia.palette_dialog_visible  
+PASS  uia.palette_is_separate_uia_window  
+PASS  uia.palette_commands_present  
+PASS  uia.dark_profile_command_event  
+PASS  uia.palette_closed_after_command  
+PASS  uia.modal_opened_event  
+PASS  uia.modal_dialog_visible  
+PASS  uia.modal_is_separate_uia_window  
+PASS  uia.modal_closed_event  
+PASS  uia.modal_removed_after_cancel  
+PASS  uia.script_exit_zero  exit=0

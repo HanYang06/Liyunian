@@ -1,0 +1,144 @@
+
+thread 'main' (404) panicked at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app\entity_map.rs:192:36:
+cannot update gpui_precheck::arena::page::ArenaView while it is already being updated
+stack backtrace:
+   0: std::panicking::panic_handler
+             at /rustc/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/library/std\src\panicking.rs:676
+   1: core::panicking::panic_fmt
+             at /rustc/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/library/core\src\panicking.rs:80
+   2: gpui::app::entity_map::double_lease_panic
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app\entity_map.rs:312
+   3: gpui::app::entity_map::impl$4::lease_erased::closure$0
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app\entity_map.rs:192
+   4: enum2$<core::option::Option<alloc::boxed::Box<dyn$<core::any::Any>,alloc::alloc::Global> > >::unwrap_or_else<alloc::boxed::Box<dyn$<core::any::Any>,alloc::alloc::Global>,gpui::app::entity_map::impl$4::lease_erased::closure_env$0>
+             at /rustc/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/library/core\src\option.rs:1067
+   5: gpui::app::entity_map::EntityMap::lease_erased
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app\entity_map.rs:192
+   6: gpui::app::impl$14::update_entity_erased::closure$0
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app.rs:3612
+   7: gpui::app::App::update
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app.rs:1560
+   8: gpui::app::App::update_entity_erased
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app.rs:3611
+   9: gpui::app::impl$15::update_entity
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app.rs:3675
+  10: gpui::app::entity_map::Entity<gpui_precheck::arena::page::ArenaView>::update<gpui_precheck::arena::page::ArenaView,gpui::element::AnyElement,gpui::app::App,gpui::view::any_view::render::closure_env$0<gpui_precheck::arena::page::ArenaView> >
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app\entity_map.rs:583
+  11: gpui::view::any_view::render<gpui_precheck::arena::page::ArenaView>
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:193
+  12: gpui::view::impl$4::render
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:101
+  13: gpui::view::render_view<gpui::view::AnyView>
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:334
+  14: gpui::view::impl$15::request_layout::closure$0<gpui::view::AnyView>
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:382
+  15: gpui::view::request_layout_view::closure$0
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:496
+  16: gpui::window::Window::with_rendered_view<tuple$<gpui::taffy::LayoutId,enum2$<core::option::Option<gpui::element::AnyElement> > >,gpui::view::request_layout_view::closure_env$0>
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:6352
+  17: gpui::view::request_layout_view
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:486
+  18: gpui::view::impl$15::request_layout<gpui::view::AnyView>
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:377
+  19: gpui::element::Drawable<gpui::view::ViewElement<gpui::view::AnyView> >::request_layout<gpui::view::ViewElement<gpui::view::AnyView> >
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:398
+  20: gpui::element::impl$12::request_layout<gpui::view::ViewElement<gpui::view::AnyView> >
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:640
+  21: gpui::element::AnyElement::request_layout
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:691
+  22: gpui::window::Window::draw_roots
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:4489
+  23: gpui::window::Window::draw
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:4242
+  24: gpui::window::Window::dispatch_key_event
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:7034
+  25: gpui::window::Window::dispatch_event
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:6746
+  26: gpui::window::Window::dispatch_keystroke
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:6565
+  27: gpui_precheck::arena::app::run_bench::async_fn$0::closure$3
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\precheck\src\arena\app.rs:484
+  28: gpui::window::impl$41::update::closure$0::closure$1<gpui_precheck::arena::page::ArenaView,gpui::app::async_context::AsyncApp,tuple$<>,gpui_precheck::arena::app::run_bench::async_fn$0::closure_env$3>
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:8463
+  29: gpui::app::impl$15::update_entity::closure$0<gpui_precheck::arena::page::ArenaView,tuple$<>,gpui::window::impl$41::update::closure$0::closure_env$1<gpui_precheck::arena::page::ArenaView,gpui::app::async_context::AsyncApp,tuple$<>,gpui_precheck::arena::app:
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app.rs:3676
+  30: gpui::app::impl$14::update_entity_erased::closure$0
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app.rs:3613
+  31: gpui::app::App::update
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app.rs:1560
+  32: gpui::app::App::update_entity_erased
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app.rs:3611
+  33: gpui::app::impl$15::update_entity
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app.rs:3675
+  34: gpui::app::entity_map::Entity<gpui_precheck::arena::page::ArenaView>::update<gpui_precheck::arena::page::ArenaView,tuple$<>,gpui::app::App,gpui::window::impl$41::update::closure$0::closure_env$1<gpui_precheck::arena::page::ArenaView,gpui::app::async_contex
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app\entity_map.rs:583
+  35: gpui::window::impl$41::update::closure$0<gpui_precheck::arena::page::ArenaView,gpui::app::async_context::AsyncApp,tuple$<>,gpui_precheck::arena::app::run_bench::async_fn$0::closure_env$3>
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:8463
+  36: gpui::app::impl$14::update_window_id::closure$0<enum2$<core::result::Result<tuple$<>,anyhow::Error> >,gpui::window::impl$41::update::closure_env$0<gpui_precheck::arena::page::ArenaView,gpui::app::async_context::AsyncApp,tuple$<>,gpui_precheck::arena::app::
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app.rs:2624
+  37: gpui::app::impl$14::update_window_erased::closure$0
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app.rs:3555
+  38: gpui::app::App::update
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app.rs:1560
+  39: gpui::app::App::update_window_erased
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app.rs:3542
+  40: gpui::app::App::update_window_id
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app.rs:2622
+  41: gpui::app::impl$15::update_window<enum2$<core::result::Result<tuple$<>,anyhow::Error> >,gpui::window::impl$41::update::closure_env$0<gpui_precheck::arena::page::ArenaView,gpui::app::async_context::AsyncApp,tuple$<>,gpui_precheck::arena::app::run_bench::asy
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app.rs:3705
+  42: gpui::app::async_context::impl$1::update_window
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app\async_context.rs:97
+  43: gpui::window::WindowHandle<gpui_precheck::arena::page::ArenaView>::update<gpui_precheck::arena::page::ArenaView,gpui::app::async_context::AsyncApp,tuple$<>,gpui_precheck::arena::app::run_bench::async_fn$0::closure_env$3>
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:8458
+  44: gpui_precheck::arena::app::run_bench::async_fn$0
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\precheck\src\arena\app.rs:479
+  45: gpui_precheck::arena::app::run_gui::closure$0::closure$1::async_closure$0
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\precheck\src\arena\app.rs:312
+  46: gpui::app::impl$14::spawn::async_block$0<gpui_precheck::arena::app::run_gui::closure$0::closure_env$1,tuple$<> >
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app.rs:2720
+  47: core::future::future::impl$1::poll<alloc::boxed::Box<dyn$<core::future::future::Future<assoc$<Output,tuple$<> > > >,alloc::alloc::Global> >
+             at /rustc/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/library/core\src\future\future.rs:133
+  48: core::future::future::impl$1::poll<alloc::boxed::Box<dyn$<core::future::future::Future<assoc$<Output,tuple$<> > > >,alloc::alloc::Global> >
+             at /rustc/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/library/core\src\future\future.rs:133
+  49: gpui_scheduler::executor::spawn_local_with_source_location::impl$1::poll<core::pin::Pin<alloc::boxed::Box<dyn$<core::future::future::Future<assoc$<Output,tuple$<> > > >,alloc::alloc::Global> > >
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui_scheduler-0.3.0\src\executor.rs:842
+  50: async_task::raw::RawTask<gpui_scheduler::executor::spawn_local_with_source_location::Checked<core::pin::Pin<alloc::boxed::Box<dyn$<core::future::future::Future<assoc$<Output,tuple$<> > > >,alloc::alloc::Global> > >,tuple$<>,gpui_scheduler::executor::impl$0
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\async-task-4.8.0\src\raw.rs:299
+  51: async_task::runnable::Runnable<gpui_scheduler::RunnableMeta>::run<gpui_scheduler::RunnableMeta>
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\async-task-4.8.0\src\runnable.rs:835
+  52: gpui_platform_windows::dispatcher::WindowsDispatcher::execute_runnable
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui_platform_windows-0.3.0\src\dispatcher.rs:96
+  53: gpui_platform_windows::platform::WindowsPlatformInner::run_foreground_task
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui_platform_windows-0.3.0\src\platform.rs:1375
+  54: gpui_platform_windows::platform::WindowsPlatformInner::handle_gpui_events
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui_platform_windows-0.3.0\src\platform.rs:1273
+  55: gpui_platform_windows::platform::WindowsPlatformInner::handle_msg
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui_platform_windows-0.3.0\src\platform.rs:1244
+  56: gpui_platform_windows::platform::window_procedure::closure$0
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui_platform_windows-0.3.0\src\platform.rs:1861
+  57: std::panicking::catch_unwind::do_call<gpui_platform_windows::platform::window_procedure::closure_env$0,windows::Win32::Foundation::LRESULT>
+             at /rustc/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/library/std\src\panicking.rs:573
+  58: futures_util::future::future::FutureExt::poll_unpin<ref_mut$<futures_channel::oneshot::Receiver<enum2$<core::result::Result<enum2$<core::option::Option<usize> >,anyhow::Error> > > > >
+  59: std::panicking::catch_unwind
+             at /rustc/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/library/std\src\panicking.rs:541
+  60: std::panic::catch_unwind<gpui_platform_windows::platform::window_procedure::closure_env$0,windows::Win32::Foundation::LRESULT>
+             at /rustc/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/library/std\src\panic.rs:359
+  61: gpui_platform_windows::platform::window_procedure
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui_platform_windows-0.3.0\src\platform.rs:1861
+  62: CallWindowProcW
+  63: IsWindowUnicode
+  64: windows::Win32::UI::WindowsAndMessaging::DispatchMessageW
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\windows-0.62.2\src\Windows\Win32\UI\WindowsAndMessaging\mod.rs:577
+  65: gpui_platform_windows::platform::impl$6::run
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui_platform_windows-0.3.0\src\platform.rs:619
+  66: gpui::app::Application::run<gpui_precheck::arena::app::run_gui::closure_env$0>
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\.cargo-home\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\app.rs:323
+  67: gpui_precheck::arena::app::run_gui
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\precheck\src\arena\app.rs:276
+  68: gpui_precheck::arena::app::run
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\precheck\src\arena\app.rs:171
+  69: arena::main
+             at D:\Project\Liyunian-worktrees\m3-gpui-arena\experiments\gpui\precheck\src\bin\arena.rs:12
+  70: core::ops::function::FnOnce::call_once<enum2$<core::result::Result<tuple$<>,anyhow::Error> > (*)(),tuple$<> >
+             at /rustc/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/library/core\src\ops\function.rs:250
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.

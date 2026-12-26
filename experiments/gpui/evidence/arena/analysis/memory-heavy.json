@@ -1,0 +1,32 @@
+{
+  "scenario": "heavy",
+  "profile": "light",
+  "ui_scale": 1.0,
+  "samples": [
+    {
+      "t_s": 2,
+      "working_set_mb": 177.6,
+      "private_mb": 208.3,
+      "cpu_s": 0.8
+    },
+    {
+      "t_s": 4,
+      "working_set_mb": 175.1,
+      "private_mb": 205.2,
+      "cpu_s": 2.05
+    },
+    {
+      "t_s": 6,
+      "working_set_mb": 175.1,
+      "private_mb": 204.8,
+      "cpu_s": 3.23
+    },
+    {
+      "t_s": 8,
+      "working_set_mb": 172.4,
+      "private_mb": 202.2,
+      "cpu_s": 4.44
+    }
+  ],
+  "note": "WorkingSet64/PrivateMemorySize64 由 PowerShell Get-Process 外部采样；idle=页面静止；heavy=跳到第 9000 项后每 ~8ms 派发滚动（±90px/步，24 步换向）持续刷新，驱动每帧重建可见行"
+}

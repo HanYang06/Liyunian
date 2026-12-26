@@ -1,0 +1,32 @@
+ControlType.Window | name=Gelv Arena - GPUI
+  ControlType.TitleBar | name=Gelv Arena - GPUI
+    ControlType.MenuBar | name=系统菜单栏
+      ControlType.MenuItem | name=系统
+    ControlType.Button | name=最小化
+    ControlType.Button | name=最大化
+    ControlType.Button | name=关闭
+  ControlType.Pane | name=格律 M3 擂台：GPUI 模拟页面
+    ControlType.Button | name=亮色
+    ControlType.Button | name=暗色
+    ControlType.Button | name=亮高对比
+    ControlType.Button | name=暗高对比
+    ControlType.List | name=收件箱邮件列表，共 10000 封
+      ControlType.ListItem | name=第 1 封，发件人 林知远，主题 关于格律 UI 基座选型与 Windows 首发节奏的讨论纪要 | selected=True
+      ControlType.ListItem | name=第 2 封，发件人 周予同，主题 M1.5 复合值契约评审：text-style 与 elevation 的字段确认 | selected=False
+      ControlType.ListItem | name=第 3 封，发件人 沈青禾，主题 主题 token 传播实验：改一个 accent 之后哪些组件跟着变 | selected=False
+      ControlType.ListItem | name=第 4 封，发件人 许明远，主题 中文排版回归：标点避头尾、长 URL 与 emoji 回退 | selected=False
+      ControlType.ListItem | name=第 5 封，发件人 程一念，主题 收件箱虚拟列表一万行的滚动与键盘选择体验 | selected=False
+      ControlType.ListItem | name=第 6 封，发件人 顾清和，主题 无障碍冒烟：UI Automation 读到的按钮、开关与列表 | selected=False
+      ControlType.ListItem | name=第 7 封，发件人 苏砚秋，主题 请假申请：12 月 29 日半天（已批准） | selected=False
+      ControlType.ListItem | name=第 8 封，发件人 方既白，主题 周五读书会：《设计中的设计》第三章 | selected=False
+      ControlType.ListItem | name=第 9 封，发件人 林知远，主题 关于格律 UI 基座选型与 Windows 首发节奏的讨论纪要 | selected=False
+      ControlType.ListItem | name=第 10 封，发件人 周予同，主题 M1.5 复合值契约评审：text-style 与 elevation 的字段确认 | selected=False
+      ControlType.ListItem | name=第 11 封，发件人 沈青禾，主题 主题 token 传播实验：改一个 accent 之后哪些组件跟着变 | selected=False
+    ControlType.Button | name=回复
+    ControlType.Button | name=转发
+    ControlType.Button | name=删除…
+    ControlType.Button | name=命令面板
+    ControlType.Group | name=邮件正文
+    ControlType.Edit | name=快速捕获输入 | value=
+    ControlType.Button | name=记下念头
+    ControlType.Button | name=清空

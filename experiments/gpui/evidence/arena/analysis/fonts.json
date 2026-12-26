@@ -1,0 +1,1166 @@
+{
+  "available_relevant_font_names": [
+    "Consolas",
+    "Inter",
+    "JetBrains Mono",
+    "Microsoft YaHei UI",
+    "Noto Color Emoji",
+    "Noto Emoji",
+    "Noto Sans Math",
+    "Noto Sans SC",
+    "Noto Sans Symbols 2",
+    "Noto Serif SC",
+    "Segoe UI Emoji",
+    "Segoe UI Symbol",
+    "SimSun-ExtB"
+  ],
+  "legacy_weight_family_names_present": {
+    "Inter Medium": false,
+    "Inter SemiBold": false,
+    "Noto Sans SC Medium": false,
+    "Noto Sans SC SemiBold": false
+  },
+  "stacks": {
+    "font_ui": [
+      "Inter",
+      "Noto Sans SC",
+      "Noto Sans Math",
+      "Noto Sans Symbols 2",
+      "Noto Color Emoji",
+      "Noto Emoji",
+      "Segoe UI Symbol",
+      "Segoe UI Emoji",
+      "Microsoft YaHei UI",
+      "SimSun-ExtB",
+      "sans-serif"
+    ],
+    "font_mono": [
+      "JetBrains Mono",
+      "Noto Sans SC",
+      "Noto Sans Math",
+      "Noto Sans Symbols 2",
+      "Noto Color Emoji",
+      "Noto Emoji",
+      "Consolas",
+      "Segoe UI Symbol",
+      "Segoe UI Emoji",
+      "Microsoft YaHei UI",
+      "SimSun-ExtB",
+      "monospace"
+    ],
+    "font_emoji": [
+      "Noto Color Emoji",
+      "Noto Emoji",
+      "Noto Sans Symbols 2",
+      "Noto Sans Math",
+      "Noto Sans SC",
+      "Segoe UI Emoji",
+      "Segoe UI Symbol",
+      "Microsoft YaHei UI",
+      "sans-serif"
+    ]
+  },
+  "weight_checks": [
+    {
+      "family": "Inter",
+      "widths_400_500_600": [
+        213.9765625,
+        215.9375,
+        217.8671875
+      ],
+      "first_glyph_ids": [
+        161,
+        161,
+        161
+      ],
+      "metrics_400_500_600": [
+        {
+          "font_id": 0,
+          "units_per_em": 2048,
+          "cap_height_16px": 11.640625,
+          "x_height_16px": 8.734375,
+          "ascent_16px": 15.5,
+          "descent_16px": -3.859375
+        },
+        {
+          "font_id": 2,
+          "units_per_em": 2048,
+          "cap_height_16px": 11.640625,
+          "x_height_16px": 8.734375,
+          "ascent_16px": 15.5,
+          "descent_16px": -3.859375
+        },
+        {
+          "font_id": 4,
+          "units_per_em": 2048,
+          "cap_height_16px": 11.640625,
+          "x_height_16px": 8.734375,
+          "ascent_16px": 15.5,
+          "descent_16px": -3.859375
+        }
+      ],
+      "h_typographic_bounds_400_500_600": [
+        {
+          "w": 9.078125,
+          "h": 11.640625
+        },
+        {
+          "w": 9.3359375,
+          "h": 11.640625
+        },
+        {
+          "w": 9.5859375,
+          "h": 11.640625
+        }
+      ],
+      "distinct_signals": {
+        "advance_width": true,
+        "cap_height": false,
+        "x_height": false,
+        "ascent": false,
+        "descent": false,
+        "h_glyph_bounds": true
+      },
+      "weights_distinct": true
+    },
+    {
+      "family": "Noto Sans SC",
+      "widths_400_500_600": [
+        211.88800048828125,
+        216.24002075195312,
+        219.02401733398438
+      ],
+      "first_glyph_ids": [
+        41,
+        41,
+        41
+      ],
+      "metrics_400_500_600": [
+        {
+          "font_id": 1,
+          "units_per_em": 1000,
+          "cap_height_16px": 11.727999687194824,
+          "x_height_16px": 8.687999725341797,
+          "ascent_16px": 18.559999465942383,
+          "descent_16px": -4.607999801635742
+        },
+        {
+          "font_id": 3,
+          "units_per_em": 1000,
+          "cap_height_16px": 11.727999687194824,
+          "x_height_16px": 8.687999725341797,
+          "ascent_16px": 18.559999465942383,
+          "descent_16px": -4.607999801635742
+        },
+        {
+          "font_id": 19,
+          "units_per_em": 1000,
+          "cap_height_16px": 11.727999687194824,
+          "x_height_16px": 8.687999725341797,
+          "ascent_16px": 18.559999465942383,
+          "descent_16px": -4.607999801635742
+        }
+      ],
+      "h_typographic_bounds_400_500_600": [
+        {
+          "w": 8.432000160217285,
+          "h": 11.727999687194824
+        },
+        {
+          "w": 8.751999855041504,
+          "h": 11.791999816894531
+        },
+        {
+          "w": 8.97599983215332,
+          "h": 11.824000358581543
+        }
+      ],
+      "distinct_signals": {
+        "advance_width": true,
+        "cap_height": false,
+        "x_height": false,
+        "ascent": false,
+        "descent": false,
+        "h_glyph_bounds": true
+      },
+      "weights_distinct": true
+    },
+    {
+      "family": "JetBrains Mono",
+      "widths_400_500_600": [
+        182.4000244140625,
+        182.4000244140625,
+        182.4000244140625
+      ],
+      "first_glyph_ids": [
+        64,
+        64,
+        64
+      ],
+      "metrics_400_500_600": [
+        {
+          "font_id": 9,
+          "units_per_em": 1000,
+          "cap_height_16px": 11.680000305175781,
+          "x_height_16px": 8.800000190734863,
+          "ascent_16px": 16.31999969482422,
+          "descent_16px": -4.800000190734863
+        },
+        {
+          "font_id": 20,
+          "units_per_em": 1000,
+          "cap_height_16px": 11.680000305175781,
+          "x_height_16px": 8.800000190734863,
+          "ascent_16px": 16.31999969482422,
+          "descent_16px": -4.800000190734863
+        },
+        {
+          "font_id": 21,
+          "units_per_em": 1000,
+          "cap_height_16px": 11.680000305175781,
+          "x_height_16px": 8.800000190734863,
+          "ascent_16px": 16.31999969482422,
+          "descent_16px": -4.800000190734863
+        }
+      ],
+      "h_typographic_bounds_400_500_600": [
+        {
+          "w": 6.624000072479248,
+          "h": 11.680000305175781
+        },
+        {
+          "w": 6.751999855041504,
+          "h": 11.680000305175781
+        },
+        {
+          "w": 6.880000114440918,
+          "h": 11.680000305175781
+        }
+      ],
+      "distinct_signals": {
+        "advance_width": false,
+        "cap_height": false,
+        "x_height": false,
+        "ascent": false,
+        "descent": false,
+        "h_glyph_bounds": true
+      },
+      "weights_distinct": true
+    }
+  ],
+  "cjk_checks": [
+    {
+      "token": "type.body",
+      "weight": 400.0,
+      "font_size_px": 14.0,
+      "width": 249.908203125,
+      "runs": [
+        {
+          "family": "Noto Sans SC",
+          "glyph_count": 3,
+          "tofu_glyphs": 0
+        },
+        {
+          "family": "Inter",
+          "glyph_count": 3,
+          "tofu_glyphs": 0
+        },
+        {
+          "family": "Noto Sans SC",
+          "glyph_count": 2,
+          "tofu_glyphs": 0
+        },
+        {
+          "family": "Noto Sans SC",
+          "glyph_count": 1,
+          "tofu_glyphs": 0
+        },
+        {
+          "family": "Noto Sans SC",
+          "glyph_count": 7,
+          "tofu_glyphs": 0
+        },
+        {
+          "family": "Noto Sans SC",
+          "glyph_count": 1,
+          "tofu_glyphs": 0
+        },
+        {
+          "family": "Noto Sans SC",
+          "glyph_count": 1,
+          "tofu_glyphs": 0
+        },
+        {
+          "family": "Noto Sans SC",
+          "glyph_count": 2,
+          "tofu_glyphs": 0
+        }
+      ]
+    },
+    {
+      "token": "type.title",
+      "weight": 600.0,
+      "font_size_px": 16.0,
+      "width": 285.609375,
+      "runs": [
+        {
+          "family": "Noto Sans SC",
+          "glyph_count": 3,
+          "tofu_glyphs": 0
+        },
+        {
+          "family": "Inter",
+          "glyph_count": 3,
+          "tofu_glyphs": 0
+        },
+        {
+          "family": "Noto Sans SC",
+          "glyph_count": 2,
+          "tofu_glyphs": 0
+        },
+        {
+          "family": "Noto Sans SC",
+          "glyph_count": 1,
+          "tofu_glyphs": 0
+        },
+        {
+          "family": "Noto Sans SC",
+          "glyph_count": 7,
+          "tofu_glyphs": 0
+        },
+        {
+          "family": "Noto Sans SC",
+          "glyph_count": 1,
+          "tofu_glyphs": 0
+        },
+        {
+          "family": "Noto Sans SC",
+          "glyph_count": 1,
+          "tofu_glyphs": 0
+        },
+        {
+          "family": "Noto Sans SC",
+          "glyph_count": 2,
+          "tofu_glyphs": 0
+        }
+      ]
+    },
+    {
+      "token": "type.heading",
+      "weight": 600.0,
+      "font_size_px": 22.0,
+      "width": 392.712890625,
+      "runs": [
+        {
+          "family": "Noto Sans SC",
+          "glyph_count": 3,
+          "tofu_glyphs": 0
+        },
+        {
+          "family": "Inter",
+          "glyph_count": 3,
+          "tofu_glyphs": 0
+        },
+        {
+          "family": "Noto Sans SC",
+          "glyph_count": 2,
+          "tofu_glyphs": 0
+        },
+        {
+          "family": "Noto Sans SC",
+          "glyph_count": 1,
+          "tofu_glyphs": 0
+        },
+        {
+          "family": "Noto Sans SC",
+          "glyph_count": 7,
+          "tofu_glyphs": 0
+        },
+        {
+          "family": "Noto Sans SC",
+          "glyph_count": 1,
+          "tofu_glyphs": 0
+        },
+        {
+          "family": "Noto Sans SC",
+          "glyph_count": 1,
+          "tofu_glyphs": 0
+        },
+        {
+          "family": "Noto Sans SC",
+          "glyph_count": 2,
+          "tofu_glyphs": 0
+        }
+      ]
+    }
+  ],
+  "cjk_weight_widths_400_500_600": [
+    180.0,
+    180.0,
+    180.0
+  ],
+  "cjk_weight_probe": [
+    {
+      "weight": 400.0,
+      "width": 180.0,
+      "family": "Noto Sans SC",
+      "font_id": 1,
+      "cap_height_20px": 14.65999984741211,
+      "glyph_bounds_li_20px": {
+        "w": 18.639999389648438,
+        "h": 16.81999969482422
+      }
+    },
+    {
+      "weight": 500.0,
+      "width": 180.0,
+      "family": "Noto Sans SC",
+      "font_id": 3,
+      "cap_height_20px": 14.65999984741211,
+      "glyph_bounds_li_20px": {
+        "w": 18.799999237060547,
+        "h": 17.040000915527344
+      }
+    },
+    {
+      "weight": 600.0,
+      "width": 180.0,
+      "family": "<unknown>",
+      "font_id": 5,
+      "cap_height_20px": 14.65999984741211,
+      "glyph_bounds_li_20px": {
+        "w": 18.899999618530273,
+        "h": 17.15999984741211
+      }
+    }
+  ],
+  "emoji_via_body": {
+    "summary": {
+      "used_families": [
+        "Inter",
+        "Segoe UI Symbol",
+        "Segoe UI Emoji"
+      ],
+      "any_is_emoji": true,
+      "total_tofu_glyphs": 0
+    },
+    "cases": [
+      {
+        "text": "❤",
+        "width": 16.359375,
+        "ascent": 15.5,
+        "descent": 3.859375,
+        "runs": [
+          {
+            "family": "Inter",
+            "font_id": 10,
+            "glyph_count": 1,
+            "any_is_emoji": false,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 1868,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "❤️",
+        "width": 16.359375,
+        "ascent": 15.5,
+        "descent": 3.859375,
+        "runs": [
+          {
+            "family": "Inter",
+            "font_id": 10,
+            "glyph_count": 1,
+            "any_is_emoji": false,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 1868,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "⚠",
+        "width": 16.40625,
+        "ascent": 15.5,
+        "descent": 3.859375,
+        "runs": [
+          {
+            "family": "Inter",
+            "font_id": 10,
+            "glyph_count": 1,
+            "any_is_emoji": false,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 1852,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "⚠️",
+        "width": 16.40625,
+        "ascent": 15.5,
+        "descent": 3.859375,
+        "runs": [
+          {
+            "family": "Inter",
+            "font_id": 10,
+            "glyph_count": 1,
+            "any_is_emoji": false,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 1852,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "☀️",
+        "width": 17.09375,
+        "ascent": 15.5,
+        "descent": 3.859375,
+        "runs": [
+          {
+            "family": "Inter",
+            "font_id": 10,
+            "glyph_count": 1,
+            "any_is_emoji": false,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 1865,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "1️⃣",
+        "width": 6.5078125,
+        "ascent": 17.265625,
+        "descent": 4.015625,
+        "runs": [
+          {
+            "family": "Inter",
+            "font_id": 10,
+            "glyph_count": 1,
+            "any_is_emoji": false,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 1342,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": false
+              }
+            ]
+          },
+          {
+            "family": "Segoe UI Symbol",
+            "font_id": 6,
+            "glyph_count": 1,
+            "any_is_emoji": false,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 4878,
+                "byte_index": 4,
+                "x": 6.5078125,
+                "is_emoji": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "🇨🇳",
+        "width": 16.765625,
+        "ascent": 17.265625,
+        "descent": 4.015625,
+        "runs": [
+          {
+            "family": "Segoe UI Symbol",
+            "font_id": 6,
+            "glyph_count": 2,
+            "any_is_emoji": false,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 4342,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": false
+              },
+              {
+                "id": 4353,
+                "byte_index": 4,
+                "x": 7.390625,
+                "is_emoji": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "👍🏽",
+        "width": 16.0,
+        "ascent": 17.265625,
+        "descent": 4.015625,
+        "runs": [
+          {
+            "family": "Segoe UI Symbol",
+            "font_id": 6,
+            "glyph_count": 1,
+            "any_is_emoji": false,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 8537,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "👨‍👩‍👧‍👦",
+        "width": 64.0,
+        "ascent": 17.265625,
+        "descent": 4.015625,
+        "runs": [
+          {
+            "family": "Segoe UI Symbol",
+            "font_id": 6,
+            "glyph_count": 7,
+            "any_is_emoji": false,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 3529,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": false
+              },
+              {
+                "id": 3,
+                "byte_index": 0,
+                "x": 16.0,
+                "is_emoji": false
+              },
+              {
+                "id": 3530,
+                "byte_index": 7,
+                "x": 16.0,
+                "is_emoji": false
+              },
+              {
+                "id": 3,
+                "byte_index": 7,
+                "x": 32.0,
+                "is_emoji": false
+              },
+              {
+                "id": 3528,
+                "byte_index": 14,
+                "x": 32.0,
+                "is_emoji": false
+              },
+              {
+                "id": 3,
+                "byte_index": 14,
+                "x": 48.0,
+                "is_emoji": false
+              },
+              {
+                "id": 3527,
+                "byte_index": 21,
+                "x": 48.0,
+                "is_emoji": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "🧑‍💻",
+        "width": 21.96875,
+        "ascent": 17.265625,
+        "descent": 4.015625,
+        "runs": [
+          {
+            "family": "Segoe UI Emoji",
+            "font_id": 7,
+            "glyph_count": 1,
+            "any_is_emoji": true,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 3507,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "⭐",
+        "width": 13.78125,
+        "ascent": 17.265625,
+        "descent": 4.015625,
+        "runs": [
+          {
+            "family": "Segoe UI Symbol",
+            "font_id": 6,
+            "glyph_count": 1,
+            "any_is_emoji": false,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 3184,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "✅",
+        "width": 16.0,
+        "ascent": 17.265625,
+        "descent": 4.015625,
+        "runs": [
+          {
+            "family": "Segoe UI Symbol",
+            "font_id": 6,
+            "glyph_count": 1,
+            "any_is_emoji": false,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 3206,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "❌",
+        "width": 16.0,
+        "ascent": 17.265625,
+        "descent": 4.015625,
+        "runs": [
+          {
+            "family": "Segoe UI Symbol",
+            "font_id": 6,
+            "glyph_count": 1,
+            "any_is_emoji": false,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 3210,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "✓",
+        "width": 14.1484375,
+        "ascent": 15.5,
+        "descent": 3.859375,
+        "runs": [
+          {
+            "family": "Inter",
+            "font_id": 10,
+            "glyph_count": 1,
+            "any_is_emoji": false,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 1842,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": false
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "emoji_via_emoji_role": {
+    "summary": {
+      "used_families": [
+        "Noto Color Emoji",
+        "Noto Sans SC"
+      ],
+      "any_is_emoji": true,
+      "total_tofu_glyphs": 0
+    },
+    "cases": [
+      {
+        "text": "❤",
+        "width": 19.921875,
+        "ascent": 14.84375,
+        "descent": 3.90625,
+        "runs": [
+          {
+            "family": "Noto Color Emoji",
+            "font_id": 13,
+            "glyph_count": 1,
+            "any_is_emoji": true,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 168,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "❤️",
+        "width": 19.921875,
+        "ascent": 14.84375,
+        "descent": 3.90625,
+        "runs": [
+          {
+            "family": "Noto Color Emoji",
+            "font_id": 13,
+            "glyph_count": 1,
+            "any_is_emoji": true,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 168,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "⚠",
+        "width": 19.921875,
+        "ascent": 14.84375,
+        "descent": 3.90625,
+        "runs": [
+          {
+            "family": "Noto Color Emoji",
+            "font_id": 13,
+            "glyph_count": 1,
+            "any_is_emoji": true,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 112,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "⚠️",
+        "width": 19.921875,
+        "ascent": 14.84375,
+        "descent": 3.90625,
+        "runs": [
+          {
+            "family": "Noto Color Emoji",
+            "font_id": 13,
+            "glyph_count": 1,
+            "any_is_emoji": true,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 112,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "☀️",
+        "width": 19.921875,
+        "ascent": 14.84375,
+        "descent": 3.90625,
+        "runs": [
+          {
+            "family": "Noto Color Emoji",
+            "font_id": 13,
+            "glyph_count": 1,
+            "any_is_emoji": true,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 59,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "1️⃣",
+        "width": 19.921875,
+        "ascent": 14.84375,
+        "descent": 3.90625,
+        "runs": [
+          {
+            "family": "Noto Color Emoji",
+            "font_id": 13,
+            "glyph_count": 1,
+            "any_is_emoji": true,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 1494,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "🇨🇳",
+        "width": 19.921875,
+        "ascent": 14.84375,
+        "descent": 3.90625,
+        "runs": [
+          {
+            "family": "Noto Color Emoji",
+            "font_id": 13,
+            "glyph_count": 1,
+            "any_is_emoji": true,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 1595,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "👍🏽",
+        "width": 19.921875,
+        "ascent": 14.84375,
+        "descent": 3.90625,
+        "runs": [
+          {
+            "family": "Noto Color Emoji",
+            "font_id": 13,
+            "glyph_count": 1,
+            "any_is_emoji": true,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 1978,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "👨‍👩‍👧‍👦",
+        "width": 19.921875,
+        "ascent": 14.84375,
+        "descent": 3.90625,
+        "runs": [
+          {
+            "family": "Noto Color Emoji",
+            "font_id": 13,
+            "glyph_count": 1,
+            "any_is_emoji": true,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 2032,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "🧑‍💻",
+        "width": 19.921875,
+        "ascent": 14.84375,
+        "descent": 3.90625,
+        "runs": [
+          {
+            "family": "Noto Color Emoji",
+            "font_id": 13,
+            "glyph_count": 1,
+            "any_is_emoji": true,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 3507,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "⭐",
+        "width": 19.921875,
+        "ascent": 14.84375,
+        "descent": 3.90625,
+        "runs": [
+          {
+            "family": "Noto Color Emoji",
+            "font_id": 13,
+            "glyph_count": 1,
+            "any_is_emoji": true,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 182,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "✅",
+        "width": 19.921875,
+        "ascent": 14.84375,
+        "descent": 3.90625,
+        "runs": [
+          {
+            "family": "Noto Color Emoji",
+            "font_id": 13,
+            "glyph_count": 1,
+            "any_is_emoji": true,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 143,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "❌",
+        "width": 19.921875,
+        "ascent": 14.84375,
+        "descent": 3.90625,
+        "runs": [
+          {
+            "family": "Noto Color Emoji",
+            "font_id": 13,
+            "glyph_count": 1,
+            "any_is_emoji": true,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 161,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "text": "✓",
+        "width": 10.928000450134277,
+        "ascent": 18.559999465942383,
+        "descent": 4.607999801635742,
+        "runs": [
+          {
+            "family": "Noto Sans SC",
+            "font_id": 1,
+            "glyph_count": 1,
+            "any_is_emoji": false,
+            "tofu_glyphs": 0,
+            "glyphs": [
+              {
+                "id": 1073,
+                "byte_index": 0,
+                "x": 0.0,
+                "is_emoji": false
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "mode": "fonts",
+  "out": "fonts",
+  "profile": "light"
+}

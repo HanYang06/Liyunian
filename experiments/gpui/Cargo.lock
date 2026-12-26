@@ -1570,6 +1570,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "gelv-token"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "toml 1.2.3+spec-1.1.0",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1758,6 +1767,7 @@ name = "gpui-precheck"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "gelv-token",
  "gpui",
  "gpui_platform",
  "image",
