@@ -20,7 +20,7 @@
 | 字体注册表与字重 | ID 16 分组成立：`Inter Medium` 等旧式家族名不存在；Inter / Noto Sans SC 400/500/600 的 advance 宽度与 `H` 轮廓不同；JetBrains Mono 等宽 advance 恒为 182.4，但 `H` 轮廓包围盒 6.624/6.752/6.880 不同 → 静态字重真实匹配 | `analysis/fonts.json` |
 | 中文排版 | `font.ui` 链（Inter 主字体 + Noto 回退列表）塑形中文：中文与全角标点命中 **Noto Sans SC**、ASCII 命中 Inter，缺字 0；回退字重跟随请求（400/500/600 的「理」轮廓高 16.82/17.04/17.16）。回退命中的是**系统字体集合**里的 Noto Sans SC，不是打包的静态 Noto Sans SC | `fonts.json` 的 `cjk_checks` / `cjk_weight_probe` |
 | Emoji 回退与 `font.emoji` | `font.ui` 链里打包的 Noto 回退一个也没被用上（DirectWrite fallback 只查系统集合），实际落到系统 `Segoe UI Symbol` / `Segoe UI Emoji`；`❤️` 等被 Inter 单色字形吃掉、只有 🧑‍💻 是彩色（COLR）。`font.emoji` 链（主字体 Noto Color Emoji，CBDT）塑形正常、无缺字，但页面上**标签右侧墨迹为 0**——一个字形都没画出来；`font.ui` 行墨迹 3343 px、彩色实心块 1 个（62 px，🧑‍💻） | `fonts.json`、`emoji-pixels.json`、`screenshots/emoji-band-zoom.png` |
-| UIA 语义树冒烟 | 22 项全 PASS。列表、列表项（含 selected=True）、按钮、Edit、Group、Pane 可见；命令面板与删除确认模态在 UIA 树里是顶层 `Window`；事件日志确认 `palette_opened/closed`、`command_executed:切换主题：暗色`、`profile_changed:dark scale:1`、`modal_opened/closed`。**静态文本节点不暴露**（收件箱标题、邮件正文等读不到） | `evidence/arena/uia-tree*.txt`、`uia-summary.txt`、`events.log` |
+| UIA 语义树冒烟 | 21 项全 PASS。列表、列表项（含 selected=True）、按钮、Edit、Group、Pane 可见；命令面板与删除确认模态在 UIA 树里是顶层 `Window`；事件日志确认 `palette_opened/closed`、`command_executed:切换主题：暗色`、`profile_changed:dark scale:1`、`modal_opened/closed`。**静态文本节点不暴露**（收件箱标题、邮件正文等读不到） | `evidence/arena/uia-tree*.txt`、`uia-summary.txt`、`events.log` |
 | 邮件正文嵌入 | 原生嵌入不可用（预检结论：Windows D3D11 渲染器忽略 `NativeViews`）；模拟页面降级为 GPUI 原生文本渲染（段落、引用块、code 块、长 URL 折行、emoji 行），未做 WebView2 叠加原型 | 见 §4.8 |
 | 撤销 / 重做 | GPUI 不提供，arena 输入框（官方 input 示例改写）没有历史栈；需格律文本内核自建 | `arena/input.rs`、预检记录 §4.2 |
 
@@ -186,7 +186,7 @@ cap_height / x_height / ascent / descent 同家族三档相同（都是 14/16/�
 
 - 焦点：初始焦点在收件箱列表；`聚焦快速捕获输入` / `聚焦收件箱列表` 命令、Tab/Shift+Tab 焦点遍历、模态内 Tab 在取消/确认删除之间循环、Esc 取消并把焦点归还到打开前的控件（删除… 按钮）、命令面板 Esc 关闭并归还焦点，均由 `ArenaView` 的 `FocusHandle` 与 `on_action` 实现（`page.rs` 的 `on_next_focus/on_prev_focus/on_close_overlay` 等）。
 - 键盘 actions 见 §3；`bench` 自动验证了 `a`/`backspace` 的键盘→输入框路径；Ctrl+K、方向键、Enter、Tab、Esc 这些动作处理器已绑定并在交互运行时可用，但**本轮自动化没有向窗口发送这些键**（UIA 脚本用 `InvokePattern` 点按钮；手测或后续可用 `dispatch_keystroke` 补）。
-- UIA（`scripts/arena-uia.ps1` 对 `--mode uia` 活体窗口；22 项全 PASS，日志 `evidence/logs/arena-uia-inspect.log`）：
+- UIA（`scripts/arena-uia.ps1` 对 `--mode uia` 活体窗口；21 项全 PASS，日志 `evidence/logs/arena-uia-inspect.log`）：
   - 初始树：`Window(Gelv Arena - GPUI)` → `Pane(格律 M3 擂台：GPUI 模拟页面)` → 4 个主题 `Button`、`List(收件箱邮件列表，共 10000 封)`（11 个可见 `ListItem`，首个 `selected=True`；虚拟列表只把可见行暴露给 UIA）、回复/转发/删除…/命令面板 `Button`、`Group(邮件正文)`、`Edit(快速捕获输入, value=)`、记下念头/清空 `Button`。
   - 点「命令面板」：事件 `palette_opened`；树里多出顶层 `Window(命令面板)`，含 11 个命令 `Button`（切换主题 ×4、界面缩放 ×4、打开删除确认对话框、聚焦快速捕获输入、聚焦收件箱列表、关闭命令面板）；点「切换主题：暗色」后事件 `command_executed:切换主题：暗色`、`profile_changed:dark scale:1`，树里命令面板消失。
   - 点「删除…」：事件 `modal_opened`；树里多出顶层 `Window(删除确认对话框)`，含 `Button(取消)` 与 `Button(确认删除)`；点「取消」后 `modal_closed`，节点消失。
@@ -246,7 +246,7 @@ arena 的冒烟是“使用方冒烟”：复合值字段缺失/未知字段/循
 | `evidence/arena/analysis/bench.json` | 打字/滚动延迟、帧节拍、行重建、跳转第 9000 项 |
 | `evidence/arena/analysis/startup-summary.json`、`memory-{idle,heavy}.json` | 启动 3 次与内存采样原始值 |
 | `evidence/arena/analysis/diff-*.json` | 确定性、light vs dark、light vs override 的像素差 |
-| `evidence/arena/uia-tree*.txt`、`uia-summary.txt`、`events.log` | UIA 语义树快照、22 项 UIA 断言、事件日志 |
+| `evidence/arena/uia-tree*.txt`、`uia-summary.txt`、`events.log` | UIA 语义树快照、21 项 UIA 断言、事件日志 |
 | `evidence/logs/arena-*.log`、`arena-bench-debug.log` | 各模式日志与 bench 重入 panic 的 backtrace（修复记录） |
 
 ## 7. 本次变更
