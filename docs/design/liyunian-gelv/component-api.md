@@ -1,6 +1,6 @@
 # 格律 · 组件 API 形式
 
-相关文档：[ui-foundation.md](ui-foundation.md) · [foundation-scope.md](foundation-scope.md)
+相关文档：[ui-foundation.md](ui-foundation.md) · [foundation-scope.md](foundation-scope.md) · [component-runtime.md](component-runtime.md)
 
 ## 1. 目标：扇骨少，扇面宽
 
@@ -160,7 +160,7 @@ Button::primary("发送")
 
 组件 API 的精确 Rust 签名、消息与事件边界、句柄归属与五段样例的完整调用代码记录在[组件 API 契约记录](../../notes/2026-12-26-component-api-contract.md)中。以下形状已经冻结，M4 原语与 M5 内核组件按它实现：
 
-- **页面元素**：所有布局原语与组件都转换成同一个平台无关的 `Element<M>`；`M` 是页面自定义的消息类型，组件在 `M` 上泛型，回调返回 `M`。页面从不接触渲染器类型或 GPUI 类型，公共签名也不出现 trait object 形式的子元素或回调。
+- **页面元素**：所有布局原语与组件都转换成同一个平台无关的 `Element<M>`；`M` 是页面自定义的消息类型，组件在 `M` 上泛型，回调返回 `M`。页面从不接触渲染器类型或 GPUI 类型，公共签名也不出现 trait object 形式的子元素或回调。元素树是不透明值，不能 `match` 或手工构造内部节点；它由运行时宿主 `ViewHost<S, M>` 挂载并驱动 `view`/`update` 循环，异步结果经 `MessageSender<M>` 回投。事件→消息→更新→重建、帧调度与子系统接线见 [component-runtime.md](component-runtime.md)。
 - **回调**：无载荷动作直接接收消息值（`on_press(Msg::Save)`、`on_submit(Msg::Send)`、`on_resize`/`on_reset`/`on_scroll`/`on_load`/`on_error` 等）；带载荷动作接收把载荷映射为消息的函数（`on_change(next)`、`on_select(key)`、`on_dismiss(reason)`、`on_open_change(open)` 等），可以直接传枚举元组变体构造器（如 `Msg::Changed`）。回调只返回消息，不返回执行结果、不等待异步；反馈由下一次渲染的属性回到组件。浮层关闭请求遵循 [overlays.md](overlays.md) §6.2：组件设置了 `on_dismiss` 时只发 `on_dismiss(reason)`，否则发 `on_open_change(false)`；打开请求只走 `on_open_change(true)`。
 - **子元素与槽位**：容器与单槽位接收 `impl Into<Element<M>>`，列表槽位接收 `impl IntoIterator<Item = impl Into<Element<M>>>`；组件的命名槽位使用具体元素类型（如 Dialog 的 `body`、`actions`，ListRow 的 `leading`、`trailing`）。页面写 `.child(...)` 链逐个追加异构子元素，`.children(...)` 接受同类型数组或迭代器。
 - **句柄归属**：需要句柄的交互状态由父层持有并传入可克隆、内部可变的句柄：文本缓冲是 `TextInputState`，滚动是 `ScrollState`，虚拟列表按 key 定位另有 `VirtualListState<K>`，可拖拽分隔是 `SplitState`，浮层打开是父层的 `bool` 属性（`.open(bool)`，由 `on_open_change`/`on_dismiss` 报告请求），Toast 的队列与计时属于 `ToastHostState<M>` 宿主句柄。业务选择（`checked`、`value`、`selected`、`selected_key`）是父层属性；焦点、hover、pressed、roving 活动项、拖拽与浮层退场属于组件上下文或运行时内部，不暴露句柄。
