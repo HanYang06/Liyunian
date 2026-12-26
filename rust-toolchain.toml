@@ -1,0 +1,5 @@
+# 仓库内所有 workspace 共用的固定工具链。
+[toolchain]
+channel = "1.99.0"
+profile = "minimal"
+components = ["clippy", "rustfmt", "rust-analyzer", "llvm-tools", "rust-src"]
