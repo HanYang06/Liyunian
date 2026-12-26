@@ -104,17 +104,25 @@ impl fmt::Display for AdapterError {
 impl std::error::Error for AdapterError {}
 
 /// [`TokenValue`](crate::TokenValue) 转换器返回的错误。
+///
+/// 错误携带可选的字段路径与失败种类：字段路径是相对根 token 值的
+/// 位置（如 `shadow[0].offset_x`）；失败种类区分引用解析失败与
+/// 值转换失败，供 store 映射到合并阶段或预热阶段。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenValueError {
     message: String,
+    path: Option<String>,
+    reference: bool,
 }
 
 impl TokenValueError {
-    /// 用给定消息创建转换错误。
+    /// 用给定消息创建一个值转换错误。
     #[must_use]
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            path: None,
+            reference: false,
         }
     }
 
@@ -123,11 +131,50 @@ impl TokenValueError {
     pub fn message(&self) -> &str {
         &self.message
     }
+
+    /// 出错位置相对根 token 值的字段路径；根级错误为 `None`。
+    #[must_use]
+    pub fn path(&self) -> Option<&str> {
+        self.path.as_deref()
+    }
+
+    /// 是否属于引用解析失败（目标缺失、目标 key 非法或引用环）。
+    #[must_use]
+    pub fn is_reference(&self) -> bool {
+        self.reference
+    }
+
+    /// 创建一个引用解析错误。
+    pub(crate) fn reference(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            path: None,
+            reference: true,
+        }
+    }
+
+    /// 在路径尚未设置时补上字段路径；字段路径为空时不改动。
+    pub(crate) fn fill_path(mut self, path: &str) -> Self {
+        if self.path.is_none() && !path.is_empty() {
+            self.path = Some(path.to_owned());
+        }
+        self
+    }
+
+    /// 给错误消息追加一段说明（例如解引用后的最终 key）。
+    pub(crate) fn append_message(mut self, note: &str) -> Self {
+        self.message = format!("{} ({note})", self.message);
+        self
+    }
 }
 
 impl fmt::Display for TokenValueError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.message)
+        formatter.write_str(&self.message)?;
+        if let Some(path) = &self.path {
+            write!(formatter, " at field {path}")?;
+        }
+        Ok(())
     }
 }
 
@@ -150,6 +197,8 @@ struct TokenErrorInner {
     source: Option<String>,
     /// 相关 token key。
     key: Option<String>,
+    /// 复合值或列表内部出错时的字段路径（例如 `shadow[0].offset_x`）。
+    field_path: Option<String>,
     /// 期望的值类型名。
     expected_type: Option<&'static str>,
     /// 原始值摘要。
@@ -167,6 +216,7 @@ impl TokenError {
                 message: message.into(),
                 source: None,
                 key: None,
+                field_path: None,
                 expected_type: None,
                 raw_summary: None,
                 location: None,
@@ -183,6 +233,12 @@ impl TokenError {
     /// 记录出错的 token key。
     pub(crate) fn with_key(mut self, key: impl Into<String>) -> Self {
         self.inner.key = Some(key.into());
+        self
+    }
+
+    /// 记录复合值内部的字段路径。
+    pub(crate) fn with_field_path(mut self, field_path: impl Into<String>) -> Self {
+        self.inner.field_path = Some(field_path.into());
         self
     }
 
@@ -228,6 +284,12 @@ impl TokenError {
         self.inner.key.as_deref()
     }
 
+    /// 错误位于复合值或列表内部时的字段路径。
+    #[must_use]
+    pub fn field_path(&self) -> Option<&str> {
+        self.inner.field_path.as_deref()
+    }
+
     /// 转换或查找失败时，期望的值类型名。
     #[must_use]
     pub fn expected_type(&self) -> Option<&'static str> {
@@ -252,6 +314,9 @@ impl fmt::Display for TokenError {
         write!(formatter, "[{}] {}", self.inner.stage, self.inner.message)?;
         if let Some(key) = &self.inner.key {
             write!(formatter, " (key: {key})")?;
+        }
+        if let Some(field_path) = &self.inner.field_path {
+            write!(formatter, " (field: {field_path})")?;
         }
         if let Some(expected_type) = self.inner.expected_type {
             write!(formatter, " (expected: {expected_type})")?;

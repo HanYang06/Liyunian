@@ -20,7 +20,7 @@
 ## 1. 分层与边界
 
 ~~~text
-KV 源（JSON / TOML / 其他可适配格式）
+KV 源（CSS 规范格式 / JSON / TOML）
     │  KV adapter：把格式变成扁平的 key -> RawValue
     ▼
 SourceToken（原 token）：一份源/文件的访问柄
@@ -79,10 +79,11 @@ Rust 与 Python 的区别只有一处：Rust 没有隐式求值，CSS_COLOR 不�
 
 ### 2.3 文件只要满足 KV
 
-- KV adapter 的合约：读一个源，输出扁平的 key -> RawValue。嵌套结构由 adapter 展平成点分路径。
-- JSON、TOML 内置；其他格式只有在提供了 adapter 后才可读。“任何格式”不等于“不用写读取器”，而是格式差异只能存在于 adapter 里，不能侵入 token 或 UI。
-- 同一个 key 在多个源中出现：按原 token 的挂载顺序，后者覆盖前者。没有 CSS 选择器、specificity、!important。
-- 每个值最终要由类型转换器变成对象：Color、Length、Number、Duration、Easing 等。格式错误、类型不符、缺 key 都是错误，不静默 fallback。
+- KV adapter 的合约：读一个源，输出扁平的 key -> RawValue。嵌套结构由 adapter 展平成点分路径；带类型标签的复合值保持为整个值，不展平（JSON/TOML 写作 `$type`）。
+- 主题规范文件是受限的 CSS 自定义属性方言：一个 `:root` 规则、扁平的 `--token-name: value;` 声明、`var(--token-name)` 引用、注释、方括号列表与带类型的复合值函数（`text-style(...)`、`shadow-layer(...)`、`elevation(...)`）。声明名的连字符对应 key 的句点（`--color-bg-canvas` 对应 `color.bg.canvas`）。不借用选择器、级联、继承、`calc()` 与 `var()` 回退；完整规则与正反例见 [tokens.md](tokens.md) §3.4。
+- CSS（规范格式）、JSON、TOML 内置；JSON 与 TOML 是兼容与内嵌源格式，用 `$ref` 与 `$type` 表达引用和复合值。其他格式只有在提供了 adapter 后才可读。“任何格式”不等于“不用写读取器”，而是格式差异只能存在于 adapter 里，不能侵入 token 或 UI。
+- 同一个 key 在多个源中出现：按原 token 的挂载顺序，后者覆盖前者。没有选择器、specificity、!important。
+- 每个值最终要由类型转换器变成对象：Color、Length、SignedLength、Number、Duration、Easing、FontWeight、FontFamily、FontStack、TextStyle、ShadowLayer、Elevation 等。格式错误、类型不符、字段缺失或未知、缺 key 都是错误，不静默 fallback；复合值字段错误带 key 与字段路径。
 
 ### 2.4 原 token 就是文件控制口
 
@@ -106,14 +107,15 @@ Rust 与 Python 的区别只有一处：Rust 没有隐式求值，CSS_COLOR 不�
 
 借：
 
-- 纯文本 KV 文件，可 diff、可审阅。
-- CSS 自定义属性式的变量与引用，用来做别名和语义层。
+- 纯文本主题文件（受限 CSS 自定义属性方言），可 diff、可审阅。
+- CSS 自定义属性式的变量与引用，用来做别名和语义层；复合值用带类型标签的值形式表达。
 - 有序覆盖，用来做主题。
 - 一套生命周期处理所有 token：不按 token 写特殊加载逻辑。
 
 不借：
 
 - 选择器、specificity、!important、按 UI 树级联或隐式继承。
+- CSS 的计算与动态能力：`calc()`、at-rule（`@import`、`@media` 等）、`var()` 回退、`env()`/`attr()`/`url()` 与原生颜色函数；token 值只有字面量、列表、带类型复合值与引用。
 - 静默 fallback；未知变量拖到运行时才炸。
 - 渲染时按字符串找 token；把全部值永远当字符串。
 - 运行时全局可变主题。主题是显式传入的、已准备的快照。
@@ -172,7 +174,7 @@ Button::new("记下念头").padding(13.0).color("#4f6bed")
 - DPI 缩放、字体回退、焦点与键盘、无障碍树冒烟。
 - 改一个 token 能传播到哪里、有没有组件不跟随。
 - 能否嵌入独立的邮件正文渲染面。
-- token 系统冒烟：JSON 与 TOML 都能读、覆盖顺序正确、预热能拒绝缺失与错误类型。
+- token 系统冒烟：CSS 规范主题与 JSON/TOML 等价源都能读、复合值与嵌套引用可解析、覆盖顺序正确、预热能拒绝缺失、字段错误与错误类型。
 
 结果用截图、数字和结论报告。选型原型是一次性的，不变成生产架构。
 
@@ -189,7 +191,7 @@ Button::new("记下念头").padding(13.0).color("#4f6bed")
 5. 才写业务页面。
 6. 更后面：脚本调用同一套核心命令，不做 UI 自动化。
 
-token 核的验收至少覆盖：JSON/TOML 两种源得到同结果、覆盖顺序、缺失 key、类型不符、循环引用、预热失败的主题不可启用、预热后的读取不碰文件和字符串查找。
+token 核的验收至少覆盖：CSS 规范源与 JSON/TOML 等价源得到相同结果、CSS 方言的读取错误带位置、复合值与字段路径错误、覆盖顺序、缺失 key、类型不符、循环引用（含复合值内部）、有符号长度字段、预热失败的主题不可启用、预热后的读取不碰文件和字符串查找。
 
 ---
 

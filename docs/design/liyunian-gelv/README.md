@@ -5,7 +5,7 @@
 ## 文档约定
 
 - 总纲与范围文档是上位约束，子系统文档细化其机制；出现冲突先改上位文档，再改实现。
-- 阅读顺序建议：总纲 → Token 与度量 → 几何与文本 → 视觉 → 交互 → 组件与工程。
+- 阅读顺序建议：总纲 → Token 与度量 → 几何与文本 → 视觉 → 交互 → 组件规格 → 组件与工程。
 
 ## 总纲
 
@@ -15,7 +15,7 @@
 
 ## 数据与度量
 
-- [tokens.md](tokens.md) — Token 运行时。Token<T> 句柄、原 token、KV adapter、合并覆盖、引用、预热与 ThemeSnapshot。
+- [tokens.md](tokens.md) — Token 运行时。Token<T> 句柄、原 token、KV adapter、CSS 规范主题写法、复合值、合并覆盖、引用、预热与 ThemeSnapshot。
 - [theme-metrics.md](theme-metrics.md) — 主题 profile、度量 token 族、逻辑单位、缩放、取整与初版刻度。
 
 ## 几何与文本
@@ -37,6 +37,15 @@
 - [overlays.md](overlays.md) — 浮层宿主、锚定避让、层级、模态、关闭原因与焦点生命周期。
 - [scrolling.md](scrolling.md) — ScrollArea、滚动链、滚动条、滚动锚定、VirtualList 与焦点保持。
 - [motion.md](motion.md) — 时长与曲线 token、标准过渡、中断重定向、减少动态效果。
+
+## 组件规格
+
+- [icon-set.md](icon-set.md) — 图标集的网格、描边、光学对齐、命名与许可，Icon 与 IconButton 的消费规则
+- [image-assets.md](image-assets.md) — Image 的异步解码、取消与卸载、缓存、占位、格式与来源边界
+- [field-framework.md](field-framework.md) — 输入字段的标签、说明、错误布局与校验态约定
+- [radio-group.md](radio-group.md) — 单选组的组语义、受控值、roving focus 与键盘
+- [listbox.md](listbox.md) — 单选列表契约的选项语义、活动项与选中项、typeahead，及与 Select、Menu、VirtualList 的边界
+- [toast.md](toast.md) — Toast 宿主、队列与堆叠、时长与暂停、live region 与模态规则
 
 ## 组件与工程
 

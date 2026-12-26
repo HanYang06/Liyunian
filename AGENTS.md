@@ -33,7 +33,7 @@ Every task declares the files it owns before editing. Hand-edited shared files �
 
 ## Current state
 
-- Design baseline: 19 design documents under `docs/design/liyunian-gelv/`.
+- Design baseline: 25 design documents under `docs/design/liyunian-gelv/`, including component specs for icons, images, fields, radio groups, listbox, and toast.
 - Code: `gelv/token/` implements the scalar part of the token runtime (key syntax, `RawValue`, JSON/TOML adapters, `SourceToken`, `Token<T>`, scalar converters, `TokenStore`, `ThemeSnapshot`, `DemandSet`, error model) and passes the standard Cargo checks. Composite values (Shadow, TextStyle, nested references, signed lengths) and the CSS adapter for the canonical theme format are not supported yet.
 - Order from here: M1.5 composite-value contract → M2 minimal theme data → M3 base selection → M4 foundation primitives → M5 kernel components and gallery → M6 integration samples and product pages. Settled technical conclusions: demands are collected explicitly through a builder (`DemandSet`), token scalar value types live in `gelv-token` for v0, the token runtime depends on no UI framework, the root workspace keeps the `Liyunian` entry package, the canonical theme format is a restricted CSS custom-property dialect (JSON and TOML remain adapters), and the target platform is Windows first.
 - `docs/roadmap.md` and `docs/todo.md` are the authoritative source for the development order and current actions. If the state above disagrees with them, follow the roadmap and todo and fix this section.

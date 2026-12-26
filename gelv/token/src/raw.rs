@@ -15,6 +15,14 @@ pub enum RawValue {
     List(Vec<RawValue>),
     /// 映射字面量。
     Map(BTreeMap<String, RawValue>),
+    /// 带类型标签的复合值，例如 CSS 的 `text-style(...)` 或 JSON 的
+    /// `{ "$type": "text-style", ... }`。
+    Typed {
+        /// 类型标签，小写 kebab-case。
+        type_name: String,
+        /// 复合值的字段表；字段名保留原始写法。
+        fields: BTreeMap<String, RawValue>,
+    },
     /// 对另一个 token key 的引用，写法为 `{ "$ref": "target.key" }`。
     Ref(String),
 }
@@ -29,10 +37,29 @@ impl RawValue {
             Self::String(value) => format!("string {value:?}"),
             Self::List(items) => format!("list of {} item(s)", items.len()),
             Self::Map(map) => format!("map with {} entries", map.len()),
+            Self::Typed { type_name, fields } => {
+                format!("{type_name} with {} field(s)", fields.len())
+            }
             Self::Ref(target) => format!("reference {target:?}"),
         };
         truncate(&text, 160)
     }
+}
+
+/// 判断类型标签是否符合小写 kebab-case 语法（例如 `text-style`）。
+///
+/// 类型标签在 CSS 中作函数名、在 JSON/TOML 中作 `$type` 的值；
+/// 两者共用这一条语法。
+#[must_use]
+pub(crate) fn is_valid_type_tag(tag: &str) -> bool {
+    let mut chars = tag.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !first.is_ascii_lowercase() {
+        return false;
+    }
+    chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
 }
 
 /// 按字符数截断摘要，超出时追加省略号。

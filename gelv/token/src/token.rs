@@ -4,6 +4,7 @@ use std::any::{Any, TypeId};
 use std::fmt;
 use std::marker::PhantomData;
 
+use crate::context::ParseContext;
 use crate::error::TokenValueError;
 use crate::key::hash_key;
 use crate::raw::RawValue;
@@ -87,11 +88,16 @@ impl<T> PartialEq for Token<T> {
 
 impl<T> Eq for Token<T> {}
 
+/// 擦除后的转换函数：原始值与解析上下文产出装箱的类型化值。
+type ConvertFn =
+    fn(&RawValue, &ParseContext<'_>) -> Result<Box<dyn Any + Send + Sync>, TokenValueError>;
+
 /// 把类型化值的转换函数擦除为 `Box<dyn Any>`，供快照缓存。
 fn convert_value<T: TokenValue>(
     raw: &RawValue,
+    ctx: &ParseContext<'_>,
 ) -> Result<Box<dyn Any + Send + Sync>, TokenValueError> {
-    T::from_raw(raw).map(|value| Box::new(value) as Box<dyn Any + Send + Sync>)
+    T::from_raw(raw, ctx).map(|value| Box::new(value) as Box<dyn Any + Send + Sync>)
 }
 
 /// 类型擦除后的需求项：key、标识、期望类型和转换函数。
@@ -101,7 +107,7 @@ pub(crate) struct ErasedToken {
     pub(crate) id: u64,
     pub(crate) type_id: TypeId,
     pub(crate) type_name: &'static str,
-    pub(crate) convert: fn(&RawValue) -> Result<Box<dyn Any + Send + Sync>, TokenValueError>,
+    pub(crate) convert: ConvertFn,
 }
 
 impl fmt::Debug for ErasedToken {

@@ -8,7 +8,7 @@
 
 已经有的：
 
-- 设计文档：`docs/design/liyunian-gelv/` 下的 19 份，覆盖 Token 运行时、主题度量、盒模型/布局/排版/文本输入、颜色/抬升、焦点/无障碍/浮层/滚动/动效、内核组件和工程基座。
+- 设计文档：`docs/design/liyunian-gelv/` 下的 25 份，覆盖 Token 运行时、主题度量、盒模型/布局/排版/文本输入、颜色/抬升、焦点/无障碍/浮层/滚动/动效、内核组件、工程基座，以及图标集、图像资源、字段框架、RadioGroup、Listbox、Toast 六份组件规格。
 - Token 核：`gelv/token/` 里的标量部分已经能用。key 语法、`RawValue`、JSON/TOML adapter、`SourceToken`、`Token<T>`、引用解析、`TokenStore`、`ThemeSnapshot`、`DemandSet`、错误模型，以及 Color、Length、Number、Duration、Easing、FontWeight、FontFamily 七种转换器都在，tokens.md §9 的运行时条款有自动化测试，标准 Cargo 检查通过。
 - 一批初始数值只写在文档里，还没进主题文件：`space.*`、`size.*`、`radius.*`、`border.*`、排版角色、动效时长与曲线、`layer.*`、`layout.*` 断点、`opacity.*`。其中 `border.hairline` 表示最细可见线，由渲染适配层按 1 物理像素解释，不进 KV 文件。
 - 仓库是标准 Cargo workspace：根 `Cargo.toml` 是 `Liyunian` 入口包与 workspace 根，成员是 `gelv/*`；Rust 1.99、edition 2024。
@@ -62,11 +62,11 @@ M1.5 的复合值契约是 M2 复合主题与 M3 之前的硬前置，先定下 
 
 先在 Token 核里把复合值的表达和解析补齐，仍然不依赖任何 UI 框架。
 
-- 定主题文件的规范写法：受限的 CSS 自定义属性方言（`--token-name` 的连字符对应 key 的句点，`var(--token-name)` 对应引用；不接受 `:root` 之外的选择器、级联、继承、`calc()` 与 `var()` 回退）；同时统一排版角色 key 的合法命名（`type.bodyStrong` 目前不符合仅小写的 key 语法）。
-- 定复合 token 的写法：CSS 里用带类型名的值形式（如 `text-style(...)`、`shadow-layer(...)`、`elevation(...)`），JSON/TOML 里用带 `$type` 的等价映射；普通嵌套对象仍照旧展平，类型名与字段名按 elevation.md §3、typography.md §3 在 tokens.md 冻结。
+- 主题文件用受限的 CSS 自定义属性方言（`:root` 规则、`--token-name` 与 key 的句点映射、`var()` 引用；不接受 `:root` 之外的选择器、级联、继承、`calc()` 与 `var()` 回退）；排版角色与颜色 key 全部小写连写（`type.bodystrong`、`color.text.onaccent`、`color.focus.ringoffset`），elevation 用 `elevation.overlay`。
+- 复合 token 在 CSS 里用带类型名的值形式（`text-style(...)`、`shadow-layer(...)`、`elevation(...)`），JSON/TOML 用带 `$type` 的等价映射；普通嵌套对象仍照旧展平；`FontStack` 字体角色是有序字符串列表。
 - 让转换器能拿到解析上下文，使 `Map`/`List` 里的 `$ref` 按与顶层 key 相同的规则追链、查环、查类型。
 - 有符号长度：给阴影偏移、`spread`、字距这些明确允许负号的字段一个类型或转换路径；普通 `Length` 仍然拒绝负值。
-- 实现 Shadow、TextStyle 等复合类型与转换器，字段按 elevation.md §3 与 typography.md §3；elevation 的 surface/border 配对按 elevation 文档。类型 v0 先放在 `gelv-token`，以后子系统立起来再看是否迁移。
+- 实现 ShadowLayer、Elevation、TextStyle 等复合类型与转换器，字段按 elevation.md §3 与 typography.md §3；elevation 的 surface/border 配对按 elevation 文档。类型 v0 先放在 `gelv-token`，以后子系统立起来再看是否迁移。
 - 实现 CSS 适配器（受限方言），接入 `SourceToken` 与 `TokenStore`；JSON/TOML 适配器同步支持复合值的等价写法，三种适配器对同内容的主题得出相同结果。
 - 复合值的错误要能指出 key 和出错字段路径，保留原始值摘要。
 - 更新 tokens.md 与 ui-foundation.md，写清 CSS 规范写法、复合值写法、嵌套引用与错误规则；补单元测试、属性测试（嵌套环、字段类型不符、缺字段）与 insta 快照。
@@ -129,7 +129,7 @@ M1.5 的复合值契约是 M2 复合主题与 M3 之前的硬前置，先定下 
 
 每批同时产出：陈列室条目（全部变体、状态、四主题、四缩放、长中文）、截图与几何基线、无障碍语义树快照、事件与键盘测试。分批只是施工上的先后，不代表可以提前开业务页面：内核组件和陈列室补齐后（M6）才写业务页面。
 
-进入对应批次前还要补几份设计件：图标集规格与来源、字段框架、RadioGroup、Listbox、Toast 队列与宿主、图片解码与资源策略。它们现在散落在内核组件文档与子系统的引用里，没有独立规格。
+组件前置规格已经独立成文：`icon-set.md`、`image-assets.md`、`field-framework.md`、`radio-group.md`、`listbox.md`、`toast.md`，实现各批次时按它们执行。
 
 ## M6 · 集成样例与业务页面
 

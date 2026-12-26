@@ -1,0 +1,178 @@
+/*
+ * 格律基础主题：四个 profile 共用的标量度量与动效 token。
+ *
+ * 本文件只用受限的 CSS 自定义属性方言：一个 :root 规则与扁平的
+ * --token-name: value; 声明。声明名的连字符对应 token key 的句点，
+ * 例如 --space-3 对应 space.3，--motion-duration-fast 对应 motion.duration.fast。
+ *
+ * 标量数值取自 theme-metrics.md §5、motion.md §2、overlays.md §3.1 与
+ * layout-responsive.md §8.2 的初版刻度，未改动任何初值。颜色在各 profile
+ * 文件中定义；font.* 由后续字体任务补入，type.* 排版角色见文件末尾。border.hairline 由渲染适配层
+ * 按 1 物理像素解释，是保留语义，不写进主题文件。
+ *
+ * elevation.* 四级配方按 elevation.md §2–§4 写成复合值：阴影
+ * 几何在四个 profile 间共享，明暗与对比度差异由 color.shadow.* 的 alpha
+ * 处理；surface、border 与阴影 color 全部引用颜色角色，不内联色值。
+ */
+:root {
+    /* 间距：4dp 主网格，space.1 是 2dp 光学半步（theme-metrics.md §5.1）。 */
+    --space-0: 0dp;
+    --space-1: 2dp;
+    --space-2: 4dp;
+    --space-3: 8dp;
+    --space-4: 12dp;
+    --space-5: 16dp;
+    --space-6: 24dp;
+    --space-7: 32dp;
+    --space-8: 48dp;
+    --space-9: 64dp;
+    --space-10: 96dp;
+
+    /* 控件、图标与最小命中区尺寸（theme-metrics.md §5.2）。 */
+    --size-control-sm: 28dp;
+    --size-control-md: 32dp;
+    --size-control-lg: 40dp;
+    --size-icon-sm: 16dp;
+    --size-icon-md: 20dp;
+    --size-icon-lg: 24dp;
+    --size-hit-min: 24dp;
+
+    /* 圆角刻度（theme-metrics.md §5.3）；radius.full 表示完全圆，使用方夹到 min(宽, 高)/2。 */
+    --radius-1: 2dp;
+    --radius-2: 4dp;
+    --radius-3: 6dp;
+    --radius-4: 8dp;
+    --radius-5: 12dp;
+    --radius-6: 16dp;
+    --radius-full: 999dp;
+
+    /* 线宽（theme-metrics.md §5.4）；border.hairline 不在此处。 */
+    --border-1: 1dp;
+    --border-2: 2dp;
+    --border-3: 3dp;
+
+    /* 命名的透明度系数（theme-metrics.md §5.5）；语义角色另行定义，不直接当禁用态替代。 */
+    --opacity-0: 0;
+    --opacity-1: 0.08;
+    --opacity-2: 0.16;
+    --opacity-3: 0.32;
+    --opacity-4: 0.5;
+    --opacity-5: 0.72;
+    --opacity-6: 1;
+
+    /* 动效时长（motion.md §2.1）。 */
+    --motion-duration-instant: 0ms;
+    --motion-duration-fast: 90ms;
+    --motion-duration-normal: 150ms;
+    --motion-duration-slow: 240ms;
+    --motion-duration-deliberate: 320ms;
+
+    /* 动效曲线（motion.md §2.2）；函数字面量原样写出。 */
+    --motion-easing-standard: cubic-bezier(0.2, 0.0, 0.0, 1.0);
+    --motion-easing-enter: cubic-bezier(0.0, 0.0, 0.2, 1.0);
+    --motion-easing-exit: cubic-bezier(0.4, 0.0, 1.0, 1.0);
+    --motion-easing-linear: cubic-bezier(0.0, 0.0, 1.0, 1.0);
+
+    /* 浮层层级（overlays.md §3.1）；数值只决定相对顺序，不是业务优先级。 */
+    --layer-base: 0;
+    --layer-popover: 100;
+    --layer-modal: 200;
+    --layer-toast: 300;
+
+    /* 响应式断点（layout-responsive.md §8.2）；比较对象是可供内容使用的内联尺寸。 */
+    --layout-breakpoint-compact: 640dp;
+    --layout-breakpoint-expanded: 1024dp;
+
+    /*
+     * 抬升与阴影（elevation.md §2–§4）：四个语义等级，各自由 shadow、surface 与可选 border 配对。
+     * 阴影层按“接触层 → 环境层”排列：contact 紧贴表面定出轮廓，ambient 更软更宽给距离。
+     * 几何只由等级决定：overlay 为 raised 的 2 倍、modal 为 raised 的 4 倍；
+     * 偏移只在垂直方向，模糊约为对应偏移的 3 倍，环境层用负 spread 收住扩散边缘。
+     * 明暗与高对比差异只由各 profile 的 color.shadow.* alpha 承担，几何不随 profile 改变。
+     * flat 没有外阴影，靠底布区分，不设边界；其余等级以 color.border.subtle 作抬起面描边。
+     */
+    --elevation-flat: elevation(
+        shadow: [],
+        surface: var(--color-bg-canvas)
+    );
+    --elevation-raised: elevation(
+        shadow: [
+            shadow-layer(offset_x: 0dp, offset_y: 1dp, blur: 2dp, spread: 0dp, color: var(--color-shadow-contact)),
+            shadow-layer(offset_x: 0dp, offset_y: 4dp, blur: 12dp, spread: -2dp, color: var(--color-shadow-ambient))
+        ],
+        surface: var(--color-bg-raised),
+        border: var(--color-border-subtle)
+    );
+    --elevation-overlay: elevation(
+        shadow: [
+            shadow-layer(offset_x: 0dp, offset_y: 2dp, blur: 4dp, spread: 0dp, color: var(--color-shadow-contact)),
+            shadow-layer(offset_x: 0dp, offset_y: 8dp, blur: 24dp, spread: -4dp, color: var(--color-shadow-ambient))
+        ],
+        surface: var(--color-bg-overlay),
+        border: var(--color-border-subtle)
+    );
+    --elevation-modal: elevation(
+        shadow: [
+            shadow-layer(offset_x: 0dp, offset_y: 4dp, blur: 8dp, spread: 0dp, color: var(--color-shadow-contact)),
+            shadow-layer(offset_x: 0dp, offset_y: 16dp, blur: 48dp, spread: -8dp, color: var(--color-shadow-ambient))
+        ],
+        surface: var(--color-bg-modal),
+        border: var(--color-border-subtle)
+    );
+
+    /*
+     * 排版角色（typography.md §3）：七个 TextStyle 复合值，四个 profile 共用。
+     * 字号、行高与字重按文档初版刻度，tracking 统一为 0dp。
+     * font_family 引用 font.* 字体角色：code 用 font.mono，其余用 font.ui；
+     * font.ui 与 font.mono 由后续字体任务写入本文件，二者落盘前主题不能完整 prepare。
+     */
+    --type-heading: text-style(
+        font_family: var(--font-ui),
+        font_size: 22dp,
+        font_weight: 600,
+        line_height: 32dp,
+        tracking: 0dp
+    );
+    --type-title: text-style(
+        font_family: var(--font-ui),
+        font_size: 16dp,
+        font_weight: 600,
+        line_height: 24dp,
+        tracking: 0dp
+    );
+    --type-body: text-style(
+        font_family: var(--font-ui),
+        font_size: 14dp,
+        font_weight: 400,
+        line_height: 22dp,
+        tracking: 0dp
+    );
+    --type-bodystrong: text-style(
+        font_family: var(--font-ui),
+        font_size: 14dp,
+        font_weight: 600,
+        line_height: 22dp,
+        tracking: 0dp
+    );
+    --type-label: text-style(
+        font_family: var(--font-ui),
+        font_size: 13dp,
+        font_weight: 500,
+        line_height: 18dp,
+        tracking: 0dp
+    );
+    --type-caption: text-style(
+        font_family: var(--font-ui),
+        font_size: 12dp,
+        font_weight: 400,
+        line_height: 18dp,
+        tracking: 0dp
+    );
+    --type-code: text-style(
+        font_family: var(--font-mono),
+        font_size: 13dp,
+        font_weight: 400,
+        line_height: 20dp,
+        tracking: 0dp
+    );
+}
