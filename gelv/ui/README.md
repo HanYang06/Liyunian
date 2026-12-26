@@ -7,7 +7,7 @@
 **已交付：**
 
 - 私有 GPUI 0.3.0 适配层：`gpui = "=0.3.0"`、`gpui_platform = "=0.3.0"`（Windows 上由 gpui_platform 选择 `gpui_platform_windows` + `gpui_renderer_d3d11`）；`test-support` 只通过本 crate 的 `test-support` 特性进入测试/示例构建（自引用 dev-dependency），默认依赖不启用测试特性。
-- 宿主入口 `Host`：显式 `Theme` + Box 场景 + 应用缩放（`with_app_scale`），`run()` 打开真实窗口直到关闭；13 个打包字体在开窗前从 `assets/fonts/` 注册（缺任一文件报错，不落系统字体）；当前固定 1280×800 逻辑视口。
+- 宿主入口 `Host`：显式 `Theme` + Box 场景 + 应用缩放（`with_app_scale`），`run()` 打开真实窗口直到关闭；开窗前**动态递归扫描** `assets/fonts/` 并注册全部 `.ttf`（当前 7 族 13 个：Inter / JetBrains Mono / Noto Sans SC 各 3 档字重，Noto Emoji、Noto Sans Math、Noto Sans Symbols 2、Twemoji Mozilla 各 1 个；不维护硬编码文件名清单，字体资产切换自动跟随，见 [emoji 资产切换记录](../../docs/notes/2026-12-26-emoji-asset-switch.md)；扫不到字体或读取失败即报错，不落系统字体）；当前固定 1280×800 逻辑视口。
 - 主题输入：`Theme` 包装真实 `PreparedTheme`/`ThemeSnapshot`（`Theme::prepare(&ThemeBundle, profile)` / `Theme::from_prepared`）；没有全局主题、没有静态“当前主题”。
 - `UiScale`：单一有效缩放 = 系统 DPI × 应用缩放；换算公式见 §2。
 - 第一个公开绘制原语 `Box`：背景 token、边框颜色 + 线宽 token、圆角 token、内边距 token、固定尺寸、显式偏移、矩形 clip、子 Box（语义见 §5）。
@@ -32,7 +32,7 @@
 
 | 模块 / 文件 | 可见性 | 现状 | 职责与后续 owner |
 | --- | --- | --- | --- |
-| `src/adapter/`（`mod.rs`、`app.rs`、`fonts.rs`、`paint.rs`、`test_support.rs`） | 私有 | 已实现 | 整个 crate 唯一允许出现 `gpui` / `gpui_platform` 的地方：宿主窗口入口与 `UiRoot`、字体注册、Box 绘制、测试会话驱动与帧等待。后续节点绘制由 `adapter/paint.rs` 增加分支（与 `contract` 同步改）；其他 subsystem 不要把 GPUI 类型带进来，绘制/平台能力找适配层 owner 协调 |
+| `src/adapter/`（`mod.rs`、`app.rs`、`fonts.rs`、`paint.rs`、`test_support.rs`） | 私有 | 已实现 | 整个 crate 唯一允许出现 `gpui` / `gpui_platform` 的地方：宿主窗口入口与 `UiRoot`、字体注册（`fonts.rs` 动态扫描 `assets/fonts/` 下全部 `.ttf`，无硬编码文件名）、Box 绘制、测试会话驱动与帧等待。后续节点绘制由 `adapter/paint.rs` 增加分支（与 `contract` 同步改）；其他 subsystem 不要把 GPUI 类型带进来，绘制/平台能力找适配层 owner 协调 |
 | `src/contract/mod.rs` | 私有 | 最小契约已实现 | `RenderContext`（主题、有效 UiScale、系统 DPI、视口、物理取整、颜色取值）、`LayoutContext`（主题 + 有效 dp 视口）、`Node`（元素树：当前只有 `Box`）、`Response`（交互响应占位）。后续子系统在这里加节点变体与上下文方法（共享编辑点） |
 | `src/theme.rs` | 公开 | 已实现 | `Theme` 包装 `PreparedTheme`/`ThemeSnapshot`；`Theme::prepare` / `from_prepared`；无全局主题 |
 | `src/metrics.rs` | 公开 | 已实现 | `UiScale` 与换算契约；度量/颜色 owner 可在此加取整与逻辑单位 helper，或新开 `src/color.rs` |
@@ -88,7 +88,7 @@
 
 ## 6. 确定性测试环境与基线结果
 
-**环境：** 真实 GPUI 窗口 + `Window::render_to_image()`（gpui 的 `test-support` 特性只由本 crate 的 `test-support` 特性开启，经自引用 dev-dependency 只作用于测试与示例；`cargo build -p gelv-ui` 默认不启用）。窗口固定 1280×800 逻辑像素、居中、标题「格律 — 测试窗口」；13 个打包字体在开窗前从 `assets/fonts/` 注册，缺任一文件即失败，不落系统字体；测试不读网络、不读用户配置、不读系统当前字体作为主字体。帧推进用 1ms 执行器轮询让出平台事件循环（真实窗口需要事件循环才能出帧），不是用固定 sleep 推进格律时间——状态/动效时间走可注入的 `Clock`。
+**环境：** 真实 GPUI 窗口 + `Window::render_to_image()`（gpui 的 `test-support` 特性只由本 crate 的 `test-support` 特性开启，经自引用 dev-dependency 只作用于测试与示例；`cargo build -p gelv-ui` 默认不启用）。窗口固定 1280×800 逻辑像素、居中、标题「格律 — 测试窗口」；开窗前动态扫描 `assets/fonts/` 并注册全部 `.ttf`（当前 7 族 13 个，含 Twemoji Mozilla 与 Noto Emoji 回退），扫不到字体、读取失败或任一文件缺失即失败，不落系统字体；测试不读网络、不读用户配置、不读系统当前字体作为主字体。帧推进用 1ms 执行器轮询让出平台事件循环（真实窗口需要事件循环才能出帧），不是用固定 sleep 推进格律时间——状态/动效时间走可注入的 `Clock`。
 
 **用例：** 4 profile（light、dark、light-high、dark-high）× 4 有效 UiScale（1.0 / 1.25 / 1.5 / 2.0）= 16 个 `RenderCase`；同一会话复用同一个真实窗口：改根视图状态 → 等下一帧回调 → `render_to_image` 读回 → 附带几何报告与 `switch_ms`。
 
@@ -126,32 +126,28 @@
 
 **首轮 release 数据（本机，2026-12-26；原始 JSON 含机器/构建/提交信息，见 `perf/baseline.json`）：**
 
-| 场景 | 首轮 release 实测（本机） | 说明 |
+| 场景 | 首轮 release 实测（本机，2026-12-26，合并 main 的 Twemoji Mozilla + Noto Emoji 资产之后） | 说明 |
 | --- | --- | --- |
-| 启动到首帧（3 次独立进程） | 214.4 / 175.0 / 164.8 ms，avg **184.7 ms**（min 164.8 / max 214.4） | 进程 main 入口（解析参数前）→ 首次 `on_next_frame`；未清系统文件缓存；非严格冷启动 |
-| 主题切换 switch_ms | light→dark 0.07 / light-high 0.10 / dark-high 0.08 ms（首 case 1.85 ms 含初始状态同步） | 同一窗口改根视图状态 → 下一帧回调；不含截图读回；场景是一张卡片 |
-| 缩放切换 switch_ms | 100%→125% 0.12 / →150% 0.79 / →200% 2.40 ms | 同上；有效 UiScale 四档 |
-| 输入延迟（20 步：10 键 + 5 点击 + 5 滚轮） | avg **10.20 ms**，p50 11.07 / p95 14.74 / max 16.61 ms；20/20 handled | 合成事件派发 → 下一帧回调；含 GPUI 调度与呈现等待 |
-| 帧节拍（连续刷新 48 帧） | avg **16.64 ms**，p50 16.67 / p95 18.64 / max 19.20 ms | 真实窗口 D3D11 绘制节拍（约 60 Hz vsync） |
-| 空闲内存（idle，8 秒采样） | WorkingSet **128.9 MB**（2/4/6/8 s 恒定），Private **110.5 MB**，CPU 0.16 s/8 s，帧数 0 | 一张卡片静止，不注册刷新循环；PowerShell 外部采样 |
-| 重负载内存（heavy，512 个 Box 持续重绘 8 秒） | WorkingSet **137.8 MB**，Private **122.9 MB**，CPU **1.02 s/8 s**，帧数 **480** | 512 个叠加 Box 每帧重绘（≈60 fps）；内存不随持续重绘增长 |
+| 启动到首帧（3 次独立进程） | 165.1 / 181.7 / 176.3 ms，avg **174.4 ms**（min 165.1 / max 181.7） | 进程 main 入口（解析参数前）→ 首次 `on_next_frame`；未清系统文件缓存；非严格冷启动 |
+| 主题切换 switch_ms | light→dark 3.06 / light-high 5.30 / dark-high 7.04 ms（首 case 9.48 ms 含初始状态同步） | 同一窗口改根视图状态 → 下一帧回调；不含截图读回；含帧调度，多次运行有毫秒级波动（首轮旧资产时曾测到 0.07–0.10 ms，属于同一次事件循环里立即出帧的乐观值） |
+| 缩放切换 switch_ms | 100%→125% 7.67 / →150% 6.68 / →200% 8.87 ms | 同上；有效 UiScale 四档 |
+| 输入延迟（20 步：10 键 + 5 点击 + 5 滚轮） | avg **8.56 ms**，p50 8.47 / p95 15.51 / max 15.67 ms；20/20 handled | 合成事件派发 → 下一帧回调；含 GPUI 调度与呈现等待 |
+| 帧节拍（连续刷新 48 帧） | avg **16.61 ms**，p50 17.15 / p95 18.38 / max 18.98 ms | 真实窗口 D3D11 绘制节拍（约 60 Hz vsync） |
+| 空闲内存（idle，8 秒采样） | WorkingSet **120.4 MB**（2/4/6/8 s 恒定），Private **101.6 MB**，CPU 0.20 s/8 s，帧数 0 | 一张卡片静止，不注册刷新循环；PowerShell 外部采样；比旧资产（含 10.7 MB Noto Color Emoji）的首轮 128.9 MB 低约 8.5 MB |
+| 重负载内存（heavy，512 个 Box 持续重绘 8 秒） | WorkingSet **129.2 MB**，Private **113.0 MB**，CPU **1.42 s/8 s**，帧数 **481** | 512 个叠加 Box 每帧重绘（≈60 fps）；内存不随持续重绘增长 |
 
-`perf/baseline.json` 的 `commit` 字段是测量时的 HEAD（`d4f5a42`，本任务改动尚未提交之前的基线提交）；基线数字由本次提交的 release 构建产生，机器为 i7-11800H / 16 逻辑核 / Windows 11 10.0.26300 / 显示 125%。与 M3 debug 数字（启动 ~961 ms、内存 ~174 MB）相比，release 启动与内存都明显更低——M3 数字只用于能力对照，不进入预算。
-
-**口径限制：** 这一轮只有 Box 原语——没有列表/排版/浮层组件；输入延迟仍是合成事件；重负载是 512 个 Box 叠加持续重绘，不是 10,000 项虚拟列表与长中文正文；等这些原语就绪后按 engineering-foundation §5 补齐全场景再冻结预算。`perf/baseline.json` 的 `budget.status = pending`（按任务约定，正式预算配置待原语更完整后由 lead 按实测冻结，M5 前冻结）。
-
-**目标硬约束（设计已定，后续实现保持）：** 空闲时不持续渲染（`run_hold` 的 idle 不注册刷新循环）；只有活动动画/过渡才请求帧；虚拟列表每帧工作量由可见 + overscan 决定、不随总项数线性增长。
+`perf/baseline.json` 的 `commit` 字段是测量时的 HEAD（`0f6ef54`，已合入 main 的字体资产切换、本任务改动尚未提交时的 merge 提交）；基线数字由本次提交的 release 构建产生，机器为 i7-11800H / 16 逻辑核 / Windows 11 10.0.26300 / 125% 显示。与 M3 debug 数字（启动 ~961 ms、内存 ~174 MB）相比，release 启动与内存明显更低——M3 数字只用于能力对照，不进入预算。`switch_ms` 是“改状态到下一帧回调”的调度级读数，样本少、波动大，只作量级参考；预算冻结前由 lead 决定是否改用更严格的帧时间口径。
 
 ## 9. 已知限制与遗留
 
-- **字体与 emoji（M3 结论未变，本任务只注册字体、未做排版层）：** 打包字体只能作主字体（DirectWrite 回退只查系统集合）；`font.emoji` 的 Noto Color Emoji（CBDT/CBLC）在 GPUI 0.3.0 下光栅为空；emoji 没有呈现路由（`❤️` 等会被 Inter 单色字形吃掉）。排版层（`src/typography.rs`）需按 typography.md §2.2 做“打包字体作主字体分段 + 显式 emoji 呈现路由 + COLR/单色回退”；夹具与源码依据见 M3 交接 §6.3、`docs/notes/2026-12-26-gpui-arena.md`。
+- **字体与 emoji（本任务只动态注册字体、未做排版层）：** 字体资产已由 main 的 task-24 切换为 **Twemoji Mozilla（COLRv0，COLR 可在 GPUI 0.3.0 绘制）作为 `font.emoji` 首族 + Noto Emoji 单色回退**；原 Noto Color Emoji（CBDT/CBLC）因 GPUI 0.3.0 只处理 COLR、光栅为空而移除（历史依据见 `docs/notes/2026-12-26-emoji-asset-switch.md`、`docs/notes/2026-12-26-emoji-colr-probe.md`、`docs/notes/2026-12-26-gpui-arena.md`）。适配层 `fonts.rs` 不写死文件名，资产与主题族名切换自动跟随。仍未做的是排版层：打包字体只能作主字体（DirectWrite 回退只查系统集合）、emoji 呈现序列需显式路由到 `font.emoji`（`❤️` 等无路由会被 Inter 单色吃掉）、emoji run 固定 400 字重、Twemoji 缺键帽 `1️⃣` 等已知缺口与单色回退策略——这些由 `src/typography.rs` 按 typography.md §2.2 与 emoji 切换记录实现。
 - **Box 只是第一切片：** 没有测量/排布协议、Hug/Fill、min/max、margin、兄弟流布局、基线、阴影、焦点环、命中几何；`padding` 仅四边等宽；`offset` 是显式定位；根盒未指定尺寸时铺满视口、其余未指定为 0。这些由 Box 核心/布局任务扩展，公开 API 只增方法/枚举变体。
 - **裁剪只沿 padding box 矩形：** 圆角不裁剪子内容；填充到圆角外沿的内容需自担内圆角或上层遮罩（设计如此，不是缺陷）；`clip` 目前只影响绘制，命中测试裁剪、焦点环与阴影超出裁剪的规则随焦点/滚动/elevation 子系统补。
 - **宿主 `Host`：** 固定 1280×800 逻辑视口；只运行到窗口关闭；没有运行时切换主题/缩放、窗口大小改变、事件回调与多窗口；系统 DPI 只在开窗时读取（`WM_DPICHANGED` 后的重算未接，随 DPI/布局任务补）；Windows-first：真实窗口截图依赖可用交互桌面（GPUI 在 Windows 上没有无头渲染器）。
 - **测试环境：** `test-support` 通过自引用 dev-dependency 打开（`cargo test` 与示例启用；`cargo build -p gelv-ui` 默认不启用）；一个测试二进制只能 `application().run` 一次（多个窗口测试拆多个测试文件）；截图同机零容差，跨机/跨 GPU 容差矩阵未建立；基线在 125% 显示 runner 上生成，换 runner 需重建并评审。
 - **API 守卫是源码扫描 + 导出快照 + trybuild 的组合（不是 rustdoc JSON 解析）：** 宏生成的公开项不扫描（当前没有公开宏）；trait 方法靠通用 `fn` 扫描覆盖；新增公开模块/样式面文件必须登记进 `tests/api_surface.rs` 与 README。`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` 在根检查通过。
 - **本任务未做：** component-api §8 五段调用样例与组件精确签名冻结（依赖 M5 组件壳；本任务冻结的是原语/宿主/工具层 API 与调用形状——trybuild 的 pass 样例即原语调用形状）；颜色值层、排版、布局、焦点/指针、文本编辑、状态层、动效运行时、阴影、浮层、滚动虚拟化、语义树/UIA；性能预算配置冻结与完整场景性能（列表/长中文/浮层/可变高度）；跨显示器 DPI 重算与容差矩阵。
-- **依赖与共享文件：** 未改根 `Cargo.toml`、`gelv/token`、`gelv/theme`、`themes/`、`assets/`、`docs/design`、`AGENTS.md`、`docs/roadmap.md`、`docs/todo.md`。`gelv/ui/Cargo.toml` 依赖：`gelv-token`、`gelv-theme`（路径）、`gpui = "=0.3.0"`、`gpui_platform = "=0.3.0"`、`serde_json`、`anyhow`、可选 `image`（仅 `test-support`）；dev：`gelv-ui`（自引用，开 `test-support`）、`trybuild`。`Cargo.lock` 随之更新（本任务写作用域）。根 workspace 的 `gelv/*` glob 自动包含 `gelv/ui`。若要把版本锁进 workspace 依赖（M3 交接的提法），需要 lead 改根 `Cargo.toml`（本任务不碰）。
+- **依赖与共享文件：** 未改根 `Cargo.toml`、`gelv/token`、`gelv/theme`、`themes/`、`assets/`、`docs/design`、`AGENTS.md`、`docs/roadmap.md`、`docs/todo.md`。`gelv/ui/Cargo.toml` 依赖：`gelv-token`、`gelv-theme`（路径）、`gpui = "=0.3.0"`、`gpui_platform = "=0.3.0"`、`serde_json`、`anyhow`、可选 `image`（仅 `test-support`）；dev：`gelv-ui`（自引用，开 `test-support`）、`trybuild`。`Cargo.lock` 随之更新（本任务写作用域）。字体不列文件名，运行时扫描 `assets/fonts/`（当前 7 族 13 个 TTF）；本任务已合入 main 的 Twemoji Mozilla / Noto Emoji 资产切换（merge 无冲突）。根 workspace 的 `gelv/*` glob 自动包含 `gelv/ui`。若要把版本锁进 workspace 依赖（M3 交接的提法），需要 lead 改根 `Cargo.toml`（本任务不碰）。
 
 ## 10. 公开 API 清单（与导出快照一致）
 

@@ -4,7 +4,7 @@
 
 - `screenshots/<profile>-<scale>.png`：16 张读回图像（1600×1000 物理像素）。
 - `geometry/<profile>-<scale>.json`：同一用例的几何快照（dp 矩形、物理像素矩形、边框/圆角/裁剪、token key）。
-- `manifest.json`：runner（窗口缩放）、逻辑视口（1280×800）、profile、有效 UiScale、字体与容差口径。
+- `manifest.json`：runner（窗口缩放）、逻辑视口（1280×800）、profile、有效 UiScale、字体与容差口径（字体从 `assets/fonts/` 动态扫描，当前 7 族 13 个 TTF，开窗前注册）。
 
 口径：同机同配置逐字节比较（零容差）；几何 JSON 语义相等。换机器、GPU/驱动或显示缩放时，在固定 Windows runner 上重建基准，并用明确写进测试配置的容差比较；容差不在测试里临时放宽。
 

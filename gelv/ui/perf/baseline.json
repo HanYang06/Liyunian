@@ -4,7 +4,7 @@
   "measured_on": "2026-12-26",
   "profile": "release",
   "rust": "rustc 1.101.0 (4fe83d837 2026-12-22)",
-  "commit": "d4f5a42",
+  "commit": "0f6ef54",
   "machine": {
     "os": "Microsoft Windows NT 10.0.26300.0",
     "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
@@ -13,67 +13,67 @@
   },
   "startup_ms": {
     "runs": [
-      214.4,
-      175.0,
-      164.8
+      165.1,
+      181.7,
+      176.3
     ],
-    "min": 164.8,
-    "avg": 184.7,
-    "max": 214.4,
+    "min": 165.1,
+    "avg": 174.4,
+    "max": 181.7,
     "note": "进程 main 入口（解析参数前）到首次 on_next_frame 回调；未清系统文件缓存；不含主题 prepare 之外的额外预热"
   },
   "switch_ms": {
     "mode": "switch",
-    "first_frame_ms": 175.6774,
+    "first_frame_ms": 170.5486,
     "system_scale": 1.25,
     "cases": [
       {
         "name": "light-100",
-        "switch_ms": 1.8481
+        "switch_ms": 9.4817
       },
       {
         "name": "dark-100",
-        "switch_ms": 0.0743
+        "switch_ms": 3.0576000000000003
       },
       {
         "name": "light-high-100",
-        "switch_ms": 0.0998
+        "switch_ms": 5.2974
       },
       {
         "name": "dark-high-100",
-        "switch_ms": 0.08310000000000001
+        "switch_ms": 7.037599999999999
       },
       {
         "name": "light-125",
-        "switch_ms": 0.1191
+        "switch_ms": 7.6671
       },
       {
         "name": "light-150",
-        "switch_ms": 0.7927000000000001
+        "switch_ms": 6.6813
       },
       {
         "name": "light-200",
-        "switch_ms": 2.3989
+        "switch_ms": 8.8655
       }
     ]
   },
   "input": {
     "mode": "input",
-    "first_frame_ms": 177.88129999999998,
+    "first_frame_ms": 167.65540000000001,
     "system_scale": 1.25,
     "steps": 20,
     "handled_steps": 20,
     "latency_ms": {
-      "avg": 10.202900000000001,
-      "p50": 11.069799999999999,
-      "p95": 14.735399999999998,
-      "max": 16.6077
+      "avg": 8.560179999999999,
+      "p50": 8.473400000000002,
+      "p95": 15.514,
+      "max": 15.6746
     },
     "frame_intervals_ms": {
-      "avg": 16.643970212765957,
-      "p50": 16.66850000000005,
-      "p95": 18.636799999999994,
-      "max": 19.196300000000008,
+      "avg": 16.60619787234042,
+      "p50": 17.15010000000001,
+      "p95": 18.376100000000065,
+      "max": 18.98230000000001,
       "count": 47
     }
   },
@@ -82,61 +82,61 @@
       "samples": [
         {
           "t_s": 2,
-          "working_set_mb": 128.9,
-          "private_mb": 110.5,
-          "cpu_s": 0.16
+          "working_set_mb": 120.4,
+          "private_mb": 101.6,
+          "cpu_s": 0.19
         },
         {
           "t_s": 4,
-          "working_set_mb": 128.9,
-          "private_mb": 110.5,
-          "cpu_s": 0.16
+          "working_set_mb": 120.4,
+          "private_mb": 101.6,
+          "cpu_s": 0.19
         },
         {
           "t_s": 6,
-          "working_set_mb": 128.9,
-          "private_mb": 110.5,
-          "cpu_s": 0.16
+          "working_set_mb": 120.4,
+          "private_mb": 101.6,
+          "cpu_s": 0.19
         },
         {
           "t_s": 8,
-          "working_set_mb": 128.9,
-          "private_mb": 110.5,
-          "cpu_s": 0.16
+          "working_set_mb": 120.4,
+          "private_mb": 101.6,
+          "cpu_s": 0.2
         }
       ],
       "frames": 0,
-      "first_frame_ms": 205.0146
+      "first_frame_ms": 208.6642
     },
     "heavy": {
       "samples": [
         {
           "t_s": 2,
-          "working_set_mb": 137.7,
-          "private_mb": 122.9,
-          "cpu_s": 0.36
+          "working_set_mb": 129.3,
+          "private_mb": 113.1,
+          "cpu_s": 0.47
         },
         {
           "t_s": 4,
-          "working_set_mb": 137.7,
-          "private_mb": 122.9,
-          "cpu_s": 0.64
+          "working_set_mb": 129.2,
+          "private_mb": 113.0,
+          "cpu_s": 0.73
         },
         {
           "t_s": 6,
-          "working_set_mb": 137.8,
-          "private_mb": 122.9,
-          "cpu_s": 0.8
+          "working_set_mb": 129.2,
+          "private_mb": 113.0,
+          "cpu_s": 1.12
         },
         {
           "t_s": 8,
-          "working_set_mb": 137.8,
-          "private_mb": 122.9,
-          "cpu_s": 1.02
+          "working_set_mb": 129.2,
+          "private_mb": 113.0,
+          "cpu_s": 1.42
         }
       ],
-      "frames": 480,
-      "first_frame_ms": 217.5741
+      "frames": 481,
+      "first_frame_ms": 204.91119999999998
     }
   },
   "scene_notes": "本切片原语只有 Box：空闲=一张卡片；重负载=512 个 Box 叠加并持续每帧重绘 8 秒；内存由 PowerShell 外部采样 WorkingSet64/PrivateMemorySize64",
