@@ -1,6 +1,6 @@
 # 格律 UI 基座（gelv-ui）—— M4 原语地基（Box 核心 + 颜色/度量 + 动效运行时）
 
-本 crate 是 M4 所有原语的共同地基：私有 GPUI 0.3.0 适配层 + 平台无关的公开原语层 + 确定性测试环境。它当前交付的是适配层边界/API 封口/截图与几何基线/输入脚本与可控时钟、Box 核心（测量/排布协议、Hug/Fill/Fixed、min/max、margin、裁剪与命中、基线、出流、叶测量扩展点）、sRGB 颜色值与 source-over 合成、度量取整/hairline/圆角与缩放重算 helper、动效运行时 `motion`（`TransitionRuntime` 与 15 项标准过渡目录）以及 release 性能测量入口，不是完整的 M4；布局原语、排版与文本/图片绘制、焦点/滚动/浮层/语义等由后续任务补。设计依据：[ui-foundation.md](../../docs/design/liyunian-gelv/ui-foundation.md)、[engineering-foundation.md](../../docs/design/liyunian-gelv/engineering-foundation.md)、[box-model.md](../../docs/design/liyunian-gelv/box-model.md)、[theme-metrics.md](../../docs/design/liyunian-gelv/theme-metrics.md)；M3 选型与交接事实见 [2026-12-26-base-selection.md](../../docs/notes/2026-12-26-base-selection.md)。
+本 crate 是 M4 所有原语的共同地基：私有 GPUI 0.3.0 适配层 + 平台无关的公开原语层 + 确定性测试环境。它当前交付的是适配层边界/API 封口/截图与几何基线/输入脚本与可控时钟、Box 核心（测量/排布协议、Hug/Fill/Fixed、min/max、margin、裁剪与命中、基线、出流、叶测量扩展点）、sRGB 颜色值与 source-over 合成、度量取整/hairline/圆角与缩放重算 helper、动效运行时 `motion`（`TransitionRuntime` 与 15 项标准过渡目录）、文本适配层（显式 run 塑形/测量/绘制与 `Node::Text`，§6）以及 release 性能测量入口，不是完整的 M4；布局原语、排版与文本/图片绘制、焦点/滚动/浮层/语义等由后续任务补。设计依据：[ui-foundation.md](../../docs/design/liyunian-gelv/ui-foundation.md)、[engineering-foundation.md](../../docs/design/liyunian-gelv/engineering-foundation.md)、[box-model.md](../../docs/design/liyunian-gelv/box-model.md)、[theme-metrics.md](../../docs/design/liyunian-gelv/theme-metrics.md)；M3 选型与交接事实见 [2026-12-26-base-selection.md](../../docs/notes/2026-12-26-base-selection.md)。
 ## 1. 这一版交付了什么、还没做什么
 
 **已交付：**
@@ -11,21 +11,22 @@
 - `UiScale`：单一有效缩放 = 系统 DPI × 应用缩放；换算公式与取整/hairline/圆角夹取/物理像素吸附的唯一实现集中在 `metrics.rs`，DPI 或应用缩放变化后用 `UiScale::recompute` 做纯数值重算（§2）。
 - 颜色值层（`src/color.rs`，crate 私有）：sRGB 带 alpha 颜色值（分量校验到 `0..=1`，越界报错）、sRGB 编码值上的 source-over 与多层合成、经 `ThemeSnapshot` 的语义角色解析、WCAG 相对亮度/对比度辅助。`RenderContext::color` 返回 `Srgb`，`paint.rs` 把盒子的背景与边框颜色接到 GPUI；页面与公共样式面仍只接收 `Token<Color>`，不导出裸颜色或混合结果。
 - 公开绘制原语 `Box` 与 Box 核心协议：背景/边框/圆角/内边距 token、Hug/Fill/Fixed 尺寸规则、min/max 约束、四边 margin、矩形 clip、出流定位（`offset` 兼容 + `out_of_flow`）、`LeafMeasure` 叶测量扩展点、测量/排布值对象（`Constraints`/`MeasureResult`/`IntrinsicSize`/`Overflow`/`BoxGeometry`/`LaidOutBox`）与 `hit_test`（语义见 §5）。
-- 平台无关的排版核心（`typography`，§12）：字体目录/覆盖（直接解析 assets/fonts 的 13 个 TTF）、字体选择与 emoji 呈现整簇路由（Twemoji Mozilla 彩色 + Noto Emoji 单色回退、固定 400 字重）、断行/测量/省略算法（UAX #14、CJK 禁则、mock shaper 测试）与 `Text` 语义构建器；GPUI 塑形/绘制与 `Node::Text` 由适配层文本切片任务接入。
-- 四 profile × 四有效 UiScale 的截图 + 几何基线：16 张 PNG、16 份几何 JSON、1 份 manifest；每个用例同时断言几何不变量与像素探针（§6）。
-- 可控时钟 `Clock` / `SystemClock` / `ManualClock`（§7）。
-- 动效运行时 `motion`：`TransitionRuntime`（时间只来自注入的 `Clock`，时长/缓动只来自主题 token；每个 track 同时只有一段过渡；完成事件轮询；`retarget` 从当前值平滑续接；`cancel`/`remove` 清理语义；`ReducedMotion` 注入后立即切换）与 15 项标准过渡目录 `StandardTransition`（§7、§10）。
-- 确定性测试环境（`testing`，`test-support` 特性）：`render_cases`（真实窗口 + `render_to_image`）、`run_input_script`（统一输入脚本：键盘/指针/滚轮 + 探针事件日志 + 延迟 + 帧节拍）、`run_hold`（性能驻留）、`load_png`/`save_png`/`diff_images`、`repository_theme`（§6–§8）。
+- 私有文本适配层（`src/adapter/text.rs`）：按显式 font family / weight / 字号对 run 塑形、测量（宽/高/首行基线）并生成可绘制字形运行；`contract::Node::Text` + `adapter/paint.rs::paint_text` 绘制分支（按 run 语义色、物理像素吸附、矩形裁剪）；emoji run 固定 400 字重；打包字体作为主字体、`TextShaper` 提供字体族/覆盖查询；测试入口 `testing::render_text_cases`；文本截图基线 `tests/baselines/text/`（§6）。
+- 平台无关的排版核心（`typography`，§13）：字体目录/覆盖（直接解析 assets/fonts 的 13 个 TTF）、字体选择与 emoji 呈现整簇路由（Twemoji Mozilla 彩色 + Noto Emoji 单色回退、固定 400 字重）、断行/测量/省略算法（UAX #14、CJK 禁则、mock shaper 测试）与 `Text` 语义构建器；与适配层的集成（`Shaper` 实现、`Text`→`Node::Text`/Box 叶测量）为后续任务。
+- 四 profile × 四有效 UiScale 的截图 + 几何基线：16 张 PNG、16 份几何 JSON、1 份 manifest；每个用例同时断言几何不变量与像素探针（§7）。
+- 可控时钟 `Clock` / `SystemClock` / `ManualClock`（§8）。
+- 动效运行时 `motion`：`TransitionRuntime`（时间只来自注入的 `Clock`，时长/缓动只来自主题 token；每个 track 同时只有一段过渡；完成事件轮询；`retarget` 从当前值平滑续接；`cancel`/`remove` 清理语义；`ReducedMotion` 注入后立即切换）与 15 项标准过渡目录 `StandardTransition`（§8、§11）。
+- 确定性测试环境（`testing`，`test-support` 特性）：`render_cases`（真实窗口 + `render_to_image`）、`run_input_script`（统一输入脚本：键盘/指针/滚轮 + 探针事件日志 + 延迟 + 帧节拍）、`run_hold`（性能驻留）、`render_text_cases`（文本渲染 + 塑形测量报告）、`load_png`/`save_png`/`diff_images`、`repository_theme`（§7–§9）。
 - API 封口守卫：导出清单快照、公共代码底座标识符扫描、公共签名裸值类型扫描、样式面签名白名单、trybuild compile-fail（GPUI 类型 / 私有模块 / 裸颜色 / 裸 padding / 裸圆角 / 裸尺寸 / 裸边框）与一条 pass 调用形状样例（§4）。
-- 模块地图与后续 subsystem 写作用域（§3）、如何新增原语/测试/基线（§4）、首轮 release 性能测量入口与数据（§8）。
+- 模块地图与后续 subsystem 写作用域（§3）、如何新增原语/测试/基线（§4）、首轮 release 性能测量入口与数据（§9）。
 
-**还没做（由后续 subsystem owner 按 §3 的写作用域补）：** 布局原语 HStack/VStack/Grid/Spacer/Adaptive/SplitPane（下一任务，走 §5 的 `ChildLayout` 钩子与 `allocate_fill`）；排版核心的 GPUI 塑形/绘制与 `Node::Text` 接入（平台无关核心已交付，见 §12）及文本/图片节点绘制；焦点/键盘/指针接线与命中调度；文本编辑内核与接线；状态层运行时（将来消费 `color.rs` 的合成/对比度辅助与 `motion` 运行时）；elevation 阴影；浮层宿主；滚动与虚拟化；语义树与 UIA；M5 的组件/陈列室；`component-api.md` §8 五段调用样例与组件精确签名冻结（依赖组件壳，属于后续任务；本任务只冻结了原语/宿主/工具层 API 与其调用形状）；性能预算冻结（首轮 release 基线已落盘，`budget.status = pending`，M5 前由 lead 按实测冻结）。
+**还没做（由后续 subsystem owner 按 §3 的写作用域补）：** 布局原语 HStack/VStack/Grid/Spacer/Adaptive/SplitPane（下一任务，走 §5 的 `ChildLayout` 钩子与 `allocate_fill`）；排版核心与适配层的集成（`typography::Shaper` 实现、`Text`→`Node::Text`/Box 叶测量；平台无关核心见 §13，适配层的 GPUI 塑形/测量/绘制与 `Node::Text` 见 §6）与图片节点绘制；焦点/键盘/指针接线与命中调度；文本编辑内核与接线；状态层运行时（将来消费 `color.rs` 的合成/对比度辅助与 `motion` 运行时）；elevation 阴影；浮层宿主；滚动与虚拟化；语义树与 UIA；M5 的组件/陈列室；`component-api.md` §8 五段调用样例与组件精确签名冻结（依赖组件壳，属于后续任务；本任务只冻结了原语/宿主/工具层 API 与其调用形状）；性能预算冻结（首轮 release 基线已落盘，`budget.status = pending`，M5 前由 lead 按实测冻结）。
 ## 2. 度量、缩放与换算（实现里唯一的一套公式）
 
 - `UiScale` 是**有效缩放**：`有效 UiScale = 系统 DPI × 应用缩放`；`物理像素 = token dp × UiScale.effective`。
 - GPUI 的逻辑坐标系已经扣除了系统 DPI：`窗口逻辑像素 = dp × 应用缩放 = dp × (UiScale / 系统 DPI)`；`物理像素 = 窗口逻辑像素 × 系统 DPI`。
 - 测试与基线固定**有效** UiScale ∈ {1.0, 1.25, 1.5, 2.0}；在 125% 显示的 runner 上（`system_scale = 1.25`）应用缩放分别是 {0.8, 1.0, 1.2, 1.6}（例如 `UiScale::from_app_scale(1.25, 0.8) = 1.0`），所以四档 UiScale 的基线不依赖 runner 的显示缩放（窗口逻辑视口固定 1280×800，读回图像 1600×1000）。
-- 布局的有效 dp 视口 = `窗口逻辑宽度 / 应用缩放`；根 Box 未指定尺寸时铺满它。§6 场景里的盒子位于固定 dp 坐标，因此物理尺寸随 UiScale 线性放大（例如 96dp 的盒子在 UiScale 2.0 下是 192 物理像素）。
+- 布局的有效 dp 视口 = `窗口逻辑宽度 / 应用缩放`；根 Box 未指定尺寸时铺满它。§7 场景里的盒子位于固定 dp 坐标，因此物理尺寸随 UiScale 线性放大（例如 96dp 的盒子在 UiScale 2.0 下是 192 物理像素）。
 - 取整只发生在绘制边界，唯一实现集中在 `metrics::UiScale`，`contract::RenderContext` 全部委托给它：`snap_len` 把长度 `round(dp × effective)` 到物理像素；`snap_rect` 把 x、y、右、下边分别取整后求宽高（避免逐边累加误差）；`border_px` 给出配置边框时的线宽，取整后至少 1 物理像素；`hairline_px` 恒为 1 物理像素（`border.hairline` 的保留语义，不是固定 dp）；`radius_px` 先取整再夹到 `min(宽, 高) / 2`（物理像素，完全圆不溢出盒尺寸）；`to_logical` 把物理像素除以 `system_scale` 换回 GPUI 窗口逻辑像素。布局几何全程 f64 dp，不逐步取整（theme-metrics §4.1）。
 - DPI 或应用缩放变化后，宿主用 `UiScale::recompute(previous_system_dpi, new_system_dpi, app_scale_override)` 重算有效缩放：`app_scale_override = None` 保留原应用缩放（由 `effective / previous_system_dpi` 反推），`Some(scale)` 改用新的应用缩放；它只做数值，不监听窗口事件，宿主拿到新值后整窗重建布局约束。
 - 颜色值是带 alpha 的 sRGB，分量归一化到 `0..=1`；合成在 **sRGB 编码值** 上做 source-over：不透明底色是 `out = src * a + dst * (1 - a)`，带 alpha 的底色按一般 Porter–Duff source-over 求未预乘结果；多层合成按从下到上依次叠加。`RenderContext::color` 经 `ThemeSnapshot` 取出 `Srgb`，`paint.rs` 只做 `Srgb → GPUI Hsla` 的类型转换，不在 CPU 做混合或线性化。GPUI 0.3.0 的 D3D11 渲染目标为 `B8G8R8A8_UNORM`、混合状态 `SRC_ALPHA` / `INV_SRC_ALPHA` / `ADD`，着色器输出 sRGB 编码值，因而屏幕上就是 sRGB 编码值上的 source-over；真实窗口像素探针（§4）证实这一点，路径出处见 [2026-12-26-metrics-color.md](../../docs/notes/2026-12-26-metrics-color.md)。
@@ -35,8 +36,8 @@
 
 | 模块 / 文件 | 可见性 | 现状 | 职责与后续 owner |
 | --- | --- | --- | --- |
-| `src/adapter/`（`mod.rs`、`app.rs`、`fonts.rs`、`paint.rs`、`test_support.rs`） | 私有 | 已实现 | 整个 crate 唯一允许出现 `gpui` / `gpui_platform` 的地方：宿主窗口入口与 `UiRoot`、字体注册（`fonts.rs` 动态扫描 `assets/fonts/` 下全部 `.ttf`，无硬编码文件名）、Box 绘制、测试会话驱动与帧等待。后续节点绘制由 `adapter/paint.rs` 增加分支（与 `contract` 同步改）；其他 subsystem 不要把 GPUI 类型带进来，绘制/平台能力找适配层 owner 协调 |
-| `src/contract/mod.rs` | 私有 | 最小契约已实现 | `RenderContext`（主题、有效 UiScale、系统 DPI、视口、物理取整/边框线宽/圆角/物理↔逻辑换算、`color` 经 `color::resolve` 返回 `Srgb`）、`LayoutContext`（主题 + 有效 dp 视口）、`Node`（元素树：当前只有 `Box`）、`Response`（交互响应占位）。度量换算只委托 `metrics.rs` 的单一实现。后续子系统在这里加节点变体与上下文方法（共享编辑点） |
+| `src/adapter/`（`mod.rs`、`app.rs`、`fonts.rs`、`paint.rs`、`text.rs`、`test_support.rs`） | 私有 | 已实现 | 整个 crate 唯一允许出现 `gpui` / `gpui_platform` 的地方：宿主窗口入口与 `UiRoot`、字体注册（`fonts.rs` 动态扫描 `assets/fonts/` 下全部 `.ttf`，无硬编码文件名）、Box 绘制、文本塑形/测量/字体查询（`text.rs`，§6）与文本绘制分支、测试会话驱动与帧等待。后续节点绘制由 `adapter/paint.rs` 增加分支（与 `contract` 同步改）；其他 subsystem 不要把 GPUI 类型带进来，绘制/平台能力找适配层 owner 协调 |
+| `src/contract/mod.rs` | 私有 | 最小契约已实现 | `RenderContext`（主题、有效 UiScale、系统 DPI、视口、物理取整/边框线宽/圆角/物理↔逻辑换算、`color` 经 `color::resolve` 返回 `Srgb`）、`LayoutContext`（主题 + 有效 dp 视口）、`Node`（元素树：`Box`、`Text(TextNode)`）、文本契约（`ShapeRequest` / `TextLineSpec` / `TextRunSpec` / `TextNode`：显式 run 计划 + 位置 + 可选裁剪，§6）、`Response`（交互响应占位）。度量换算只委托 `metrics.rs` 的单一实现。后续子系统在这里加节点变体与上下文方法（共享编辑点） |
 | `src/color.rs` | 私有 | 已实现 | sRGB 颜色值 `Srgb`（带 alpha，分量校验不夹取）、sRGB 编码值 source-over 与多层合成、经 `ThemeSnapshot` 的语义角色解析、WCAG 相对亮度/对比度辅助。只服务 crate 内绘制、状态层与测试；不导出裸颜色/混合结果，页面只传 `Token<Color>` |
 | `src/theme.rs` | 公开 | 已实现 | `Theme` 包装 `PreparedTheme`/`ThemeSnapshot`；`Theme::prepare` / `from_prepared`；无全局主题 |
 | `src/metrics.rs` | 公开 | 已实现 | `UiScale` 公开 API（`new`、`from_app_scale`、`recompute`、`effective`、`app_scale`、`Default`）与 crate 内唯一的度量换算实现：取整、物理像素网格吸附、边框线宽至少 1px、hairline=1px、圆角夹取、物理/逻辑换算、有效 dp 视口 |
@@ -45,9 +46,9 @@
 | `src/motion.rs` | 公开 | 已实现 | 平台无关动效运行时：`TransitionRuntime`、`TransitionTokens`、`EasingCurve`、`DurationRole`/`EasingRole`、`TransitionTiming`、`TransitionStatus`、`TransitionView`、`CompletedTransition`、`Track`、`Interpolate`、`ReducedMotion`、`StandardTransition`；只描述时间、曲线与动效性质，不消费颜色/状态（状态层、浮层、滚动、进度组件接入） |
 | `src/tokens.rs` | 公开 | 已实现 106 个句柄 | 与 `gelv-theme` 的 `RoleInventory::standard()` 一一对应（单元测试核对数量/key）；新增角色顺序：设计文档 → `gelv/theme` 清单 → 此文件 |
 | `src/box_model.rs` | 公开 | Box 核心已实现 | 公开 `Box` / `SizeRule` / `FillWeight` / `Margin` / `LeafMeasure` 与协议值对象（`Constraints`、`MeasureResult`、`IntrinsicSize`、`Overflow`、`BoxGeometry`、`LaidOutBox`）；内部测量/排布（`measure_box`、`arrange_box`、`layout`）、`ChildLayout` 排列钩子与 `allocate_fill`（下一任务布局原语复用）。后续只增方法与枚举变体，不改既有几何语义 |
-| `src/typography.rs` | 公开 | 平台无关核心已实现（§12） | 字体目录与覆盖、字体选择与 emoji 呈现路由、断行/测量/省略算法、`Text` 语义构建器与 `Shaper` trait；GPUI 塑形/绘制/`Node::Text` 由适配层文本切片任务接入 |
+| `src/typography.rs` | 公开 | 平台无关核心已实现（§13） | 字体目录与覆盖、字体选择与 emoji 呈现路由、断行/测量/省略算法、`Text` 语义构建器与 `Shaper` trait；GPUI 塑形/绘制/`Node::Text` 由适配层文本切片任务接入 |
 | `src/host.rs` | 公开（`Host` 根重导出） | 已实现 | 宿主入口；窗口大小、运行时切换、事件回调由后续任务追加 |
-| `src/testing.rs` | 公开（仅 `test-support`） | 已实现 | 测试环境公开 API：`render_cases`、`run_input_script`、`run_hold`、PNG/差分、几何报告、输入脚本类型、`repository_theme` |
+| `src/testing.rs` | 公开（仅 `test-support`） | 已实现 | 测试环境公开 API：`render_cases`、`render_text_cases`（文本渲染 + 文本测量报告）、`run_input_script`、`run_hold`、PNG/差分、几何报告、输入脚本类型、`repository_theme` |
 | `src/lib.rs`、`src/error.rs` | 公开/私有 | 已实现 | 公开模块与重导出清单（守卫快照对象）、`UiError` |
 
 **计划中、尚未创建的模块文件（后续 owner 各自独占新文件，互不冲突）：** `src/layout.rs`（HStack / VStack / Grid / Spacer / Adaptive / SplitPane）、`src/focus.rs`（焦点模型、键盘分发、指针捕获与命中测试）、`src/text_input.rs`（编辑内核 + 接线）、`src/state.rs`（交互状态层）、`src/elevation.rs`（四级抬升与阴影）、`src/overlays.rs`（浮层宿主、锚定/避让、模态、焦点陷阱与归还）、`src/scroll.rs`（滚动状态、滚动条、虚拟化契约）、`src/semantics.rs`（格律语义树与 AccessKit/UIA 映射）。对应测试放 `tests/<subsystem>*.rs`，基线放 `tests/baselines/<subsystem>/`，性能场景在 `examples/perf_baseline.rs` 里加 mode。
@@ -56,11 +57,11 @@
 
 - `src/lib.rs` + `tests/api_surface.rs` 的导出快照 + 本 README 的公开 API 清单：新增公开模块/名字三处同步并评审；
 - `tests/api_surface.rs` 的 `PUBLIC_FILES` 与 `STYLE_SURFACE_FILES`：新增公开源文件、原语/组件构造器文件必须登记，否则守卫漏检；
-- `src/contract/mod.rs` + `src/adapter/paint.rs`：新增节点类型及绘制分支；
+- `src/contract/mod.rs` + `src/adapter/paint.rs` + `src/adapter/text.rs`：新增节点类型及绘制分支（文本路径见 §6）；
 - `src/box_model.rs`：Box 公开方法与几何语义的扩展（只增方法/枚举变体，不改既有语义）；
 - `src/tokens.rs`：只有新增语义角色才改；
 - `gelv/ui/Cargo.toml` 与 `Cargo.lock`：依赖变更；GPUI 版本保持精确 pin；
-- `tests/baselines/**`：基准更新需评审（§6）。
+- `tests/baselines/**`：基准更新需评审（§7）。
 
 其余文件按子系统独占：不跨文件挪动别人的模块，不把底座类型带出 `adapter`，不绕过公开 API 给测试开暗门。
 
@@ -68,11 +69,11 @@
 
 **新增原语：** (1) 先在设计文档对应条款落定；(2) 在 `src/contract/mod.rs` 给 `Node` 加节点变体（例如 `Text(..)`），并在 `src/adapter/paint.rs` 加绘制分支（GPUI 类型只留在 adapter）；(3) 公开构造器放独立子系统文件（如 `src/typography.rs`），参数只用 `Token<...>`、闭集枚举、结构布尔、子节点与纯文本内容；需要新文件就加进 `PUBLIC_FILES` 与 `STYLE_SURFACE_FILES`，同步 `src/lib.rs` 导出与本 README；(4) 加纯值/几何/截图测试；(5) 给 compile-fail 守卫加对应“裸样式必须不能编译”的样例；(6) 需要时在 `examples/perf_baseline.rs` 加性能场景。
 
-**新增测试：** 不弹窗的纯值与几何测试放 `tests/<name>.rs` 或单元测试；真实窗口测试用 `testing::render_cases` / `run_input_script` / `run_hold`；每个截图用例是一个 `RenderCase { name, theme, ui_scale, scene }`，建议沿用 `tests/screenshots.rs` 的流程：先收集所有失败 → 写诊断产物 → 测试最后一次性断言汇总。一个测试二进制只能启动一次 GPUI 应用（`application().run` 不重入），需要多个独立会话就拆成多个测试文件。
+**新增测试：** 不弹窗的纯值与几何测试放 `tests/<name>.rs` 或单元测试；真实窗口测试用 `testing::render_cases` / `render_text_cases` / `run_input_script` / `run_hold`；每个截图用例是一个 `RenderCase { name, theme, ui_scale, scene }`，建议沿用 `tests/screenshots.rs` 的流程：先收集所有失败 → 写诊断产物 → 测试最后一次性断言汇总。一个测试二进制只能启动一次 GPUI 应用（`application().run` 不重入），需要多个独立会话就拆成多个测试文件。
 
 **颜色与度量验证：** `src/color.rs` 的单元测试覆盖 token 分量转换与非法值拒绝、不透明/半透明底色的 source-over、多层叠加顺序、WCAG 参考亮度/对比度与真实主题角色解析；`src/metrics.rs` 的单元测试覆盖 100/125/150/200% 取整、边界分别取整、边框至少 1 物理像素、hairline 恒 1 物理像素、圆角夹取与 `UiScale::recompute`。`tests/color_blending.rs` 用真实窗口与半透明 `color.state.*` 状态层做像素探针（取 48dp 实心方块中心，避开圆角/抗锯齿），把实测与测试内独立计算的 sRGB source-over 期望以及“线性空间混合”对照比较；`tests/metrics_scale.rs` 只走公开 `UiScale` API。
 
-**截图与几何基线：** 比较 `cargo test -p gelv-ui --test screenshots`；更新 `GELV_UPDATE_BASELINES=1 cargo test -p gelv-ui --test screenshots`，更新后必须复查 PNG 与几何 JSON 的变更原因（基准变更单独审阅，不能全量更新掩盖错误）。
+**截图与几何基线：** 比较 `cargo test -p gelv-ui --test screenshots`；更新 `GELV_UPDATE_BASELINES=1 cargo test -p gelv-ui --test screenshots`，更新后必须复查 PNG 与几何 JSON 的变更原因（基准变更单独审阅，不能全量更新掩盖错误）。文本基线同理：`cargo test -p gelv-ui --test text_draw` / `GELV_UPDATE_BASELINES=1 cargo test -p gelv-ui --test text_draw`（基线在 `tests/baselines/text/`，与 Box 基线分开）。
 
 **API 封口守卫：** `cargo test -p gelv-ui --test api_surface --test compile_fail`。有意修改公开 API 后重新生成 trybuild 预期：`TRYBUILD=overwrite cargo test -p gelv-ui --test compile_fail`，逐条审阅 `tests/ui/*.stderr`。
 
@@ -97,19 +98,58 @@
 
 **裁剪、圆角与命中：** `clip(true)` 时子项绘制与命中都裁到 padding box 的**矩形**边界（`effective_clip` 是祖先与本盒 clip 的交集）；圆角只作用在本盒背景/边框，不切裁剪也不缩小命中。`BoxGeometry.hit_rect` 是本盒自身的命中矩形（border box ∩ 祖先有效裁剪，不含本盒自己的 clip）；`LaidOutBox::hit_test(point)` 按绘制逆序返回最上层、最深的命中盒：未被裁剪的溢出子项在父 border box 外仍可命中，被 clip 裁掉的部分不可命中；margin 不属于命中区域。几何与绘制共用同一份 `LaidOutBox`。
 
-**绘制接线与基线：** 先父项背景/边框/圆角，再子项；`adapter/paint.rs` 直接消费 `LaidOutBox.geometry`，Box 核心没有改变绘制路径。Box 核心加入后 16 张既有截图与 16 份几何 JSON 基线保持不变（§6）。
+**绘制接线与基线：** 先父项背景/边框/圆角，再子项；`adapter/paint.rs` 直接消费 `LaidOutBox.geometry`，Box 核心没有改变绘制路径。Box 核心加入后 16 张既有截图与 16 份几何 JSON 基线保持不变（§7）。
 
 **子项排列协议挂点（crate 私有）：** `Box` 内部可以挂一个 `ChildLayout`（`measure`/`arrange` 子项），默认是显式定位模式；下一任务 HStack/VStack/Grid 通过 `measure_box`/`arrange_box`/`arrange_positioned_child`/`allocate_fill` 与公开协议值对象实现并挂上排列策略，不改 Box 核心。`LeafMeasure` 的文本实现、`Node`/文本与图片绘制由排版适配层接。
 
 **明确未包含：** 布局原语（HStack/VStack/Grid/Spacer/Adaptive/SplitPane）、阴影/焦点环绘制、指针/焦点/无障碍接线、文本/图片节点与绘制、滚动裁剪容器。
 
-## 6. 确定性测试环境与基线结果
+## 6. 文本适配层（GPUI 塑形/测量/绘制、`Node::Text` 与字体查询）
+
+本切片给其他 subsystem 提供 GPUI 文本的私有适配能力；字体策略、断行、emoji 呈现序列路由与排版算法由 `src/typography.rs`（theme-font 任务）负责，适配层不伪造这些决策。
+
+**私有接口（`src/adapter/text.rs`，crate 私有；公共 API 不出现 GPUI 类型/裸样式）：**
+
+- `TextShaper<'a>`（不透明句柄，名字里没有 GPUI 类型，公共模块可把它写进 crate 私有签名）：
+  - `TextShaper::from_window(&Window) -> TextShaper<'a>` / `new(&WindowTextSystem)`（适配器构造后传给排版层）；
+  - `shape(&ShapeRequest, &RenderContext<'_>) -> Result<ShapedText, UiError>`：按显式 run 计划塑形并测量；
+  - `font_names() -> Vec<String>`：文本系统里所有字体族名（系统 + 已注册打包字体）；
+  - `family_available(&str) -> bool`：族是否已注册（不 panic）；
+  - `covers(&str, weight: u16, ch: char) -> bool`：某族/字重下字符是否有字形（排版层选择主字体/判断缺字用；适配层自身不做自动路由）。
+- `ShapedText { lines: Vec<ShapedLine>, info: ShapedTextInfo }`：`lines` 是可绘制字形运行（仅适配层/contract 内部流转）；`info` 是 dp 口径测量：`font_size_dp`、`line_height_dp`、`width_dp`（各行宽最大值）、`height_dp`（行数 × 行高）、`first_baseline_dp`、每行 `ShapedLineInfo { width_dp, height_dp, ascent_dp, descent_dp, glyph_count, missing_glyph_count, emoji_glyph_count, runs }`，每个 `ShapedRunInfo { family, weight, glyph_count, missing_glyph_count, emoji_glyph_count }`（按实际解析出的字体运行分组）。
+- 输入类型在 `contract`：`ShapeRequest { lines: Vec<TextLineSpec>, font_size, line_height }`、`TextLineSpec { runs: Vec<TextRunSpec> }`、`TextRunSpec { text, family, weight, color: Token<Color>, emoji }`；`TextNode { request: ShapeRequest, origin: Point, clip: Option<Rect> }` 是 `Node::Text` 的负载。
+- 绘制分支 `adapter::paint::paint_text(&TextNode, &ShapedText, &RenderContext<'_>) -> AnyElement`：文本原点与每行行盒顶部吸附到物理像素网格后换算回窗口逻辑像素；每行调 GPUI `ShapedLine::paint`（行盒左上角为原点，基线公式 `(行高 - ascent - descent)/2 + ascent`，与 `paint_line` 一致）；`clip: Some(Rect)` 用与 Box 裁剪相同的“物理像素吸附矩形 + `overflow_hidden`”容器包住文本（只沿矩形、不切圆角），`None` 不裁剪；字形在 paint 阶段按当前窗口缩放直接栅格化，不先排成位图。
+- 取色与缩放：塑形时每个 run 的颜色来自 `RenderContext::color(run.color)`（当前主题解析为 `Srgb`，经 `paint::to_hsla` 转成 GPUI 颜色写入 `TextRun`），字号/行高按 `RenderContext::app_scale()` 把 dp 换成窗口逻辑像素；返回测量再除回 dp。
+
+**GPUI 0.3.0 文本 API 事实（实现依据，细节与行号见 `docs/notes/2026-12-26-text-adapter.md`）：**
+
+- `WindowTextSystem::shape_line(text, font_size_px, &[TextRun], force_width)` 一次塑形一行（text 不得含 `\n`）；`TextRun { len(字节数), font: Font, color: Hsla, .. }`；`ShapedLine::width()/ascent/descent` 读取测量，`ShapedLine::paint(行盒左上角, 行高 px, TextAlign::Left, None, window, cx)` 在 paint 阶段画字形，`window.paint_layer` 自动应用祖先内容遮罩（`overflow_hidden` 裁剪生效）。
+- 字体解析：`Font { family, weight: FontWeight(f32), style, fallbacks: None, .. }`；打包字体经 `App::text_system().add_fonts(...)` 进入自定义集合，DirectWrite 先查自定义集合再查系统集合，因此**打包字体作为主字体以显式 `family` 即可生效**；`Font.fallbacks` 只查系统集合，不能承载打包字体，适配层不设它。缺字由 GPUI/DirectWrite 系统回退兜底。
+- `font_id → Font` 查询（`get_font_for_id`）用于测量报告的 `family`/`weight`；`is_emoji` 只在 DirectWrite 判定为彩色字形（COLRv0，如 Twemoji）时为真，因此可用 `emoji_glyph_count > 0` 验证彩色 emoji 确实由 Twemoji 塑形。
+- `glyph.id.0 == 0` 视为缺字（`.notdef`），报告为 `missing_glyph_count`；测试断言为 0（无缺字方框）。
+- emoji run 固定 400 字重由适配层强制：`TextRunSpec.emoji == true` 时无论请求什么 `weight` 都按 400 构造 `FontWeight`（M3 实测 DirectWrite 会对单字面字体模拟加粗）。
+- 空行不做字形塑形：宽 0、0 字形、0 缺字；ascent/descent 取该行首 run 主字体在相同字号下塑形一个空格得到的行度量（DirectWrite 的字体度量 `descent` 符号与行布局相反，故不用字体度量 API）；没有 run 的行 ascent/descent 为 0，首行基线的退化值为行高一半。空请求（0 行）宽/高/基线均为 0。
+
+**集成状态与排版层接入步骤（typography 尚未合入 main；`src/typography.rs` 不由本切片新建）：**
+
+1. typography 产出每行每段 run 计划：按脚本/覆盖从主题 `FontStack` 选出**具体**主字体族名（不能用 `sans-serif` 这类通用别名；可用 `TextShaper::family_available` / `covers` 查询），emoji 呈现序列（Emoji_Presentation、VS16、keycap、区域指示符对、肤色修饰、ZWJ）整体路由到 `font.emoji` 链并标 `emoji: true`；断行、对齐、截断也在 typography 里完成，适配层只收显式行。
+2. 渲染阶段（有窗口时）由适配层构造 `TextShaper::from_window(window)`，把排版层算好的 `ShapeRequest` 交给 `shape(&request, &render)`；结果 `ShapedText.info` 作为测量（Box 测量阶段使用），`ShapedText.lines` 留在渲染期供绘制。
+3. 节点接入：`contract::Node::Text(TextNode)`；当前 `UiRoot` 用独立的 `text: Option<TextNode>` 通道渲染（设置入口 `UiRoot::set_text_state`，测试入口 `testing::render_text_cases`），文本不参与 Box 子项排布。Box 核心已提供 `LeafMeasure` 叶测量扩展点与 `ChildLayout`/`allocate_fill` 排布钩子；把 `Node::Text` 放进 Box 的裁剪容器/叶测量实现即可接入 Box（文本的 `LeafMeasure` 实现由排版层接入）；本切片的 `TextNode.clip` 已按 Box 相同的物理像素吸附 + `overflow_hidden` 实现节点自身矩形裁剪。
+4. 公开 `Text` 原语（`Token<TextStyle>` 入口、测量/绘制/截断、对齐）由 typography 任务加 `src/typography.rs`，并同步 `tests/api_surface.rs` 的 `PUBLIC_FILES`/`STYLE_SURFACE_FILES`、`lib.rs` 导出与 API 清单、compile-fail 样例。
+5. 本切片没有实现：字距（`tracking`；GPUI 0.3.0 `TextRun` 无 tracking 字段，typography 接入时另行处理）、字重缺失时的最近字重告警、断行/省略、Box 测量协议、文本命中测试、选中态/下划线/背景色 run、bidi 显式控制（GPUI/DirectWrite 自带基础 bidi）。
+
+**测试与基线（新增，不改 16 张 Box 基线）：**
+
+- `tests/text_shape.rs`：真实窗口一次会话 6 个用例（混排 light-100 / dark-200、emoji 强制 400、空行/空 run、零行、带 clip 对照）；断言主字体解析（Inter 400/500、Noto Sans SC 400/500、JetBrains Mono 400、Twemoji Mozilla 400）、缺字数 0、彩色 emoji 字形数、测量公式、dp 口径在 100%/200% 下一致；另有一个不打开窗口的不变量错误测试。
+- `tests/text_errors.rs`：不可用主字体族返回 `UiError`（含行/run 位置），不 panic、不静默换系统字体（独立文件因为要开一次窗口）。
+- `tests/text_draw.rs`：5 个绘制用例（light/dark × 100%/200% 混排 + `light-100-clip`），检查每行有墨迹、200% 墨迹明显多于 100%、无缺字、`TEXT_PRIMARY`/`TEXT_SECONDARY` 行取色正确、emoji 区域出现高饱和彩色像素、裁剪矩形外无墨迹且矩形内像素与未裁剪一致；新基线在 `tests/baselines/text/`（5 张 PNG + `manifest.json`，`GELV_UPDATE_BASELINES=1 cargo test -p gelv-ui --test text_draw` 更新，需评审），失败产物写 `target/gelv-ui-failures/text-<case>/`。
+## 7. 确定性测试环境与基线结果
 
 **环境：** 真实 GPUI 窗口 + `Window::render_to_image()`（gpui 的 `test-support` 特性只由本 crate 的 `test-support` 特性开启，经自引用 dev-dependency 只作用于测试与示例；`cargo build -p gelv-ui` 默认不启用）。窗口固定 1280×800 逻辑像素、居中、标题「格律 — 测试窗口」；开窗前动态扫描 `assets/fonts/` 并注册全部 `.ttf`（当前 7 族 13 个，含 Twemoji Mozilla 与 Noto Emoji 回退），扫不到字体、读取失败或任一文件缺失即失败，不落系统字体；测试不读网络、不读用户配置、不读系统当前字体作为主字体。帧推进用 1ms 执行器轮询让出平台事件循环（真实窗口需要事件循环才能出帧），不是用固定 sleep 推进格律时间——状态/动效时间走可注入的 `Clock`。
 
 **用例：** 4 profile（light、dark、light-high、dark-high）× 4 有效 UiScale（1.0 / 1.25 / 1.5 / 2.0）= 16 个 `RenderCase`；同一会话复用同一个真实窗口：改根视图状态 → 等下一帧回调 → `render_to_image` 读回 → 附带几何报告与 `switch_ms`。
 
-**结果（本机 Windows 11、显示 125%、`system_scale = 1.25`、2026-12-26）：** 16/16 通过；每张图像 1600×1000；16 张基线 PNG 约 37–44 KB，16 份几何 JSON + `manifest.json` 位于 `tests/baselines/`；整份截图测试（会话 + 比较 + 两个纯值测试）约 3–6 秒；会话首帧约 185–195 ms（debug 测试进程，不是性能数字；release 性能见 §8）。
+**结果（本机 Windows 11、显示 125%、`system_scale = 1.25`、2026-12-26）：** 16/16 通过；每张图像 1600×1000；16 张基线 PNG 约 37–44 KB，16 份几何 JSON + `manifest.json` 位于 `tests/baselines/`；整份截图测试（会话 + 比较 + 两个纯值测试）约 3–6 秒；会话首帧约 185–195 ms（debug 测试进程，不是性能数字；release 性能见 §9）。
 
 **每个用例断言：**
 
@@ -123,11 +163,11 @@
 
 **失败产物与流程：** 任一断言失败时在 `target/gelv-ui-failures/<case>/` 写 `actual.png`、`diff.png`（差异像素亮红、相同像素黑）、`geometry.json`、`report.txt`（全部失败消息），测试汇总全部用例失败后再断言，不静默通过；`repository_themes_prepare_for_all_profiles` 另检查四个真实主题都能 prepare。
 
-**基准口径与跨机：** 同机同配置逐字节零容差；换机器/GPU/驱动/DPI 时，在固定 Windows runner 重建基准后用测试配置写明的像素容差比较（容差不在测试里临时放宽）；`manifest.json` 记录 runner（窗口 `scale_factor`）、逻辑视口、profile、缩放与字体。跨机器容差矩阵与 runner 切换流程尚未建立（遗留，见 §9）。截图里没有文字，D3D11 抗锯齿只影响圆角与边框边缘；探针只采样实心区域与远离圆角的直边，不依赖抗锯齿细节。
+**基准口径与跨机：** 同机同配置逐字节零容差；换机器/GPU/驱动/DPI 时，在固定 Windows runner 重建基准后用测试配置写明的像素容差比较（容差不在测试里临时放宽）；`manifest.json` 记录 runner（窗口 `scale_factor`）、逻辑视口、profile、缩放与字体。跨机器容差矩阵与 runner 切换流程尚未建立（遗留，见 §10）。截图里没有文字，D3D11 抗锯齿只影响圆角与边框边缘；探针只采样实心区域与远离圆角的直边，不依赖抗锯齿细节。
 
 **测试快捷键：** 普通比较 `cargo test -p gelv-ui --test screenshots`；更新基准 `GELV_UPDATE_BASELINES=1 cargo test -p gelv-ui --test screenshots`（会重写 `tests/baselines/screenshots/*.png`、`geometry/*.json` 与 `manifest.json`，需逐项审阅）。
 
-## 7. 统一输入脚本与可控时钟
+## 8. 统一输入脚本与可控时钟
 
 **输入脚本 `InputScript`：** `.key(&'static str)`（`Keystroke::parse` 语法；探针窗口把 `a` 绑定到探针动作 `ProbeKey`）、`.click(x_dp, y_dp)`（按顺序派发 MouseMove → MouseDown → MouseUp）、`.scroll(x_dp, y_dp, dy_dp)`（先 MouseMove 再滚轮，`dy` 为 dp、负值向上）。`InputStep` 标 `non_exhaustive`，IME 合成步骤由文本输入子系统追加。坐标 dp → 窗口逻辑像素按应用缩放换算。
 
@@ -145,7 +185,7 @@
 
 `testing::run_hold` 里的真实秒级等待只用于性能驻留测量，不用于确定性测试的时间推进。过程记录见 [2026-12-26-motion-runtime.md](../../docs/notes/2026-12-26-motion-runtime.md)。
 
-## 8. 性能测量入口与首轮 release 基线
+## 9. 性能测量入口与首轮 release 基线
 
 **入口：** `gelv/ui/examples/perf_baseline.rs`（必须用 release 构建；debug 数字不是性能数字）与 `gelv/ui/scripts/perf-baseline.ps1`（一键构建、跑各 mode、用 PowerShell 在进程外每 2 秒采样 WorkingSet64/PrivateMemorySize64、写 `gelv/ui/perf/baseline.json`；`-SkipBuild` 复用已有 release 产物）。
 
@@ -165,20 +205,21 @@
 
 `perf/baseline.json` 的 `commit` 字段是测量时的 HEAD（`0f6ef54`，已合入 main 的字体资产切换、本任务改动尚未提交时的 merge 提交）；基线数字由本次提交的 release 构建产生，机器为 i7-11800H / 16 逻辑核 / Windows 11 10.0.26300 / 125% 显示。与 M3 debug 数字（启动 ~961 ms、内存 ~174 MB）相比，release 启动与内存明显更低——M3 数字只用于能力对照，不进入预算。`switch_ms` 是“改状态到下一帧回调”的调度级读数，样本少、波动大，只作量级参考；预算冻结前由 lead 决定是否改用更严格的帧时间口径。
 
-## 9. 已知限制与遗留
+## 10. 已知限制与遗留
 
-- **字体与 emoji：** 字体资产是 Twemoji Mozilla（COLRv0，COLR 可在 GPUI 0.3.0 绘制，作为 `font.emoji` 首族）+ Noto Emoji 单色回退（原 Noto Color Emoji CBDT/CBLC 已移除，依据见 `docs/notes/2026-12-26-emoji-asset-switch.md`、`docs/notes/2026-12-26-emoji-colr-probe.md`、`docs/notes/2026-12-26-gpui-arena.md`）。适配层 `fonts.rs` 动态扫描 assets/fonts、不写死文件名。**排版核心（平台无关）已实现**：字体目录直接解析打包 TTF、按脚本/覆盖选主字体、emoji 呈现序列整簇走 `font.emoji` 并在 Twemoji 缺键帽/较新 emoji 时回退 Noto Emoji、emoji run 固定 400 字重、系统族只在无打包覆盖时兜底、UAX #14 + CJK 禁则断行、省略号与 `Text` 语义构建器（§12）。仍然未做的是 **GPUI 侧的塑形/绘制与 `Node::Text` 接线**：`Shaper` trait 尚未有真实底座实现，真实窗口截图与测量回归待适配层文本切片任务完成（接口见 §12 与 `docs/notes/2026-12-26-typography-core.md`）。
+- **字体与 emoji：** 字体资产是 Twemoji Mozilla（COLRv0，COLR 可在 GPUI 0.3.0 绘制，作为 `font.emoji` 首族）+ Noto Emoji 单色回退（原 Noto Color Emoji CBDT/CBLC 已移除，依据见 `docs/notes/2026-12-26-emoji-asset-switch.md`、`docs/notes/2026-12-26-emoji-colr-probe.md`、`docs/notes/2026-12-26-gpui-arena.md`）。适配层 `fonts.rs` 动态扫描 assets/fonts、不写死文件名。**排版核心（平台无关）已实现**：字体目录直接解析打包 TTF、按脚本/覆盖选主字体、emoji 呈现序列整簇走 `font.emoji` 并在 Twemoji 缺键帽/较新 emoji 时回退 Noto Emoji、emoji run 固定 400 字重、系统族只在无打包覆盖时兜底、UAX #14 + CJK 禁则断行、省略号与 `Text` 语义构建器（§13）。与适配层的集成尚未做：`typography::Shaper` 还没有真实底座实现、`Text` 尚未接到 `Node::Text`/Box 叶测量；适配层已提供独立的 GPUI 塑形/测量/绘制与 `Node::Text`（§6），真实原语文本场景与截图/几何回归待集成任务完成（接口见 §13 与 `docs/notes/2026-12-26-typography-core.md`）。
+- **文本适配层（本切片）与排版层的边界：** 适配层已提供显式 run 的塑形/测量/绘制、`Node::Text` 与 `TextShaper` 查询（§6），但**没有**字体选择/回退链遍历/emoji 呈现序列路由/断行/对齐/截断（这些已由 `src/typography.rs` 按 typography.md 实现，见 §13；接入适配层为后续任务）；没有字距 tracking（GPUI 0.3.0 `TextRun` 无 tracking 字段）、缺少指定字重时的最近字重告警、下划线/删除线/背景色 run；`TextNode` 本轮不进 Box 子项（没有接 `LeafMeasure` 实现，Box 核心的 `LeafMeasure`/`ChildLayout` 钩子已就绪），以独立节点渲染并用 `clip: Option<Rect>` 实现节点自身矩形裁剪；文本不参与 Box 测量/排布与命中测试。`emoji: true` 的 run 固定 400 字重是适配层的强制规则；`font.emoji` 路由与 Twemoji 缺键帽回退策略已由排版核心实现（§13）。文本基线是适配层切片的显式 run 夹具，排版核心接入公共 `Text` 原语后会由真实原语场景重建（集成任务）。
 - **Box 核心已落地，布局原语与交互接线未做：** 测量/排布协议、Hug/Fill/Fixed、min/max、margin、矩形 clip、基线、溢出诊断、`LeafMeasure` 叶测量钩子与 `hit_test` 已实现；`ChildLayout` 钩子与 `allocate_fill` 留给下一任务。未做：HStack/VStack/Grid/Spacer/Adaptive/SplitPane、文本/图片节点接入与绘制、焦点/指针命中调度、阴影/焦点环绘制、滚动裁剪容器。`padding` 仍仅四边等宽；`.offset`（相对 content box）与 `.out_of_flow`（相对 padding box）的差异见 §5，两者都按出流处理。既有 16 张截图/几何基线未变。`border.hairline` 的 1 物理像素语义已有 `metrics`/`RenderContext::hairline_px` 实现与单测，但 Box 公开 API 还没有 hairline 入口（由 Box 核心/后续原语按设计文档接入）。
 - **裁剪只沿 padding box 矩形：** 圆角不裁剪子内容；填充到圆角外沿的内容需自担内圆角或上层遮罩（设计如此，不是缺陷）；Box 核心的 `hit_rect` 与 `hit_test` 已与绘制共用同一份矩形裁剪（被 clip 裁掉的部分不可命中、未裁剪的溢出子项可命中）；焦点环与阴影超出裁剪的绘制规则仍随焦点/滚动/elevation 子系统补，指针事件调度与无障碍语义接线未做。
-- **动效运行时：** 平台无关部分已实现（§7）。宿主尚未检测系统“减少动态效果”并注入 `ReducedMotion`，适配层也尚未按 `is_idle` / `next_deadline` 调度动画帧；状态层、浮层、滚动条与进度组件还没有消费运行器；`Interpolate` 只内置 `f32` / `f64`，颜色与点位由对应值类型实现；`ScrollTo` 的距离限时由滚动子系统按角色构造 `TransitionTiming`，`ProgressLoop` 的循环节奏由进度组件驱动；缓动曲线只有主题四个角色，不开放自定义曲线；主题切换是整快照替换，切换后需要新建运行器（不在两套 token 间插值）。
+- **动效运行时：** 平台无关部分已实现（§8）。宿主尚未检测系统“减少动态效果”并注入 `ReducedMotion`，适配层也尚未按 `is_idle` / `next_deadline` 调度动画帧；状态层、浮层、滚动条与进度组件还没有消费运行器；`Interpolate` 只内置 `f32` / `f64`，颜色与点位由对应值类型实现；`ScrollTo` 的距离限时由滚动子系统按角色构造 `TransitionTiming`，`ProgressLoop` 的循环节奏由进度组件驱动；缓动曲线只有主题四个角色，不开放自定义曲线；主题切换是整快照替换，切换后需要新建运行器（不在两套 token 间插值）。
 - **宿主 `Host`：** 固定 1280×800 逻辑视口；只运行到窗口关闭；没有运行时切换主题/缩放、窗口大小改变、事件回调与多窗口；系统 DPI 只在开窗时读取。`UiScale::recompute` 提供 DPI 或应用缩放变化后的纯数值重算（保留或替换应用缩放），但 `WM_DPICHANGED`/宿主缩放切换与整窗重建的事件接线尚未接入；Windows-first：真实窗口截图与像素探针依赖可用交互桌面（GPUI 在 Windows 上没有无头渲染器）。
 - **测试环境：** `test-support` 通过自引用 dev-dependency 打开（`cargo test` 与示例启用；`cargo build -p gelv-ui` 默认不启用）；一个测试二进制只能 `application().run` 一次（多个窗口测试拆多个测试文件）；截图同机零容差，跨机/跨 GPU 容差矩阵未建立；基线在 125% 显示 runner 上生成，换 runner 需重建并评审。
 - **API 守卫是源码扫描 + 导出快照 + trybuild 的组合（不是 rustdoc JSON 解析）：** 宏生成的公开项不扫描（当前没有公开宏）；trait 方法靠通用 `fn` 扫描覆盖；新增公开模块/样式面文件必须登记进 `tests/api_surface.rs` 与 README。`color.rs` 保持 crate 私有，由 `color_value_layer_stays_crate_private` 守卫；`Srgb` 与混合结果不出现在公开 API。`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` 在根检查通过。
-- **尚未交付的 M4 能力：** component-api §8 五段调用样例与组件精确签名冻结（依赖 M5 组件壳）；排版核心的 GPUI 塑形/绘制与 `Node::Text` 接入（平台无关核心已交付，见 §12）；布局原语；焦点/键盘/指针与命中；文本编辑内核与接线；状态层运行时（将来消费 `color.rs` 的合成/对比度辅助与 `motion` 运行时）；elevation 阴影；浮层宿主；滚动与虚拟化；语义树与 UIA；性能预算配置冻结与完整场景性能（列表/长中文/浮层/可变高度）；跨显示器 DPI 事件接线与跨机容差矩阵。`color.rs` 的合成/WCAG 辅助目前只有单元测试与像素探针调用，状态层运行时接入后才会在生产路径消费（模块暂时整体放行 `dead_code`）。
+- **尚未交付的 M4 能力：** component-api §8 五段调用样例与组件精确签名冻结（依赖 M5 组件壳）；排版核心与适配层的集成（`typography::Shaper` 实现、`Text`→`Node::Text`/Box 叶测量；平台无关核心见 §13、适配层塑形/测量/绘制见 §6）；布局原语；焦点/键盘/指针与命中；文本编辑内核与接线；状态层运行时（将来消费 `color.rs` 的合成/对比度辅助与 `motion` 运行时）；elevation 阴影；浮层宿主；滚动与虚拟化；语义树与 UIA；性能预算配置冻结与完整场景性能（列表/长中文/浮层/可变高度）；跨显示器 DPI 事件接线与跨机容差矩阵。`color.rs` 的合成/WCAG 辅助目前只有单元测试与像素探针调用，状态层运行时接入后才会在生产路径消费（模块暂时整体放行 `dead_code`）。
 - **混合空间的验证范围：** sRGB 编码值 source-over 的结论来自 GPUI 0.3.0 在 Windows 上的 D3D11 渲染路径（`B8G8R8A8_UNORM` + `SRC_ALPHA`/`INV_SRC_ALPHA`）与本机真实窗口像素探针（`tests/color_blending.rs`，四 profile × 九种表面/状态层组合，实测与独立计算的 sRGB 期望最大偏差 1 个 8 位单位）；跨 GPU、跨驱动、跨底座或 GPUI 之后改变混合路径的情况尚未验证，按 color-surfaces §2 需要截图回归后才能修改约定。
 - **依赖与共享文件：** 未改根 `Cargo.toml`、`gelv/token`、`gelv/theme`、`themes/`、`assets/`、`docs/design`、`AGENTS.md`、`docs/roadmap.md`、`docs/todo.md`。`gelv/ui/Cargo.toml` 依赖：`gelv-token`、`gelv-theme`（路径）、`gpui = "=0.3.0"`、`gpui_platform = "=0.3.0"`、`serde_json`、`anyhow`、`ttf-parser = "0.25.1"`、`unicode-linebreak = "0.1.5"`、`unicode-segmentation = "1.14.0"`、可选 `image`（仅 `test-support`）；dev：`gelv-ui`（自引用，开 `test-support`）、`trybuild`。后三者版本与 Cargo.lock 中已有传递依赖对齐，`Cargo.lock` 随之更新（本任务写作用域）。字体不列文件名，运行时扫描 `assets/fonts/`（当前 7 族 13 个 TTF），资产切换自动跟随。根 workspace 的 `gelv/*` glob 自动包含 `gelv/ui`；把版本锁进 workspace 依赖需要改根 `Cargo.toml`。
 
-## 10. 公开 API 清单（与导出快照一致）
+## 11. 公开 API 清单（与导出快照一致）
 
 - **根重导出：** `Box`、`SizeRule`、`UiError`、`Host`、`UiScale`、`Theme`、`Clock`、`ManualClock`、`SystemClock`、`TransitionRuntime`、`TransitionTokens`、`TransitionTiming`、`TransitionStatus`、`TransitionView`、`CompletedTransition`、`EasingCurve`、`DurationRole`、`EasingRole`、`ReducedMotion`、`StandardTransition`、`Track`、`Interpolate`、`Text`、`TextAlign`、`TextOverflow`、`TextRole`、`TextTone`、`WrapStrategy`。
 - **`pub mod tokens`：** 106 个类型化 token 句柄——颜色 42、space 11、size 7、radius 7、border 3、opacity 7、duration 5、easing 4、layer 4、breakpoint 2、font 3、type 7、elevation 4。命名沿用 M3 擂台：`BG_CANVAS`、`BG_SURFACE`、`TEXT_PRIMARY`、`BORDER_DEFAULT`、`BORDER_SUBTLE`、`ACCENT_DEFAULT`、`DANGER_DEFAULT`、`INFO_DEFAULT`、`SPACE_3`、`SPACE_10`、`CONTROL_LG`、`RADIUS_5`、`RADIUS_FULL`、`BORDER_1`、`OPACITY_3`、`DURATION_FAST`、`EASING_STANDARD`、`LAYER_TOAST`、`BREAKPOINT_COMPACT`、`FONT_UI`、`TYPE_BODY`、`ELEVATION_RAISED` 等；`Token::key()` 给出角色 key。
@@ -187,14 +228,14 @@
 - **`pub mod geometry`：** `Point { x, y }`、`Size { width, height }`、`Rect { origin, size }`（dp/f64；`new`、`right`、`bottom`、`inset`、`intersect`、`contains`）。
 - **`pub mod time`：** `Clock` trait、`SystemClock`、`ManualClock`。
 - **`pub mod motion`：** `TransitionRuntime`（`new`、`tokens`、`track`、`retarget`、`cancel`、`remove`、`clear`、`tick`、`poll_completed`、`status`、`value`、`transition`、`active_count`、`track_count`、`pending_completion_count`、`is_idle`、`next_deadline`、`set_reduced_motion`、`reduced_motion`）、`TransitionTokens`（`from_theme`、`duration`、`easing`、`sample`）、`EasingCurve`（`sample`、`control_points`）、`DurationRole`（`ALL`、`name`、`token`）、`EasingRole`（`ALL`、`name`、`token`）、`TransitionTiming`（`new`、`duration`、`easing`）、`ReducedMotion`（`from_flag`、`is_reduced`、`name`）、`StandardTransition`（`ALL`、`name`、`timing`、`spatial`、`loops`）、`Track`（`new`、`name`）、`TransitionStatus`（`name`、`is_running`、`is_finished`）、`CompletedTransition { track, value }`、`TransitionView { from, to, value, start, duration, progress, eased, timing, status }`、`Interpolate`。
-- **`pub mod box_model`：** `Box`（`new`、`width`、`height`、`min_width`、`max_width`、`min_height`、`max_height`、`margin`、`padding`、`background`、`border`、`radius`、`clip`、`offset`、`out_of_flow`、`content`、`child`、`children`、`measure`、`layout`）、`SizeRule::{fixed, hug, fill, Fixed(Token<Length>), Hug, Fill(FillWeight)}`、`FillWeight::{ONE, TWO, THREE, new, value}`、`Margin::{all, xy, new}`、`Constraints`、`MeasureResult`、`IntrinsicSize`、`Overflow`、`LeafMeasure`、`BoxGeometry`、`LaidOutBox`（`geometry`、`children`、`hit_test`）。- **`pub mod testing`（仅 `#[cfg(feature = "test-support")]`）：** `repository_theme`、`repository_themes_dir`、`RenderCase`、`render_cases`、`RenderSession`、`RenderedCase`、`CapturedImage`、`GeometryReport`、`NodeGeometry`、`PhysicalGeometry`、`PixelRect`、`ImageDiff`、`diff_images`、`load_png`、`save_png`、`InputScript`、`InputStep`、`StepOutcome`、`InputReport`、`run_input_script`、`HoldReport`、`run_hold`。
+- **`pub mod box_model`：** `Box`（`new`、`width`、`height`、`min_width`、`max_width`、`min_height`、`max_height`、`margin`、`padding`、`background`、`border`、`radius`、`clip`、`offset`、`out_of_flow`、`content`、`child`、`children`、`measure`、`layout`）、`SizeRule::{fixed, hug, fill, Fixed(Token<Length>), Hug, Fill(FillWeight)}`、`FillWeight::{ONE, TWO, THREE, new, value}`、`Margin::{all, xy, new}`、`Constraints`、`MeasureResult`、`IntrinsicSize`、`Overflow`、`LeafMeasure`、`BoxGeometry`、`LaidOutBox`（`geometry`、`children`、`hit_test`）。
 - **`pub mod typography`：** `FontCatalog`（`from_bundled_dir`、`builder`、`faces`、`len`、`is_empty`、`family_names`、`contains_family`、`weights`、`face`、`face_for_weight`）、`FontCatalogBuilder`（`add_bundled`、`add_external`、`build`）、`FontFace`、`FontCoverage`、`FontSource`、`TypographyError`；`TextRole`（`Heading`/`Title`/`Body`/`BodyStrong`/`Label`/`Caption`/`Code`，`token`、`all`）、`TextTone`（`Primary`/`Secondary`/`Muted`/`Disabled`/`Inverse`/`OnAccent`/`Danger`，`color_token`）、`TextAlign`、`WrapStrategy`、`TextOverflow`、`RunKind`、`TextCluster`、`segment_text`、`is_emoji_presentation_cluster`、`resolve_text_style`、`ResolvedTextStyle`、`TypographyDiagnostic`、`plan_text_runs`、`TextRunPlan`、`PlannedRun`、`Shaper`、`ShapeRequest`、`ShapeResult`、`LaidOutRun`、`LineBox`、`TextLayout`、`TextLayoutRequest`（`new` 与可调项 setter）、`Text`（`heading`/`title`/`body`/`bodystrong`/`label`/`caption`/`code`、`tone`/`align`/`wrap`/`max_lines`/`overflow`、`content`/`role`/`request`/`plan`/`layout`）。
-- **`pub mod testing`（仅 `#[cfg(feature = "test-support")]`）：** `repository_theme`、`repository_themes_dir`、`RenderCase`、`render_cases`、`RenderSession`、`RenderedCase`、`CapturedImage`、`GeometryReport`、`NodeGeometry`、`PhysicalGeometry`、`PixelRect`、`ImageDiff`、`diff_images`、`load_png`、`save_png`、`InputScript`、`InputStep`、`StepOutcome`、`InputReport`、`run_input_script`、`HoldReport`、`run_hold`。
+- **`pub mod testing`（仅 `#[cfg(feature = "test-support")]`）：** `repository_theme`、`repository_themes_dir`、`RenderCase`、`render_cases`、`RenderSession`、`RenderedCase`、`CapturedImage`、`GeometryReport`、`NodeGeometry`、`PhysicalGeometry`、`PixelRect`、`ImageDiff`、`diff_images`、`load_png`、`save_png`、`InputScript`、`InputStep`、`StepOutcome`、`InputReport`、`run_input_script`、`HoldReport`、`run_hold`；文本：`TextRunFixture`、`TextLineFixture`、`TextRenderCase`、`TextRunReport`、`TextLineReport`、`TextReport`、`RenderedTextCase`、`TextRenderSession`、`render_text_cases`。
 - **`Host`：** `Host::new(theme, scene)`、`with_app_scale(app_scale)`、`run() -> Result<(), UiError>`。
 - **`UiError`：** `message()`、`Display`、`Error`（适配层失败的可读描述；结构性主题错误用 `gelv_theme::ThemeError`，token 错误用 `gelv_token::TokenError`）。
-- **私有：** `adapter::*`（app / fonts / paint / test_support）、`color`（`Srgb`、`resolve`、source-over/多层合成、WCAG 相对亮度/对比度、8 位量化；仅 crate 内使用，不导出）、`contract::*`（RenderContext / LayoutContext / Node / Response）、`error`（UiError 定义）、`host`（Host 定义）。
+- **私有：** `adapter::*`（app / fonts / paint / text / test_support）、`color`（`Srgb`、`resolve`、source-over/多层合成、WCAG 相对亮度/对比度、8 位量化；仅 crate 内使用，不导出）、`contract::*`（RenderContext / LayoutContext / Node / Response / 文本契约 ShapeRequest / TextLineSpec / TextRunSpec / TextNode）、`error`（UiError 定义）、`host`（Host 定义）。
 
-## 11. 命令速查（worktree 根目录）
+## 12. 命令速查（worktree 根目录）
 
 ```powershell
 cargo fmt --all -- --check
@@ -203,9 +244,13 @@ cargo test --workspace --locked
 cargo deny check
 
 # 单跑 gelv-ui
-cargo test -p gelv-ui --lib                          # 含颜色/度量/缓动求值/目录/零时长等单元测试
-cargo test -p gelv-ui --test screenshots            # 16 个基线用例 + 主题 prepare
-GELV_UPDATE_BASELINES=1 cargo test -p gelv-ui --test screenshots   # 更新基线（需评审）
+cargo test -p gelv-ui --lib                          # 含颜色/度量/文本校验/缓动求值/目录/零时长等单元测试
+cargo test -p gelv-ui --test screenshots            # 16 个 Box 基线用例 + 主题 prepare
+GELV_UPDATE_BASELINES=1 cargo test -p gelv-ui --test screenshots   # 更新 Box 基线（需评审）
+cargo test -p gelv-ui --test text_shape             # 文本塑形/测量（真实窗口）
+cargo test -p gelv-ui --test text_errors            # 不可用字体族错误路径（真实窗口）
+cargo test -p gelv-ui --test text_draw              # 文本绘制像素检查 + tests/baselines/text 基线
+GELV_UPDATE_BASELINES=1 cargo test -p gelv-ui --test text_draw    # 更新文本基线（需评审）
 cargo test -p gelv-ui --test box_core             # Box 核心纯几何（10 个用例）
 cargo test -p gelv-ui --test input_script           # 输入脚本探针
 cargo test -p gelv-ui --test api_surface            # 导出/签名守卫（含 color 私有守卫）
@@ -223,7 +268,7 @@ pwsh -NoProfile -File gelv/ui/scripts/perf-baseline.ps1
 
 PowerShell 里 `GELV_UPDATE_BASELINES` 用 `$env:GELV_UPDATE_BASELINES = 1` 设置。
 
-## 12. 排版核心（`typography`，平台无关）
+## 13. 排版核心（`typography`，平台无关）
 
 [typography.md](../../docs/design/liyunian-gelv/typography.md) §2–§6 的平台无关实现位于 `src/typography.rs`，公开为 `pub mod typography` 并根重导出 `Text` / `TextAlign` / `TextOverflow` / `TextRole` / `TextTone` / `WrapStrategy`（§10）。它不接触 GPUI 塑形/绘制，也不含任何底座类型；真实窗口里的排版渲染由适配层文本切片任务把 GPUI 接在下面的 `Shaper` 接口上。过程记录与决策见 [2026-12-26-typography-core.md](../../docs/notes/2026-12-26-typography-core.md)。
 
