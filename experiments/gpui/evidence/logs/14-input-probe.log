@@ -1,0 +1,152 @@
+{
+  "note": "剪贴板为 TestPlatform 的模拟剪贴板；IME 组字通过 EntityInputHandler 合约直接驱动；不代表真实微软拼音端到端验证。",
+  "steps": [
+    {
+      "step": "initial",
+      "state": {
+        "content": "",
+        "selected_range_utf8": [
+          0,
+          0
+        ],
+        "marked_range_utf8": null
+      }
+    },
+    {
+      "step": "simulate_input_abc",
+      "state": {
+        "content": "abc",
+        "selected_range_utf8": [
+          3,
+          3
+        ],
+        "marked_range_utf8": null
+      }
+    },
+    {
+      "step": "left_left_backspace",
+      "state": {
+        "content": "bc",
+        "selected_range_utf8": [
+          0,
+          0
+        ],
+        "marked_range_utf8": null
+      }
+    },
+    {
+      "step": "ctrl_a_select_all",
+      "state": {
+        "content": "bc",
+        "selected_range_utf8": [
+          0,
+          2
+        ],
+        "marked_range_utf8": null
+      }
+    },
+    {
+      "step": "ctrl_c_copy",
+      "clipboard": "bc",
+      "state": {
+        "content": "bc",
+        "selected_range_utf8": [
+          0,
+          2
+        ],
+        "marked_range_utf8": null
+      }
+    },
+    {
+      "step": "write_clipboard_then_ctrl_v",
+      "state": {
+        "content": "bc【剪贴板中文】",
+        "selected_range_utf8": [
+          23,
+          23
+        ],
+        "marked_range_utf8": null
+      }
+    },
+    {
+      "step": "ctrl_a_ctrl_x_cut",
+      "clipboard": "bc【剪贴板中文】",
+      "state": {
+        "content": "",
+        "selected_range_utf8": [
+          0,
+          0
+        ],
+        "marked_range_utf8": null
+      }
+    },
+    {
+      "step": "ime_composition_ni",
+      "state": {
+        "content": "Ani",
+        "selected_range_utf8": [
+          3,
+          3
+        ],
+        "marked_range_utf8": [
+          1,
+          3
+        ]
+      }
+    },
+    {
+      "step": "ime_composition_ni_to_ni3",
+      "state": {
+        "content": "A你",
+        "selected_range_utf8": [
+          4,
+          4
+        ],
+        "marked_range_utf8": [
+          1,
+          4
+        ]
+      }
+    },
+    {
+      "step": "ime_commit_result_nihao",
+      "state": {
+        "content": "A你好",
+        "selected_range_utf8": [
+          7,
+          7
+        ],
+        "marked_range_utf8": null
+      }
+    },
+    {
+      "step": "replace_text_chinese_direct",
+      "state": {
+        "content": "汉字A你好",
+        "selected_range_utf8": [
+          6,
+          6
+        ],
+        "marked_range_utf8": null
+      }
+    }
+  ],
+  "utf16_platform_queries": {
+    "selected_range_utf16": [
+      3,
+      3
+    ],
+    "marked_range_utf16": null,
+    "text_length_utf16": 3,
+    "text_for_whole_document": [
+      "A你好",
+      {
+        "start": 0,
+        "end": 3
+      }
+    ]
+  },
+  "undo_redo_in_gpui_core": false,
+  "undo_redo_in_official_input_example": false
+}
+wrote D:\Project\Liyunian-worktrees\m3-gpui-precheck\experiments\gpui\precheck\../evidence\analysis\input-probe.json

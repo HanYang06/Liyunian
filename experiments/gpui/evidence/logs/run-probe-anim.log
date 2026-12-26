@@ -1,0 +1,55 @@
+warning: unused import: `std::path::PathBuf`
+ --> precheck\src\bin\probe.rs:9:5
+  |
+9 | use std::path::PathBuf;
+  |     ^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused imports: `App`, `FontWeight`, and `ShapedGlyph`
+  --> precheck\src\bin\probe.rs:14:43
+   |
+14 |     Anchor, Animation, AnimationExt as _, App, Bounds, BoxShadow, Context, Font, FontFallbacks,
+   |                                           ^^^
+15 |     FontId, FontWeight, Pixels, Render, ScrollStrategy, ShapedGlyph, ShapedRun, SharedString,
+   |             ^^^^^^^^^^                                  ^^^^^^^^^^^
+
+{
+  "clock": {
+    "timer_fired_after_0ms": false,
+    "timer_fired_after_300ms": false,
+    "timer_fired_after_500ms": true
+  },
+  "animation_oneshot": {
+    "initial_deltas": [
+      0.0
+    ],
+    "frames_requested_at_250ms": 1,
+    "delta_at_250ms": 0.25,
+    "frames_requested_at_750ms": 1,
+    "delta_at_750ms": 0.75,
+    "frames_requested_at_1150ms": 1,
+    "delta_at_1150ms": 1.0,
+    "total_animator_calls": 4
+  },
+  "reduce_motion_oneshot": {
+    "app_reduce_motion": true,
+    "initial_deltas": [
+      1.0
+    ],
+    "frames_requested_after_simulate_next_frame": 0,
+    "deltas_after": [
+      1.0
+    ]
+  },
+  "reduce_motion_repeat": {
+    "initial_deltas": [
+      0.0
+    ],
+    "frames_requested_after_simulate_next_frame": 0,
+    "deltas_after": [
+      0.0
+    ]
+  }
+}
+wrote D:\Project\Liyunian-worktrees\m3-gpui-precheck\experiments\gpui\precheck\../evidence\analysis\anim-probe.json

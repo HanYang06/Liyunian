@@ -1,0 +1,3 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.45s
+     Running `target\debug\smoke.exe`
+bounds=Bounds { origin: Point { x: 368px, y: 180px }, size: Size { 800px × 480px } } viewport=Size { 800px × 480px } scale=1.25 image=1000x600 saved=true path=D:\Project\Liyunian-worktrees\m3-gpui-precheck\experiments\gpui\precheck\../evidence/screenshots\smoke.png

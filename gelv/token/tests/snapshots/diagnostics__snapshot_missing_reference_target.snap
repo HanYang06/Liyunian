@@ -1,5 +1,5 @@
 ---
-source: tests/diagnostics.rs
+source: gelv/token/tests/diagnostics.rs
 expression: error.to_string()
 ---
-[merge] reference target `no.such.key` is missing (reached from `ref.missing`) (key: no.such.key) (expected: Color)
+[merge] reference target `no.such.key` is missing (reached from `ref.missing`) (key: ref.missing) (expected: Color) (raw: reference "no.such.key") (source: base)

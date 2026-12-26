@@ -1,0 +1,10 @@
+# GPUI 0.3.0 能力预检的一次性实验工作区。
+# 自带 [workspace]，与仓库根 workspace 完全隔离：不加入根成员，不改根 Cargo.toml / Cargo.lock。
+[workspace]
+resolver = "3"
+members = ["precheck"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+publish = false

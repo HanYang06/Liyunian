@@ -1,0 +1,72 @@
+warning: unused import: `std::path::PathBuf`
+ --> precheck\src\bin\probe.rs:9:5
+  |
+9 | use std::path::PathBuf;
+  |     ^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused imports: `Anchor`, `App`, `FontWeight`, `ScrollStrategy`, `ShapedGlyph`, `UniformListScrollHandle`, `anchored`, `deferred`, `point`, and `uniform_list`
+  --> precheck\src\bin\probe.rs:14:5
+   |
+14 |     Anchor, Animation, AnimationExt as _, App, Bounds, Context, Font, FontFallbacks, FontId,
+   |     ^^^^^^                                ^^^
+15 |     FontWeight, Pixels, Render, ScrollStrategy, ShapedGlyph, ShapedRun, SharedString, TestAppContext,
+   |     ^^^^^^^^^^                  ^^^^^^^^^^^^^^  ^^^^^^^^^^^
+16 |     TestDispatcher, TextRun, UniformListScrollHandle, VisualTestContext, Window, WindowHandle,
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^
+17 |     WrapBoundary, anchored, deferred, div, font, hsla, point, prelude::*, px, rgb, size,
+   |                   ^^^^^^^^  ^^^^^^^^                   ^^^^^
+18 |     uniform_list,
+   |     ^^^^^^^^^^^^
+
+warning: function `bounds_json` is never used
+  --> precheck\src\bin\probe.rs:33:4
+   |
+33 | fn bounds_json(b: Option<Bounds<Pixels>>) -> Value {
+   |    ^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `gpui-precheck` (bin "probe") generated 3 warnings (run `cargo fix --bin "probe" -p gpui-precheck` to apply 2 suggestions)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.46s
+     Running `target\debug\probe.exe anim`
+{
+  "clock": {
+    "timer_fired_after_0ms": false,
+    "timer_fired_after_300ms": false,
+    "timer_fired_after_500ms": true
+  },
+  "animation_oneshot": {
+    "initial_deltas": [
+      0.0
+    ],
+    "frames_requested_at_250ms": 1,
+    "delta_at_250ms": 0.25,
+    "frames_requested_at_750ms": 1,
+    "delta_at_750ms": 0.75,
+    "frames_requested_at_1150ms": 1,
+    "delta_at_1150ms": 1.0,
+    "total_animator_calls": 4
+  },
+  "reduce_motion_oneshot": {
+    "app_reduce_motion": true,
+    "initial_deltas": [
+      1.0
+    ],
+    "frames_requested_after_simulate_next_frame": 0,
+    "deltas_after": [
+      1.0
+    ]
+  },
+  "reduce_motion_repeat": {
+    "initial_deltas": [
+      0.0
+    ],
+    "frames_requested_after_simulate_next_frame": 0,
+    "deltas_after": [
+      0.0
+    ]
+  }
+}
+wrote D:\Project\Liyunian-worktrees\m3-gpui-precheck\experiments\gpui\precheck\../evidence\analysis\anim-probe.json

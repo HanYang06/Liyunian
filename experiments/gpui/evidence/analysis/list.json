@@ -1,0 +1,107 @@
+{
+  "scenario": "list",
+  "total_items": 10000,
+  "screenshots": {
+    "top": "D:\\Project\\Liyunian-worktrees\\m3-gpui-precheck\\experiments\\gpui\\precheck\\../evidence\\screenshots\\list-top.png",
+    "scrolled": "D:\\Project\\Liyunian-worktrees\\m3-gpui-precheck\\experiments\\gpui\\precheck\\../evidence\\screenshots\\list-scrolled.png"
+  },
+  "top_capture_saved": true,
+  "scrolled_capture_saved": true,
+  "top_render_calls": 24,
+  "top_items_rendered_across_calls": 96,
+  "top_ranges_tail": [
+    [
+      0,
+      10
+    ],
+    [
+      0,
+      1
+    ],
+    [
+      0,
+      1
+    ],
+    [
+      0,
+      10
+    ],
+    [
+      0,
+      1
+    ],
+    [
+      0,
+      1
+    ]
+  ],
+  "scrolled_ranges": [
+    [
+      0,
+      1
+    ],
+    [
+      9000,
+      9010
+    ],
+    [
+      0,
+      1
+    ],
+    [
+      9000,
+      9010
+    ],
+    [
+      0,
+      1
+    ],
+    [
+      9000,
+      9010
+    ],
+    [
+      0,
+      1
+    ],
+    [
+      9000,
+      9010
+    ],
+    [
+      0,
+      1
+    ],
+    [
+      9000,
+      9010
+    ],
+    [
+      0,
+      1
+    ],
+    [
+      9000,
+      9010
+    ]
+  ],
+  "scrolled_range_contains_9000": true,
+  "checks": [
+    {
+      "name": "top_capture_saved",
+      "pass": true
+    },
+    {
+      "name": "scrolled_capture_saved",
+      "pass": true
+    },
+    {
+      "name": "virtualized_at_top",
+      "pass": true
+    },
+    {
+      "name": "scroll_to_9000_renders_target",
+      "pass": true
+    }
+  ]
+}

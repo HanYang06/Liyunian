@@ -1,0 +1,5 @@
+---
+source: gelv/token/tests/diagnostics.rs
+expression: error.to_string()
+---
+[merge] reference target `color.missing` is missing (reached from `elevation.raised`) (key: elevation.raised) (field: surface) (expected: Elevation) (raw: elevation with 2 field(s)) (source: theme) (at: line 1, column 9)

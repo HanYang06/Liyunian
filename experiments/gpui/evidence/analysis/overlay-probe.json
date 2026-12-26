@@ -1,0 +1,49 @@
+{
+  "clip": {
+    "x": 40.0,
+    "y": 40.0,
+    "w": 500.0,
+    "h": 120.0
+  },
+  "trigger": {
+    "x": 71.0,
+    "y": 111.0,
+    "w": 160.0,
+    "h": 36.0
+  },
+  "popover": {
+    "x": 30.0,
+    "y": 120.0,
+    "w": 260.0,
+    "h": 180.0
+  },
+  "under": {
+    "x": 40.0,
+    "y": 180.0,
+    "w": 500.0,
+    "h": 60.0
+  },
+  "popover_snap": {
+    "x": 532.0,
+    "y": 412.0,
+    "w": 260.0,
+    "h": 180.0
+  },
+  "popover_extends_beyond_clip_parent": true,
+  "popover_snapped_to_window_margin_8px": true,
+  "checks": [
+    {
+      "name": "popover_layout_extends_beyond_clipping_parent",
+      "pass": true
+    },
+    {
+      "name": "popover_snaps_to_window_margin",
+      "pass": true
+    },
+    {
+      "name": "window_is_800x600_logical",
+      "pass": true,
+      "note": "TestAppContext::open_window(size(800,600))"
+    }
+  ]
+}

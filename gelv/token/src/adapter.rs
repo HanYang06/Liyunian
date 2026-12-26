@@ -9,8 +9,9 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 
+use crate::css::CssAdapter;
 use crate::error::AdapterError;
-use crate::raw::{KvBatch, KvEntry, RawValue};
+use crate::raw::{KvBatch, KvEntry, RawValue, is_valid_type_tag};
 
 /// 源所在的位置；具体怎么读由适配器决定。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,7 +45,7 @@ impl SourceLocation {
     }
 
     /// 读取源的文本内容：文件走 `fs::read_to_string`，内嵌源直接克隆文本。
-    fn read_text(&self) -> Result<String, AdapterError> {
+    pub(crate) fn read_text(&self) -> Result<String, AdapterError> {
         match self {
             Self::File(path) => fs::read_to_string(path).map_err(|error| {
                 AdapterError::unavailable(format!("cannot read `{}`: {error}", path.display()))
@@ -91,6 +92,12 @@ impl SourceToken {
         }
     }
 
+    /// 创建规范格式的 CSS 主题源。
+    #[must_use]
+    pub fn css(id: impl Into<String>, location: SourceLocation) -> Self {
+        Self::new(id, location, Arc::new(CssAdapter))
+    }
+
     /// 创建 JSON 源。
     #[must_use]
     pub fn json(id: impl Into<String>, location: SourceLocation) -> Self {
@@ -101,6 +108,16 @@ impl SourceToken {
     #[must_use]
     pub fn toml(id: impl Into<String>, location: SourceLocation) -> Self {
         Self::new(id, location, Arc::new(TomlAdapter))
+    }
+
+    /// 创建以内嵌字符串为内容的规范 CSS 主题源。
+    #[must_use]
+    pub fn css_inline(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        content: impl Into<String>,
+    ) -> Self {
+        Self::css(id, SourceLocation::inline(name, content))
     }
 
     /// 创建以内嵌字符串为内容的 JSON 源。
@@ -121,6 +138,12 @@ impl SourceToken {
         content: impl Into<String>,
     ) -> Self {
         Self::toml(id, SourceLocation::inline(name, content))
+    }
+
+    /// 创建以文件为内容的规范 CSS 主题源。
+    #[must_use]
+    pub fn css_file(id: impl Into<String>, path: impl Into<PathBuf>) -> Self {
+        Self::css(id, SourceLocation::file(path))
     }
 
     /// 创建以文件为内容的 JSON 源。
@@ -348,6 +371,11 @@ fn node_to_entries(root: Node) -> Result<Vec<KvEntry>, AdapterError> {
             "a token source cannot be a reference itself",
         ));
     }
+    if typed_object(&map)?.is_some() {
+        return Err(AdapterError::invalid(
+            "a token source cannot be a typed value itself",
+        ));
+    }
     let mut entries = Vec::new();
     let mut prefix = Vec::new();
     for (key, child) in map {
@@ -359,17 +387,24 @@ fn node_to_entries(root: Node) -> Result<Vec<KvEntry>, AdapterError> {
     Ok(entries)
 }
 
-/// 递归展平嵌套对象；`$ref` 对象作为引用叶子，数组和其他叶子转成 `RawValue`。
+/// 递归展平嵌套对象；`$ref` 与 `$type` 对象作为叶子，数组和其他叶子转成 `RawValue`。
 fn flatten(
     node: Node,
     prefix: &mut Vec<String>,
     entries: &mut Vec<KvEntry>,
 ) -> Result<(), AdapterError> {
-    if let Node::Object(map) = &node
-        && let Some(target) = ref_target(map)?
-    {
-        entries.push(KvEntry::new(prefix.join("."), RawValue::Ref(target)));
-        return Ok(());
+    if let Node::Object(map) = &node {
+        if let Some(target) = ref_target(map)? {
+            entries.push(KvEntry::new(prefix.join("."), RawValue::Ref(target)));
+            return Ok(());
+        }
+        if let Some((type_name, fields)) = typed_object(map)? {
+            entries.push(KvEntry::new(
+                prefix.join("."),
+                typed_to_raw(type_name, fields)?,
+            ));
+            return Ok(());
+        }
     }
     match node {
         Node::Object(map) => {
@@ -403,6 +438,9 @@ fn node_to_raw(node: Node) -> Result<RawValue, AdapterError> {
             if let Some(target) = ref_target(&map)? {
                 return Ok(RawValue::Ref(target));
             }
+            if let Some((type_name, fields)) = typed_object(&map)? {
+                return typed_to_raw(type_name, fields);
+            }
             let mut result = BTreeMap::new();
             for (key, child) in map {
                 result.insert(key, node_to_raw(child)?);
@@ -410,6 +448,50 @@ fn node_to_raw(node: Node) -> Result<RawValue, AdapterError> {
             Ok(RawValue::Map(result))
         }
     }
+}
+
+/// 把 `$type` 对象的字段节点转换成 `RawValue::Typed`；字段内的对象不展平。
+fn typed_to_raw(
+    type_name: String,
+    fields: BTreeMap<String, Node>,
+) -> Result<RawValue, AdapterError> {
+    let mut raw_fields = BTreeMap::new();
+    for (key, child) in fields {
+        raw_fields.insert(key, node_to_raw(child)?);
+    }
+    Ok(RawValue::Typed {
+        type_name,
+        fields: raw_fields,
+    })
+}
+
+/// `$type` 对象解析后的类型标签与字段节点。
+type TypedObject = (String, BTreeMap<String, Node>);
+
+/// 识别带 `$type` 的复合值对象并返回类型标签与字段节点；形状不合法时返回读取错误。
+fn typed_object(map: &BTreeMap<String, Node>) -> Result<Option<TypedObject>, AdapterError> {
+    let Some(type_value) = map.get("$type") else {
+        return Ok(None);
+    };
+    if map.contains_key("$ref") {
+        return Err(AdapterError::invalid(
+            "a typed value cannot also contain a `$ref` key",
+        ));
+    }
+    let Node::String(type_name) = type_value else {
+        return Err(AdapterError::invalid("`$type` must be a string"));
+    };
+    if !is_valid_type_tag(type_name) {
+        return Err(AdapterError::invalid(format!(
+            "`$type` must be a lowercase type tag such as `text-style`, got `{type_name}`"
+        )));
+    }
+    let fields = map
+        .iter()
+        .filter(|(key, _)| key.as_str() != "$type")
+        .map(|(key, child)| (key.clone(), child.clone()))
+        .collect();
+    Ok(Some((type_name.clone(), fields)))
 }
 
 /// 识别 `$ref` 对象并返回引用目标；形状不合法时返回读取错误。

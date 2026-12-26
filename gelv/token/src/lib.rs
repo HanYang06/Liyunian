@@ -29,6 +29,9 @@
 //! ```
 
 mod adapter;
+mod composite;
+mod context;
+mod css;
 mod error;
 mod key;
 mod raw;
@@ -38,10 +41,16 @@ mod token;
 mod value;
 
 pub use adapter::{JsonAdapter, KvAdapter, SourceLocation, SourceToken, TomlAdapter};
+pub use composite::{Elevation, ShadowLayer, TextStyle};
+pub use context::{ParseContext, Resolved};
+pub use css::CssAdapter;
 pub use error::{AdapterError, Stage, TokenError, TokenValueError};
 pub use key::is_valid_key;
 pub use raw::{KvBatch, KvDiagnostic, KvEntry, RawValue};
 pub use snapshot::ThemeSnapshot;
 pub use store::TokenStore;
 pub use token::{DemandSet, Token};
-pub use value::{Color, Duration, Easing, FontFamily, FontWeight, Length, Number, TokenValue};
+pub use value::{
+    Color, Duration, Easing, FontFamily, FontStack, FontWeight, Length, Number, SignedLength,
+    TokenValue,
+};
