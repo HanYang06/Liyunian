@@ -1,6 +1,6 @@
 # M4 组件 API 精确契约：签名、句柄归属与五段调用样例
 
-> 过程/决策记录，2026-12-26。任务板 `task-31`；Timeline `tree-d6410adbbe657be9 / m4-api-contract`。分支 `task/m4-api-contract`，worktree `D:/Project/Liyunian-worktrees/m4-api-contract`，从 main `12ab31b` 切出。本记录只改文档（`docs/notes/` 与 `docs/design/liyunian-gelv/component-api.md`），不改代码、Cargo 与主题。
+> 过程/决策记录，2026-12-26。任务板 `task-31`；Timeline `tree-d6410adbbe657be9 / m4-api-contract`。分支 `task/m4-api-contract`，worktree `D:/Project/Liyunian-worktrees/m4-api-contract`，从 main `12ab31b` 切出。本记录只改文档（`docs/notes/` 与 `docs/design/liyunian-gelv/` 中 `component-api.md`、`kernel-components.md`、`overlays.md`），不改代码、Cargo 与主题。修订 2026-12-27：按 lead 审查裁定完成最后一轮修订（§1/§2/§3/§7/§8/§9/§10/§11 与相关设计文档措辞同步）；修订时 main 已前进到 `8033b3b`（motion 合入），本分支已 `git merge main`（无冲突）。
 >
 > 关联设计：[component-api.md](../design/liyunian-gelv/component-api.md)（§8 五段样例、§9 冻结契约）、[kernel-components.md](../design/liyunian-gelv/kernel-components.md)、[field-framework.md](../design/liyunian-gelv/field-framework.md)、[listbox.md](../design/liyunian-gelv/listbox.md)、[toast.md](../design/liyunian-gelv/toast.md)、[radio-group.md](../design/liyunian-gelv/radio-group.md)、[icon-set.md](../design/liyunian-gelv/icon-set.md)、[image-assets.md](../design/liyunian-gelv/image-assets.md)、[text-input.md](../design/liyunian-gelv/text-input.md)、[typography.md](../design/liyunian-gelv/typography.md)、[scrolling.md](../design/liyunian-gelv/scrolling.md)、[overlays.md](../design/liyunian-gelv/overlays.md)、[layout-responsive.md](../design/liyunian-gelv/layout-responsive.md)、[accessibility.md](../design/liyunian-gelv/accessibility.md)、[focus-keyboard.md](../design/liyunian-gelv/focus-keyboard.md)、[engineering-foundation.md](../design/liyunian-gelv/engineering-foundation.md)。
 > M4 交接事实：[base-selection.md §6](2026-12-26-base-selection.md)、[gelv/ui README §10](../../gelv/ui/README.md)。
@@ -14,12 +14,12 @@
 1. **一个页面元素类型，消息类型泛型。** 所有布局原语与组件都转换成 `gelv_ui::Element<M>`（`gelv_components` 重导出）；`M` 是页面自定义的消息枚举，约束为 `M: Clone + 'static`。`Element<M>` 是不透明值，页面不能 match。回调只返回 `M`，不返回执行结果、命令或 Future。
 2. **子元素与槽位用泛型，不用公共 trait object。** 容器与单槽位接收 `impl Into<Element<M>>`；列表槽位接收 `impl IntoIterator<Item = impl Into<Element<M>>>`。组件种类在 `Element<M>` 内部擦除，公开签名没有 `Box<dyn ...>`，也没有新的页面 trait。
 3. **回调两种形式，按是否有载荷区分。** 无载荷动作直接传消息值：`on_press(Msg::Save)`、`on_submit(Msg::Send)`、`on_focus/on_blur(...)`、`on_resize/on_reset/on_scroll/on_load/on_error(message)`；带载荷动作传映射函数：`on_change(impl Fn(bool/值/键) -> M)`、`on_select(impl Fn(K) -> M)`、`on_dismiss(impl Fn(DismissReason) -> M)`、`on_open_change(impl Fn(bool) -> M)`、`on_remove(impl Fn(ToastId, ToastEndReason) -> M)`。枚举元组变体构造器（如 `Msg::DigestChanged`）可直接当映射函数传。文本输入的 `on_change` 无载荷：已提交文本在父层持有的 `TextInputState` 里，应用在读消息时取 `state.text()`。
-4. **句柄归属。** 文本缓冲 `TextInputState`、滚动 `ScrollState` / `VirtualListState<K>`、可拖拽分隔 `SplitState`、Toast 队列与计时 `ToastHostState<M>` 由父层持有并传入可克隆句柄；浮层打开状态是父层的 `bool` 属性（`.open(bool)`）；业务选择（`checked`、`value`、`selected`、`selected_key`）是父层属性。焦点、hover/pressed/focus-visible、roving 活动项、拖拽过程、浮层退场动画、Toast 可见计时属于组件上下文或运行时内部，不暴露句柄或消息。
+4. **句柄归属。** 文本缓冲 `TextInputState`（包装内核值类型 `TextInputModel` 的父层共享句柄，由 M4 文本输入接线交付）、滚动 `ScrollState` / `VirtualListState<K>`、可拖拽分隔 `SplitState`、Toast 队列与计时 `ToastHostState<M>` 由父层持有并传入可克隆句柄；浮层打开状态是父层的 `bool` 属性（`.open(bool)`）；业务选择（`checked`、`value`、`selected`、`selected_key`）是父层属性。焦点、hover/pressed/focus-visible、roving 活动项、拖拽过程、浮层退场动画、Toast 可见计时属于组件上下文或运行时内部，不暴露句柄或消息。
 5. **无障碍名称是类型。** 无可见文本的控件（`IconButton`、信息性 `Icon`、`Image` 的 alt、`Spinner`、`Progress`、分隔条名称、`Tabs` 组名、`Tooltip` 文本）接收 `AccessibleName`（非空，构造可失败）；有可见文本的控件以可见文本为名称来源，空标签是校验错误。错误统一用 `UiError`，文本为中文可读诊断。
 6. **组件归属分工。** 布局原语（`HStack`、`VStack`、`Grid`、`Spacer`、`Adaptive`）、`Element<M>`、`Text`、`ScrollArea`、`ScrollState`、`VirtualListState<K>`、`SplitPane` 由 M4 在 `gelv_ui` 交付；`gelv_components` 在 M5 定义 26 个组件（其中 `Text`、`ScrollArea`、`SplitPane` 及布局原语是重导出，不造第二套壳），并重导出页面可用的 `gelv_ui` 名字与 `tokens`。
 7. **编译验证在 M5。** 五段样例最终写入 `gelv/components/tests/component_api_samples.rs`，逐批启用；M4 不造空组件壳伪装通过。
 
-## 2. 现状核对（main `12ab31b`）
+## 2. 现状核对（基线 main `12ab31b`；修订时 main `8033b3b`）
 
 `main` 上 `gelv/ui` 的公开 API（`gelv/ui/README.md` §10 与 `src/lib.rs` 核对）：
 
@@ -29,19 +29,19 @@
 
 `main` 上**没有**：`gelv/components` crate；`Element<M>`；`HStack/VStack/Grid/Spacer/Adaptive`；`Text` 与排版枚举；`SizeRule::hug/fill`；`TextInputState`；`ScrollState`/`VirtualListState`/`ScrollArea`；`SplitPane`/`SplitState`；`DismissReason`/`OverlayPlacement`/浮层宿主；`AccessibleName`；任何 26 个内核组件；`Element::validate`；`UiError` 的公开构造；焦点/键盘/指针/滚动/浮层/语义模型的公开页面入口。
 
-同时在别的 worktree 进行中、尚未合入 `main` 的 M4 任务（核对进度截至 2026-12-27）：
+M4 并行任务进度（核对截至 2026-12-27；`task-30` 动效运行时已在修订前合入 main）：
 
 | 任务 | 子系统 | 与本契约相关的产出 |
 | --- | --- | --- |
 | `task-25` | 度量与颜色值 | 颜色值、source-over、取整/度量 helper（页面不直接使用） |
 | `task-26` | Box 核心 | `SizeRule::hug()`、`SizeRule::fill(weight)`、约束/测量/排布/命中/基线、`Box` 扩展 |
-| `task-27` | 文本输入内核 | `text_input.rs` 的纯逻辑内核；**当前 WIP 把内核值类型命名为 `TextInputState`**（见 §10 冲突 1） |
+| `task-27` | 文本输入内核 | `text_input.rs` 的纯逻辑内核值类型 `TextInputModel`（纯值/`&mut self` 语义；lead 已裁定命名）；页面可见的共享句柄 `TextInputState` 由 M4 文本输入接线任务包装它交付（§10.1 第 1 条） |
 | `task-28` | 排版核心 | 公开 `Text` 构建器与 `TextTone/TextAlign/TextWrap/TextOverflow` |
 | `task-29` | 适配层文本切片 | `Node::Text` 塑形/测量/绘制（内部） |
-| `task-30` | 动效运行时 | 过渡运行时与标准过渡目录（内部） |
+| `task-30` | 动效运行时 | 过渡运行时与标准过渡目录（内部）；已在修订前合入 main `8033b3b` |
 | `task-32` | 无障碍语义模型 | 平台无关语义树、角色/状态/动作、虚拟列表语义（内部；`AccessibleName` 可随之落位） |
 
-路线图上属于 M4、但**尚未在任务板登记**的子系统：布局原语（第 4 步）、焦点/键盘/指针（第 5 步）、浮层（第 9 步）、滚动与虚拟化（第 10 步）、文本输入接线（第 6 步后半）、图像资源/解码/缓存（路线图未列，见 §10 未决项）。M5 四批组件任务也都尚未登记。
+路线图上属于 M4、在修订时**尚未在任务板登记**的子系统：布局原语（第 4 步）、焦点/键盘/指针（第 5 步）、浮层（第 9 步）、滚动与虚拟化（第 10 步）、文本输入接线（第 6 步后半）、组件运行时/消息宿主（lead 已确认列为 M4 后续任务，入口名待运行时契约冻结，§10.1 第 10 条）。图像资源/解码/缓存由 lead 登记为 `m4-image` 前置任务（§10.1 第 11 条）。M5 四批组件任务也都尚未登记。
 
 ## 3. 全局 API 形状与约定
 
@@ -84,7 +84,7 @@ impl<M: Clone + 'static> Element<M> {
 
 | 状态 | 归属 | 类型/属性 | 理由 |
 | --- | --- | --- | --- |
-| 文本缓冲、选区、IME 组字、撤销重做 | 父层持有；控件绑定克隆句柄 | `TextInputState`（`Clone`、内部可变；`single_line()`/`multiline()`） | 草稿是业务数据，需要程序读取/初始化与跨重挂存活；一个缓冲区同一时间只能被一个可编辑控件绑定（运行时诊断） |
+| 文本缓冲、选区、IME 组字、撤销重做 | 父层持有；控件绑定克隆句柄 | `TextInputState`（`Clone`、内部可变；`single_line()`/`multiline()`；包装内核值类型 `TextInputModel`） | 草稿是业务数据，需要程序读取/初始化与跨重挂存活；一个缓冲区同一时间只能被一个可编辑控件绑定（运行时诊断） |
 | 滚动偏移、目标偏移、拖动滚动条 | 父层持有；控件绑定克隆句柄 | `ScrollState` | 程序化滚动（发送后回顶）、读取偏移、持久化；用户滚动与程序滚动走同一份状态 |
 | 虚拟列表按 key/index 定位 | 父层持有；内含同一份 `ScrollState` | `VirtualListState<K>` | “滚动到某封邮件”需要按稳定 key 定位；列表每帧重建而请求要跨帧保留 |
 | 分隔条比例 | 父层持有；分隔条拖动写入同一句柄 | `SplitState`（`SplitRatio` 初始比例） | 页面可持久化与复位；键盘、双击、拖拽共用一条更新路径 |
@@ -139,11 +139,11 @@ impl std::fmt::Display for AccessibleName { /* ... */ }
 - **布局原语**：`HStack<M>`、`VStack<M>`、`Grid<M>`、`Spacer`、`Adaptive<M>` 直接产出 `Element<M>`；`gap`/`column_gap`/`row_gap` 接 `Token<Length>`，`justify(MainAxis)`、`align(CrossAxis)`、`width/height(SizeRule)`。`Adaptive` 依据可用内联宽度与 `layout.breakpoint.compact/expanded` 选 `SizeClass`，只挂载选中方案。
 - **Text**：由排版任务（`task-28`）在 `gelv_ui` 交付；`Text::heading/title/body/bodystrong/label/caption/code(impl Into<String>)` + `.tone(TextTone)`、`.align(TextAlign)`、`.wrap(TextWrap)`、`.max_lines(usize)`、`.overflow(TextOverflow)`、`.decorative(bool)`。`gelv_components` 原样重导出。
 - **焦点**：焦点模型、Tab 顺序、焦点陷阱与归还是 M4 焦点子系统与运行时的内部职责；页面不接收焦点句柄，也不传 tabindex。Dialog 关闭后焦点归还打开者、虚拟列表 roving 焦点按 key 保留，都由组件与运行时实现。
-- **文本输入**：`TextInputState` 是父层持有的可克隆共享句柄，`TextField::new(label, state.clone())`、`TextArea::new(label, state.clone())`。编辑内核（`task-27`）负责 grapheme/选区/命令/历史/IME 会话；接线（焦点、IME、光标/选区绘制与滚入、无障碍 textbox）由 M4 文本输入接线任务完成。`TextField` 要求单行句柄，`TextArea` 要求多行句柄，不匹配是校验错误。
+- **文本输入**：编辑内核（`task-27`）的纯值类型是 `TextInputModel`（`&mut self`，负责 grapheme/选区/命令/历史/IME 会话）；页面可见的 `TextInputState` 是 M4 文本输入接线任务交付的父层持有的可克隆共享句柄（`&self`、内部可变），包装一个 `TextInputModel`，`TextField::new(label, state.clone())`、`TextArea::new(label, state.clone())`。接线（焦点、IME、光标/选区绘制与滚入、无障碍 textbox）同样由该接线任务完成。`TextField` 要求单行句柄，`TextArea` 要求多行句柄，不匹配是校验错误。
 - **滚动**：`ScrollState`、`ScrollAlign`、`ScrollAxis`、`ScrollBarVisibility`、`ScrollArea<M>`、`VirtualListState<K>`、`VirtualItemHeight` 由 M4 滚动与虚拟化子系统提供；`ScrollArea::new(state)` 是公开组件（M5 `gelv_components` 重导出）；`VirtualList<K, M>` 是 M5 壳，底下用同一套虚拟化机制与 `VirtualListState<K>`。
 - **浮层**：`DismissReason`、`OverlayPlacement` 与每窗口唯一浮层宿主由 M4 浮层子系统提供；`Dialog`、`Popover`、`Menu`、`Select`、`ToastHost`、`Tooltip` 把节点挂到浮层宿主；页面不构造宿主、不传层级或坐标。`ToastHost` 节点出现在视图树中，由运行时提升到 `layer.toast` 的宿主区域，不占普通布局。
 - **语义与无障碍**：M4 语义模型（`task-32`）提供语义节点、角色/状态/动作与快照；组件只填角色、名称、状态、值、动作与关系；`AccessibleName` 可随语义模型或适配层落位。
-- **宿主与消息接线**：`Host::new(theme, Box)` 仍服务原语场景；带消息的组件树需要一个驱动 `view(state) -> Element<M>` 与 `update(state, M)` 的组件宿主（M5 运行时 / M6 应用外壳）。本契约冻结组件侧边界（回调同步返回 `M`、消息入队、状态更新后重建视图、异步完成回投消息），宿主入口的具体名字由 M5 运行时的任务冻结，见 §10 未决项。
+- **宿主与消息接线**：`Host::new(theme, Box)` 仍服务原语场景；带消息的组件树需要一个驱动 `view(state) -> Element<M>` 与 `update(state, M)` 的运行时宿主。本契约冻结组件侧边界（回调同步返回 `M`、消息入队、状态更新后重建视图、异步完成回投消息），不冻结宿主入口名；lead 已确认 `Element<M>`、`view/update` 挂载与 `Host`/组件宿主入口列为 M4 后续任务（候选入口是 `gelv_ui` 的 `Element` + 运行时宿主，具体 API 在布局/焦点接口就绪后由 lead 与 gpui-scout 冻结，§10.1 第 10 条）。
 
 ### 3.9 布局原语签名（M4 布局任务交付，页面经 §gelv_components§ 使用）
 
@@ -225,7 +225,7 @@ impl GridTrack {
 
 // ==== 文本输入（gelv_ui；M4 文本输入接线任务）====
 #[derive(Clone)]
-pub struct TextInputState { /* 共享句柄：克隆共享同一缓冲区，内部可变 */ }
+pub struct TextInputState { /* 父层共享句柄：克隆共享同一缓冲区，内部可变；包装内核值类型 TextInputModel（task-27，纯值/&mut self） */ }
 impl TextInputState {
     pub fn single_line() -> Self;                    // TextField 用；换行/制表符归一化为空格；Enter 提交
     pub fn multiline() -> Self;                      // TextArea 用；Enter 插入换行
@@ -1460,32 +1460,33 @@ mod sample_settings {
 
 ## 7. 当前 main 缺失的符号与提供者
 
-### 7.1 main `12ab31b` 已有
+### 7.1 基线 main `12ab31b` 已有（修订时 `8033b3b` 另已合入 `task-30` 动效运行时）
 
 `tokens`（106 个句柄）、`Theme`、`Host`、`UiScale`、`geometry::{Point, Size, Rect}`、`Clock`/`SystemClock`/`ManualClock`、`UiError`（无公开构造）、`testing`（仅 `test-support`）、`Box` 与 `SizeRule::fixed`（固定/偏移/矩形裁剪切片）。这些都不需要为组件 API 改名。
 
-### 7.2 已在任务板进行中（worktree 未合入 main）
+### 7.2 已在任务板（修订时进度）
 
 | 契约符号 | 提供者 | 说明 |
 | --- | --- | --- |
 | `SizeRule::hug()`、`SizeRule::fill(weight)`、`SizeRule::fixed`、Box 测量/排布/命中/基线 | `task-26` Box 核心 | 契约只用 `SizeRule::hug/fill/fixed` 三个构造器；`fill(0)` 按 1 |
 | `Text`、`TextTone`、`TextAlign`、`TextWrap`、`TextOverflow` | `task-28` 排版核心 | 公开 `Text` 构建器；名字与 §3.8/§5.1 一致；需要补 `.decorative(bool)`。`Node::Text` 与绘制由 `task-29` 接入 |
-| `TextInputState`（内核编辑状态） | `task-27` 文本输入内核 | WIP 中内核值类型已名为 `TextInputState`（`&mut self` 值语义）；页面句柄形态是共享句柄（`&self`），见 §10 冲突 1；句柄由 M4 文本输入接线任务落位 |
-| `UiError::new`（公开构造） | M4 适配层/语义 owner（`task-23` 后续或 `task-32`） | `gelv_components` 校验需要构造 `UiError`；当前 `UiError::new` 是 `pub(crate)` |
+| `TextInputModel`（内核编辑值类型） | `task-27` 文本输入内核 | 纯值、`&mut self` 语义的内核；命名已由 lead 裁定（§10.1 第 1 条） |
+| `TextInputState`（父层共享句柄） | M4 文本输入接线任务 | 可克隆、`&self`、内部可变，包装 `TextInputModel`；`TextField`/`TextArea` 绑定它（§10.1 第 1 条） |
+| `UiError::new`（公开构造） | M4 元素/运行时任务（lead 裁定 §10.1 第 13 条） | `gelv_components` 校验需要构造 `UiError`；当前 `UiError::new` 是 `pub(crate)`；由 M4 元素/运行任务提供公开构造 |
 | 语义节点/角色/状态/动作/快照内部接口 | `task-32` 无障碍语义模型 | 组件挂语义的内部接口；`AccessibleName` 可随之或随适配层落位 |
-| 颜色值/合成/度量 helper、动效运行时 | `task-25`、`task-30` | 页面不直接使用；状态层/焦点环/浮层进退/Toast 计时依赖它们 |
+| 颜色值/合成/度量 helper、动效运行时 | `task-25`、`task-30`（已合入 main `8033b3b`） | 页面不直接使用；状态层/焦点环/浮层进退/Toast 计时依赖它们 |
 
 ### 7.3 尚未在任务板登记、必须先补的 M4 子系统
 
 | M4 子系统（路线图步骤） | 契约符号/能力 | 阻塞 |
 | --- | --- | --- |
-| 布局原语（第 4 步） | `Element<M>` 与各 `From<X> for Element<M>`、`Element::validate` 挂点、`HStack<M>`、`VStack<M>`、`Grid<M>`、`GridTrack`、`Spacer`、`Adaptive<M>`、`MainAxis`、`CrossAxis`、`SizeClass`；`SplitPane<M>`、`SplitState`、`SplitRatio`、`SplitDirection` | M5 批 1 起全部组件；`Element<M>` 与基础布局应最先落地；SplitPane 归布局原语（见 §10 冲突 4） |
+| 布局原语（第 4 步） | `Element<M>` 与各 `From<X> for Element<M>`、`HStack<M>`、`VStack<M>`、`Grid<M>`、`GridTrack`、`Spacer`、`Adaptive<M>`（`.compact/.medium/.expanded(Element)`，只挂选中分支）、`MainAxis`、`CrossAxis`、`SizeClass`；`SplitPane<M>`、`SplitState`、`SplitRatio`、`SplitDirection` | M5 批 1 起全部组件；`Element<M>` 与基础布局应最先落地；SplitPane 归布局原语（lead 裁定 §10.1 第 2 条）；Adaptive 形状按 lead 裁定 §10.1 第 12 条实现 |
 | 焦点、键盘与指针（第 5 步） | 无页面符号；焦点顺序、焦点可见性、键盘激活、指针捕获与命中、焦点滚入 | 所有交互组件的键盘/指针；Dialog 的焦点陷阱与归还；SplitPane 拖拽与键盘调整 |
-| 文本输入接线（第 6 步后半） | 公开共享 `TextInputState` 句柄（`Clone`、`&self`、`single_line/multiline/text/set_text/replace_text_with_history`）、IME、光标/选区绘制与滚入、textbox 语义 | 样例二；`TextField`、`TextArea` |
+| 文本输入接线（第 6 步后半） | 公开共享 `TextInputState` 句柄（`Clone`、`&self`、包装 `TextInputModel`、`single_line/multiline/text/set_text/replace_text_with_history`）、IME、光标/选区绘制与滚入、textbox 语义 | 样例二；`TextField`、`TextArea` |
 | 浮层（第 9 步） | 每窗口浮层宿主、锚定/避让/翻转/平移/视口约束、模态 scrim/inert、焦点陷阱/初始焦点/归还、`DismissReason`、`OverlayPlacement`/`OverlaySide`/`OverlayAlign`、Toast 区域与 live region、退场动效 | `Dialog`、`Popover`、`Menu`、`Select`、`Tooltip`、`ToastHost`；样例三、五 |
 | 滚动与虚拟化（第 10 步） | `ScrollState`、`ScrollAlign`、`ScrollAxis`、`ScrollBarVisibility`、`ScrollArea<M>`、`VirtualListState<K>`、`VirtualItemHeight`；滚动条、滚动锚定、稳定 key、可变高度测量、逻辑焦点保持、回收 | 样例一、四；`VirtualList`、`Select` 大选项集、`ScrollArea` |
-| 组件运行时与消息宿主（M5 运行时或适配层扩展） | 挂载 `Element<M>`；回调 → `M` → 消息队列 → 应用 `update`；`view(state) -> Element<M>` 与 `update` 的驱动入口；调用 `validate()`；`Adaptive`/`Tabs` 只挂选中分支；把 `Dialog`/`Popover`/`Menu`/`Select`/`ToastHost` 提升到浮层宿主；运行时诊断（重复句柄绑定、重复 key、Image 盒子） | 所有交互组件的真实运行；五段样例的编译与 `validate()` 不依赖它，但行为测试与陈列室需要 |
-| 图像资源/解码/缓存（路线图 M4 未列，见 §10 未决 11） | `ImageSource` 不透明句柄、后台解码、取消、按窗口内存缓存、失败记录、盒度量与元数据 | `Image`（M5 批 1） |
+| 组件运行时与消息宿主（M4 后续任务；lead 已确认需要） | `Element<M>` 的挂载与 `Element<M>::validate()` 挂点、`UiError` 公开构造；回调 → `M` → 消息队列 → 应用 `update`；`view(state) -> Element<M>` 与 `update(state, M)` 的驱动入口（候选入口是 `gelv_ui` 的 `Element` + 运行时宿主，入口名待运行时契约冻结，契约不冻结未定名字）；`Adaptive`/`Tabs` 只挂选中分支；把 `Dialog`/`Popover`/`Menu`/`Select`/`ToastHost` 提升到浮层宿主；运行时诊断（重复句柄绑定、重复 key、Image 盒子） | 所有交互组件的真实运行、陈列室，以及五段样例在 M5 的编译验证（`validate()` 挂点、宿主入口）与行为测试都依赖它（lead 裁定 §10.1 第 10、13 条） |
+| 图像资源/解码/缓存（lead 将登记 `m4-image` M4→M5 前置任务） | `ImageSource` 不透明句柄、后台解码、取消、按窗口内存缓存、失败记录、盒度量与元数据 | `Image`（M5 批 1） |
 | 字段框架（M4 输入/语义/焦点之上的内部节点；M5 批 2 组件内） | 无新增页面符号；字段纵向结构、消息区、错误让位、标签点击聚焦、无障碍关联与错误播报 | `TextField`、`TextArea`、`Select`、`RadioGroup` 的呈现与语义 |
 
 ### 7.4 M5 组件（任务尚未登记）
@@ -1504,6 +1505,7 @@ mod sample_settings {
 - 最终位置：`gelv/components/tests/component_api_samples.rs`（M5 的 `gelv-components` 集成测试）。内容就是 §6 的五个 `mod`（含各自的 `#[test]`），按 §6.6 的启用顺序逐步并入：批 1 先加只覆盖批 1 符号的编译样例（`Element<M>`、`Into`、`Surface`/`Text`/`Icon`/`IconButton`/`Button` 及布局衔接），批 2 并入样例二，批 3 并入样例一与样例四，批 4 并入样例三与样例五。全部并入即完成本契约的编译验收。
 - 测试不启动 GPUI 应用、不开窗口：它在普通测试进程里调用视图函数并断言 `validate().is_ok()`；需要真实窗口的行为/截图/语义测试属于各组件任务与陈列室，不放在本文件。这样五个样例可在一个测试二进制里共存。
 - 每个样例的 `#[test]` 只证明公开形状成立且静态校验通过；事件/键盘/焦点/无障碍/视觉由 M5 各组件任务按 engineering-foundation §7 的完成定义交付。
+- 编译样例（`#[test]` 里的 `validate().expect(...)` 与返回 `Element<Msg>` 的视图函数）依赖 M4 元素/运行时任务交付的 `Element<M>`、`Element::validate()` 挂点与 `UiError` 公开构造；样例本身不引用未定的宿主入口名。该任务与 `Host`/组件宿主入口是 M5 编译验证的前置（§8.5 第 6 条）。
 - M5 若最终把 crate 命名或目录定为等价结构，文件名保持 `component_api_samples.rs`，内容不变；样例代码不应改写以迁就实现。
 
 ### 8.2 编译面守卫（M5 的 `gelv-components` 与 `gelv-ui` 同法）
@@ -1532,45 +1534,64 @@ M4 不创建 `gelv/components` 的占位实现、空 `Element` 包装、假 `But
 ### 8.5 任务依赖（从本契约看）
 
 1. `task-26`（`SizeRule::hug/fill`）+ `task-28`（`Text`/枚举）+ `task-29`（文本绘制）先于任何含文字的组件；
-2. M4 布局任务给出 `Element<M>`、`From` 转换与 `HStack/VStack/Grid/Spacer/Adaptive`，是 M5 批 1 的硬前置；`SplitPane` 同在这条线；
+2. M4 布局任务给出 `Element<M>`、`From` 转换与 `HStack/VStack/Grid/Spacer/Adaptive`，是 M5 批 1 的硬前置；`SplitPane` 同在这条线；`Element<M>::validate()` 挂点、`UiError` 公开构造与组件宿主入口由 M4 元素/运行时任务提供（入口名待运行时契约冻结）；
 3. M4 焦点/键盘/指针、颜色/状态层、动效、语义模型、文本输入接线分别被批 1（Button/IconButton/Text/Image）、批 2（字段）、批 3（列表/滚动/分隔）、批 4（浮层/反馈）依赖；
 4. M4 浮层是 `Dialog`/`Popover`/`Menu`/`Tooltip`/`ToastHost` 与 `Select` 的硬前置；M4 滚动与虚拟化是 `ScrollArea`/`VirtualList`/`Select` 大选项集的硬前置；
-5. M4 图像资源/解码/缓存是 `Image` 的硬前置（当前无任务）；
-6. 组件运行时/消息宿主是真实交互与陈列室运行的硬前置；五段样例的纯编译+`validate()` 不依赖它，但 M5 各批行为测试依赖；
+5. M4 图像资源/解码/缓存是 `Image` 的硬前置（lead 将登记 `m4-image`）；
+6. 组件运行时/消息宿主是真实交互、陈列室运行以及五段样例在 M5 的编译验证（`Element::validate()` 挂点、`Host`/组件宿主入口）与行为测试的硬前置；入口名待运行时契约冻结（lead 裁定 §10.1 第 10、13 条）；
 7. M5 批 1 → 批 2 → 批 3 → 批 4 的样例并入顺序见 §6.6；全部并入并通过即本契约验收。
 
 ## 9. 设计文档同步
 
-`docs/design/liyunian-gelv/component-api.md` 做了三处同步（其余设计文档未改）：
+本轮修订同步了以下结果文档（结果文档只写当前成立的设计）：
 
-1. §3.1：删除“以上是语法示意，不是最终函数签名”，改为指向本契约记录；把 `.children([Text..., Button...])` 的异构数组示意改为 `.child(...)` 链——冻结 API 的 `children` 只接受同类型/迭代器（Rust 数组约束），异构子元素用 `child`；Dialog 的 `actions([Button..., Button...])` 与 Button 的调用形状保留不变。
-2. §8 末段：把“在 M4 适配层边界任务中验证并写入契约”的过程表述改为当前事实：五段样例是验收样例，冻结的精确签名、句柄归属、事件与消息边界、槽位类型与符号依赖记录在本契约记录中；样例在 M5 组件壳落地后成为编译验收测试。
-3. §9：由“底座确定后冻结的细节”改为“冻结的 API 契约”，去掉“等底座拍板”语境，写明页面元素与消息泛型、回调两种形式与浮层关闭协议、子元素/槽位类型、句柄归属、无障碍名称与封口，并指向本记录。
+1. `component-api.md`：
+   - §3.1：删除“以上是语法示意，不是最终函数签名”，改为指向本契约记录；把 `.children([Text..., Button...])` 的异构数组示意改为 `.child(...)` 链——冻结 API 的 `children` 只接受同类型/迭代器（Rust 数组约束），异构子元素用 `child`；Dialog 的 `actions([Button..., Button...])` 与 Button 的调用形状保留不变。
+   - §8 末段：把“在 M4 适配层边界任务中验证并写入契约”的过程表述改为当前事实：五段样例是验收样例，冻结的精确签名、句柄归属、事件与消息边界、槽位类型与符号依赖记录在本契约记录中；样例在 M5 组件壳落地后成为编译验收测试。
+   - §9：由“底座确定后冻结的细节”改为“冻结的 API 契约”，去掉“等底座拍板”语境，写明页面元素与消息泛型、回调两种形式与浮层关闭协议、子元素/槽位类型、句柄归属、无障碍名称与封口，并指向本记录；回调条补充浮层关闭请求协议。
+2. `kernel-components.md`：
+   - §2.1 事件条：补充浮层关闭请求协议（组件设置了 `on_dismiss` 时只发 `on_dismiss(reason)`，否则发 `on_open_change(false)`；打开请求只走 `on_open_change(true)`），并指向 `overlays.md` §6.2；Menu、Popover、Dialog 的事件条注明该协议。
+   - ListRow：`leading`/`trailing` 是命名槽位，放头像、图标或行内动作；`title`/`description`/`meta` 是纯文本字段（`title` 必需且为名称来源，`description` 与 `meta` 默认单行省略）；事件统一为 `on_press`，行激活（Enter/Space 或指针单击）时发出；约束条相应改为由 leading/trailing 内容或产品行组合。
+   - VirtualList：属性中的“活动/选中 key”改为父层受控的选中 key（`selected_key`，用于 roving 焦点落点与集合语义）；活动项（roving 焦点）是按稳定 key 保留的组件内部短暂状态，不是父层属性也不产生事件；行为条写明方向键/Home/End 只移动活动项，Enter/Space 或指针单击调用行的 `on_press`。
+3. `overlays.md`：
+   - §6.2 关闭原因：变体集合加入 `CloseButton`；补充关闭请求事件协议（同一关闭请求只发一个关闭事件：组件设置了 `on_dismiss` 时只发 `on_dismiss(reason)`，否则发 `on_open_change(false)`；打开请求只走 `on_open_change(true)`）。
 
-未改 `kernel-components.md`、`field-framework.md`、`listbox.md`、`toast.md`、`radio-group.md`、`icon-set.md`、`image-assets.md`、`scrolling.md`、`overlays.md`、`layout-responsive.md`、`text-input.md`、`typography.md`：与本契约一致或仅有措辞级差异，差异列在 §10 请 lead 裁定后由对应任务同步。
+未由本记录修改：`docs/roadmap.md`、`docs/todo.md`（SplitPane/ScrollArea/Text 与 M5 批 3 的措辞由 lead 同步）；`field-framework.md`、`listbox.md`、`toast.md`、`radio-group.md`、`icon-set.md`、`image-assets.md`、`scrolling.md`、`layout-responsive.md`、`text-input.md`、`typography.md` 与本契约一致或只涉及由对应任务负责的细节。`text-input.md` §2.3 的 `TextInputState` 指父层句柄，与裁定一致；内核值类型 `TextInputModel` 的命名可在文本输入任务更新该文档时补记（本记录不改该文档）。
 
-## 10. 未决项、需 lead 裁定与设计矛盾
+## 10. 已裁定事项与遗留
 
-1. **文本输入内核命名冲突（阻塞 M5 批 2）。** `task-27` 的 WIP 已把编辑内核值类型命名为 `TextInputState`（`pub struct TextInputState`，`&mut self` 值语义）。本契约把页面可见的 `TextInputState` 冻结为**父层持有的可克隆共享句柄**（`Clone`、`&self`、内部可变、`text() -> String`、`set_text`、`replace_text_with_history`），`TextField`/`TextArea` 接收 `TextInputState`。建议：`task-27` 的内核值类型改名（如 `TextEditKernel`/`EditSession`/`TextBuffer`）或保持在内部模块不公开，由文本输入接线任务把公开 `TextInputState` 做成共享句柄、内置该内核；或 `task-27` 直接交出句柄形态。需要 lead 在两条线合并前裁定，否则公开名字冲突。
-2. **SplitPane / ScrollArea / Text 的 M4–M5 归属。** 路线图 M4 第 4 步把 SplitPane 列在布局原语、第 10 步列 ScrollArea/ScrollState；M5 批 3 又列出 SplitPane、ScrollArea 组件（VirtualList 注明“公开组件壳，机制在 M4”）。本契约冻结为：`SplitPane` 与 `ScrollArea` 一个公开类型，M4 在 `gelv_ui` 交付（布局/滚动与虚拟化），`gelv_components` 重导出，M5 批 3 不再造第二套壳；`Text` 同理（M4 `task-28` 交付、M5 重导出）。若 lead 希望 M5 另有组件壳，请明确壳层只做重导出/薄封装且不得改签名。
-3. **VirtualList 的“活动 key”与事件。** `kernel-components.md` 把“活动/选中 key”列为 VirtualList 属性；本契约冻结 `selected_key` 为父层属性，活动项（roving 焦点）是组件上下文按稳定 key 保留的短暂状态，不暴露为属性也不发消息；方向键/Home/End 只移动活动项并滚入视野，Enter/Space/指针单击调用行自己的 `on_press`。若要让方向键改变选中值，需要一个选择事件（`on_select`），当前契约不加（保持 on_* 词表与 ListRow 行事件单一）。请 lead 确认。
-4. **ListRow 的 title/description/meta 是字段还是槽位。** `kernel-components.md` 写“leading、title、description/meta、trailing 槽位”；本契约按 component-api“纯文本内容直接传”冻结 leading/trailing 为 `Element` 槽，title/description/meta 为纯文本字段（行负责排版角色与单行省略、标题为名称来源）。若需要标题内放徽章等复杂内容，本契约不提供 title 子树槽（用 trailing/leading 或产品行组合）。请 lead 确认；确认后可同步 `kernel-components.md` 的措辞。
-5. **`component-api.md` §3.1 的 `.children([...])` 异构数组** 在 Rust 中不可表达，本记录已把设计示例改为 `.child()` 链并更新 §3.1（见 §9）。
-6. **Checkbox/Switch 的 `invalid`。** `kernel-components.md` 给 Checkbox/Switch 列了 `invalid` 属性，而 `field-framework.md` 的“没有独立 invalid 布尔值”只约束 TextField/TextArea/Select。本契约保留 `Checkbox/Switch::invalid(bool)`，要求页面在控件旁给出错误文字（不只靠颜色）。请确认是否接受，或改成与字段一致的 `.error(Option<String>)`。
-7. **`IconButton::new` 的默认变体。** `icon-set.md` 与 `component-api.md` 要求 `IconButton::new(Icon::Close, "关闭")` 写法；本契约冻结 `new` 等价 `quiet`（图标动作按钮默认外观），并保留 `primary/secondary/quiet/danger` 构造器。若偏好 `secondary` 等，请指定；只影响这一个构造器的默认外观，签名不变。
-8. **Dialog/浮层关闭事件的两条路径。** 本契约冻结“同一次关闭请求只发一个关闭事件”：设了 `on_dismiss` 就只发 `on_dismiss(reason)`，否则发 `on_open_change(false)`；打开请求只走 `on_open_change(true)`。这需要与 `overlays.md`/`kernel-components.md` 的“on_open_change、on_dismiss”并列表述对齐；请 lead 确认此协议后同步措辞。
-9. **`DismissReason` 变体集合。** 本契约在 overlays.md §6.2 的 Escape/OutsidePress/AnchorLost/TriggerActivated/Programmatic 之外加了 `CloseButton`（Dialog 关闭按钮的关闭）。如果要用 TriggerActivated 表示关闭按钮，可删；请确认。
-10. **组件运行时/消息宿主归属与入口命名。** 本契约冻结回调/消息边界与 `'static`/`M: Clone` 约定，但 `view(state) -> Element<M>` 与 `update(state, M)` 的挂载入口（例如 `Host` 的新入口或 M5 的组件宿主）尚无任务与冻结名字；`Host::new(theme, Box)` 不会渲染组件树。需要 lead 派一个 M5 运行时任务（或扩 M4 适配层）并冻结入口名；否则五段样例只能编译、不能运行，陈列室也无法交付。
-11. **图像资源/解码/缓存没有 M4 任务。** `image-assets.md` 的 ImageSource、异步解码、取消、按窗口内存缓存、失败记录是 M5 批 1 的 `Image` 前置，但路线图 M4 第 2–10 步没有它。本契约冻结 `ImageSource` 为不透明来源句柄与 `Image` 形状；需要 lead 安排图像子系统任务（M4/M5 之间）。
-12. **`Adaptive` 的构造形状与只挂选中分支。** 本契约冻结 `Adaptive::new().compact/medium/expanded(Element)`，要求运行时只挂载选中方案（未选方案的 `TextInputState`/`ScrollState` 不绑定、不布局）；三套方案共用父层句柄以在断点切换时保留状态。若 M4 布局 owner 更倾向“计划闭包 `Fn(SizeClass) -> Element<M>`”或不同方法名，需在布局任务开工前对齐；样例四依赖此形状。
-13. **`validate()` 的挂载位置与 `UiError` 公开构造。** `Element<M>::validate()` 定义在 `gelv_ui`，要能调用 `gelv_components` 组件节点的校验逻辑；实现上需要 `Element` 节点协议里的校验钩子（内部 trait 或枚举回调）与 `UiError` 的公开构造。这是 M4 布局/元素任务与 M4 适配层的小接口，请 lead 在派任务时写明。
-14. **页面级初始焦点/程序化聚焦。** 焦点句柄不泄漏给页面（M3 交接），本契约没有页面级 autofocus/聚焦入口；Dialog 初始焦点、关闭归还、虚拟列表 roving 都由组件与运行时负责。M6 若需要“打开写邮件时聚焦收件人”，需要焦点子系统给出不暴露句柄的公开命令（如 `TextField::autofocus(bool)` 或组件宿主命令）；当前列入未决，不阻断 M5。
-15. **`TextField/TextArea` 的 `on_change` 无载荷。** 已提交文本在 `TextInputState` 中，应用读 `state.text()`；与 `kernel-components.md` “on_change（已提交文本变化）”一致。若希望 `on_change` 带 `String` 快照，需改所有样例与签名；本契约选择无载荷以保持句柄为唯一数据源。
-16. **Toast 宿主挂载点。** 本契约用视图树里的 `ToastHost` 节点 + `ToastHostState<M>` 句柄，由运行时提升到 `layer.toast`；`toast.md` 说页面不把 Toast 放进普通布局。`ToastHost` 是宿主挂载点而不是 Toast 表面，请 lead 确认术语不会误解；或由运行时在窗口根自动挂载宿主、页面只持 `ToastHostState<M>` 投递（也可，签名中 `ToastHost` 可移除）。
+2026-12-27 lead 审查后对原 16 项逐条裁定如下；除注明遗留外，均已按裁定写入本记录与相关设计文档（见 §9）。
+
+### 10.1 已裁定（2026-12-27）
+
+1. **文本输入命名（已解决）。** 内核值类型是 `TextInputModel`（纯值、`&mut self` 语义，`task-27`）；页面可见的 `TextInputState` 是 M4 文本输入接线任务交付的父层共享句柄，包装 `TextInputModel`（`Clone`、`&self`、内部可变）。`TextField`/`TextArea` 接收 `TextInputState`。
+2. **SplitPane / ScrollArea / Text 归属。** 单一公开类型放 `gelv_ui`（M4 布局 / 滚动与虚拟化 / 排版交付），`gelv_components` 在 M5 重导出；M5 批 3 不再造第二套壳。`docs/roadmap.md`、`docs/todo.md` 中对应措辞由 lead 同步。
+3. **VirtualList 的活动项与事件。** `selected_key` 是父层受控属性；roving 活动项是组件上下文按稳定 key 保留的内部短暂状态，不发消息；方向键/Home/End 只移动活动项并滚入视野，Enter/Space/指针单击调用行自己的 `on_press` 完成选择与激活；当前不加 `on_select`。`kernel-components.md` 的 VirtualList 措辞已同步。
+4. **ListRow 内容模型。** `title`/`description`/`meta` 是纯文本字段（`title` 必需且为名称来源；`description`/`meta` 默认单行省略），`leading`/`trailing` 是 `Element` 槽位；`kernel-components.md` 的 ListRow 措辞已同步。
+5. **子元素写法。** 页面用 `.child(...)` 链追加异构子元素；`.children(...)` 接受同类型数组或迭代器；`component-api.md` §3.1 已按此同步。
+6. **Checkbox/Switch 的 invalid。** 保留 `.invalid(bool)`，错误文字由页面旁置（不只靠颜色）。
+7. **IconButton::new 默认变体。** `IconButton::new` 等价 `quiet`；`primary`/`secondary`/`quiet`/`danger` 构造器保留。
+8. **浮层关闭协议。** 同一次关闭请求只发一个关闭事件：设置了 `on_dismiss` 的组件只发 `on_dismiss(reason)`，否则发 `on_open_change(false)`；打开请求只走 `on_open_change(true)`。`overlays.md` §6.2 与 `kernel-components.md` §2.1 及 Menu/Popover/Dialog 事件条已同步。
+9. **DismissReason。** 变体集合为 Escape、OutsidePress、AnchorLost、TriggerActivated、CloseButton、Programmatic；`overlays.md` §6.2 已同步加入 `CloseButton`。
+10. **组件运行时/消息宿主。** lead 已确认需要 M4 后续任务：`Element<M>` 的 `view/update` 挂载与 `Host`/组件宿主入口（候选入口是 `gelv_ui` 的 `Element` + 运行时宿主；具体 API 在布局/焦点接口就绪后由 lead 与 gpui-scout 冻结）。契约不冻结未定的入口名；五段样例在 M5 的编译验证（`validate()` 挂点、宿主入口）与行为测试依赖它（§7.3、§8.5）。
+11. **图像资源/解码/缓存。** lead 将登记 `m4-image` 作为 M4→M5 前置任务；`ImageSource` 保持不透明来源句柄（§7.2/§7.3 已改写）。
+12. **Adaptive。** 冻结 `Adaptive::new().compact/medium/expanded(Element)`；只挂载选中方案；三个方案共享父层句柄以在断点切换时保留状态；布局任务按此形状实现。
+13. **validate() 与 UiError 公开构造。** 接受 `Element<M>::validate()` 与 `UiError` 公开构造；由 M4 元素/运行任务提供，记为后续任务依赖（§7.3、§8.5）。
+14. **页面级 autofocus/程序化聚焦。** 暂缓，不阻断 M5/M6；记入 §10.2 遗留，不再作为待确认项。
+15. **文本输入 on_change。** `TextField`/`TextArea` 的 `on_change` 无载荷；`TextInputState` 是已提交文本的唯一数据源，应用读 `state.text()`。
+16. **Toast 宿主。** `ToastHost` 作为视图树挂载点（运行时提升到 `layer.toast`），不改为自动挂载。
+
+### 10.2 遗留（不阻断本契约）
+
+- **页面级 autofocus/程序化聚焦**：焦点句柄不泄漏给页面；M6 若需要“打开写邮件时聚焦收件人”，由焦点子系统给出不暴露句柄的公开命令（如 `TextField::autofocus(bool)` 或组件宿主命令）时再补；当前不阻断 M5/M6。
+- **组件运行时/消息宿主入口名**：lead 已确认列为 M4 后续任务；候选入口是 `gelv_ui` 的 `Element` + 运行时宿主，具体 API 在布局/焦点接口就绪后由 lead 与 gpui-scout 冻结；契约不冻结未定名字。
+- **图像资源/解码/缓存任务**：`m4-image` 待 lead 登记；`ImageSource` 不透明句柄与 `Image` 形状已冻结。
+- **文档同步**：`docs/roadmap.md`、`docs/todo.md` 中 SplitPane/ScrollArea/Text 与 M5 批 3 的措辞由 lead 同步；`text-input.md` §2.3 的 `TextInputState` 与裁定一致，内核值类型 `TextInputModel` 的命名可在文本输入任务更新该文档时补记。
 
 ## 11. 参考与核对来源
 
 - 设计：[component-api.md](../design/liyunian-gelv/component-api.md)、[kernel-components.md](../design/liyunian-gelv/kernel-components.md)、[field-framework.md](../design/liyunian-gelv/field-framework.md)、[listbox.md](../design/liyunian-gelv/listbox.md)、[toast.md](../design/liyunian-gelv/toast.md)、[radio-group.md](../design/liyunian-gelv/radio-group.md)、[icon-set.md](../design/liyunian-gelv/icon-set.md)、[image-assets.md](../design/liyunian-gelv/image-assets.md)、[text-input.md](../design/liyunian-gelv/text-input.md)、[typography.md](../design/liyunian-gelv/typography.md)、[scrolling.md](../design/liyunian-gelv/scrolling.md)、[overlays.md](../design/liyunian-gelv/overlays.md)、[layout-responsive.md](../design/liyunian-gelv/layout-responsive.md)、[focus-keyboard.md](../design/liyunian-gelv/focus-keyboard.md)、[accessibility.md](../design/liyunian-gelv/accessibility.md)、[engineering-foundation.md](../design/liyunian-gelv/engineering-foundation.md)、[ui-foundation.md](../design/liyunian-gelv/ui-foundation.md)（§7 邮件正文）、[theme-metrics.md](../design/liyunian-gelv/theme-metrics.md)（§5 度量刻度）。
 - 现状与交接：[base-selection.md](2026-12-26-base-selection.md) §6（M4 交接事实、组件 API 与句柄归属、邮件正文）、[gelv/ui README](../../gelv/ui/README.md) §3/§10 与 `gelv/ui/src` 公开 API（`Box`、`SizeRule`、`tokens`、`Host`、`UiError`、`geometry`、`time`）；`gelv/ui/tests/ui/pass_box_public_api.rs`、`gelv/ui/tests/api_surface.rs`（守卫做法）。
-- 任务板：`task-25`–`task-32`（M4 并行子系统）与 `task-31`（本任务）；`docs/roadmap.md` M4 步骤 1–10、M5 四批；`docs/todo.md` M4 条目。
-- 核对过的 WIP：`task-26`（Box 核心，未写完）、`task-27`（`text_input.rs` 的 `TextInputState` 值类型）、`task-28`（排版核心，尚为干净）、`task-30`（`motion.rs`）、`task-32`（语义模型，尚为干净）。
+- 任务板：`task-25`–`task-32`（M4 并行子系统）与 `task-31`（本任务）；`docs/roadmap.md` M4 步骤 1–10、M5 四批；`docs/todo.md` M4 条目。lead 将登记 `m4-image`（图像资源/解码/缓存）与组件运行时/消息宿主任务（§10.1 第 10、11 条）。
+- 核对过的 WIP：`task-26`（Box 核心，未写完）、`task-27`（`text_input.rs` 的 `TextInputModel` 值类型，按裁定重命名进行中；页面 `TextInputState` 共享句柄由 M4 文本输入接线任务交付）、`task-28`（排版核心，尚为干净）、`task-30`（`motion.rs`，已合入 main `8033b3b`）、`task-32`（语义模型，尚为干净）。
+- lead 审查裁定（2026-12-27）：见 §10.1；本轮修订同步了 `component-api.md`、`kernel-components.md`、`overlays.md`，并 `git merge main`（`8033b3b`，无冲突）。
