@@ -8,13 +8,18 @@
 //!   GPUI 的窗口逻辑像素，保证 1dp 线不出现半物理像素的双线。
 
 use gelv_token::Color;
-use gpui::{AnyElement, Div, Hsla, Rgba, Styled as _, div, prelude::*, px};
+use gpui::{
+    AnyElement, Div, Hsla, Rgba, Styled as _, TextAlign, canvas, div, point, prelude::*, px,
+};
 
 use crate::box_model::LaidOutBox;
-use crate::contract::RenderContext;
+use crate::contract::{RenderContext, TextNode};
+use crate::geometry::Rect;
+
+use super::text::ShapedText;
 
 /// 把已解析的 sRGB 颜色转成 GPUI 的颜色类型。
-fn to_hsla(color: Color) -> Hsla {
+pub(crate) fn to_hsla(color: Color) -> Hsla {
     Rgba {
         r: color.r() as f32,
         g: color.g() as f32,
@@ -94,5 +99,78 @@ fn append_node(
         for child in &node.children {
             append_node(elements, child, render, origin);
         }
+    }
+}
+
+/// 文本绘制分支（`contract::Node::Text`）：把已塑形的行画进与 Box 相同的坐标系。
+///
+/// - 文本原点（dp）与每行行盒顶部都吸附到物理像素网格后再换算回窗口逻辑像素（与 Box 相同的取整口径）；
+/// - 每行调用 GPUI `ShapedLine::paint`：行盒左上角为原点，基线由 GPUI 按
+///   `(行高 - ascent - descent) / 2 + ascent` 计算，与适配层测出的首行基线一致；
+/// - `node.clip` 为 `Some` 时，用与 Box 裁剪相同的“物理像素吸附矩形 + `overflow_hidden`”容器
+///   包住文本（只沿矩形裁剪、不切圆角）；`None` 时不加容器；
+/// - 文本不先排成位图：字形由 GPUI 在 paint 阶段按当前窗口缩放直接栅格化。
+pub(crate) fn paint_text(
+    node: &TextNode,
+    shaped: &ShapedText,
+    render: &RenderContext<'_>,
+) -> AnyElement {
+    let info = &shaped.info;
+    let app_scale = render.app_scale();
+    let text_box = render.physical_rect(Rect::new(
+        node.origin.x,
+        node.origin.y,
+        info.width_dp.max(0.0),
+        info.height_dp.max(0.0),
+    ));
+    let line_height_px = px((info.line_height_dp * app_scale) as f32);
+    // 每行行盒顶部相对文本原点的逻辑像素偏移：逐行按 dp 位置吸附到物理像素网格（避免行距漂移）。
+    let line_offsets: Vec<f32> = (0..shaped.lines.len())
+        .map(|index| {
+            let top_dp = node.origin.y + index as f64 * info.line_height_dp;
+            let top_px = render.physical_px(top_dp).round() as i32;
+            render.physical_to_logical(top_px - text_box.y)
+        })
+        .collect();
+    let lines: Vec<gpui::ShapedLine> = shaped.lines.clone();
+    let text_element = canvas(
+        |_, _, _| {},
+        move |bounds, (), window, cx| {
+            for (line, offset) in lines.iter().zip(line_offsets.iter()) {
+                let line_origin = point(bounds.origin.x, bounds.origin.y + px(*offset));
+                let _ = line.paint(
+                    line_origin,
+                    line_height_px,
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
+            }
+        },
+    )
+    .absolute()
+    .w(px(render.physical_to_logical(text_box.width)))
+    .h(px(render.physical_to_logical(text_box.height)));
+    match node.clip {
+        Some(clip) => {
+            let clip_px = render.physical_rect(clip);
+            let text_element = text_element
+                .left(px(render.physical_to_logical(text_box.x - clip_px.x)))
+                .top(px(render.physical_to_logical(text_box.y - clip_px.y)));
+            div()
+                .absolute()
+                .left(px(render.physical_to_logical(clip_px.x)))
+                .top(px(render.physical_to_logical(clip_px.y)))
+                .w(px(render.physical_to_logical(clip_px.width)))
+                .h(px(render.physical_to_logical(clip_px.height)))
+                .overflow_hidden()
+                .child(text_element)
+                .into_any_element()
+        }
+        None => text_element
+            .left(px(render.physical_to_logical(text_box.x)))
+            .top(px(render.physical_to_logical(text_box.y)))
+            .into_any_element(),
     }
 }

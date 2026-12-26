@@ -18,6 +18,7 @@ use gpui_platform::application;
 
 use crate::UiError;
 use crate::box_model::{Box as GelvBox, LaidOutBox};
+use crate::contract::TextNode;
 use crate::geometry::Size as GeometrySize;
 use crate::metrics::UiScale;
 use crate::testing::{InputScript, InputStep};
@@ -26,20 +27,23 @@ use crate::tokens;
 
 use super::app::{ProbeKey, RootState, UiRoot, logical_size, window_options};
 use super::fonts::register_packaged_fonts;
+use super::text::ShapedTextInfo;
 
-/// 一次截图/几何渲染的输入：主题、有效 UiScale 与 Box 场景。
+/// 一次截图/几何渲染的输入：主题、有效 UiScale、Box 场景与可选文本节点。
 pub(crate) struct RenderCaseRaw {
     pub(crate) theme: Theme,
     pub(crate) ui_scale: UiScale,
     pub(crate) scene: GelvBox,
+    pub(crate) text: Option<TextNode>,
 }
 
-/// 一个用例的读回结果：图像、排布后的几何、从改状态到下一帧回调的耗时。
+/// 一个用例的读回结果：图像、排布后的几何、文本测量信息、从改状态到下一帧回调的耗时。
 pub(crate) struct RenderedCaseRaw {
     pub(crate) theme: Theme,
     pub(crate) ui_scale: UiScale,
     pub(crate) image: image::RgbaImage,
     pub(crate) layout: LaidOutBox,
+    pub(crate) text: Option<ShapedTextInfo>,
     pub(crate) switch_ms: f64,
 }
 
@@ -198,12 +202,20 @@ where
         .map_err(|error| UiError::new(format!("读取窗口信息失败: {error:#}")))?;
     let mut rendered = Vec::with_capacity(cases.len());
     for case in cases {
+        let RenderCaseRaw {
+            theme,
+            ui_scale,
+            scene,
+            text,
+        } = case;
         let started_at = Instant::now();
-        window
+        let updated = window
             .update(cx, |root, window, cx| {
-                root.set_state(case.theme.clone(), case.ui_scale, case.scene, window, cx);
+                root.set_state(theme.clone(), ui_scale, scene, window, cx);
+                root.set_text_state(text, window, cx)
             })
             .map_err(|error| UiError::new(format!("更新根视图状态失败: {error:#}")))?;
+        updated?;
         let switch_ms = wait_next_frame(cx, any, started_at).await?;
         let captured = window
             .update(cx, |root, window, _| {
@@ -213,15 +225,17 @@ where
                 let (layout, theme, ui_scale) = root
                     .capture_info()
                     .ok_or_else(|| UiError::new("窗口尚未渲染任何画面"))?;
-                Ok::<_, UiError>((image, layout, theme, ui_scale))
+                let text = root.capture_text_info()?;
+                Ok::<_, UiError>((image, layout, theme, ui_scale, text))
             })
             .map_err(|error| UiError::new(format!("读回截图失败: {error:#}")))?;
-        let (image, layout, theme, ui_scale) = captured?;
+        let (image, layout, theme, ui_scale, text) = captured?;
         rendered.push(RenderedCaseRaw {
             theme,
             ui_scale,
             image,
             layout,
+            text,
             switch_ms,
         });
     }

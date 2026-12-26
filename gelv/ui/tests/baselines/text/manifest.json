@@ -1,0 +1,25 @@
+{
+  "runner": "Windows 11；窗口 scale_factor=1.25（125% 显示）",
+  "logical_viewport": [
+    1280.0,
+    800.0
+  ],
+  "profiles": [
+    "light",
+    "dark"
+  ],
+  "ui_scales": [
+    1.0,
+    2.0
+  ],
+  "fonts": "assets/fonts/ 动态扫描全部 TTF（当前 7 族 13 个，开窗前注册）；显式 primary family：Inter / Noto Sans SC / JetBrains Mono / Twemoji Mozilla",
+  "fixture": "三行显式 run 文本（中文/英文/数字/emoji + TEXT_SECONDARY 行 + 等宽代码行），字号 16dp / 行高 26dp / 原点 (40,40)dp",
+  "cases": [
+    "light-100",
+    "light-200",
+    "dark-100",
+    "dark-200",
+    "light-100-clip"
+  ],
+  "notes": "同机同配置逐字节比较（零容差）。文本基线由文本适配层切片建立（task-29）；排版层（typography）接入后由真实 Text 原语重建。"
+}
