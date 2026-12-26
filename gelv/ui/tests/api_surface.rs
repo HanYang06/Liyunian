@@ -38,6 +38,7 @@ const PUBLIC_FILES: [&str; 11] = [
     "geometry.rs",
     "host.rs",
     "metrics.rs",
+    "motion.rs",
     "theme.rs",
     "time.rs",
     "tokens.rs",
@@ -408,6 +409,7 @@ fn export_list_matches_frozen_snapshot() {
         "box_model",
         "geometry",
         "metrics",
+        "motion",
         "testing",
         "theme",
         "time",
@@ -426,6 +428,9 @@ fn export_list_matches_frozen_snapshot() {
         "pub use error::UiError;",
         "pub use host::Host;",
         "pub use metrics::UiScale;",
+        "pub use motion::{CompletedTransition, DurationRole, EasingCurve, EasingRole, Interpolate};",
+        "pub use motion::{ReducedMotion, StandardTransition, Track, TransitionRuntime};",
+        "pub use motion::{TransitionStatus, TransitionTiming, TransitionTokens, TransitionView};",
         "pub use theme::Theme;",
         "pub use time::{Clock, ManualClock, SystemClock};",
         "pub use typography::{Text, TextAlign, TextOverflow, TextRole, TextTone, WrapStrategy};",
@@ -716,5 +721,30 @@ fn private_internal_modules_are_the_only_place_with_backend_code() {
     assert!(
         adapter_code.contains("gpui"),
         "adapter 模块应是对 GPUI 的真实封装"
+    );
+}
+
+#[test]
+fn color_value_layer_stays_crate_private() {
+    // 颜色值、source-over 合成与 WCAG 辅助只服务 crate 内部绘制/状态层/测试；
+    // 页面与公共样式面仍只能传 Token<Color>，不得导出裸颜色或混合结果。
+    let lib = strip_non_code(&read_public_file("lib.rs"));
+    assert!(
+        lib.contains("mod color;"),
+        "颜色值模块应以私有模块声明：mod color;"
+    );
+    for forbidden in ["pub mod color", "pub use color", "pub use crate::color"] {
+        assert!(
+            !lib.contains(forbidden),
+            "颜色值层不得公开：发现 [{forbidden}]"
+        );
+    }
+    assert!(
+        src_dir().join("color.rs").exists(),
+        "src/color.rs 应存在并保持私有"
+    );
+    assert!(
+        !PUBLIC_FILES.contains(&"color.rs"),
+        "color.rs 保持 crate 私有，不列入公共源文件清单"
     );
 }
