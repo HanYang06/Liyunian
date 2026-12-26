@@ -30,7 +30,7 @@
 - **缺字**：`.notdef` 的 `GlyphId(0)` 记为 `missing_glyph_count`；本轮测试场景全部为 0。
 - **空行**：DirectWrite 在 `font_runs` 为空时返回空 `LineLayout`（`direct_write.rs:566-571`；`shape_line("", ...)` 安全，宽度/ascent/descent 为 0）。空行的 ascent/descent 用同一字体塑形一个空格探针行取得（与行布局同源）：`WindowTextSystem::descent`/`TextSystem::descent` 在 Windows 上返回负数（`FontMetrics::descent` 直接乘字体度量，`text_system.rs:1341`；DirectWrite `font_metrics` 的 `descent: -(Base.descent)`），符号与 `LineLayout.descent`（正数）相反，不能直接用于基线公式。
 - **emoji 固定 400 字重**：M3 COLR 预检（`2026-12-26-emoji-colr-probe.md`）观察到 DirectWrite 对单字面彩色字体按请求字重模拟加粗导致发糊；适配层对 `TextRunSpec.emoji == true` 的 run 强制 `FontWeight(400)`，即使调用方传 600/700。emoji 呈现序列识别与 `font.emoji` 路由不由适配层做。
-- **颜色**：`TextRun.color: Hsla` 是每个 run 的字形颜色；适配层在塑形时用 `RenderContext::color(run.color)`（当前主题快照）转成 `Hsla` 写入 `TextRun`。`RenderContext::app_scale()` 把 dp 换为窗口逻辑像素（`font_size_px = font_size_dp × app_scale`、`line_height_px = line_height_dp × app_scale`），测量结果再除以 `app_scale` 回 dp；`UiScale` 变化时重新塑形，因此 100%/200% 的 dp 口径测量一致（实测宽差 < 0.01 dp、基线差 < 1e-4 dp，测试容差 0.5 / 0.05 dp）。
+- **颜色**：`TextRun.color: Hsla` 是每个 run 的字形颜色；适配层在塑形时用 `RenderContext::color(run.color)`（合并颜色值层后经 `color::resolve` 返回 `Srgb`）再经 `paint::to_hsla` 转成 `Hsla` 写入 `TextRun`。`RenderContext::app_scale()` 把 dp 换为窗口逻辑像素（`font_size_px = font_size_dp × app_scale`、`line_height_px = line_height_dp × app_scale`），测量结果再除以 `app_scale` 回 dp；`UiScale` 变化时重新塑形，因此 100%/200% 的 dp 口径测量一致（实测宽差 < 0.01 dp、基线差 < 1e-4 dp，测试容差 0.5 / 0.05 dp）。
 - **paint 阶段 API 选择**：使用 `gpui::canvas(prepaint, paint)`（`elements/canvas.rs`，实现 `Element + Styled`，可 `.absolute().left/top/w/h().overflow_hidden()`）。`paint` 闭包拿到元素在窗口坐标里的 `bounds.origin`，直接作为行盒左上角传给 `ShapedLine::paint`；无需写自定义 `Element`。`ShapedLine` 是 `Clone`，闭包捕获克隆的行副本与预计算的逻辑像素偏移，保证 `'static`。
 - **未使用/未接入**：`shape_text`（带 GPUI 断行/回退，留给 typography 决定是否借用）；`TextLayout`/`StyledText` 元素（它们走 GPUI 自己的字体选择/回退/包裹策略，无法按我们的显式 run 计划与行高、基线、裁剪契约控制）；`TextRun` 没有 tracking 字段，字距调整留给 typography。
 
@@ -74,7 +74,7 @@ pub(crate) struct ShapedText { pub(crate) lines: Vec<ShapedLine>, pub(crate) inf
 
 1. typography 在 `src/typography.rs` 产出显式行计划：按脚本与字形覆盖在主题 `FontStack` 中定位**具体**主字体族（`sans-serif` 等通用别名不能作为 `family` 传入，`shape` 会报「字体族不可用」；可用 `TextShaper::family_available`/`covers` 判断），把 emoji 呈现序列（Emoji_Presentation、VS16、keycap、区域指示符对、肤色修饰、ZWJ）整体路由到 `font.emoji` 链并标 `emoji: true`；断行、对齐、截断、tracking 也在 typography 完成。
 2. 适配器在渲染阶段（有窗口）构造 `TextShaper::from_window(window)` 传给排版层；排版层返回 `ShapeRequest`（或由它填 `TextNode`），适配层 `shape`，把 `ShapedText.info` 作为 Box 测量阶段的输入，`ShapedText.lines` 留给绘制。
-3. 节点接入：`contract::Node::Text(TextNode)` 已存在；当前 `UiRoot` 通过独立 `text` 通道渲染（不进 Box 子项，因为 `box_model.rs` 属 Box 核心/布局任务）。当 Box 支持文本子项后，把 `Node::Text` 放进 Box 的裁剪容器内即可继承祖先有效裁剪；当前 `TextNode.clip` 已实现与 Box 相同的物理像素吸附 + `overflow_hidden` 矩形裁剪。
+3. 节点接入：`contract::Node::Text(TextNode)` 已存在；当前 `UiRoot` 通过独立 `text` 通道渲染（不进 Box 子项）。合并 Box 核心（`5e05563`，Box 核心已有公开 `LeafMeasure` 叶测量扩展点与 crate 私有 `ChildLayout`/`allocate_fill` 排布钩子）后，排版层可提供文本的 `LeafMeasure` 实现并把 `Node::Text` 放进 Box 的裁剪容器内继承祖先有效裁剪；当前 `TextNode.clip` 已实现与 Box 相同的物理像素吸附 + `overflow_hidden` 矩形裁剪。
 4. 公开 `Text` 原语（`Token<TextStyle>` 入口、对齐/断行/截断、测量与绘制）在 `src/typography.rs` 落地；同步 `tests/api_surface.rs` 的 `PUBLIC_FILES`/`STYLE_SURFACE_FILES`、`lib.rs` 导出、README §11 与 compile-fail 样例。
 5. 接入后的真实原语截图测试（中文/英文/数字/emoji 混排、light/dark、100%/200%）替换本切片的显式 run 夹具基线；当前 `tests/text_draw.rs` 的显式 run 夹具（每段 run 显式给 family/weight，emoji run 显式 `emoji: true`）只证明适配层能力，不代表排版层的路由结果。
 
@@ -106,23 +106,27 @@ pub(crate) struct ShapedText { pub(crate) lines: Vec<ShapedLine>, pub(crate) inf
 - API 封口：`cargo test -p gelv-ui --test api_surface` 5/5 通过（`testing.rs` 新增公开项无底座标识符、无裸 token 值类型；导出快照未变，因为新 API 都在既有 `testing` 模块内；没有新公开模块/文件）。
 - 全量检查（worktree 根）：见 §7。
 
-## 7. 检查结果与合并（worktree 根，Rust 1.101.0）
+## 7. 合并与检查结果（worktree 根，Rust 1.101.0）
 
-**分支提交：**
+**分支提交（从旧到新，均在本分支 `task/m4-text-adapter`，main 未 push）：**
 
 - `bb3ee4a` `feat(ui): 文本适配层——GPUI 塑形/测量/绘制、Node::Text 与打包字体查询`（实现、测试、基线、README、本记录）。
-- `7fe87d2` `Merge branch 'main' into task/m4-text-adapter`：把 main `8033b3b`（task/m4-motion 动效运行时 + `12ab31b` 计划文档）合入；`gelv/ui/src/lib.rs`、`tests/api_surface.rs`、`src/motion.rs`、`tests/motion.rs`、`docs/notes/2026-12-26-motion-runtime.md` 自动合并无冲突。唯一冲突在 `gelv/ui/README.md`：本分支插入了新 §6「文本适配层」并把旧 §6–§11 顺延为 §7–§12；main 的动效运行时段落按旧编号写入。解决方式：以本分支编号为底，并入动效模块行（§3）、§8 的时钟+运行器说明（覆盖旧时钟段）、§10 的动效限制条目（§7→§8）、§11 的根重导出（含 motion 类型）与 `pub mod motion` 行、§12 的 `--test motion` 命令与 `--lib` 说明，§1 的动效 bullet 引用改为（§8、§11）；动效内容无删减，文本 §6 保留。
+- `f042134` `docs(notes): 文本适配层记录补充合并 main 与合并后检查结果`。
+- `7fe87d2` `Merge branch 'main' into task/m4-text-adapter`：main `8033b3b`（task/m4-motion 动效运行时 + `12ab31b` 计划文档）。唯一冲突在 `gelv/ui/README.md`（本分支插入新 §6「文本适配层」并把旧 §6–§11 顺延为 §7–§12；动效内容按旧编号写入）：以本分支编号为底，并入动效模块行、§8 时钟+运行器说明、§10 动效限制条目、§11 根重导出与 `pub mod motion` 行、§12 命令，动效内容无删减。`lib.rs`、`api_surface.rs`、`motion.rs`、`tests/motion.rs` 等自动合并。
+- `c153cfd` `Merge branch 'main' into task/m4-text-adapter`：main `9da6251`（task/m4-metrics-color 颜色值层/度量重算）。冲突三处：`README.md`（并入 color 任务的标题/简介/§1/§2/§3/§4/§10/§11/§12 内容并保持本分支编号与文本 §6）、`contract/mod.rs`（保留 main 的 `color::resolve -> Srgb` 返回类型、`border_px`/`radius_px`/`UiScale` 委托与物理像素 API，叠加 `Node::Text` 与文本契约类型）、`adapter/paint.rs`（保留 main 的 `Srgb -> Hsla` `to_hsla` 与 Box 绘制，追加 `paint_text`；`to_hsla` 保持 `pub(crate)` 供 `text.rs` 取色）。`color.rs`、`metrics.rs`、`lib.rs`、`api_surface.rs`、`tests/color_blending.rs`、`tests/metrics_scale.rs` 自动合并。
+- `23e354b` `Merge branch 'main' into task/m4-text-adapter`：main `5e05563`（task/m4-box Box 核心测量/排布/命中 + `9cf6c96` 组件 API 精确契约）。唯一冲突在 `README.md`：并入 Box 核心协议/API/LeafMeasure/ChildLayout/测试/限制与组件 API 契约相关内容（保持文本 §6 与顺延编号），并顺手修复 main 里三处 bullet 粘连缺换行；`contract/mod.rs` 因 Box 核心使 `LaidOutBox` 变大触发 `clippy::large_enum_variant`，把 `Node::Box(LaidOutBox)` 改为 `Node::Box(Box<LaidOutBox>)`（`Node::from_scene` 与注释同步）；`box_model.rs`、`lib.rs`、`api_surface.rs`、`compile_fail.rs`、`tests/ui/*`、`tests/box_core.rs` 自动合并。
+- `bbcd188` `Merge branch 'main' into task/m4-text-adapter`：main `06083f4`（仅 `AGENTS.md`/`docs/roadmap.md`/`docs/todo.md` 计划文档更新，无冲突）；本分支 HEAD。
 
-**合并后（`7fe87d2`）复跑：**
+**最终（`bbcd188`）复跑结果：**
 
 - `cargo fmt --all -- --check` ✓
 - `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` ✓
-- `cargo test --workspace --locked` ✓：gelv-ui 单元 27（含本切片的 4 个 `adapter::text` 校验/字重单元测试与 motion 单测）、`api_surface` 5（`PUBLIC_FILES` 已由动效任务扩为 11 项，`testing.rs` 仍在其中且新增文本测试 API 通过底座标识符/裸值类型扫描）、`compile_fail` 1、`input_script` 1、`motion` 14、`public_api` 4、`screenshots` 2（16/16 Box 基线未变）、`text_draw` 1、`text_errors` 1、`text_shape` 2、doctest 3；gelv-token / gelv-theme 全部既有测试通过。
+- `cargo test --workspace --locked` ✓：gelv-ui 单元 56（含本切片 `adapter::text` 4 个校验/字重单元测试、color/metrics/motion/box 单测）、`api_surface` 6（`PUBLIC_FILES` 已含 color.rs，`testing.rs` 仍在其中且新增文本测试 API 通过底座标识符/裸值类型扫描；导出快照不变）、`box_core` 10、`color_blending` 1、`compile_fail` 1（含 Box 核心新增的裸 min/max/margin/Fill 权重样例）、`input_script` 1、`metrics_scale` 5、`motion` 14、`public_api` 4、`screenshots` 2（16/16 Box 基线未变）、`text_draw` 1、`text_errors` 1、`text_shape` 2、doctest 3；gelv-token/gelv-theme 既有测试全部通过。
 - `cargo deny check` ✓（advisories / bans / licenses / sources ok；无新增依赖）。
 - 单独复跑 `cargo test -p gelv-ui --test text_draw`（不设 `GELV_UPDATE_BASELINES`）✓，文本基线逐像素零差异。
+- `git diff --stat main..HEAD` 只包含本任务文件：`gelv/ui/src/adapter/text.rs`（新）、`adapter/{app,mod,paint,test_support}.rs`、`contract/mod.rs`、`testing.rs`、`tests/text_{shape,errors,draw}.rs`、`tests/baselines/text/**`、`gelv/ui/README.md`、`docs/notes/2026-12-26-text-adapter.md`；main 是 HEAD 的祖先，未改根 Cargo.toml、Cargo.lock、box_model.rs、color.rs、metrics.rs、motion.rs、typography（main 上尚无该文件；m4-typography 工作树已在并行开发但截至合并时未合入 main）。
 
-说明：合并后第一次 `cargo test --workspace --locked` 曾因目标目录依赖 rlib 暂时缺失（并发 cargo 进程争用/缓存被清理，`unicode_bidi`/`skrifa`/`imagesize`/`harfrust` 报 “required to be available in rlib format”）失败；未改任何代码，稍后重跑完整通过，其它检查（fmt/clippy/deny）在同一合并提交上均通过。
-
+说明：合并期间有一次 `cargo test --workspace --locked` 在并发 cargo 进程争用指纹缓存时出现 `unicode_bidi`/`skrifa`/`imagesize`/`harfrust` 的 “required to be available in rlib format” 构建错误；未改任何代码，稍后重跑即全部通过，此后各次合并复跑均一次通过。
 ## 8. 遗留与后续任务
 
 - 排版层 `src/typography.rs`（theme-font）：FontStack 分段主字体选择、emoji 呈现序列路由（含 Twemoji 缺键帽 `1️⃣` 回退 Noto Emoji）、断行/对齐/截断、`Token<TextStyle>` 解析成 `ShapeRequest`、tracking、字重缺失告警、公开 `Text` 原语、命中测试与测量协议。
