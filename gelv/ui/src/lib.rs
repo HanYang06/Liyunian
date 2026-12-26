@@ -13,6 +13,7 @@
 //! - [`geometry`]：平台无关的 dp 几何值（[`Point`](geometry::Point)、[`Size`](geometry::Size)、[`Rect`](geometry::Rect)）；
 //! - [`time`]：可注入的 [`Clock`] 抽象、[`SystemClock`] 与测试用 [`ManualClock`]；
 //! - [`box_model`]：第一个公开绘制原语 [`Box`]（背景、边框、圆角、矩形裁剪、固定尺寸与偏移）；
+//! - [`semantics`]：平台无关的无障碍语义树模型（稳定节点 ID、闭集角色/状态/动作、关系、模态与 inert、动作分发与确定性快照）；
 //! - [`testing`]（仅 `test-support` 特性）：真实窗口截图与几何读取、统一输入脚本、驻留测量；
 //! - [`Host`]：宿主入口，把显式主题与场景放进真实窗口运行。
 //!
@@ -65,6 +66,7 @@ mod host;
 pub mod box_model;
 pub mod geometry;
 pub mod metrics;
+pub mod semantics;
 #[cfg(feature = "test-support")]
 pub mod testing;
 pub mod theme;
