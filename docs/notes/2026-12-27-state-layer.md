@@ -131,7 +131,7 @@
 - `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`：通过。
 - `cargo test --workspace --locked`：全量通过（47 组 `test result: ok`，0 失败；合并 main 后的最终结果见 §6）。
 - `cargo deny check`：通过（`advisories ok, bans ok, licenses ok, sources ok`）。
-- 相关单测：`cargo test -p gelv-ui --lib --locked` 96 项通过（含 state 40 项；合并 main 后 main 新增的 17 项单元测试一并通过）；`cargo test -p gelv-ui --test api_surface --locked` 8 项通过（含 `state_layer_stays_crate_private`）；`RUSTDOCFLAGS="-D warnings" cargo doc -p gelv-ui --no-deps --all-features --locked` 通过。
+- 相关单测（最终 HEAD）：`cargo test -p gelv-ui --lib --locked` 102 项通过（含 state 40 项；main 并行任务的单元测试一并通过）；`cargo test -p gelv-ui --test api_surface --locked` 8 项通过（含 `state_layer_stays_crate_private`）。合并 main 后 `RUSTDOCFLAGS=-D warnings cargo doc -p gelv-ui --no-deps --all-features --locked` 只报 main 的 `semantics.rs` 既有 4 处 `Display` 未解析链接（本任务未改该文件），不加 `-D warnings` 时 `cargo doc` 通过（见 §6）。
 
 过程中修正的两个问题（记录以备查）：
 
@@ -140,13 +140,22 @@
 
 ## 6. 合并 main 与最终检查
 
-提交前 `git merge main`：main 从 `9da6251` 前进到 `6b6b05a`（并行合入 Box 核心、文本适配层、排版核心、语义模型等），本分支尚无提交。直接把工作区改动 stash 后 fast-forward 合入 main 再恢复：`lib.rs` 与 `api_surface.rs` 自动合并成功（`mod state;`、状态文档与 main 的 `typography`/`semantics` 导出、`PUBLIC_FILES` 12 项并存）；`README.md` 冲突较大（main 侧新增 Box 核心/文本/排版章节并重编号），采用「以 main 版 README 为底、重新叠加状态层改动」解决：交付清单新增状态层条目、§8 新增三段状态层说明、§3 模块地图新增 `src/state.rs` 私有行并更新 motion 行的消费者说明、§4 补状态单测说明、§10 更新动效运行时/API 守卫/尚未交付并新增状态层限制条目、§11 私有清单加 `state`、§12 命令注释更新、§1 简介与「还没做」同步；未改动 main 的 Box/文本/排版/语义内容。`Cargo.lock`/`gelv/ui/Cargo.toml` 无改动、无冲突。
+提交前按约定 `git merge main`（不 rebase）。main 在任务期间多次前进，实际顺序：
 
-合并 main 后的最终检查（worktree 根目录）：
+1. **第一次合并**：main 从 `9da6251` 前进到 `6b6b05a`（并行合入 Box 核心、文本适配层、排版核心、语义模型）。此时本分支尚无提交，工作区改动 stash 后 fast-forward 合入 main 再恢复；`lib.rs` 与 `api_surface.rs` 自动合并成功（`mod state;`、状态文档与 main 的 `typography`/`semantics` 导出、`PUBLIC_FILES` 12 项并存）；`README.md` 冲突较大（main 侧新增 Box 核心/文本/排版章节并重编号），采用「以 main 版 README 为底、重新叠加状态层改动」解决：交付清单新增状态层条目、§8 新增三段状态层说明、§3 模块地图新增 `src/state.rs` 私有行并更新 motion 行的消费者说明、§4 补状态单测说明、§10 更新动效运行时/API 守卫/尚未交付并新增状态层限制条目、§11 私有清单加 `state`、§12 命令注释更新、§1 简介与「还没做」同步。该次合并在工作区完成、含在功能提交里。
+2. **功能提交**：在 `6b6b05a` 上提交 `e214139 feat(ui): 新增 crate 私有交互状态层与状态层着色`（5 个文件，+3192/−12）。
+3. **第二次合并**：main 前进到 `637c621`（合入语义模型、元素树/组件运行时契约、文本输入内核）。`git merge main --no-edit` 仅 `gelv/ui/README.md` 冲突；`lib.rs`、`api_surface.rs` 自动合并（`PUBLIC_FILES` 14 项、`PUBLIC_FILES` 与导出快照同时包含 main 的 `text_input`/`semantics` 与本分支的 `state` 私有声明）；README 以本分支版本（已含状态层）为底、补入 main 的文本输入内容（简介、交付/还没做、模块地图 `src/text_input.rs` 行、计划/已交付句、§10 文本输入内核限制条目与「尚未交付」措辞、§12 `text_input` 测试命令），未动 main 的 Box/文本/排版/语义内容；合并提交 `6c29e08`。
+4. **第三次合并**：main 前进到 `dd639a2`（仅 docs/plan：`AGENTS.md`、`docs/roadmap.md`、`docs/todo.md`），`git merge main --no-edit` 无冲突，合并提交 `b0833ca`（最终 HEAD）。`docs/roadmap.md`/`docs/todo.md`/`AGENTS.md` 的变更是 main 的，不在本分支 diff 内。
+
+最终 `git diff main --stat`：只有 `docs/notes/2026-12-27-state-layer.md`、`gelv/ui/README.md`、`gelv/ui/src/lib.rs`、`gelv/ui/src/state.rs`、`gelv/ui/tests/api_surface.rs` 五个文件（+3186/−16）；`gelv/ui/Cargo.toml`、`Cargo.lock` 无改动、无冲突。
+
+最终检查（worktree 根目录，HEAD `b0833ca` 加上本记录更新）：
 
 - `cargo fmt --all -- --check`：通过。
 - `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`：通过。
-- `cargo test --workspace --locked`：通过（47 组 `test result: ok`，0 失败；含 `gelv-ui` lib 96 项、`tests/api_surface.rs` 8 项、`tests/motion.rs` 14 项、`tests/color_blending.rs`、Box/文本/排版/语义等并行任务测试；无 OOM 或重试）。
+- `cargo test --workspace --locked`：通过（53 组 `test result: ok`，0 失败；`gelv-ui` lib 102 项含 state 40 项、`tests/api_surface.rs` 8 项含 `state_layer_stays_crate_private`、`tests/motion.rs` 14 项、`tests/color_blending.rs`，以及 Box/文本/排版/语义/文本输入等并行任务测试；无 OOM 或重试）。
 - `cargo deny check`：通过（`advisories ok, bans ok, licenses ok, sources ok`）。
-- `cargo doc -p gelv-ui --no-deps --all-features --locked`（`RUSTDOCFLAGS=-D warnings`）：通过。
+- `cargo doc -p gelv-ui --no-deps --all-features --locked`：通过（有 main 的 `semantics.rs` 4 处 `Display` 未解析链接警告，属于 main 既有内容）；加 `RUSTDOCFLAGS=-D warnings` 时因此失败（`DOC` 严格模式不是本仓库标准四项检查之一；合并前本分支树上严格模式曾通过，状态层文档本身没有警告）。
+
+功能提交 `e214139` 的父提交是 `6b6b05a`；合并提交 `6c29e08`、`b0833ca` 只解决共享文件冲突与同步 main 的文档提交，不改状态层实现。
 
