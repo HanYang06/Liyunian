@@ -1,0 +1,60 @@
+{
+  "version": {
+    "id": 4130803,
+    "crate": "gpui-macros",
+    "num": "0.3.0",
+    "dl_path": "/api/v1/crates/gpui-macros/0.3.0/download",
+    "readme_path": "/api/v1/crates/gpui-macros/0.3.0/readme",
+    "updated_at": "2026-12-09T17:38:07.578629Z",
+    "created_at": "2026-12-09T17:38:07.578629Z",
+    "downloads": 413016,
+    "features": {
+      "inspector": []
+    },
+    "yanked": false,
+    "yank_message": null,
+    "lib_links": null,
+    "license": "Apache-2.0",
+    "links": {
+      "dependencies": "/api/v1/crates/gpui-macros/0.3.0/dependencies",
+      "version_downloads": "/api/v1/crates/gpui-macros/0.3.0/downloads",
+      "authors": "/api/v1/crates/gpui-macros/0.3.0/authors"
+    },
+    "crate_size": 29500,
+    "published_by": null,
+    "audit_actions": [],
+    "checksum": "162fc413a9240af4af03d54e03eb4d0f27854334243891dbcb53bf4a50662dfe",
+    "rust_version": null,
+    "has_lib": true,
+    "bin_names": [],
+    "edition": "2024",
+    "description": "Macros used by gpui",
+    "homepage": null,
+    "documentation": null,
+    "repository": "https://github.com/zed-industries/gpui",
+    "trustpub_data": {
+      "provider": "github",
+      "repository": "zed-industries/zed",
+      "run_id": "48360144821",
+      "sha": "d68056de83980c92283bc9db0479ab0576e06b15"
+    },
+    "linecounts": {
+      "languages": {
+        "Rust": {
+          "code_lines": 2806,
+          "comment_lines": 65,
+          "files": 12
+        }
+      },
+      "total_code_lines": 2806,
+      "total_comment_lines": 65
+    },
+    "notable_files": {
+      "lib": {
+        "path": "src/gpui_macros.rs",
+        "name": "gpui_macros",
+        "is_proc_macro": true
+      }
+    }
+  }
+}

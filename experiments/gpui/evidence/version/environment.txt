@@ -1,0 +1,14 @@
+OS: Microsoft Windows 11 专业版 10.0.26300 build 26300 64 位
+CPU: 11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz logical=16
+RAM: 31.6 GiB
+GPU: NVIDIA GeForce RTX 3050 Laptop GPU driver=32.0.16.1091 res=x; Intel(R) UHD Graphics driver=31.0.101.4502 res=1920x1080
+Display scale: registry AppliedDPI=120 (120 => 125%)
+Experiment toolchain (rustup active): 1.101.0-x86_64-pc-windows-msvc (overridden by 'D:\Project\Liyunian-worktrees\m3-gpui-precheck\experiments\gpui\rust-toolchain.toml')
+rustc: rustc 1.101.0 (4fe83d837 2026-12-22)
+cargo: cargo 1.101.0 (6b5fa4792 2026-12-16)
+Repo root rust-toolchain.toml pins 1.99.0; experiments/gpui/rust-toolchain.toml pins 1.101.0.
+GPUI 0.3.0 build on 1.99.0 fails: gpui-macros uses unstable std::str::trim_prefix_suffix (E0658). Installed 1.101.0 via rustup for this experiment (see logs/04-toolchain-install.log).
+Fixed font: C:/Windows/Fonts/NotoSansSC-VF.ttf bytes=17773244 sha256=763146584cf0710223441356b4395e279021b0806c196614377a7a0174ae074a
+WebView2 runtime: 159.0.4402.78
+git: c8815a4562a590c3a718b38889dcca6a4b030c66 branch=task/m3-gpui-precheck
+Registry source (isolated CARGO_HOME): experiments/gpui/.cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/

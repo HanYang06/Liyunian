@@ -1,0 +1,6 @@
+start pid=12220
+window_opened
+click counter -> 1
+toggle enabled -> true
+auto_quit
+exit pid=12220

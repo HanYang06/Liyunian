@@ -1,0 +1,87 @@
+{
+  "version": {
+    "id": 4131467,
+    "crate": "gpui_renderer_d3d11",
+    "num": "0.3.0",
+    "dl_path": "/api/v1/crates/gpui_renderer_d3d11/0.3.0/download",
+    "readme_path": "/api/v1/crates/gpui_renderer_d3d11/0.3.0/readme",
+    "updated_at": "2026-12-09T18:17:12.034491Z",
+    "created_at": "2026-12-09T18:17:12.034491Z",
+    "downloads": 226874,
+    "features": {
+      "test-support": [
+        "gpui/test-support",
+        "dep:image"
+      ]
+    },
+    "yanked": false,
+    "yank_message": null,
+    "lib_links": null,
+    "license": "Apache-2.0",
+    "links": {
+      "dependencies": "/api/v1/crates/gpui_renderer_d3d11/0.3.0/dependencies",
+      "version_downloads": "/api/v1/crates/gpui_renderer_d3d11/0.3.0/downloads",
+      "authors": "/api/v1/crates/gpui_renderer_d3d11/0.3.0/authors"
+    },
+    "crate_size": 65453,
+    "published_by": {
+      "id": 436643,
+      "login": "MrSubidubi",
+      "name": "Finn Evers",
+      "avatar": "https://avatars.githubusercontent.com/u/75036051?v=4",
+      "url": "https://github.com/MrSubidubi",
+      "github_username_matches": true,
+      "created_at": "2026-07-31T18:24:45.098457Z"
+    },
+    "audit_actions": [
+      {
+        "action": "publish",
+        "user": {
+          "id": 436643,
+          "login": "MrSubidubi",
+          "name": "Finn Evers",
+          "avatar": "https://avatars.githubusercontent.com/u/75036051?v=4",
+          "url": "https://github.com/MrSubidubi",
+          "github_username_matches": true,
+          "created_at": "2026-07-31T18:24:45.098457Z"
+        },
+        "time": "2026-12-09T18:17:12.034491Z"
+      }
+    ],
+    "checksum": "45d177a9bb51b2ce8ec40209b89bee463d9571e4cb6844546ee8455512e07447",
+    "rust_version": null,
+    "has_lib": true,
+    "bin_names": [],
+    "edition": "2024",
+    "description": "A Direct3D 11 renderer for GPUI",
+    "homepage": null,
+    "documentation": null,
+    "repository": "https://github.com/zed-industries/gpui",
+    "trustpub_data": null,
+    "linecounts": {
+      "languages": {
+        "HLSL": {
+          "code_lines": 1030,
+          "comment_lines": 193,
+          "files": 1
+        },
+        "Rust": {
+          "code_lines": 2518,
+          "comment_lines": 42,
+          "files": 5
+        }
+      },
+      "total_code_lines": 3548,
+      "total_comment_lines": 235
+    },
+    "notable_files": {
+      "build": {
+        "path": "build.rs"
+      },
+      "lib": {
+        "path": "src/gpui_renderer_d3d11.rs",
+        "name": "gpui_renderer_d3d11"
+      }
+    }
+  }
+}

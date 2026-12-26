@@ -1,0 +1,241 @@
+{
+  "scenario": "dpi",
+  "steps": [
+    {
+      "target_dpi": 96,
+      "scale_factor": 1.0,
+      "viewport_logical": {
+        "w": 782.0,
+        "h": 591.0
+      },
+      "window_bounds_logical": {
+        "x": 49.0,
+        "y": 40.0,
+        "w": 782.0,
+        "h": 591.0
+      },
+      "image": {
+        "w": 782,
+        "h": 591
+      },
+      "expected_image_from_viewport_times_scale": {
+        "w": 782,
+        "h": 591
+      },
+      "image_matches_viewport_times_scale": true,
+      "screenshot_saved": true,
+      "samples": {
+        "card_interior": [
+          255,
+          255,
+          255,
+          255
+        ],
+        "shadow_below": [
+          232,
+          233,
+          236,
+          255
+        ],
+        "amber": [
+          245,
+          158,
+          11,
+          255
+        ]
+      },
+      "card_interior_white": true,
+      "shadow_below_darker_than_canvas": true,
+      "amber_rounded_clip_visible": true
+    },
+    {
+      "target_dpi": 120,
+      "scale_factor": 1.25,
+      "viewport_logical": {
+        "w": 785.5999755859375,
+        "h": 592.7999877929688
+      },
+      "window_bounds_logical": {
+        "x": 49.0,
+        "y": 40.0,
+        "w": 785.5999755859375,
+        "h": 592.7999877929688
+      },
+      "image": {
+        "w": 982,
+        "h": 741
+      },
+      "expected_image_from_viewport_times_scale": {
+        "w": 982,
+        "h": 741
+      },
+      "image_matches_viewport_times_scale": true,
+      "screenshot_saved": true,
+      "samples": {
+        "card_interior": [
+          255,
+          255,
+          255,
+          255
+        ],
+        "shadow_below": [
+          231,
+          233,
+          235,
+          255
+        ],
+        "amber": [
+          245,
+          158,
+          11,
+          255
+        ]
+      },
+      "card_interior_white": true,
+      "shadow_below_darker_than_canvas": true,
+      "amber_rounded_clip_visible": true
+    },
+    {
+      "target_dpi": 144,
+      "scale_factor": 1.5,
+      "viewport_logical": {
+        "w": 788.0,
+        "h": 594.0
+      },
+      "window_bounds_logical": {
+        "x": 49.0,
+        "y": 40.0,
+        "w": 788.0,
+        "h": 594.0
+      },
+      "image": {
+        "w": 1182,
+        "h": 891
+      },
+      "expected_image_from_viewport_times_scale": {
+        "w": 1182,
+        "h": 891
+      },
+      "image_matches_viewport_times_scale": true,
+      "screenshot_saved": true,
+      "samples": {
+        "card_interior": [
+          255,
+          255,
+          255,
+          255
+        ],
+        "shadow_below": [
+          231,
+          233,
+          235,
+          255
+        ],
+        "amber": [
+          245,
+          158,
+          11,
+          255
+        ]
+      },
+      "card_interior_white": true,
+      "shadow_below_darker_than_canvas": true,
+      "amber_rounded_clip_visible": true
+    },
+    {
+      "target_dpi": 180,
+      "scale_factor": 1.875,
+      "viewport_logical": {
+        "w": 790.4000244140625,
+        "h": 582.933349609375
+      },
+      "window_bounds_logical": {
+        "x": 49.0,
+        "y": 40.0,
+        "w": 790.4000244140625,
+        "h": 582.933349609375
+      },
+      "image": {
+        "w": 1482,
+        "h": 1093
+      },
+      "expected_image_from_viewport_times_scale": {
+        "w": 1482,
+        "h": 1093
+      },
+      "image_matches_viewport_times_scale": true,
+      "screenshot_saved": true,
+      "samples": {
+        "card_interior": [
+          255,
+          255,
+          255,
+          255
+        ],
+        "shadow_below": [
+          232,
+          233,
+          236,
+          255
+        ],
+        "amber": [
+          245,
+          158,
+          11,
+          255
+        ]
+      },
+      "card_interior_white": true,
+      "shadow_below_darker_than_canvas": true,
+      "amber_rounded_clip_visible": true
+    },
+    {
+      "target_dpi": 192,
+      "scale_factor": 2.0,
+      "viewport_logical": {
+        "w": 791.0,
+        "h": 546.5
+      },
+      "window_bounds_logical": {
+        "x": 49.0,
+        "y": 40.0,
+        "w": 791.0,
+        "h": 546.5
+      },
+      "image": {
+        "w": 1582,
+        "h": 1093
+      },
+      "expected_image_from_viewport_times_scale": {
+        "w": 1582,
+        "h": 1093
+      },
+      "image_matches_viewport_times_scale": true,
+      "screenshot_saved": true,
+      "samples": {
+        "card_interior": [
+          255,
+          255,
+          255,
+          255
+        ],
+        "shadow_below": [
+          232,
+          233,
+          236,
+          255
+        ],
+        "amber": [
+          245,
+          158,
+          11,
+          255
+        ]
+      },
+      "card_interior_white": true,
+      "shadow_below_darker_than_canvas": true,
+      "amber_rounded_clip_visible": true
+    }
+  ],
+  "all_steps_pass": true
+}

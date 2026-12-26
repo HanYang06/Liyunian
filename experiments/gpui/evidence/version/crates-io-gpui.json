@@ -1,0 +1,1388 @@
+{
+  "crate": {
+    "id": "gpui",
+    "name": "gpui",
+    "updated_at": "2026-12-09T17:39:16.257735Z",
+    "versions": [
+      4130842,
+      1786502,
+      1773054,
+      1773011,
+      1766314,
+      1760854,
+      1759961,
+      572211
+    ],
+    "keywords": [
+      "desktop",
+      "gui",
+      "immediate"
+    ],
+    "categories": [
+      "gui"
+    ],
+    "badges": [],
+    "created_at": "2022-06-23T23:38:59.482625Z",
+    "downloads": 1167686,
+    "recent_downloads": 862627,
+    "default_version": "0.3.0",
+    "num_versions": 8,
+    "yanked": false,
+    "max_version": "0.3.0",
+    "newest_version": "0.3.0",
+    "max_stable_version": "0.3.0",
+    "description": "Zed's GPU-accelerated UI framework",
+    "homepage": "https://gpui.rs",
+    "documentation": null,
+    "repository": "https://github.com/zed-industries/gpui",
+    "links": {
+      "version_downloads": "/api/v1/crates/gpui/downloads",
+      "versions": null,
+      "owners": "/api/v1/crates/gpui/owners",
+      "owner_team": "/api/v1/crates/gpui/owner_team",
+      "owner_user": "/api/v1/crates/gpui/owner_user",
+      "reverse_dependencies": "/api/v1/crates/gpui/reverse_dependencies"
+    },
+    "exact_match": false,
+    "trustpub_only": true
+  },
+  "versions": [
+    {
+      "id": 4130842,
+      "crate": "gpui",
+      "num": "0.3.0",
+      "dl_path": "/api/v1/crates/gpui/0.3.0/download",
+      "readme_path": "/api/v1/crates/gpui/0.3.0/readme",
+      "updated_at": "2026-12-09T17:39:16.257735Z",
+      "created_at": "2026-12-09T17:39:16.257735Z",
+      "downloads": 380868,
+      "features": {
+        "bench": [
+          "bench-support"
+        ],
+        "bench-support": [
+          "profiler",
+          "dep:criterion",
+          "dep:bench_metrics"
+        ],
+        "default": [
+          "font-kit",
+          "wayland",
+          "x11",
+          "windows-manifest"
+        ],
+        "font-kit": [],
+        "hot-reload": [
+          "dep:async-tungstenite",
+          "dep:dioxus-cli-config",
+          "dep:dioxus-devtools-types",
+          "dep:smol",
+          "dep:subsecond"
+        ],
+        "inspector": [
+          "gpui_macros/inspector"
+        ],
+        "leak-detection": [],
+        "profiler": [
+          "dep:hdrhistogram"
+        ],
+        "screen-capture": [
+          "scap",
+          "windows-capture"
+        ],
+        "stacker": [
+          "dep:stacksafe"
+        ],
+        "test-support": [
+          "bench_metrics?/test-support",
+          "http_client/test-support",
+          "wayland",
+          "x11",
+          "proptest",
+          "dep:futures-concurrency",
+          "dep:postage",
+          "dep:web-time"
+        ],
+        "wayland": [],
+        "windows-manifest": [
+          "dep:embed-resource"
+        ],
+        "x11": [
+          "scap?/x11"
+        ]
+      },
+      "yanked": false,
+      "yank_message": null,
+      "lib_links": null,
+      "license": "Apache-2.0",
+      "links": {
+        "dependencies": "/api/v1/crates/gpui/0.3.0/dependencies",
+        "version_downloads": "/api/v1/crates/gpui/0.3.0/downloads",
+        "authors": "/api/v1/crates/gpui/0.3.0/authors"
+      },
+      "crate_size": 5496906,
+      "published_by": null,
+      "audit_actions": [],
+      "checksum": "92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c",
+      "rust_version": null,
+      "has_lib": true,
+      "bin_names": [],
+      "edition": "2024",
+      "description": "Zed's GPU-accelerated UI framework",
+      "homepage": "https://gpui.rs",
+      "documentation": null,
+      "repository": "https://github.com/zed-industries/gpui",
+      "trustpub_data": {
+        "provider": "github",
+        "repository": "zed-industries/zed",
+        "run_id": "48360144821",
+        "sha": "d68056de83980c92283bc9db0479ab0576e06b15"
+      },
+      "linecounts": {
+        "languages": {
+          "Python": {
+            "code_lines": 56,
+            "comment_lines": 8,
+            "files": 1
+          },
+          "Rust": {
+            "code_lines": 79911,
+            "comment_lines": 1875,
+            "files": 93
+          }
+        },
+        "total_code_lines": 79967,
+        "total_comment_lines": 1883
+      },
+      "notable_files": {
+        "build": {
+          "path": "build.rs"
+        },
+        "lib": {
+          "path": "src/gpui.rs",
+          "name": "gpui"
+        },
+        "readme": {
+          "path": "README.md"
+        }
+      }
+    },
+    {
+      "id": 1786502,
+      "crate": "gpui",
+      "num": "0.2.2",
+      "dl_path": "/api/v1/crates/gpui/0.2.2/download",
+      "readme_path": "/api/v1/crates/gpui/0.2.2/readme",
+      "updated_at": "2025-10-22T03:56:29.8357Z",
+      "created_at": "2025-10-22T03:56:29.8357Z",
+      "downloads": 769933,
+      "features": {
+        "default": [
+          "font-kit",
+          "wayland",
+          "x11",
+          "windows-manifest"
+        ],
+        "inspector": [
+          "gpui_macros/inspector"
+        ],
+        "leak-detection": [
+          "backtrace"
+        ],
+        "macos-blade": [
+          "blade-graphics",
+          "blade-macros",
+          "blade-util",
+          "bytemuck",
+          "objc2",
+          "objc2-metal"
+        ],
+        "runtime_shaders": [],
+        "screen-capture": [
+          "scap"
+        ],
+        "test-support": [
+          "leak-detection",
+          "collections/test-support",
+          "rand",
+          "util/test-support",
+          "http_client/test-support",
+          "wayland",
+          "x11"
+        ],
+        "wayland": [
+          "blade-graphics",
+          "blade-macros",
+          "blade-util",
+          "bytemuck",
+          "ashpd/wayland",
+          "cosmic-text",
+          "font-kit",
+          "calloop-wayland-source",
+          "wayland-backend",
+          "wayland-client",
+          "wayland-cursor",
+          "wayland-protocols",
+          "wayland-protocols-plasma",
+          "filedescriptor",
+          "xkbcommon",
+          "open"
+        ],
+        "windows-manifest": [],
+        "x11": [
+          "blade-graphics",
+          "blade-macros",
+          "blade-util",
+          "bytemuck",
+          "ashpd",
+          "cosmic-text",
+          "font-kit",
+          "as-raw-xcb-connection",
+          "x11rb",
+          "xkbcommon",
+          "xim",
+          "x11-clipboard",
+          "filedescriptor",
+          "open",
+          "scap?/x11"
+        ]
+      },
+      "yanked": false,
+      "yank_message": null,
+      "lib_links": null,
+      "license": "Apache-2.0",
+      "links": {
+        "dependencies": "/api/v1/crates/gpui/0.2.2/dependencies",
+        "version_downloads": "/api/v1/crates/gpui/0.2.2/downloads",
+        "authors": "/api/v1/crates/gpui/0.2.2/authors"
+      },
+      "crate_size": 5291873,
+      "published_by": {
+        "id": 358529,
+        "login": "mikayla-maki",
+        "name": "Mikayla Maki",
+        "avatar": "https://avatars.githubusercontent.com/u/2280405?v=4",
+        "url": "https://github.com/mikayla-maki",
+        "github_username_matches": true,
+        "created_at": "2012-09-04T20:46:51Z"
+      },
+      "audit_actions": [
+        {
+          "action": "publish",
+          "user": {
+            "id": 358529,
+            "login": "mikayla-maki",
+            "name": "Mikayla Maki",
+            "avatar": "https://avatars.githubusercontent.com/u/2280405?v=4",
+            "url": "https://github.com/mikayla-maki",
+            "github_username_matches": true,
+            "created_at": "2012-09-04T20:46:51Z"
+          },
+          "time": "2025-10-22T03:56:29.8357Z"
+        }
+      ],
+      "checksum": "979b45cfa6ec723b6f42330915a1b3769b930d02b2d505f9697f8ca602bee707",
+      "rust_version": null,
+      "has_lib": true,
+      "bin_names": [],
+      "edition": "2024",
+      "description": "Zed's GPU-accelerated UI framework",
+      "homepage": "https://gpui.rs",
+      "documentation": null,
+      "repository": "https://github.com/zed-industries/zed",
+      "trustpub_data": null,
+      "linecounts": {
+        "languages": {
+          "C Header": {
+            "code_lines": 2,
+            "comment_lines": 0,
+            "files": 1
+          },
+          "HLSL": {
+            "code_lines": 902,
+            "comment_lines": 172,
+            "files": 3
+          },
+          "Metal Shading Language": {
+            "code_lines": 958,
+            "comment_lines": 138,
+            "files": 1
+          },
+          "Rust": {
+            "code_lines": 63048,
+            "comment_lines": 1377,
+            "files": 127
+          },
+          "WebGPU Shader Language": {
+            "code_lines": 926,
+            "comment_lines": 182,
+            "files": 1
+          }
+        },
+        "total_code_lines": 65836,
+        "total_comment_lines": 1869
+      },
+      "notable_files": {
+        "build": {
+          "path": "build.rs"
+        },
+        "lib": {
+          "path": "src/gpui.rs",
+          "name": "gpui"
+        },
+        "readme": {
+          "path": "README.md"
+        }
+      }
+    },
+    {
+      "id": 1773054,
+      "crate": "gpui",
+      "num": "0.2.1",
+      "dl_path": "/api/v1/crates/gpui/0.2.1/download",
+      "readme_path": "/api/v1/crates/gpui/0.2.1/readme",
+      "updated_at": "2025-10-22T17:03:46.428128Z",
+      "created_at": "2025-10-14T04:50:51.658529Z",
+      "downloads": 7530,
+      "features": {
+        "default": [
+          "font-kit",
+          "wayland",
+          "x11",
+          "windows-manifest"
+        ],
+        "inspector": [
+          "gpui_macros/inspector"
+        ],
+        "leak-detection": [
+          "backtrace"
+        ],
+        "macos-blade": [
+          "blade-graphics",
+          "blade-macros",
+          "blade-util",
+          "bytemuck",
+          "objc2",
+          "objc2-metal"
+        ],
+        "runtime_shaders": [],
+        "screen-capture": [
+          "scap"
+        ],
+        "test-support": [
+          "leak-detection",
+          "collections/test-support",
+          "rand",
+          "util/test-support",
+          "http_client/test-support",
+          "wayland",
+          "x11"
+        ],
+        "wayland": [
+          "blade-graphics",
+          "blade-macros",
+          "blade-util",
+          "bytemuck",
+          "ashpd/wayland",
+          "cosmic-text",
+          "font-kit",
+          "calloop-wayland-source",
+          "wayland-backend",
+          "wayland-client",
+          "wayland-cursor",
+          "wayland-protocols",
+          "wayland-protocols-plasma",
+          "filedescriptor",
+          "xkbcommon",
+          "open"
+        ],
+        "windows-manifest": [],
+        "x11": [
+          "blade-graphics",
+          "blade-macros",
+          "blade-util",
+          "bytemuck",
+          "ashpd",
+          "cosmic-text",
+          "font-kit",
+          "as-raw-xcb-connection",
+          "x11rb",
+          "xkbcommon",
+          "xim",
+          "x11-clipboard",
+          "filedescriptor",
+          "open",
+          "scap?/x11"
+        ]
+      },
+      "yanked": false,
+      "yank_message": null,
+      "lib_links": null,
+      "license": "Apache-2.0",
+      "links": {
+        "dependencies": "/api/v1/crates/gpui/0.2.1/dependencies",
+        "version_downloads": "/api/v1/crates/gpui/0.2.1/downloads",
+        "authors": "/api/v1/crates/gpui/0.2.1/authors"
+      },
+      "crate_size": 5290332,
+      "published_by": {
+        "id": 358529,
+        "login": "mikayla-maki",
+        "name": "Mikayla Maki",
+        "avatar": "https://avatars.githubusercontent.com/u/2280405?v=4",
+        "url": "https://github.com/mikayla-maki",
+        "github_username_matches": true,
+        "created_at": "2012-09-04T20:46:51Z"
+      },
+      "audit_actions": [
+        {
+          "action": "publish",
+          "user": {
+            "id": 358529,
+            "login": "mikayla-maki",
+            "name": "Mikayla Maki",
+            "avatar": "https://avatars.githubusercontent.com/u/2280405?v=4",
+            "url": "https://github.com/mikayla-maki",
+            "github_username_matches": true,
+            "created_at": "2012-09-04T20:46:51Z"
+          },
+          "time": "2025-10-14T04:50:51.658529Z"
+        },
+        {
+          "action": "yank",
+          "user": {
+            "id": 358529,
+            "login": "mikayla-maki",
+            "name": "Mikayla Maki",
+            "avatar": "https://avatars.githubusercontent.com/u/2280405?v=4",
+            "url": "https://github.com/mikayla-maki",
+            "github_username_matches": true,
+            "created_at": "2012-09-04T20:46:51Z"
+          },
+          "time": "2025-10-22T03:56:44.8223Z"
+        },
+        {
+          "action": "unyank",
+          "user": {
+            "id": 358529,
+            "login": "mikayla-maki",
+            "name": "Mikayla Maki",
+            "avatar": "https://avatars.githubusercontent.com/u/2280405?v=4",
+            "url": "https://github.com/mikayla-maki",
+            "github_username_matches": true,
+            "created_at": "2012-09-04T20:46:51Z"
+          },
+          "time": "2025-10-22T17:03:46.431727Z"
+        }
+      ],
+      "checksum": "4d6cc8eeb8b75347d602fb1919e2c42f26c43c2a75d71b46200a8c24e8ba4c4c",
+      "rust_version": null,
+      "has_lib": true,
+      "bin_names": [],
+      "edition": "2024",
+      "description": "Zed's GPU-accelerated UI framework",
+      "homepage": "https://gpui.rs",
+      "documentation": null,
+      "repository": "https://github.com/zed-industries/zed",
+      "trustpub_data": null,
+      "linecounts": {
+        "languages": {
+          "C Header": {
+            "code_lines": 2,
+            "comment_lines": 0,
+            "files": 1
+          },
+          "HLSL": {
+            "code_lines": 902,
+            "comment_lines": 172,
+            "files": 3
+          },
+          "Metal Shading Language": {
+            "code_lines": 958,
+            "comment_lines": 138,
+            "files": 1
+          },
+          "Rust": {
+            "code_lines": 62957,
+            "comment_lines": 1364,
+            "files": 127
+          },
+          "WebGPU Shader Language": {
+            "code_lines": 926,
+            "comment_lines": 182,
+            "files": 1
+          }
+        },
+        "total_code_lines": 65745,
+        "total_comment_lines": 1856
+      },
+      "notable_files": {
+        "build": {
+          "path": "build.rs"
+        },
+        "lib": {
+          "path": "src/gpui.rs",
+          "name": "gpui"
+        },
+        "readme": {
+          "path": "README.md"
+        }
+      }
+    },
+    {
+      "id": 1773011,
+      "crate": "gpui",
+      "num": "0.2.1-test3",
+      "dl_path": "/api/v1/crates/gpui/0.2.1-test3/download",
+      "readme_path": "/api/v1/crates/gpui/0.2.1-test3/readme",
+      "updated_at": "2025-10-22T03:56:47.197305Z",
+      "created_at": "2025-10-14T04:07:15.753179Z",
+      "downloads": 235,
+      "features": {
+        "default": [
+          "font-kit",
+          "wayland",
+          "x11",
+          "windows-manifest"
+        ],
+        "inspector": [
+          "gpui_macros/inspector"
+        ],
+        "leak-detection": [
+          "backtrace"
+        ],
+        "macos-blade": [
+          "blade-graphics",
+          "blade-macros",
+          "blade-util",
+          "bytemuck",
+          "objc2",
+          "objc2-metal"
+        ],
+        "runtime_shaders": [],
+        "screen-capture": [
+          "scap"
+        ],
+        "test-support": [
+          "leak-detection",
+          "collections/test-support",
+          "rand",
+          "util/test-support",
+          "http_client/test-support",
+          "wayland",
+          "x11"
+        ],
+        "wayland": [
+          "blade-graphics",
+          "blade-macros",
+          "blade-util",
+          "bytemuck",
+          "ashpd/wayland",
+          "cosmic-text",
+          "font-kit",
+          "calloop-wayland-source",
+          "wayland-backend",
+          "wayland-client",
+          "wayland-cursor",
+          "wayland-protocols",
+          "wayland-protocols-plasma",
+          "filedescriptor",
+          "xkbcommon",
+          "open"
+        ],
+        "windows-manifest": [],
+        "x11": [
+          "blade-graphics",
+          "blade-macros",
+          "blade-util",
+          "bytemuck",
+          "ashpd",
+          "cosmic-text",
+          "font-kit",
+          "as-raw-xcb-connection",
+          "x11rb",
+          "xkbcommon",
+          "xim",
+          "x11-clipboard",
+          "filedescriptor",
+          "open",
+          "scap?/x11"
+        ]
+      },
+      "yanked": true,
+      "yank_message": null,
+      "lib_links": null,
+      "license": "Apache-2.0",
+      "links": {
+        "dependencies": "/api/v1/crates/gpui/0.2.1-test3/dependencies",
+        "version_downloads": "/api/v1/crates/gpui/0.2.1-test3/downloads",
+        "authors": "/api/v1/crates/gpui/0.2.1-test3/authors"
+      },
+      "crate_size": 5290525,
+      "published_by": {
+        "id": 358529,
+        "login": "mikayla-maki",
+        "name": "Mikayla Maki",
+        "avatar": "https://avatars.githubusercontent.com/u/2280405?v=4",
+        "url": "https://github.com/mikayla-maki",
+        "github_username_matches": true,
+        "created_at": "2012-09-04T20:46:51Z"
+      },
+      "audit_actions": [
+        {
+          "action": "publish",
+          "user": {
+            "id": 358529,
+            "login": "mikayla-maki",
+            "name": "Mikayla Maki",
+            "avatar": "https://avatars.githubusercontent.com/u/2280405?v=4",
+            "url": "https://github.com/mikayla-maki",
+            "github_username_matches": true,
+            "created_at": "2012-09-04T20:46:51Z"
+          },
+          "time": "2025-10-14T04:07:15.753179Z"
+        },
+        {
+          "action": "yank",
+          "user": {
+            "id": 358529,
+            "login": "mikayla-maki",
+            "name": "Mikayla Maki",
+            "avatar": "https://avatars.githubusercontent.com/u/2280405?v=4",
+            "url": "https://github.com/mikayla-maki",
+            "github_username_matches": true,
+            "created_at": "2012-09-04T20:46:51Z"
+          },
+          "time": "2025-10-22T03:56:47.199665Z"
+        }
+      ],
+      "checksum": "551e9574e20eb1a1eb69a43ce9a358a0adf98f1f943e42233e291a0ed8469c5f",
+      "rust_version": null,
+      "has_lib": true,
+      "bin_names": [],
+      "edition": "2024",
+      "description": "Zed's GPU-accelerated UI framework",
+      "homepage": "https://gpui.rs",
+      "documentation": null,
+      "repository": "https://github.com/zed-industries/zed",
+      "trustpub_data": null,
+      "linecounts": {
+        "languages": {
+          "C Header": {
+            "code_lines": 2,
+            "comment_lines": 0,
+            "files": 1
+          },
+          "HLSL": {
+            "code_lines": 902,
+            "comment_lines": 172,
+            "files": 3
+          },
+          "Metal Shading Language": {
+            "code_lines": 958,
+            "comment_lines": 138,
+            "files": 1
+          },
+          "Rust": {
+            "code_lines": 62957,
+            "comment_lines": 1364,
+            "files": 127
+          },
+          "WebGPU Shader Language": {
+            "code_lines": 926,
+            "comment_lines": 182,
+            "files": 1
+          }
+        },
+        "total_code_lines": 65745,
+        "total_comment_lines": 1856
+      },
+      "notable_files": {
+        "build": {
+          "path": "build.rs"
+        },
+        "lib": {
+          "path": "src/gpui.rs",
+          "name": "gpui"
+        },
+        "readme": {
+          "path": "README.md"
+        }
+      }
+    },
+    {
+      "id": 1766314,
+      "crate": "gpui",
+      "num": "0.2.0",
+      "dl_path": "/api/v1/crates/gpui/0.2.0/download",
+      "readme_path": "/api/v1/crates/gpui/0.2.0/readme",
+      "updated_at": "2025-10-22T17:03:49.910042Z",
+      "created_at": "2025-10-09T04:28:33.248962Z",
+      "downloads": 4017,
+      "features": {
+        "default": [
+          "font-kit",
+          "wayland",
+          "x11",
+          "windows-manifest"
+        ],
+        "inspector": [
+          "gpui_macros/inspector"
+        ],
+        "leak-detection": [
+          "backtrace"
+        ],
+        "macos-blade": [
+          "blade-graphics",
+          "blade-macros",
+          "blade-util",
+          "bytemuck",
+          "objc2",
+          "objc2-metal"
+        ],
+        "runtime_shaders": [],
+        "screen-capture": [
+          "scap"
+        ],
+        "test-support": [
+          "leak-detection",
+          "collections/test-support",
+          "rand",
+          "util/test-support",
+          "http_client/test-support",
+          "wayland",
+          "x11"
+        ],
+        "wayland": [
+          "blade-graphics",
+          "blade-macros",
+          "blade-util",
+          "bytemuck",
+          "ashpd/wayland",
+          "cosmic-text",
+          "font-kit",
+          "calloop-wayland-source",
+          "wayland-backend",
+          "wayland-client",
+          "wayland-cursor",
+          "wayland-protocols",
+          "wayland-protocols-plasma",
+          "filedescriptor",
+          "xkbcommon",
+          "open"
+        ],
+        "windows-manifest": [],
+        "x11": [
+          "blade-graphics",
+          "blade-macros",
+          "blade-util",
+          "bytemuck",
+          "ashpd",
+          "cosmic-text",
+          "font-kit",
+          "as-raw-xcb-connection",
+          "x11rb",
+          "xkbcommon",
+          "xim",
+          "x11-clipboard",
+          "filedescriptor",
+          "open",
+          "scap?/x11"
+        ]
+      },
+      "yanked": false,
+      "yank_message": null,
+      "lib_links": null,
+      "license": "Apache-2.0",
+      "links": {
+        "dependencies": "/api/v1/crates/gpui/0.2.0/dependencies",
+        "version_downloads": "/api/v1/crates/gpui/0.2.0/downloads",
+        "authors": "/api/v1/crates/gpui/0.2.0/authors"
+      },
+      "crate_size": 5290526,
+      "published_by": {
+        "id": 358529,
+        "login": "mikayla-maki",
+        "name": "Mikayla Maki",
+        "avatar": "https://avatars.githubusercontent.com/u/2280405?v=4",
+        "url": "https://github.com/mikayla-maki",
+        "github_username_matches": true,
+        "created_at": "2012-09-04T20:46:51Z"
+      },
+      "audit_actions": [
+        {
+          "action": "publish",
+          "user": {
+            "id": 358529,
+            "login": "mikayla-maki",
+            "name": "Mikayla Maki",
+            "avatar": "https://avatars.githubusercontent.com/u/2280405?v=4",
+            "url": "https://github.com/mikayla-maki",
+            "github_username_matches": true,
+            "created_at": "2012-09-04T20:46:51Z"
+          },
+          "time": "2025-10-09T04:28:33.248962Z"
+        },
+        {
+          "action": "yank",
+          "user": {
+            "id": 358529,
+            "login": "mikayla-maki",
+            "name": "Mikayla Maki",
+            "avatar": "https://avatars.githubusercontent.com/u/2280405?v=4",
+            "url": "https://github.com/mikayla-maki",
+            "github_username_matches": true,
+            "created_at": "2012-09-04T20:46:51Z"
+          },
+          "time": "2025-10-22T03:56:48.645541Z"
+        },
+        {
+          "action": "unyank",
+          "user": {
+            "id": 358529,
+            "login": "mikayla-maki",
+            "name": "Mikayla Maki",
+            "avatar": "https://avatars.githubusercontent.com/u/2280405?v=4",
+            "url": "https://github.com/mikayla-maki",
+            "github_username_matches": true,
+            "created_at": "2012-09-04T20:46:51Z"
+          },
+          "time": "2025-10-22T17:03:49.912935Z"
+        }
+      ],
+      "checksum": "c8a209a56079b7af7d158e410aaad8666edf5ad55450803eaace98a4eef383f7",
+      "rust_version": null,
+      "has_lib": true,
+      "bin_names": [],
+      "edition": "2024",
+      "description": "Zed's GPU-accelerated UI framework",
+      "homepage": "https://gpui.rs",
+      "documentation": null,
+      "repository": "https://github.com/zed-industries/zed",
+      "trustpub_data": null,
+      "linecounts": {
+        "languages": {
+          "C Header": {
+            "code_lines": 2,
+            "comment_lines": 0,
+            "files": 1
+          },
+          "HLSL": {
+            "code_lines": 893,
+            "comment_lines": 169,
+            "files": 3
+          },
+          "Metal Shading Language": {
+            "code_lines": 934,
+            "comment_lines": 135,
+            "files": 1
+          },
+          "Rust": {
+            "code_lines": 62831,
+            "comment_lines": 1360,
+            "files": 127
+          },
+          "WebGPU Shader Language": {
+            "code_lines": 911,
+            "comment_lines": 177,
+            "files": 1
+          }
+        },
+        "total_code_lines": 65571,
+        "total_comment_lines": 1841
+      },
+      "notable_files": {
+        "build": {
+          "path": "build.rs"
+        },
+        "lib": {
+          "path": "src/gpui.rs",
+          "name": "gpui"
+        },
+        "readme": {
+          "path": "README.md"
+        }
+      }
+    },
+    {
+      "id": 1760854,
+      "crate": "gpui",
+      "num": "0.2.0-test.4",
+      "dl_path": "/api/v1/crates/gpui/0.2.0-test.4/download",
+      "readme_path": "/api/v1/crates/gpui/0.2.0-test.4/readme",
+      "updated_at": "2025-10-22T03:56:50.860252Z",
+      "created_at": "2025-10-06T01:11:03.634185Z",
+      "downloads": 261,
+      "features": {
+        "default": [
+          "font-kit",
+          "wayland",
+          "x11",
+          "windows-manifest"
+        ],
+        "inspector": [
+          "gpui_macros/inspector"
+        ],
+        "leak-detection": [
+          "backtrace"
+        ],
+        "macos-blade": [
+          "blade-graphics",
+          "blade-macros",
+          "blade-util",
+          "bytemuck",
+          "objc2",
+          "objc2-metal"
+        ],
+        "runtime_shaders": [],
+        "screen-capture": [
+          "scap"
+        ],
+        "test-support": [
+          "leak-detection",
+          "collections/test-support",
+          "rand",
+          "util/test-support",
+          "http_client/test-support",
+          "wayland",
+          "x11"
+        ],
+        "wayland": [
+          "blade-graphics",
+          "blade-macros",
+          "blade-util",
+          "bytemuck",
+          "ashpd",
+          "cosmic-text",
+          "font-kit",
+          "calloop-wayland-source",
+          "wayland-backend",
+          "wayland-client",
+          "wayland-cursor",
+          "wayland-protocols",
+          "wayland-protocols-plasma",
+          "filedescriptor",
+          "xkbcommon",
+          "open"
+        ],
+        "windows-manifest": [],
+        "x11": [
+          "blade-graphics",
+          "blade-macros",
+          "blade-util",
+          "bytemuck",
+          "ashpd",
+          "cosmic-text",
+          "font-kit",
+          "as-raw-xcb-connection",
+          "x11rb",
+          "xkbcommon",
+          "xim",
+          "x11-clipboard",
+          "filedescriptor",
+          "open",
+          "scap?/x11"
+        ]
+      },
+      "yanked": true,
+      "yank_message": null,
+      "lib_links": null,
+      "license": "Apache-2.0",
+      "links": {
+        "dependencies": "/api/v1/crates/gpui/0.2.0-test.4/dependencies",
+        "version_downloads": "/api/v1/crates/gpui/0.2.0-test.4/downloads",
+        "authors": "/api/v1/crates/gpui/0.2.0-test.4/authors"
+      },
+      "crate_size": 5288773,
+      "published_by": {
+        "id": 358529,
+        "login": "mikayla-maki",
+        "name": "Mikayla Maki",
+        "avatar": "https://avatars.githubusercontent.com/u/2280405?v=4",
+        "url": "https://github.com/mikayla-maki",
+        "github_username_matches": true,
+        "created_at": "2012-09-04T20:46:51Z"
+      },
+      "audit_actions": [
+        {
+          "action": "publish",
+          "user": {
+            "id": 358529,
+            "login": "mikayla-maki",
+            "name": "Mikayla Maki",
+            "avatar": "https://avatars.githubusercontent.com/u/2280405?v=4",
+            "url": "https://github.com/mikayla-maki",
+            "github_username_matches": true,
+            "created_at": "2012-09-04T20:46:51Z"
+          },
+          "time": "2025-10-06T01:11:03.634185Z"
+        },
+        {
+          "action": "yank",
+          "user": {
+            "id": 358529,
+            "login": "mikayla-maki",
+            "name": "Mikayla Maki",
+            "avatar": "https://avatars.githubusercontent.com/u/2280405?v=4",
+            "url": "https://github.com/mikayla-maki",
+            "github_username_matches": true,
+            "created_at": "2012-09-04T20:46:51Z"
+          },
+          "time": "2025-10-22T03:56:50.862671Z"
+        }
+      ],
+      "checksum": "b99247310307e6780e7104e9fddc39446251426f9ae7122f5ecc68c66a1ea98a",
+      "rust_version": null,
+      "has_lib": true,
+      "bin_names": [],
+      "edition": "2024",
+      "description": "Zed's GPU-accelerated UI framework",
+      "homepage": "https://gpui.rs",
+      "documentation": null,
+      "repository": "https://github.com/zed-industries/zed",
+      "trustpub_data": null,
+      "linecounts": {
+        "languages": {
+          "C Header": {
+            "code_lines": 2,
+            "comment_lines": 0,
+            "files": 1
+          },
+          "HLSL": {
+            "code_lines": 893,
+            "comment_lines": 169,
+            "files": 3
+          },
+          "Metal Shading Language": {
+            "code_lines": 934,
+            "comment_lines": 135,
+            "files": 1
+          },
+          "Rust": {
+            "code_lines": 62649,
+            "comment_lines": 1354,
+            "files": 127
+          },
+          "WebGPU Shader Language": {
+            "code_lines": 911,
+            "comment_lines": 177,
+            "files": 1
+          }
+        },
+        "total_code_lines": 65389,
+        "total_comment_lines": 1835
+      },
+      "notable_files": {
+        "build": {
+          "path": "build.rs"
+        },
+        "lib": {
+          "path": "src/gpui.rs",
+          "name": "gpui"
+        },
+        "readme": {
+          "path": "README.md"
+        }
+      }
+    },
+    {
+      "id": 1759961,
+      "crate": "gpui",
+      "num": "0.1.0-test",
+      "dl_path": "/api/v1/crates/gpui/0.1.0-test/download",
+      "readme_path": "/api/v1/crates/gpui/0.1.0-test/readme",
+      "updated_at": "2025-10-05T07:57:10.808685Z",
+      "created_at": "2025-10-05T07:55:50.883375Z",
+      "downloads": 202,
+      "features": {
+        "default": [
+          "font-kit",
+          "wayland",
+          "x11",
+          "windows-manifest"
+        ],
+        "inspector": [
+          "gpui_macros/inspector"
+        ],
+        "leak-detection": [
+          "backtrace"
+        ],
+        "macos-blade": [
+          "blade-graphics",
+          "blade-macros",
+          "blade-util",
+          "bytemuck",
+          "objc2",
+          "objc2-metal"
+        ],
+        "runtime_shaders": [],
+        "screen-capture": [
+          "scap"
+        ],
+        "test-support": [
+          "leak-detection",
+          "collections/test-support",
+          "rand",
+          "util/test-support",
+          "http_client/test-support",
+          "wayland",
+          "x11"
+        ],
+        "wayland": [
+          "blade-graphics",
+          "blade-macros",
+          "blade-util",
+          "bytemuck",
+          "ashpd",
+          "cosmic-text",
+          "font-kit",
+          "calloop-wayland-source",
+          "wayland-backend",
+          "wayland-client",
+          "wayland-cursor",
+          "wayland-protocols",
+          "wayland-protocols-plasma",
+          "filedescriptor",
+          "xkbcommon",
+          "open"
+        ],
+        "windows-manifest": [],
+        "x11": [
+          "blade-graphics",
+          "blade-macros",
+          "blade-util",
+          "bytemuck",
+          "ashpd",
+          "cosmic-text",
+          "font-kit",
+          "as-raw-xcb-connection",
+          "x11rb",
+          "xkbcommon",
+          "xim",
+          "x11-clipboard",
+          "filedescriptor",
+          "open",
+          "scap?/x11"
+        ]
+      },
+      "yanked": true,
+      "yank_message": null,
+      "lib_links": null,
+      "license": "Apache-2.0",
+      "links": {
+        "dependencies": "/api/v1/crates/gpui/0.1.0-test/dependencies",
+        "version_downloads": "/api/v1/crates/gpui/0.1.0-test/downloads",
+        "authors": "/api/v1/crates/gpui/0.1.0-test/authors"
+      },
+      "crate_size": 5287395,
+      "published_by": {
+        "id": 358529,
+        "login": "mikayla-maki",
+        "name": "Mikayla Maki",
+        "avatar": "https://avatars.githubusercontent.com/u/2280405?v=4",
+        "url": "https://github.com/mikayla-maki",
+        "github_username_matches": true,
+        "created_at": "2012-09-04T20:46:51Z"
+      },
+      "audit_actions": [
+        {
+          "action": "publish",
+          "user": {
+            "id": 358529,
+            "login": "mikayla-maki",
+            "name": "Mikayla Maki",
+            "avatar": "https://avatars.githubusercontent.com/u/2280405?v=4",
+            "url": "https://github.com/mikayla-maki",
+            "github_username_matches": true,
+            "created_at": "2012-09-04T20:46:51Z"
+          },
+          "time": "2025-10-05T07:55:50.883375Z"
+        },
+        {
+          "action": "yank",
+          "user": {
+            "id": 358529,
+            "login": "mikayla-maki",
+            "name": "Mikayla Maki",
+            "avatar": "https://avatars.githubusercontent.com/u/2280405?v=4",
+            "url": "https://github.com/mikayla-maki",
+            "github_username_matches": true,
+            "created_at": "2012-09-04T20:46:51Z"
+          },
+          "time": "2025-10-05T07:56:05.399363Z"
+        },
+        {
+          "action": "unyank",
+          "user": {
+            "id": 358529,
+            "login": "mikayla-maki",
+            "name": "Mikayla Maki",
+            "avatar": "https://avatars.githubusercontent.com/u/2280405?v=4",
+            "url": "https://github.com/mikayla-maki",
+            "github_username_matches": true,
+            "created_at": "2012-09-04T20:46:51Z"
+          },
+          "time": "2025-10-05T07:56:22.947471Z"
+        },
+        {
+          "action": "yank",
+          "user": {
+            "id": 358529,
+            "login": "mikayla-maki",
+            "name": "Mikayla Maki",
+            "avatar": "https://avatars.githubusercontent.com/u/2280405?v=4",
+            "url": "https://github.com/mikayla-maki",
+            "github_username_matches": true,
+            "created_at": "2012-09-04T20:46:51Z"
+          },
+          "time": "2025-10-05T07:57:10.810455Z"
+        }
+      ],
+      "checksum": "bc0839e462573370ac1d68c1568f313e373abff8770f7a856d15407c60c56487",
+      "rust_version": null,
+      "has_lib": true,
+      "bin_names": [],
+      "edition": "2024",
+      "description": "Zed's GPU-accelerated UI framework",
+      "homepage": "https://gpui.rs",
+      "documentation": null,
+      "repository": "https://github.com/zed-industries/zed",
+      "trustpub_data": null,
+      "linecounts": {
+        "languages": {},
+        "total_code_lines": 0,
+        "total_comment_lines": 0
+      },
+      "notable_files": {
+        "build": {
+          "path": "build.rs"
+        },
+        "lib": {
+          "path": "src/gpui.rs",
+          "name": "gpui"
+        },
+        "readme": {
+          "path": "README.md"
+        }
+      }
+    },
+    {
+      "id": 572211,
+      "crate": "gpui",
+      "num": "0.1.0",
+      "dl_path": "/api/v1/crates/gpui/0.1.0/download",
+      "readme_path": "/api/v1/crates/gpui/0.1.0/readme",
+      "updated_at": "2025-10-22T03:56:53.874086Z",
+      "created_at": "2022-06-23T23:38:59.482625Z",
+      "downloads": 4640,
+      "features": {},
+      "yanked": true,
+      "yank_message": null,
+      "lib_links": null,
+      "license": "MIT",
+      "links": {
+        "dependencies": "/api/v1/crates/gpui/0.1.0/dependencies",
+        "version_downloads": "/api/v1/crates/gpui/0.1.0/downloads",
+        "authors": "/api/v1/crates/gpui/0.1.0/authors"
+      },
+      "crate_size": 1018,
+      "published_by": {
+        "id": 105469,
+        "login": "ghost_105469",
+        "name": "Ilya Maximov",
+        "avatar": "https://avatars.githubusercontent.com/u/66535446?v=4",
+        "url": "https://github.com/ghost_105469",
+        "github_username_matches": true,
+        "created_at": null
+      },
+      "audit_actions": [
+        {
+          "action": "publish",
+          "user": {
+            "id": 105469,
+            "login": "ghost_105469",
+            "name": "Ilya Maximov",
+            "avatar": "https://avatars.githubusercontent.com/u/66535446?v=4",
+            "url": "https://github.com/ghost_105469",
+            "github_username_matches": true,
+            "created_at": null
+          },
+          "time": "2022-06-23T23:38:59.482625Z"
+        },
+        {
+          "action": "yank",
+          "user": {
+            "id": 358529,
+            "login": "mikayla-maki",
+            "name": "Mikayla Maki",
+            "avatar": "https://avatars.githubusercontent.com/u/2280405?v=4",
+            "url": "https://github.com/mikayla-maki",
+            "github_username_matches": true,
+            "created_at": "2012-09-04T20:46:51Z"
+          },
+          "time": "2025-10-22T03:56:53.876605Z"
+        }
+      ],
+      "checksum": "aa09f677375595915cb0039f88218ed46987d6ff572bbc506469a67f44a897af",
+      "rust_version": null,
+      "has_lib": true,
+      "bin_names": [],
+      "edition": "2021",
+      "description": "Zed's future UI library",
+      "homepage": null,
+      "documentation": null,
+      "repository": null,
+      "trustpub_data": null,
+      "linecounts": {
+        "languages": {
+          "Rust": {
+            "code_lines": 8,
+            "comment_lines": 0,
+            "files": 1
+          }
+        },
+        "total_code_lines": 8,
+        "total_comment_lines": 0
+      },
+      "notable_files": {
+        "lib": {
+          "path": "src/lib.rs",
+          "name": "gpui"
+        },
+        "readme": {
+          "path": "README.md"
+        }
+      }
+    }
+  ],
+  "keywords": [
+    {
+      "id": "desktop",
+      "keyword": "desktop",
+      "created_at": "2015-05-21T14:02:37.576307Z",
+      "crates_cnt": 1059
+    },
+    {
+      "id": "gui",
+      "keyword": "gui",
+      "created_at": "2014-12-09T11:04:16.224269Z",
+      "crates_cnt": 4487
+    },
+    {
+      "id": "immediate",
+      "keyword": "immediate",
+      "created_at": "2020-05-30T16:23:04.887452Z",
+      "crates_cnt": 60
+    }
+  ],
+  "categories": [
+    {
+      "id": "gui",
+      "category": "GUI",
+      "slug": "gui",
+      "description": "Crates to help you create a graphical user interface.",
+      "created_at": "2017-01-17T19:13:05.112025Z",
+      "crates_cnt": 9191
+    }
+  ]
+}
