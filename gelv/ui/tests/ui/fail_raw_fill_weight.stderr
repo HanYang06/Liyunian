@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail_raw_fill_weight.rs:5:28
+  |
+5 |     let _ = SizeRule::fill(2.0);
+  |             -------------- ^^^ expected `FillWeight`, found floating-point number
+  |             |
+  |             arguments to this function are incorrect
+  |
+note: associated function defined here
+ --> src/box_model.rs
+  |
+  | impl SizeRule {
+...
+  |     pub const fn fill(weight: FillWeight) -> Self {
+  |                  ^^^^
