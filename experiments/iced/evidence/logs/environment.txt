@@ -1,0 +1,11 @@
+date=2026-12-26T22:12:27.3818665+08:00
+computer=LAPTOP-SOU5D0PL
+os=Microsoft Windows 11 专业版 version=10.0.26300
+rustc=rustc 1.99.0 (b940084d7 2026-09-28)
+cargo=cargo 1.99.0 (5f94df478 2026-08-27)
+cpu=11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz cores=8 logical=16
+gpu=NVIDIA GeForce RTX 3050 Laptop GPU driver=32.0.16.1091
+Intel(R) UHD Graphics driver=31.0.101.4502
+
+worktree=D:\Project\Liyunian-worktrees\m3-iced-precheck\experiments\iced
+branch=task/m3-iced-precheck

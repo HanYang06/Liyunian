@@ -45,13 +45,20 @@ impl SourceLocation {
     }
 
     /// 读取源的文本内容：文件走 `fs::read_to_string`，内嵌源直接克隆文本。
+    ///
+    /// 文本开头可选的 UTF-8 BOM（U+FEFF）在这里统一剥除，三种内置适配器
+    /// 看到的源文本一致，BOM 不参与词法与列号。
     pub(crate) fn read_text(&self) -> Result<String, AdapterError> {
-        match self {
+        let mut text = match self {
             Self::File(path) => fs::read_to_string(path).map_err(|error| {
                 AdapterError::unavailable(format!("cannot read `{}`: {error}", path.display()))
-            }),
-            Self::Inline { content, .. } => Ok(content.clone()),
+            })?,
+            Self::Inline { content, .. } => content.clone(),
+        };
+        if text.starts_with('\u{feff}') {
+            text.remove(0);
         }
+        Ok(text)
     }
 }
 
@@ -224,7 +231,7 @@ impl KvAdapter for TomlAdapter {
                 None => adapter_error,
             }
         })?;
-        let node = toml_to_node(value)?;
+        let node = toml_to_node(value, &text, &mut Vec::new(), false)?;
         Ok(KvBatch {
             entries: node_to_entries(node)?,
             diagnostics: Vec::new(),
@@ -232,26 +239,61 @@ impl KvAdapter for TomlAdapter {
     }
 }
 
-/// 把 TOML 值转换成适配器通用的节点树；日期时间不是合法的 token 值，直接报错。
-#[allow(clippy::cast_precision_loss)]
-fn toml_to_node(value: toml::Value) -> Result<Node, AdapterError> {
+/// 把 TOML 值转换成适配器通用的节点树；日期时间与非有限浮点不是合法的 token 值，直接报错。
+#[allow(clippy::cast_precision_loss, clippy::too_many_lines)]
+fn toml_to_node(
+    value: toml::Value,
+    source: &str,
+    path: &mut Vec<String>,
+    inside_array: bool,
+) -> Result<Node, AdapterError> {
     match value {
         toml::Value::String(text) => Ok(Node::String(text)),
         toml::Value::Integer(number) => Ok(Node::Number(number as f64)),
-        toml::Value::Float(number) => Ok(Node::Number(number)),
+        toml::Value::Float(number) => {
+            if !number.is_finite() {
+                let mut error = AdapterError::invalid(
+                    "TOML float values must be finite (nan and inf are not token numbers)",
+                );
+                if let Some(range) = find_non_finite_toml_float(source) {
+                    error = error.with_position(format!("bytes {}..{}", range.start, range.end));
+                }
+                if !path.is_empty() {
+                    error = error.with_key(path.join("."));
+                }
+                return Err(error);
+            }
+            Ok(Node::Number(number))
+        }
         toml::Value::Boolean(flag) => Ok(Node::Bool(flag)),
-        toml::Value::Datetime(_) => Err(AdapterError::invalid(
-            "TOML datetime values are not token values",
-        )),
-        toml::Value::Array(items) => items
-            .into_iter()
-            .map(toml_to_node)
-            .collect::<Result<Vec<_>, _>>()
-            .map(Node::Array),
+        toml::Value::Datetime(_) => {
+            let error = AdapterError::invalid("TOML datetime values are not token values");
+            if path.is_empty() {
+                Err(error)
+            } else {
+                Err(error.with_key(path.join(".")))
+            }
+        }
+        toml::Value::Array(items) => {
+            // 数组项属于数组所在的 token key；数组内再嵌套的表不再扩展 key 路径。
+            let mut item_path = path.clone();
+            items
+                .into_iter()
+                .map(|item| toml_to_node(item, source, &mut item_path, true))
+                .collect::<Result<Vec<_>, _>>()
+                .map(Node::Array)
+        }
         toml::Value::Table(table) => {
             let mut map = BTreeMap::new();
             for (key, child) in table {
-                map.insert(key, toml_to_node(child)?);
+                if inside_array {
+                    map.insert(key, toml_to_node(child, source, path, true)?);
+                } else {
+                    path.push(key.clone());
+                    let node = toml_to_node(child, source, path, false)?;
+                    path.pop();
+                    map.insert(key, node);
+                }
             }
             Ok(Node::Object(map))
         }
@@ -393,30 +435,33 @@ fn flatten(
     prefix: &mut Vec<String>,
     entries: &mut Vec<KvEntry>,
 ) -> Result<(), AdapterError> {
+    let key = prefix.join(".");
     if let Node::Object(map) = &node {
-        if let Some(target) = ref_target(map)? {
-            entries.push(KvEntry::new(prefix.join("."), RawValue::Ref(target)));
+        if let Some(target) = ref_target(map).map_err(|error| error.with_key(key.as_str()))? {
+            entries.push(KvEntry::new(key, RawValue::Ref(target)));
             return Ok(());
         }
-        if let Some((type_name, fields)) = typed_object(map)? {
-            entries.push(KvEntry::new(
-                prefix.join("."),
-                typed_to_raw(type_name, fields)?,
-            ));
+        if let Some((type_name, fields)) =
+            typed_object(map).map_err(|error| error.with_key(key.as_str()))?
+        {
+            let raw =
+                typed_to_raw(type_name, fields).map_err(|error| error.with_key(key.as_str()))?;
+            entries.push(KvEntry::new(key, raw));
             return Ok(());
         }
     }
     match node {
         Node::Object(map) => {
-            for (key, child) in map {
-                prefix.push(key);
+            for (child_key, child) in map {
+                prefix.push(child_key);
                 flatten(child, prefix, entries)?;
                 prefix.pop();
             }
             Ok(())
         }
         leaf => {
-            entries.push(KvEntry::new(prefix.join("."), node_to_raw(leaf)?));
+            let raw = node_to_raw(leaf).map_err(|error| error.with_key(key.as_str()))?;
+            entries.push(KvEntry::new(key, raw));
             Ok(())
         }
     }
@@ -427,7 +472,8 @@ fn node_to_raw(node: Node) -> Result<RawValue, AdapterError> {
     match node {
         Node::Null => Err(AdapterError::invalid("null is not a token value")),
         Node::Bool(value) => Ok(RawValue::Bool(value)),
-        Node::Number(value) => Ok(RawValue::Number(value)),
+        Node::Number(value) if value.is_finite() => Ok(RawValue::Number(value)),
+        Node::Number(_) => Err(AdapterError::invalid("token numbers must be finite")),
         Node::String(value) => Ok(RawValue::String(value)),
         Node::Array(items) => items
             .into_iter()
@@ -508,4 +554,124 @@ fn ref_target(map: &BTreeMap<String, Node>) -> Result<Option<String>, AdapterErr
         Node::String(target) => Ok(Some(target.clone())),
         _ => Err(AdapterError::invalid("`$ref` must be a string")),
     }
+}
+/// 在 TOML 源文本中定位第一个非有限浮点字面量（`nan`、`inf` 及带符号形式），
+/// 返回该字面量的字节区间；解析本身由 `toml` 完成，这里只用于给语义错误附上位置。
+fn find_non_finite_toml_float(source: &str) -> Option<std::ops::Range<usize>> {
+    let bytes = source.as_bytes();
+    let mut index = 0;
+    let mut stack: Vec<u8> = Vec::new();
+    let mut line_start = true;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        match byte {
+            b' ' | b'\t' | b'\r' => {
+                index += 1;
+            }
+            b'\n' => {
+                index += 1;
+                line_start = true;
+            }
+            b'#' => {
+                while index < bytes.len() && bytes[index] != b'\n' {
+                    index += 1;
+                }
+            }
+            b'"' | b'\'' => {
+                index = skip_toml_string(bytes, index);
+                line_start = false;
+            }
+            b'[' if line_start && stack.is_empty() => {
+                // 行首且不在值容器内时，这是表头；跳过整行，避免把表名当值。
+                while index < bytes.len() && bytes[index] != b'\n' {
+                    index += 1;
+                }
+            }
+            b'[' | b'{' => {
+                stack.push(byte);
+                line_start = false;
+                index += 1;
+            }
+            b']' | b'}' => {
+                stack.pop();
+                line_start = false;
+                index += 1;
+            }
+            _ => {
+                if let Some(length) = non_finite_toml_token(&bytes[index..]) {
+                    let previous = previous_significant_byte(bytes, index);
+                    let after_assignment = previous == Some(b'=');
+                    let after_array_boundary =
+                        matches!(previous, Some(b'[' | b',')) && stack.last() == Some(&b'[');
+                    if after_assignment || after_array_boundary {
+                        return Some(index..index + length);
+                    }
+                }
+                line_start = false;
+                index += 1;
+            }
+        }
+    }
+    None
+}
+
+/// 识别位置 `start` 处的非有限浮点字面量并返回长度；要求后面是值边界。
+fn non_finite_toml_token(bytes: &[u8]) -> Option<usize> {
+    for token in [
+        b"+nan".as_slice(),
+        b"-nan".as_slice(),
+        b"nan".as_slice(),
+        b"+inf".as_slice(),
+        b"-inf".as_slice(),
+        b"inf".as_slice(),
+    ] {
+        if bytes.starts_with(token) {
+            let boundary = match bytes.get(token.len()) {
+                None => true,
+                Some(byte) => {
+                    byte.is_ascii_whitespace() || matches!(byte, b',' | b']' | b'}' | b'#')
+                }
+            };
+            if boundary {
+                return Some(token.len());
+            }
+        }
+    }
+    None
+}
+
+/// 跳过 TOML 的基本/字面量字符串（含三引号多行形式），返回字符串之后的字节下标。
+fn skip_toml_string(bytes: &[u8], start: usize) -> usize {
+    let quote = bytes[start];
+    let triple = bytes[start..].starts_with(&[quote, quote, quote]);
+    let mut index = start + if triple { 3 } else { 1 };
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if quote == b'"' && byte == b'\\' {
+            index += 2;
+            continue;
+        }
+        if triple {
+            if bytes[index..].starts_with(&[quote, quote, quote]) {
+                return index + 3;
+            }
+        } else if byte == quote {
+            return index + 1;
+        }
+        index += 1;
+    }
+    bytes.len()
+}
+
+/// 向前找 `index` 之前第一个非空白字节；用于判断非有限浮点是否处在值位置。
+fn previous_significant_byte(bytes: &[u8], index: usize) -> Option<u8> {
+    let mut cursor = index;
+    while cursor > 0 {
+        cursor -= 1;
+        let byte = bytes[cursor];
+        if !byte.is_ascii_whitespace() {
+            return Some(byte);
+        }
+    }
+    None
 }

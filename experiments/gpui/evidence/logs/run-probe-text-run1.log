@@ -1,0 +1,63 @@
+warning: unused import: `std::path::PathBuf`
+ --> precheck\src\bin\probe.rs:9:5
+  |
+9 | use std::path::PathBuf;
+  |     ^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused imports: `App`, `FontWeight`, and `ShapedGlyph`
+  --> precheck\src\bin\probe.rs:14:43
+   |
+14 |     Anchor, Animation, AnimationExt as _, App, Bounds, BoxShadow, Context, Font, FontFallbacks,
+   |                                           ^^^
+15 |     FontId, FontWeight, Pixels, Render, ScrollStrategy, ShapedGlyph, ShapedRun, SharedString,
+   |             ^^^^^^^^^^                                  ^^^^^^^^^^^
+
+fonts_total=135 cjk_names=Array [String("Malgun Gothic"), String("Microsoft JhengHei"), String("Microsoft JhengHei UI"), String("Microsoft YaHei UI"), String("Noto Sans SC"), String("Noto Serif SC"), String("SimSun-ExtB"), String("SimSun-ExtG"), String("Yu Gothic"), String("Yu Gothic UI")]
+resolved_names={"Consolas":"Consolas","Microsoft YaHei":"Microsoft YaHei","Noto Sans SC":"Noto Sans SC","Segoe UI":"Segoe UI","Segoe UI Emoji":"Segoe UI Emoji"}
+case=default_system_ui_mixed width=176.094 runs=[family=".SystemUIFont" glyphs=6 , family=".SystemUIFont" glyphs=6 ]
+case=explicit_fallback_segoe_ui width=171.543 runs=[family="Segoe UI" glyphs=6 , family="Noto Sans SC" glyphs=2 , family="Noto Sans SC" glyphs=1 , family="Noto Sans SC" glyphs=2 , family="Noto Sans SC" glyphs=1 ]
+case=noto_primary_mixed width=173.600 runs=[family="Noto Sans SC" glyphs=6 , family="Noto Sans SC" glyphs=6 ]
+case=missing_primary_family width=91.543 runs=[family="Segoe UI" glyphs=6 , family=".SystemUIFont" glyphs=2 ]
+case=cjk_punctuation width=360.000 runs=[family="Noto Sans SC" glyphs=20 ]
+case=emoji width=74.145 runs=[family="Segoe UI Emoji" glyphs=1 , family="Segoe UI Emoji" glyphs=1 , family="Segoe UI Emoji" glyphs=1 ]
+case=combining_e_acute width=23.976 runs=[family="Noto Sans SC" glyphs=3 ]
+case=segoe_ui_only_no_fallback_arg width=171.543 runs=[family="Segoe UI" glyphs=6 , family=".SystemUIFont" glyphs=2 , family=".SystemUIFont" glyphs=1 , family=".SystemUIFont" glyphs=2 , family=".SystemUIFont" glyphs=1 ]
+--- wrap "cjk_paragraph_260px" (wrap_width=260.0) ---
+  boundaries=8 wrapped_size={"w":260.0,"h":216.0}
+    [256.0px] "理与念项目格律是只属于理与念的闭"
+    [233.7px] "集 UI 基座，它负责 token 对象模"
+    [256.0px] "型、主题文件访问、原语、组件、陈"
+    [256.0px] "列室与验收测试。中文断行应当遵守"
+    [256.0px] "标点避头尾与西文单词边界，不能把"
+    [234.1px] "英文单词随意切开；URL https://"
+    [225.6px] "example.com/very/long/path/"
+    [244.8px] "that/keeps/going 也要有确定的断"
+    [64.0px] "行策略。"
+--- wrap "cjk_punctuation_96px" (wrap_width=96.0) ---
+  boundaries=5 wrapped_size={"w":96.0,"h":144.0}
+    [96.0px] "测试，中文。"
+    [96.0px] "标点；换行、"
+    [80.0px] "避头尾（括"
+    [64.0px] "号）「引"
+    [80.0px] "号」！“感"
+    [32.0px] "叹”"
+--- wrap "long_latin_token_140px" (wrap_width=140.0) ---
+  boundaries=9 wrapped_size={"w":140.0,"h":240.0}
+    [124.7px] "The quick brown "
+    [109.5px] "fox jumps over "
+    [136.9px] "pneumonoultrami"
+    [133.2px] "croscopicsilicovol"
+    [130.0px] "canoconiosis and "
+    [102.7px] "a URL https://"
+    [107.4px] "example.com/"
+    [134.2px] "some/really/long/"
+    [105.8px] "path/segment "
+    [41.2px] "again"
+--- wrap "line_clamp_2" (wrap_width=260.0) ---
+  boundaries=1 wrapped_size={"w":260.0,"h":48.0}
+    [256.0px] "理与念项目格律是只属于理与念的闭"
+    [1770.3px] "集 UI 基座，它负责 token 对象模型、主题文件访问、原语、组件、陈列室与验收测试。中文断行应当遵守标点避头尾与西文单词边界，不能把英文单词随意切开；URL https://example.com/very/long/path/that/keeps/going 也要有确定的断行策略。"
+repeat_shape_equal=true all_wrapped_lines_within_width=true
+wrote D:\Project\Liyunian-worktrees\m3-gpui-precheck\experiments\gpui\precheck\../evidence\analysis\text-probe.json

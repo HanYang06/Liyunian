@@ -1,0 +1,6 @@
+{
+  "combining_mark_backspace": "Input(\"e\\u{0301}\")",
+  "ctrl_a_then_type": "Input(\"z\")",
+  "grapheme_zwj_backspace": "Input(\"\")",
+  "shift_left_selection_backspace": "Input(\"abcd\")"
+}

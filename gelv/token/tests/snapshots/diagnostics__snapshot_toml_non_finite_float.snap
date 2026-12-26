@@ -1,0 +1,5 @@
+---
+source: gelv/token/tests/diagnostics.rs
+expression: error.to_string()
+---
+[read] TOML float values must be finite (nan and inf are not token numbers) (key: opacity.5) (source: theme) (at: bytes 12..15)

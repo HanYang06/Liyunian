@@ -556,3 +556,39 @@ fn missing_file_is_a_mount_error_and_present_files_are_read() {
     let _ = std::fs::remove_file(&path);
     assert_eq!(snapshot.get(BG).r(), f64::from(1_u8) / 255.0);
 }
+
+/// TOML 的非有限浮点在读取阶段拒绝并附上字面量的字节位置；有限浮点仍正常转换。
+#[test]
+fn toml_non_finite_floats_fail_reading_with_position() {
+    for (source, location, key) in [
+        ("opacity.5 = nan\n", "bytes 12..15", "opacity.5"),
+        ("opacity.5 = +nan\n", "bytes 12..16", "opacity.5"),
+        ("opacity.5 = inf\n", "bytes 12..15", "opacity.5"),
+        ("opacity.5 = -inf\n", "bytes 12..16", "opacity.5"),
+        ("[opacity]\n\"5\" = nan\n", "bytes 16..19", "opacity.5"),
+        ("opacity.5 = [1.0, nan]\n", "bytes 18..21", "opacity.5"),
+        ("opacity.5 = { a = nan }\n", "bytes 18..21", "opacity.5.a"),
+    ] {
+        let error = TokenStore::new()
+            .mount(toml_source("bad", source))
+            .require(OPACITY)
+            .prepare()
+            .unwrap_err();
+        assert_eq!(error.stage(), Stage::Read, "{source:?}");
+        assert_eq!(error.source(), Some("bad"), "{source:?}");
+        assert_eq!(error.key(), Some(key), "{source:?}");
+        assert_eq!(error.location(), Some(location), "{source:?}");
+        assert!(
+            error.message().contains("finite"),
+            "{source:?}: {}",
+            error.message()
+        );
+    }
+
+    let snapshot = TokenStore::new()
+        .mount(toml_source("ok", "opacity.5 = 0.72\n"))
+        .require(OPACITY)
+        .prepare()
+        .expect("finite TOML floats must prepare");
+    assert_eq!(snapshot.get(OPACITY).get(), 0.72);
+}

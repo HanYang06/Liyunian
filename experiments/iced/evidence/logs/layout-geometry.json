@@ -1,0 +1,61 @@
+{
+  "fill2": {
+    "height": 40.0,
+    "width": 108.0,
+    "x": 130.0,
+    "y": 20.0
+  },
+  "fill3": {
+    "height": 40.0,
+    "width": 162.0,
+    "x": 248.0,
+    "y": 20.0
+  },
+  "fixed100": {
+    "height": 40.0,
+    "width": 100.0,
+    "x": 20.0,
+    "y": 20.0
+  },
+  "fixed120": {
+    "height": 40.0,
+    "width": 120.0,
+    "x": 420.0,
+    "y": 20.0
+  },
+  "inner_border": {
+    "height": 40.0,
+    "width": 40.0,
+    "x": 30.0,
+    "y": 90.0
+  },
+  "inner_offset": {
+    "container_border_width": 4.0,
+    "container_padding": 10.0,
+    "x": 10.0,
+    "y": 10.0
+  },
+  "max_width": {
+    "height": 40.0,
+    "width": 300.0,
+    "x": 20.0,
+    "y": 180.0
+  },
+  "pad_border": {
+    "height": 80.0,
+    "width": 200.0,
+    "x": 20.0,
+    "y": 80.0
+  },
+  "page": "layout",
+  "text_wrap_box": {
+    "height": 58.5,
+    "width": 160.0,
+    "x": 20.0,
+    "y": 240.0
+  },
+  "viewport": {
+    "height": 520.0,
+    "width": 760.0
+  }
+}

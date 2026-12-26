@@ -1,0 +1,26 @@
+{
+  "clip_overflow_card": {
+    "height": 80.0,
+    "width": 120.0,
+    "x": 20.0,
+    "y": 348.0
+  },
+  "overflow_child_declared_160x160_actual": {
+    "height": 80.0,
+    "width": 120.0,
+    "x": 20.0,
+    "y": 348.0
+  },
+  "shadow_clip": {
+    "height": 80.0,
+    "width": 200.0,
+    "x": 20.0,
+    "y": 124.0
+  },
+  "shadow_single": {
+    "height": 80.0,
+    "width": 200.0,
+    "x": 20.0,
+    "y": 20.0
+  }
+}

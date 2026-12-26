@@ -1,0 +1,80 @@
+{
+  "version": {
+    "id": 2786240,
+    "crate": "accesskit_windows",
+    "num": "0.34.0",
+    "dl_path": "/api/v1/crates/accesskit_windows/0.34.0/download",
+    "readme_path": "/api/v1/crates/accesskit_windows/0.34.0/readme",
+    "updated_at": "2026-07-14T17:07:47.908459Z",
+    "created_at": "2026-07-14T17:07:47.908459Z",
+    "downloads": 2803288,
+    "features": {},
+    "yanked": false,
+    "yank_message": null,
+    "lib_links": null,
+    "license": "MIT OR Apache-2.0",
+    "links": {
+      "dependencies": "/api/v1/crates/accesskit_windows/0.34.0/dependencies",
+      "version_downloads": "/api/v1/crates/accesskit_windows/0.34.0/downloads",
+      "authors": "/api/v1/crates/accesskit_windows/0.34.0/authors"
+    },
+    "crate_size": 59770,
+    "published_by": {
+      "id": 27789,
+      "login": "DataTriny",
+      "name": "Arnold Loubriat",
+      "avatar": "https://avatars.githubusercontent.com/u/11966864?v=4",
+      "url": "https://github.com/DataTriny",
+      "github_username_matches": true,
+      "created_at": "2015-04-15T18:43:07Z"
+    },
+    "audit_actions": [
+      {
+        "action": "publish",
+        "user": {
+          "id": 27789,
+          "login": "DataTriny",
+          "name": "Arnold Loubriat",
+          "avatar": "https://avatars.githubusercontent.com/u/11966864?v=4",
+          "url": "https://github.com/DataTriny",
+          "github_username_matches": true,
+          "created_at": "2015-04-15T18:43:07Z"
+        },
+        "time": "2026-07-14T17:07:47.908459Z"
+      }
+    ],
+    "checksum": "106c2b961215864d1c2e703ee63269c25c4e80a577ffb2c1017b9c17dcdf83a1",
+    "rust_version": "1.85",
+    "has_lib": true,
+    "bin_names": [],
+    "edition": "2024",
+    "description": "AccessKit UI accessibility infrastructure: Windows adapter",
+    "homepage": null,
+    "documentation": null,
+    "repository": "https://github.com/AccessKit/accesskit",
+    "trustpub_data": null,
+    "linecounts": {
+      "languages": {
+        "Rust": {
+          "code_lines": 3211,
+          "comment_lines": 156,
+          "files": 9
+        }
+      },
+      "total_code_lines": 3211,
+      "total_comment_lines": 156
+    },
+    "notable_files": {
+      "lib": {
+        "path": "src/lib.rs",
+        "name": "accesskit_windows"
+      },
+      "readme": {
+        "path": "README.md"
+      },
+      "changelog": {
+        "path": "CHANGELOG.md"
+      }
+    }
+  }
+}
