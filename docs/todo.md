@@ -78,12 +78,18 @@ theme-metrics §7.5 的截图验收与 §9 中依赖渲染的缩放、组件条�
 
 - [x] 适配层边界、API 封口与确定性测试环境：`gelv/ui` 私有 GPUI 适配层、导出检查/禁止裸样式 compile-fail、固定字体/UiScale 的截图与几何基线、统一输入脚本、可控时钟、第一个 Box 绘制原语基线（已合入 main；16 张截图/几何基线与 4×4 缩放、API 守卫与 trybuild、动态字体注册、Box 首段）
 - [x] 用 GPUI 实际底座冻结组件 API 精确签名与五段调用样例（`docs/notes/2026-12-26-component-api-contract.md` + component-api/kernel-components/overlays 同步；编译验证在 M5 组件壳后执行）
-- [ ] 元素树与组件运行时：`Element<M>`、`view/update` 宿主入口、消息分发、重建保持、校验与无障碍接线（运行时契约先行，随后拆分实现任务）
+- [x] 组件运行时契约：`component-runtime.md`（设计文档第 26 份）与 `docs/notes/2026-12-27-element-runtime-contract.md`（Element<M>、交互原语、ViewHost/MessageSender、消息与重建保持、帧调度、测试扩展、实现拆分与 lead 裁定落定）
+- [ ] 元素树与组件运行时实现：`m4-element`（Element<M> 骨架/校验/UiError::new/守卫豁免，待合入）、`m4-layout`（布局原语+SplitPane）、`m4-interaction`（Pressable/FocusScope）、`m4-host-runtime`（ViewHost/MessageSender/挂载与调度）、`m4-testing-extension`（ViewSession/ViewGeometry/ViewCapture）、`m4-uia`（AccessKit/UIA 桥与 Narrator 人工门禁）
+- [ ] 排版集成：`TextWrap`/`Text` 命名对齐、GPUI `Shaper` 实现、`Text`→`Node::Text` 真实绘制、Box 文本 `LeafMeasure`、真实原语文本场景与基线（gpui-scout 进行中）
 - [ ] 建立 release 性能基线测量与预算配置：首轮 release 基线已落盘（`gelv/ui/perf/baseline.json`），预算在 M5 前冻结
 - [x] 度量与颜色：sRGB/source-over/语义解析/WCAG 辅助、取整/hairline/圆角/UiScale::recompute、36 个真实窗口混合像素探针、16 基线零变化
 - [x] Box 核心：测量/排布协议、Hug/Fill/Fixed、min/max、margin、clip 与命中、基线、出流、LeafMeasure（10 集成 + 16 单元测试，基线不变）
 - [x] 动效运行时：TransitionRuntime/TransitionTokens、缓动求值、中断重定向、减少动态效果、15 项标准过渡目录（14 集成 + 12 单元测试）
-- [ ] 其余子系统：排版、布局、焦点/键盘/指针、无障碍语义树与 UIA、文本输入接线、状态层、抬升与阴影、浮层、滚动与虚拟化、图像资源（并行推进中）
+- [x] 文本输入内核：`TextInputModel`（grapheme/选区/命令/撤销重做/事务/IME 会话；38 项测试；接线未做）
+- [x] 排版核心：`typography.rs` 字体目录/覆盖、emoji 呈现路由、UAX14/Anywhere/NoWrap 断行、省略/对齐/基线、`Text` 构建器（26 项测试；`WrapStrategy`→`TextWrap` 与 `impl Into<String>` 命名对齐并入集成任务）
+- [x] 适配层文本切片：`adapter/text.rs` 显式 run 塑形/测量/绘制、`Node::Text`、emoji 固定 400、打包字体主字体、5 张文本基线（集成进行中）
+- [x] 无障碍语义模型：`semantics.rs` 稳定 NodeId、28 角色/状态/动作/动作分发、模态/inert/焦点、确定性 JSON 快照与虚拟列表语义（24 项测试；UIA 桥未接）
+- [ ] 其余子系统：布局、焦点/键盘/指针、UIA/AccessKit 桥、文本输入接线、状态层、抬升与阴影、浮层、滚动与虚拟化、图像资源（并行推进中）
 - M4 按原语子系统分线并行，M5 按四批做，步骤与出口见路线图。
 
 ## 先不做

@@ -84,7 +84,9 @@ elevation token 只携带 `border` 颜色引用，不携带线宽。按任务授
 合并后各测试结果：
 
 - `cargo test -p gelv-ui --locked`（全部）：库单元测试（含 elevation 3 项）通过、`api_surface` 7、`box_core` 10、`color_blending` 1、`compile_fail`（17 个样例全部符合预期，含新增 2 个抬升样例与 main 的文本样例）、`elevation` 2、`input_script` 1、`metrics_scale` 5、`motion` 14、`public_api` 4、`screenshots` 2、`text_*`/`typography*`/`semantics*` 等 main 既有测试通过、doctests 通过。
-- `cargo test --workspace --locked`：全部通过；旧 16 张 Box PNG/几何 JSON 基线与新 16 张抬升 PNG 基线均零差异（详见最终回复）。
+- `cargo test --workspace --locked`：全部通过；旧 16 张 Box PNG/几何 JSON 基线、main 的 5 张文本基线与新 16 张抬升 PNG 基线均零差异（详见最终回复）。
+
+**第二次合并 main（同日稍后）**：提交第一次合并后 main 又前进到 `dd639a2`（合入 `task/m4-text-input` 文本输入内核 `TextInputModel`、测试与文档同步）。再次 `git merge main`，冲突仅在 `gelv/ui/README.md`（开头、§1、§3 计划模块列表、§10 限制、§11 私有清单/文档）与 `gelv/ui/src/lib.rs`（公开模块文档列表）：按同一原则合并，保留 `text_input` 内核与 §11/§12 的条目、同时保留抬升条目与 `BoxPaint.elevation` 说明；`tests/api_surface.rs`、`tests/compile_fail.rs`、`src/box_model.rs`、`src/contract/mod.rs`、`adapter/paint.rs` 自动合并。合并后再次复跑 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`、`cargo test --workspace --locked`、`cargo deny check` 全部通过；三类基线（Box 16、文本 5、抬升 16）均零差异。
 
 ## 7. 遗留与风险
 
