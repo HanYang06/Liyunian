@@ -1,0 +1,5 @@
+---
+source: gelv/token/tests/diagnostics.rs
+expression: error.to_string()
+---
+[prepare] duplicate font family `Inter` in font stack (key: font.ui) (field: [1]) (expected: FontStack) (raw: list of 2 item(s)) (source: theme) (at: line 1, column 9)

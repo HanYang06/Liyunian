@@ -1,6 +1,8 @@
 //! token 错误的诊断消息快照。
 #![allow(clippy::needless_raw_string_hashes)]
-use gelv_token::{Color, Length, Number, SourceToken, Token, TokenStore};
+use gelv_token::{
+    Color, Elevation, FontStack, Length, Number, SourceToken, TextStyle, Token, TokenStore,
+};
 
 const BG: Token<Color> = Token::new("color.bg.canvas");
 const SPACE_3: Token<Length> = Token::new("space.3");
@@ -121,5 +123,129 @@ fn snapshot_use_error() {
         .prepare()
         .expect("theme must prepare");
     let error = snapshot.try_get(SPACE_3).unwrap_err();
+    insta::assert_snapshot!(error.to_string());
+}
+
+const TYPE_BODY: Token<TextStyle> = Token::new("type.body");
+const RAISED: Token<Elevation> = Token::new("elevation.raised");
+const FONT_UI: Token<FontStack> = Token::new("font.ui");
+
+/// CSS 下的复合值缺字段诊断快照：带 key、字段路径与原始值摘要。
+#[test]
+fn snapshot_missing_composite_field() {
+    let error = TokenStore::new()
+        .mount(SourceToken::css_inline(
+            "theme",
+            "theme",
+            ":root {\n  --font-ui: [\"Inter\"];\n  --type-body: text-style(font_family: var(--font-ui), font_size: 14dp, font_weight: 400, line_height: 22dp);\n}",
+        ))
+        .require(TYPE_BODY)
+        .prepare()
+        .unwrap_err();
+    insta::assert_snapshot!(error.to_string());
+}
+
+/// 嵌套字段类型不符的诊断快照：字段路径定位到 shadow[0].blur。
+#[test]
+fn snapshot_nested_field_type_mismatch() {
+    let error = TokenStore::new()
+        .mount(SourceToken::css_inline(
+            "theme",
+            "theme",
+            ":root {\n  --color-shadow-contact: #0000001F;\n  --color-bg-raised: #FFFFFF;\n  --elevation-raised: elevation(shadow: [shadow-layer(offset_x: 0dp, offset_y: 1dp, blur: -1dp, spread: 0dp, color: var(--color-shadow-contact))], surface: var(--color-bg-raised));\n}",
+        ))
+        .require(RAISED)
+        .prepare()
+        .unwrap_err();
+    insta::assert_snapshot!(error.to_string());
+}
+
+/// 字段内引用环的诊断快照：合并阶段，带字段路径与 key 链。
+#[test]
+fn snapshot_nested_reference_cycle() {
+    let error = TokenStore::new()
+        .mount(SourceToken::css_inline(
+            "theme",
+            "theme",
+            ":root {\n  --font-ui: var(--font-alt);\n  --font-alt: var(--font-ui);\n  --type-body: text-style(font_family: var(--font-ui), font_size: 14dp, font_weight: 400, line_height: 22dp, tracking: 0dp);\n}",
+        ))
+        .require(TYPE_BODY)
+        .prepare()
+        .unwrap_err();
+    insta::assert_snapshot!(error.to_string());
+}
+
+/// 字段内引用目标缺失的诊断快照：合并阶段，带字段路径与位置。
+#[test]
+fn snapshot_missing_reference_target_in_field() {
+    let error = TokenStore::new()
+        .mount(SourceToken::css_inline(
+            "theme",
+            "theme",
+            ":root { --elevation-raised: elevation(shadow: [], surface: var(--color-missing)); }",
+        ))
+        .require(RAISED)
+        .prepare()
+        .unwrap_err();
+    insta::assert_snapshot!(error.to_string());
+}
+
+/// 根类型标签不符的诊断快照：没有字段路径，原始值摘要显示类型标签与字段数。
+#[test]
+fn snapshot_typed_tag_mismatch() {
+    let error = TokenStore::new()
+        .mount(SourceToken::css_inline(
+            "theme",
+            "theme",
+            ":root { --color-bg-raised: #FFFFFF; --type-body: elevation(shadow: [], surface: var(--color-bg-raised)); }",
+        ))
+        .require(TYPE_BODY)
+        .prepare()
+        .unwrap_err();
+    insta::assert_snapshot!(error.to_string());
+}
+
+/// `FontStack` 重复条目的诊断快照：字段路径带条目下标。
+#[test]
+fn snapshot_font_stack_duplicate_entry() {
+    let error = TokenStore::new()
+        .mount(SourceToken::css_inline(
+            "theme",
+            "theme",
+            ":root { --font-ui: [\"Inter\", \"Inter\"]; }",
+        ))
+        .require(FONT_UI)
+        .prepare()
+        .unwrap_err();
+    insta::assert_snapshot!(error.to_string());
+}
+
+/// CSS 读取错误的诊断快照：带源与行列位置，没有 key。
+#[test]
+fn snapshot_css_read_error() {
+    let error = TokenStore::new()
+        .mount(SourceToken::css_inline(
+            "theme",
+            "theme",
+            ":root {\n  --space-3: calc(4dp + 4dp);\n}",
+        ))
+        .require(SPACE_3)
+        .prepare()
+        .unwrap_err();
+    insta::assert_snapshot!(error.to_string());
+}
+
+/// CSS 同源重复 key 的诊断快照。
+#[test]
+fn snapshot_css_duplicate_key() {
+    let error = TokenStore::new()
+        .mount(SourceToken::css_inline(
+            "theme",
+            "theme",
+            ":root { --space-3: 8dp; --space-3: 16dp; }",
+        ))
+        .require(SPACE_3)
+        .prepare()
+        .unwrap_err();
     insta::assert_snapshot!(error.to_string());
 }

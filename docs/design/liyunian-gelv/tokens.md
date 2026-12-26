@@ -66,7 +66,7 @@ KvBatch = { entries: [ (key, RawValue, origin) ], diagnostics: [...] }
 - 嵌套对象按路径展平；数组保持数组；带类型标签的复合值保持为整个值，不展平；origin 记录在版本允许时能给出的位置。
 - key 必须符合规范语法；同一份源内出现重复 key 是错误，不是“后一个赢”。
 - 内置 CSS、JSON、TOML 适配器。规范主题文件用 CSS 自定义属性方言，由 `CssAdapter` 读取；JSON 与 TOML 适配器是兼容源格式，支持同一套值模型与复合值写法。其他格式只有实现 adapter 才能读。格式差异只能存在于 adapter 内。
-- `SourceToken` 为三种内置适配器提供 `css_file` / `css_inline`、`json_file` / `json_inline`、`toml_file` / `toml_inline` 构造入口。
+- `SourceToken` 为三种内置适配器提供 `css` / `css_file` / `css_inline`、`json` / `json_file` / `json_inline`、`toml` / `toml_file` / `toml_inline` 构造入口。
 
 RawValue 是格式无关的未解析值：布尔、数字、字符串、列表、映射、引用与带类型复合值。是否可接受、如何转成类型对象，由类型转换层决定；值的语法与映射见 §3.3。
 
@@ -387,7 +387,8 @@ pub struct Resolved<'a> {
 - `resolve` 只沿引用链走并报告引用错误（目标缺失、目标 key 非法、引用环），不执行类型转换。
 - `parse::<T>` 等于先 `resolve`、再把最终值交给 `T::from_raw`。若发生了解引用，类型错误的说明注明最终 key（`after resolving references to ...`）。
 - `parse_role::<T>` 先检查 `raw` 是 `Ref`，再执行 `parse::<T>`。它用于 `elevation` 的 `surface`、`border`，`shadow-layer` 的 `color` 与 `text-style` 的 `font_family`（`T` 为 `FontStack`）。
-- 转换器返回的 `TokenValueError` 带消息、可选的字段路径和失败种类（引用失败或值失败）；字段路径由上下文补成完整路径。上下文产生的引用失败映射为合并阶段，其余值失败映射为预热阶段。
+- 转换器返回的 `TokenValueError` 带消息、可选的字段路径和失败种类（引用失败或值失败）；`path()` 与 `is_reference()` 读取这两项。字段路径由上下文补成完整路径。上下文产生的引用失败映射为合并阶段，其余值失败映射为预热阶段。
+- `ParseContext::detached(key)` 给出一个不带 key 表的独立上下文，供不涉及引用的标量转换器直接测试；在这个上下文里解析引用会返回引用错误。
 - 根转换器在调用字段转换时用 `field(..)`/`item(..)` 派生上下文，嵌套转换器产生的相对路径因此自动带上外层前缀。
 
 ### 3.7 类型、转换器与复合值
@@ -406,7 +407,7 @@ pub struct Resolved<'a> {
 | `FontFamily` | `String` | 非空且不是全空白的字体族名 |
 | `FontStack` | `List` | 非空、有序的字体族名列表；每项是 `String`，非空且不是全空白，条目不得重复 |
 
-**字体栈。** `FontStack` 是字体角色的值类型，承载有序回退链：一个非空 `List`，每项是字体族名字符串，按从首选到回退的顺序排列，最后可以放通用族名（如 `sans-serif`、`serif`、`monospace`、`system-ui`，作为普通字符串）。`FontFamily` 仍是单个字体族名，不承载链。校验规则：值必须是列表，裸字符串（包括 `"Inter"`）不是 `FontStack`；列表不得为空；每项必须是字符串且非空、非全空白；不得有重复条目（按字符串完全相等判定）；条目顺序原样保留。错误消息给出出错的条目下标或重复的族名，字段路径写成 `[i]`。`font.ui`、`font.mono`、`font.emoji` 是 `FontStack` token，写法为 CSS `--font-ui: ["Inter", "Noto Sans SC", "sans-serif"];` 或 JSON/TOML 的字符串数组。`text-style` 的 `font_family` 字段引用这样的字体角色 token，解析后得到 `FontStack`。
+**字体栈。** `FontStack` 是字体角色的值类型，承载有序回退链：一个非空 `List`，每项是字体族名字符串，按从首选到回退的顺序排列，最后可以放通用族名（如 `sans-serif`、`serif`、`monospace`、`system-ui`，作为普通字符串）。`FontFamily` 仍是单个字体族名，不承载链。校验规则：值必须是列表，裸字符串（包括 `"Inter"`）不是 `FontStack`；列表不得为空；每项必须是字符串且非空、非全空白；不得有重复条目（按字符串完全相等判定）；条目顺序原样保留。错误消息给出出错的条目下标或重复的族名，字段路径写成 `[i]`；引用被字段解析时，下标接在字段名之后，例如 `font_family[1]`。`font.ui`、`font.mono`、`font.emoji` 是 `FontStack` token，写法为 CSS `--font-ui: ["Inter", "Noto Sans SC", "sans-serif"];` 或 JSON/TOML 的字符串数组。`text-style` 的 `font_family` 字段引用这样的字体角色 token，解析后得到 `FontStack`。
 
 **有符号长度。** `SignedLength` 是与 `Length` 并列的独立类型，字面量语法相同，只是允许负号。它只用于明确允许负号的字段：`ShadowLayer` 的 `offset_x`、`offset_y`、`spread` 与 `TextStyle` 的 `tracking`。`blur`、`font_size`、`line_height` 以及 `space.*`、`size.*`、`radius.*`、`border.*` 等度量仍是 `Length`；把 `-2dp` 用于这些 token 会在预热时失败。`SignedLength` 有自己的句柄类型 `Token<SignedLength>`、`TYPE_NAME` 与和 `Length` 相同的 `dp()` 访问器；同一字面量在 CSS 写 `-2dp`，在 JSON/TOML 写 `"-2dp"`。
 
@@ -474,7 +475,7 @@ pub struct Elevation {
 - 必需字段缺失与未知字段都是预热错误，字段路径是缺失或未知的字段名；字段顺序无关。重复字段在读取阶段按格式拒绝（CSS 重复字段名、JSON 重复键、TOML 重复键）。
 - 字段值可以是字面量或引用，引用按 §3.6 解析。角色字段（`surface`、`border`、阴影 `color`、`font_family`）的原始值必须是引用；内联字面量在字段路径报错。字段的最终值必须能按字段类型转换，否则在该字段路径报类型错误。
 - 列表字段可以引用一个列表 token；列表项逐个按元素类型解析，路径带下标。列表项不是 `shadow-layer` 复合值（也非解析后为它的引用）时在该下标路径报错。
-- 颜色角色引用是否属于 `color.bg.*` / `color.border.*` 与语义配对是否正确由主题检查负责；token 运行时只保证它是引用、目标存在并转换为 `Color`。
+- 颜色角色引用是否属于 `color.bg.*` / `color.border.*`、字体角色引用是否属于 `font.*`，以及语义配对是否正确，由主题检查负责；token 运行时只保证它是引用、目标存在并转换为字段类型（`Color` 或 `FontStack`）。
 - `Elevation` 转换不规定最少阴影层数：空 `shadow` 列表在类型层合法，供 `elevation.flat` 使用；raised、overlay、modal 至少两层的规则由 [elevation.md](elevation.md) 定义并在主题检查中验收。
 
 复合值的负例（需求为 `type.body: TextStyle` 或 `elevation.raised: Elevation`）：
@@ -546,9 +547,9 @@ Token 运行时本身不猜“页面会用到哪些 token”。它接受一个�
 错误至少包含：阶段、源标识、token key、期望类型、原始值摘要与可用的位置；字段内的错误还带字段路径（如 `shadow[0].offset_x`）。规则：
 
 - 读取错误的 key 是源里违规的 key 或映射后的声明 key；适配器能给出位置时附上 `line L, column C`。声明名本身不合法时没有可映射的 key，消息直接指出声明名与位置。
-- 合并与预热错误里的 key 始终是正在预热的根 token key（解析的起点）；引用目标缺失或非法时，目标 key 写在消息里。`raw_summary` 是根 token 最终的 RawValue 摘要。
-- `field_path` 只出现在复合值或列表内部：字段名以 `.` 连接，列表项写成 `[i]` 紧跟在所属路径后。根级错误没有字段路径。
-- 源标识与位置来自提供最终原始值的那条条目（CSS 是声明名起始处的行列）；适配器无法给出位置时省略。
+- 合并与预热错误里的 key 始终是正在预热的根 token key（解析的起点）；引用目标缺失或非法时，目标 key 写在消息里。`raw_summary` 是根 token 最终的 RawValue 摘要；引用解析在目标缺失或成环处失败时，取链上最后一条存在条目的原始值摘要。
+- `field_path`（由 `TokenError::field_path()` 读取）只出现在复合值或列表内部：字段名以 `.` 连接，列表项写成 `[i]` 紧跟在所属路径后。根级错误没有字段路径。
+- 源标识与位置来自提供最终原始值的那条条目（CSS 是声明名起始处的行列）；引用解析失败时来自链上最后一条存在的条目；适配器无法给出位置时省略。
 - 错误的显示顺序固定为阶段、消息、key、字段路径、期望类型、原始值摘要、源标识、位置，缺失的部分跳过：`[prepare] message (key: type.body) (field: font_size) (expected: TextStyle) (raw: text-style with 5 field(s)) (source: base) (at: line 3, column 5)`。
 - 发布版遇到主题加载失败时显示诊断，不展示“半套主题”的界面。
 

@@ -1,0 +1,5 @@
+---
+source: gelv/token/tests/diagnostics.rs
+expression: error.to_string()
+---
+[prepare] missing required field `tracking` (key: type.body) (field: tracking) (expected: TextStyle) (raw: text-style with 4 field(s)) (source: theme) (at: line 3, column 3)

@@ -1,0 +1,5 @@
+---
+source: gelv/token/tests/diagnostics.rs
+expression: error.to_string()
+---
+[merge] reference cycle: font.ui -> font.alt -> font.ui (key: type.body) (field: font_family) (expected: TextStyle) (raw: text-style with 5 field(s)) (source: theme) (at: line 4, column 3)
