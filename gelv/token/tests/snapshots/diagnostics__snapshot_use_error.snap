@@ -1,0 +1,5 @@
+---
+source: tests/diagnostics.rs
+expression: error.to_string()
+---
+[use] token was not prepared in this theme snapshot (key: space.3) (expected: Length)

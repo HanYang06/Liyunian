@@ -1,0 +1,5 @@
+---
+source: tests/diagnostics.rs
+expression: error.to_string()
+---
+[read] invalid JSON: duplicate key `3` within one JSON object at line 1 column 23 (source: base) (at: line 1, column 23)

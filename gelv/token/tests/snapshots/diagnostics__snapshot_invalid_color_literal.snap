@@ -1,0 +1,5 @@
+---
+source: tests/diagnostics.rs
+expression: error.to_string()
+---
+[prepare] invalid color `#12345`: expected #RRGGBB or #RRGGBBAA (key: color.bg.canvas) (expected: Color) (raw: string "#12345") (source: theme)

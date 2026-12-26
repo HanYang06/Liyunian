@@ -1,0 +1,5 @@
+---
+source: tests/diagnostics.rs
+expression: error.to_string()
+---
+[prepare] required token is missing (key: color.bg.canvas) (expected: Color)

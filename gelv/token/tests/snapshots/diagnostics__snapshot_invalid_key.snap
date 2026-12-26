@@ -1,0 +1,5 @@
+---
+source: tests/diagnostics.rs
+expression: error.to_string()
+---
+[read] invalid token key syntax (key: Space.3) (source: base)

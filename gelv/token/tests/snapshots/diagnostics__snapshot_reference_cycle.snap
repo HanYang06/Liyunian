@@ -1,0 +1,5 @@
+---
+source: tests/diagnostics.rs
+expression: error.to_string()
+---
+[prepare] reference cycle: cycle.a -> cycle.b -> cycle.a (key: cycle.a) (expected: Number)

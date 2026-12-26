@@ -1,0 +1,5 @@
+---
+source: tests/diagnostics.rs
+expression: error.to_string()
+---
+[merge] reference target `no.such.key` is missing (reached from `ref.missing`) (key: no.such.key) (expected: Color)

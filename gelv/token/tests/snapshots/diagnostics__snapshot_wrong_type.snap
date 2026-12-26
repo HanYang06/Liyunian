@@ -1,0 +1,5 @@
+---
+source: tests/diagnostics.rs
+expression: error.to_string()
+---
+[prepare] expected a string value (8dp), got number 80 (key: space.3) (expected: Length) (raw: number 80) (source: base)
