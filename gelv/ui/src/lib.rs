@@ -13,6 +13,7 @@
 //! - [`geometry`]：平台无关的 dp 几何值（[`Point`](geometry::Point)、[`Size`](geometry::Size)、[`Rect`](geometry::Rect)）；
 //! - [`time`]：可注入的 [`Clock`] 抽象、[`SystemClock`] 与测试用 [`ManualClock`]；
 //! - [`box_model`]：第一个公开绘制原语 [`Box`]（背景、边框、圆角、矩形裁剪、固定尺寸与偏移）；
+//! - [`text_input`]：纯逻辑的文本输入编辑内核 [`TextInputState`](text_input::TextInputState)（grapheme 边界、选区、编辑命令、撤销重做、事务与输入法组字会话；接线由后续任务补）；
 //! - [`testing`]（仅 `test-support` 特性）：真实窗口截图与几何读取、统一输入脚本、驻留测量；
 //! - [`Host`]：宿主入口，把显式主题与场景放进真实窗口运行。
 //!
@@ -67,6 +68,7 @@ pub mod geometry;
 pub mod metrics;
 #[cfg(feature = "test-support")]
 pub mod testing;
+pub mod text_input;
 pub mod theme;
 pub mod time;
 pub mod tokens;

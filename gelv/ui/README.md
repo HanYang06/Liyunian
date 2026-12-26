@@ -11,13 +11,14 @@
 - 主题输入：`Theme` 包装真实 `PreparedTheme`/`ThemeSnapshot`（`Theme::prepare(&ThemeBundle, profile)` / `Theme::from_prepared`）；没有全局主题、没有静态“当前主题”。
 - `UiScale`：单一有效缩放 = 系统 DPI × 应用缩放；换算公式见 §2。
 - 第一个公开绘制原语 `Box`：背景 token、边框颜色 + 线宽 token、圆角 token、内边距 token、固定尺寸、显式偏移、矩形 clip、子 Box（语义见 §5）。
+- 文本输入编辑内核（`text_input`，纯逻辑、不依赖 GPUI）：UTF-8 文本缓冲与 grapheme 边界、选区与移动、编辑命令与纯数据剪贴板、撤销/重做与显式事务、输入法组字会话、修改结果与版本号（见 §3、§9、§10）。OS 剪贴板、GPUI 键盘/指针/IME 事件、排版层行盒、候选框定位、绘制与无障碍语义等接线尚未实现。
 - 四 profile × 四有效 UiScale 的截图 + 几何基线：16 张 PNG、16 份几何 JSON、1 份 manifest；每个用例同时断言几何不变量与像素探针（§6）。
 - 可控时钟 `Clock` / `SystemClock` / `ManualClock`（§7）。
 - 确定性测试环境（`testing`，`test-support` 特性）：`render_cases`（真实窗口 + `render_to_image`）、`run_input_script`（统一输入脚本：键盘/指针/滚轮 + 探针事件日志 + 延迟 + 帧节拍）、`run_hold`（性能驻留）、`load_png`/`save_png`/`diff_images`、`repository_theme`（§6–§8）。
 - API 封口守卫：导出清单快照、公共代码底座标识符扫描、公共签名裸值类型扫描、样式面签名白名单、trybuild compile-fail（GPUI 类型 / 私有模块 / 裸颜色 / 裸 padding / 裸圆角 / 裸尺寸 / 裸边框）与一条 pass 调用形状样例（§4）。
 - 模块地图与后续 subsystem 写作用域（§3）、如何新增原语/测试/基线（§4）、首轮 release 性能测量入口与数据（§8）。
 
-**还没做（由后续 subsystem owner 按 §3 的写作用域补）：** Box 测量/排布协议与 Hug/Fill/min-max/margin；颜色值层（sRGB 合成）；排版（字体回退、emoji 呈现路由、塑形、测量、基线、省略）；布局原语；焦点/键盘/指针与命中；文本编辑内核与接线；状态层与动效运行时；elevation 阴影；浮层宿主；滚动与虚拟化；语义树与 UIA；M5 的组件/陈列室；`component-api.md` §8 五段调用样例与组件精确签名冻结（依赖组件壳，属于后续任务；本任务只冻结了原语/宿主/工具层 API 与其调用形状）；性能预算冻结（首轮 release 基线已落盘，`budget.status = pending`，M5 前由 lead 按实测冻结）。
+**还没做（由后续 subsystem owner 按 §3 的写作用域补）：** Box 测量/排布协议与 Hug/Fill/min-max/margin；颜色值层（sRGB 合成）；排版（字体回退、emoji 呈现路由、塑形、测量、基线、省略）；布局原语；焦点/键盘/指针与命中；文本编辑内核的接线（内核本身已由 `src/text_input.rs` 实现）；状态层与动效运行时；elevation 阴影；浮层宿主；滚动与虚拟化；语义树与 UIA；M5 的组件/陈列室；`component-api.md` §8 五段调用样例与组件精确签名冻结（依赖组件壳，属于后续任务；本任务只冻结了原语/宿主/工具层 API 与其调用形状）；性能预算冻结（首轮 release 基线已落盘，`budget.status = pending`，M5 前由 lead 按实测冻结）。
 
 ## 2. 度量、缩放与换算（实现里唯一的一套公式）
 
@@ -40,11 +41,12 @@
 | `src/time.rs` | 公开 | 已实现 | `Clock` trait、`SystemClock`（生产）、`ManualClock`（可控测试时钟）；动效运行时（`src/motion.rs`）消费 |
 | `src/tokens.rs` | 公开 | 已实现 106 个句柄 | 与 `gelv-theme` 的 `RoleInventory::standard()` 一一对应（单元测试核对数量/key）；新增角色顺序：设计文档 → `gelv/theme` 清单 → 此文件 |
 | `src/box_model.rs` | 公开 | Box 切片已实现 | 公开 `Box` / `SizeRule` + 私有几何（`BoxGeometry`、`BoxPaint`、`LaidOutBox`、`layout`、`place`）。后续 Box 核心/布局 owner 扩展 Hug/Fill、min/max、margin、measure/arrange；公开方法只增不改 |
+| `src/text_input.rs` | 公开 | 编辑内核已实现（纯逻辑，接线未做） | `TextInputState`（文本缓冲、grapheme 边界、选区、移动、编辑命令、纯数据剪贴板、撤销/重做、显式事务、IME 组字会话、版本号与结果标志）、`Selection`、`Composition`、`Motion`、`EditCommand`、`EditOutcome`。不依赖 GPUI、不调用 OS 剪贴板；键盘/指针/IME 事件到命令的映射、视觉行上下移动、指针坐标映射、候选框与自动滚动由后续接线/排版任务完成 |
 | `src/host.rs` | 公开（`Host` 根重导出） | 已实现 | 宿主入口；窗口大小、运行时切换、事件回调由后续任务追加 |
 | `src/testing.rs` | 公开（仅 `test-support`） | 已实现 | 测试环境公开 API：`render_cases`、`run_input_script`、`run_hold`、PNG/差分、几何报告、输入脚本类型、`repository_theme` |
 | `src/lib.rs`、`src/error.rs` | 公开/私有 | 已实现 | 公开模块与重导出清单（守卫快照对象）、`UiError` |
 
-**计划中、尚未创建的模块文件（后续 owner 各自独占新文件，互不冲突）：** `src/color.rs`（颜色值、语义角色解析、source-over 合成）、`src/typography.rs`（字体回退、emoji 呈现路由、塑形、断行、测量、基线、省略）、`src/layout.rs`（HStack / VStack / Grid / Spacer / Adaptive / SplitPane）、`src/focus.rs`（焦点模型、键盘分发、指针捕获与命中测试）、`src/text_input.rs`（编辑内核 + 接线）、`src/state.rs`（交互状态层）、`src/motion.rs`（动效运行时、过渡目录、减少动态效果）、`src/elevation.rs`（四级抬升与阴影）、`src/overlays.rs`（浮层宿主、锚定/避让、模态、焦点陷阱与归还）、`src/scroll.rs`（滚动状态、滚动条、虚拟化契约）、`src/semantics.rs`（格律语义树与 AccessKit/UIA 映射）。对应测试放 `tests/<subsystem>*.rs`，基线放 `tests/baselines/<subsystem>/`，性能场景在 `examples/perf_baseline.rs` 里加 mode。
+**计划中、尚未创建的模块文件（后续 owner 各自独占新文件，互不冲突）：** `src/color.rs`（颜色值、语义角色解析、source-over 合成）、`src/typography.rs`（字体回退、emoji 呈现路由、塑形、断行、测量、基线、省略）、`src/layout.rs`（HStack / VStack / Grid / Spacer / Adaptive / SplitPane）、`src/focus.rs`（焦点模型、键盘分发、指针捕获与命中测试）、`src/state.rs`（交互状态层）、`src/motion.rs`（动效运行时、过渡目录、减少动态效果）、`src/elevation.rs`（四级抬升与阴影）、`src/overlays.rs`（浮层宿主、锚定/避让、模态、焦点陷阱与归还）、`src/scroll.rs`（滚动状态、滚动条、虚拟化契约）、`src/semantics.rs`（格律语义树与 AccessKit/UIA 映射）。对应测试放 `tests/<subsystem>*.rs`，基线放 `tests/baselines/<subsystem>/`，性能场景在 `examples/perf_baseline.rs` 里加 mode。
 
 **共享编辑点（会被多个 subsystem 改动；动它们需要在任务里声明）：**
 
@@ -146,7 +148,8 @@
 - **宿主 `Host`：** 固定 1280×800 逻辑视口；只运行到窗口关闭；没有运行时切换主题/缩放、窗口大小改变、事件回调与多窗口；系统 DPI 只在开窗时读取（`WM_DPICHANGED` 后的重算未接，随 DPI/布局任务补）；Windows-first：真实窗口截图依赖可用交互桌面（GPUI 在 Windows 上没有无头渲染器）。
 - **测试环境：** `test-support` 通过自引用 dev-dependency 打开（`cargo test` 与示例启用；`cargo build -p gelv-ui` 默认不启用）；一个测试二进制只能 `application().run` 一次（多个窗口测试拆多个测试文件）；截图同机零容差，跨机/跨 GPU 容差矩阵未建立；基线在 125% 显示 runner 上生成，换 runner 需重建并评审。
 - **API 守卫是源码扫描 + 导出快照 + trybuild 的组合（不是 rustdoc JSON 解析）：** 宏生成的公开项不扫描（当前没有公开宏）；trait 方法靠通用 `fn` 扫描覆盖；新增公开模块/样式面文件必须登记进 `tests/api_surface.rs` 与 README。`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` 在根检查通过。
-- **本任务未做：** component-api §8 五段调用样例与组件精确签名冻结（依赖 M5 组件壳；本任务冻结的是原语/宿主/工具层 API 与调用形状——trybuild 的 pass 样例即原语调用形状）；颜色值层、排版、布局、焦点/指针、文本编辑、状态层、动效运行时、阴影、浮层、滚动虚拟化、语义树/UIA；性能预算配置冻结与完整场景性能（列表/长中文/浮层/可变高度）；跨显示器 DPI 重算与容差矩阵。
+- **文本输入内核（纯逻辑已实现，接线未做）：** `src/text_input.rs` 提供 `TextInputState`、`Selection`、`Composition`、`Motion`、`EditCommand`、`EditOutcome`，覆盖 UTF-8 字节偏移 + extended grapheme cluster 边界、选区归一化与方向、grapheme/word/逻辑行移动与扩展、插入/替换/删除/换行/粘贴、纯数据复制/剪切、撤销/重做合并与上限、显式事务和 IME 组字会话（preedit、组合区间、提交/取消、失焦提交或取消）。尚未接线：GPUI 键盘/指针/IME 事件映射、系统剪贴板、排版层行盒（软换行上下移动与目标列）、指针坐标到偏移的映射、候选框定位与自动滚动、绘制与无障碍语义；真实中文输入法的组字/候选/失焦验收也随接线任务完成。设计依据见 [text-input.md](../../docs/design/liyunian-gelv/text-input.md)，决定与接口记录见 [2026-12-26-text-input-kernel.md](../../docs/notes/2026-12-26-text-input-kernel.md)。
+- **本任务未做：** component-api §8 五段调用样例与组件精确签名冻结（依赖 M5 组件壳；本任务冻结的是原语/宿主/工具层 API 与调用形状——trybuild 的 pass 样例即原语调用形状）；颜色值层、排版、布局、焦点/指针、文本编辑内核的接线、状态层、动效运行时、阴影、浮层、滚动虚拟化、语义树/UIA；性能预算配置冻结与完整场景性能（列表/长中文/浮层/可变高度）；跨显示器 DPI 重算与容差矩阵。
 - **依赖与共享文件：** 未改根 `Cargo.toml`、`gelv/token`、`gelv/theme`、`themes/`、`assets/`、`docs/design`、`AGENTS.md`、`docs/roadmap.md`、`docs/todo.md`。`gelv/ui/Cargo.toml` 依赖：`gelv-token`、`gelv-theme`（路径）、`gpui = "=0.3.0"`、`gpui_platform = "=0.3.0"`、`serde_json`、`anyhow`、可选 `image`（仅 `test-support`）；dev：`gelv-ui`（自引用，开 `test-support`）、`trybuild`。`Cargo.lock` 随之更新（本任务写作用域）。字体不列文件名，运行时扫描 `assets/fonts/`（当前 7 族 13 个 TTF）；本任务已合入 main 的 Twemoji Mozilla / Noto Emoji 资产切换（merge 无冲突）。根 workspace 的 `gelv/*` glob 自动包含 `gelv/ui`。若要把版本锁进 workspace 依赖（M3 交接的提法），需要 lead 改根 `Cargo.toml`（本任务不碰）。
 
 ## 10. 公开 API 清单（与导出快照一致）
@@ -158,6 +161,7 @@
 - **`pub mod geometry`：** `Point { x, y }`、`Size { width, height }`、`Rect { origin, size }`（dp/f64；`new`、`right`、`bottom`、`inset`、`intersect`、`contains`）。
 - **`pub mod time`：** `Clock` trait、`SystemClock`、`ManualClock`。
 - **`pub mod box_model`：** `Box`（`new`、`width`、`height`、`padding`、`background`、`border`、`radius`、`clip`、`offset`、`child`、`children`）、`SizeRule::{fixed, Fixed(Token<Length>)}`。
+- **`pub mod text_input`：** `TextInputState`（`new` 多行 / `single_line`、`with_undo_limit`、`apply(EditCommand, Duration)`、`set_caret`、`set_selection`、`begin_composition`、`update_preedit`、`commit_composition`、`cancel_composition`、`blur`、`set_text`、`replace_text_with_history`、`begin_transaction`、`commit_transaction`、`abort_transaction`；读取 `text`、`len`、`is_empty`、`selection`、`caret`、`selected_text`、`version`、`selection_version`、`is_composing`、`composition`、`in_transaction`、`undo_depth`、`redo_depth`、`undo_limit`、`is_multiline`）、`Selection`（`new`、`anchor`、`focus`、`range`、`is_collapsed`）、`Composition`（`preedit`、`caret`、`range`）、`Motion`（`PrevGrapheme`、`NextGrapheme`、`PrevWord`、`NextWord`、`LineStart`、`LineEnd`、`DocumentStart`、`DocumentEnd`）、`EditCommand`（`InsertText`、`InsertNewline`、`Backspace`、`Delete`、`BackspaceWord`、`DeleteWord`、`Move`、`SelectAll`、`Copy`、`Cut`、`Paste`、`Undo`、`Redo`）、`EditOutcome`（`text_changed`、`selection_changed`、`composition_changed`、`version`、`selection`、`clipboard`）、常量 `UNDO_MERGE_INTERVAL`（500ms）与 `DEFAULT_UNDO_LIMIT`（100）。所有位置是 UTF-8 字节偏移并落在 grapheme 边界；不出现 GPUI 类型、裸样式或平台剪贴板调用。
 - **`pub mod testing`（仅 `#[cfg(feature = "test-support")]`）：** `repository_theme`、`repository_themes_dir`、`RenderCase`、`render_cases`、`RenderSession`、`RenderedCase`、`CapturedImage`、`GeometryReport`、`NodeGeometry`、`PhysicalGeometry`、`PixelRect`、`ImageDiff`、`diff_images`、`load_png`、`save_png`、`InputScript`、`InputStep`、`StepOutcome`、`InputReport`、`run_input_script`、`HoldReport`、`run_hold`。
 - **`Host`：** `Host::new(theme, scene)`、`with_app_scale(app_scale)`、`run() -> Result<(), UiError>`。
 - **`UiError`：** `message()`、`Display`、`Error`（适配层失败的可读描述；结构性主题错误用 `gelv_theme::ThemeError`，token 错误用 `gelv_token::TokenError`）。

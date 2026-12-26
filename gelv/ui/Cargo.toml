@@ -21,6 +21,8 @@ gelv-theme = { path = "../theme" }
 gpui = { version = "=0.3.0" }
 gpui_platform = { version = "=0.3.0" }
 serde_json = "1.0.157"
+# UAX #29 extended grapheme cluster 与词边界；文本输入编辑内核的纯逻辑依赖。
+unicode-segmentation = "1.14.0"
 # gpui 的 open_window 返回 anyhow::Result；适配层内部按同一个错误类型传递，不进入公开 API。
 anyhow = "1"
 # 仅在 test-support 特性下使用：保存/比对基准 PNG 与差异图。
