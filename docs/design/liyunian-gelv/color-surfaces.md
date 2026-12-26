@@ -52,7 +52,20 @@
 | color.selection.* | 文本选区背景与文字颜色 |
 | color.state.* | 中性表面的 hover/pressed 覆盖色等可复用状态层 |
 
-以上为必备角色组；每组至少覆盖被对应组件用到的具体角色。组件不得发明不在 token 文件里的颜色名。
+v0 的具体颜色角色键如下（`color.bg.*` 另见 §3.1，含 `disabled`）：
+
+- `color.bg.*`：canvas、surface、subtle、raised、overlay、modal、scrim、disabled；
+- `color.text.*`：primary、secondary、muted、disabled、inverse、onaccent、danger；
+- `color.border.*`：subtle、default、strong；
+- `color.focus.*`：ring、ringoffset；
+- `color.accent.*`：default、hover、pressed、onaccent；
+- `color.danger.*`：default、hover、pressed、on；
+- `color.warning.*`、`color.success.*`、`color.info.*`：各 default、on；
+- `color.selection.*`：background、text；
+- `color.state.*`：hover、pressed、selected、disabled（半透明状态层）；
+- `color.shadow.*`：contact、ambient。
+
+以上为 v0 的必备角色；组件不得发明不在主题登记里的颜色名，主题文件与角色清单按这份集合校验。
 
 ### 3.3 命名
 
