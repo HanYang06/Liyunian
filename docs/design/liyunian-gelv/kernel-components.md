@@ -18,7 +18,7 @@
 
 - 构造函数表达“它是什么”；链式方法表达“怎样”和“发生什么”；槽位表达“里面有什么”。
 - 变体、尺寸、语义状态用闭枚举/语义构造器；不接收裸颜色、裸字号、裸宽度、裸阴影。
-- 事件按动作命名：on_press、on_change、on_submit、on_select、on_dismiss、on_open_change。组件发类型化事件，不执行异步业务。
+- 事件按动作命名：on_press、on_change、on_submit、on_select、on_dismiss、on_open_change。组件发类型化事件，不执行异步业务。浮层的关闭请求遵循 [overlays.md](overlays.md) §6.2：组件设置了 on_dismiss 时只发 on_dismiss(reason)，否则发 on_open_change(false)；打开请求只走 on_open_change(true)。
 - 父层控制业务状态（value、selected、disabled、loading、error）；组件只保留短暂表现状态和显式交互句柄（TextInputState、ScrollState、浮层打开状态等）。
 
 ### 2.2 尺寸
@@ -179,11 +179,11 @@ default / hover / pressed / focus-visible / disabled / selected / loading / inva
 ### ListRow
 
 - 作用：列表/集合中的一行，用来排版条目内容并表达选中、激活。
-- 解剖：leading、title、description/meta、trailing 槽位；高度随内容或固定 token；文字默认省略号；选中状态由父层传入。
+- 解剖：leading、trailing 是命名槽位，放头像、图标或行内动作；title、description、meta 是纯文本字段，title 必需且是行名称来源，description 与 meta 默认单行省略；高度随内容或固定 token；选中状态由父层传入。
 - 状态：default、hover、selected、focus-visible、disabled。
-- 事件：on_press 或选择意图；是否可点、是否正在编辑由父层决定。在托管列表中行本身不重复建立 Tab 停靠点，由列表使用 roving focus。
+- 事件：on_press；行被激活（Enter/Space 或指针单击）时发出，选择与激活语义由应用映射为消息；是否可点、是否正在编辑由父层决定。在托管列表中行本身不重复建立 Tab 停靠点，由列表使用 roving focus。
 - 无障碍：单独可交互时是 button/listitem 等价语义；在列表内是 listitem，带选中状态；不允许没有动作的行显示可按压反馈。
-- 约束：这不是产品邮件行/项目行；业务行由它加自定义内容槽组合（若确需新槽，先证明是通用语义）。
+- 约束：这不是产品邮件行/项目行；业务行由它加 leading/trailing 内容或加产品行组合（若确需新槽，先证明是通用语义）。
 
 ### ScrollArea
 
@@ -195,8 +195,8 @@ default / hover / pressed / focus-visible / disabled / selected / loading / inva
 ### VirtualList
 
 - 作用：大列表的虚拟化容器，机制见 [scrolling.md](scrolling.md)。
-- 属性：count、稳定 key、item builder、固定或估计高度、overscan、活动/选中 key、滚动状态；支持 scroll_to_key/index。
-- 行为：只实现视口附近项；保留逻辑焦点与选中；可变高度测量修正但保持阅读锚点。
+- 属性：count、稳定 key、item builder、固定或估计高度、overscan、父层受控的选中 key（selected_key，用于 roving 焦点落点与集合语义）、滚动状态；支持 scroll_to_key/index。
+- 行为：只实现视口附近项；保留逻辑焦点与选中；可变高度测量修正但保持阅读锚点。活动项（roving 焦点）是按稳定 key 保留的组件内部短暂状态，不是父层属性，也不产生事件；方向键/Home/End 只移动活动项并滚入视野，Enter/Space 或指针单击调用行的 on_press 完成选择与激活。
 - 无障碍：list/listitem 集合语义、总数与当前索引；未实现项不丢计数。
 
 ### SplitPane
@@ -221,7 +221,7 @@ default / hover / pressed / focus-visible / disabled / selected / loading / inva
 
 - 作用：一组可执行动作的弹出列表。
 - 解剖：菜单项（label、可选图标、可选快捷键提示、禁用）、分隔线；点击外部/Esc 关闭；v0 只有单层菜单。
-- 事件：on_select(key)、on_open_change、on_dismiss；动作由应用处理，Menu 不执行命令。
+- 事件：on_select(key)、on_open_change、on_dismiss（关闭请求协议见 §2.1 与 [overlays.md](overlays.md) §6.2）；动作由应用处理，Menu 不执行命令。
 - 键盘：焦点进入菜单项，上下移动，Enter/Space 激活，Esc 关闭并归还，首字符 typeahead；跳过禁用项。
 - 无障碍：menu/menuitem 角色，expanded 状态在触发者；快捷键提示可读但不代替实际键处理。
 - 约束：仅动作，不放任意表单/大段内容（用 Popover）；不嵌套子菜单。
@@ -231,7 +231,7 @@ default / hover / pressed / focus-visible / disabled / selected / loading / inva
 - 作用：锚定在触发元素旁的非模态浮层容器，承载任意内容。
 - 属性：锚点/触发者、内容槽位、首选位置、是否点击外部关闭、是否聚焦内容；没有独立外观变体，使用 Surface + elevation.overlay。
 - 行为：Esc 关闭；外部点击按策略；不设遮罩、不做焦点陷阱；关闭后焦点回触发者（若之前在内）。
-- 事件：on_open_change、on_dismiss(reason)。
+- 事件：on_open_change、on_dismiss(reason)（关闭请求协议见 §2.1 与 [overlays.md](overlays.md) §6.2）。
 - 无障碍：触发者暴露 expanded/controls 关系；内容有语义；不以 Popover 代替必须模态的操作。
 
 ### Dialog
@@ -239,7 +239,7 @@ default / hover / pressed / focus-visible / disabled / selected / loading / inva
 - 作用：模态确认、设置或需要独占上下文的短任务。
 - 解剖：可访问标题（必需）、可选描述、内容区、actions 区、可选关闭按钮；尺寸用语义档位。宽度受视口约束，长内容滚动；操作区留在视野内。
 - 行为：模态（遮罩、焦点陷阱、背景 inert、Esc 可关闭），初始焦点为声明项或第一个可交互项，关闭后回触发者。点击遮罩是否关闭可配置，危险确认默认不因误点关闭。
-- 事件：on_open_change、on_dismiss(reason)；actions 中的按钮自行发事件。加载中禁止重复提交但不要销毁焦点。
+- 事件：on_open_change、on_dismiss(reason)（关闭请求协议见 §2.1 与 [overlays.md](overlays.md) §6.2）；actions 中的按钮自行发事件。加载中禁止重复提交但不要销毁焦点。
 - 无障碍：dialog 角色与模态语义；名称来自标题，描述来自可选描述；焦点循环正确。
 - 约束：不用于简单轻量提示（用 Toast/Tooltip/Menu）；不在 Dialog 里塞完整页面；嵌套模态要谨慎并仍遵守栈规则。
 

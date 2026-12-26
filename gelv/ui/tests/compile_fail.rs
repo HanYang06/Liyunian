@@ -19,5 +19,8 @@ fn api_sealing_compile_failures_hold() {
     cases.compile_fail("tests/ui/fail_raw_radius.rs");
     cases.compile_fail("tests/ui/fail_raw_size.rs");
     cases.compile_fail("tests/ui/fail_raw_border.rs");
+    cases.compile_fail("tests/ui/fail_raw_min_width.rs");
+    cases.compile_fail("tests/ui/fail_raw_margin.rs");
+    cases.compile_fail("tests/ui/fail_raw_fill_weight.rs");
     cases.pass("tests/ui/pass_box_public_api.rs");
 }
