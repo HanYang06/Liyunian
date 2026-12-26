@@ -21,9 +21,13 @@ fn src_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")
 }
 
+/// 读取公共源文件并统一成 LF：仓库在 Windows 上检出可能是 CRLF，而快照/门控断言按文本比较，
+/// 不能让换行风格影响守卫结果（main 合并后实跑暴露：worktree 是 LF、主检出是 CRLF）。
 fn read_public_file(name: &str) -> String {
     let path = src_dir().join(name);
-    fs::read_to_string(&path).unwrap_or_else(|error| panic!("读取公共源文件 {name} 失败: {error}"))
+    let text = fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("读取公共源文件 {name} 失败: {error}"));
+    text.replace("\r\n", "\n")
 }
 
 /// 公共 API 所在的源文件清单；新增公开模块时必须把文件加进来。
