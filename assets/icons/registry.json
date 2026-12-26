@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 1,
+  "canvas": {
+    "width": 24,
+    "height": 24,
+    "viewBox": "0 0 24 24",
+    "contentArea": {
+      "x": 2,
+      "y": 2,
+      "width": 20,
+      "height": 20
+    }
+  },
+  "stroke": {
+    "width": 2,
+    "cap": "round",
+    "join": "round",
+    "color": "currentColor"
+  },
+  "license": {
+    "status": "pending",
+    "basis": "repository",
+    "note": "图标资产为原创作品，随仓库许可发布；仓库开源协议尚待项目作者选定，因此只登记待定状态、不填具体协议名，协议确定后统一补写。"
+  },
+  "icons": [
+    {
+      "name": "check",
+      "description": "勾选、已选中",
+      "source": "src/check.svg",
+      "origin": "原创，为理与念绘制",
+      "license": "随仓库许可；开源协议待项目作者选定（待定）",
+      "aliases": []
+    },
+    {
+      "name": "minus",
+      "description": "部分选中、移除",
+      "source": "src/minus.svg",
+      "origin": "原创，为理与念绘制",
+      "license": "随仓库许可；开源协议待项目作者选定（待定）",
+      "aliases": []
+    },
+    {
+      "name": "close",
+      "description": "关闭、清除、取消",
+      "source": "src/close.svg",
+      "origin": "原创，为理与念绘制",
+      "license": "随仓库许可；开源协议待项目作者选定（待定）",
+      "aliases": []
+    },
+    {
+      "name": "search",
+      "description": "搜索",
+      "source": "src/search.svg",
+      "origin": "原创，为理与念绘制",
+      "license": "随仓库许可；开源协议待项目作者选定（待定）",
+      "aliases": []
+    },
+    {
+      "name": "plus",
+      "description": "添加、增加",
+      "source": "src/plus.svg",
+      "origin": "原创，为理与念绘制",
+      "license": "随仓库许可；开源协议待项目作者选定（待定）",
+      "aliases": []
+    },
+    {
+      "name": "more-horizontal",
+      "description": "更多操作",
+      "source": "src/more-horizontal.svg",
+      "origin": "原创，为理与念绘制",
+      "license": "随仓库许可；开源协议待项目作者选定（待定）",
+      "aliases": []
+    },
+    {
+      "name": "chevron-down",
+      "description": "向下、展开",
+      "source": "src/chevron-down.svg",
+      "origin": "原创，为理与念绘制",
+      "license": "随仓库许可；开源协议待项目作者选定（待定）",
+      "aliases": []
+    },
+    {
+      "name": "chevron-up",
+      "description": "向上、折叠",
+      "source": "src/chevron-up.svg",
+      "origin": "原创，为理与念绘制",
+      "license": "随仓库许可；开源协议待项目作者选定（待定）",
+      "aliases": []
+    },
+    {
+      "name": "chevron-left",
+      "description": "向左",
+      "source": "src/chevron-left.svg",
+      "origin": "原创，为理与念绘制",
+      "license": "随仓库许可；开源协议待项目作者选定（待定）",
+      "aliases": []
+    },
+    {
+      "name": "chevron-right",
+      "description": "向右",
+      "source": "src/chevron-right.svg",
+      "origin": "原创，为理与念绘制",
+      "license": "随仓库许可；开源协议待项目作者选定（待定）",
+      "aliases": []
+    },
+    {
+      "name": "info",
+      "description": "信息提示",
+      "source": "src/info.svg",
+      "origin": "原创，为理与念绘制",
+      "license": "随仓库许可；开源协议待项目作者选定（待定）",
+      "aliases": []
+    },
+    {
+      "name": "success",
+      "description": "成功、已完成",
+      "source": "src/success.svg",
+      "origin": "原创，为理与念绘制",
+      "license": "随仓库许可；开源协议待项目作者选定（待定）",
+      "aliases": []
+    },
+    {
+      "name": "warning",
+      "description": "警告",
+      "source": "src/warning.svg",
+      "origin": "原创，为理与念绘制",
+      "license": "随仓库许可；开源协议待项目作者选定（待定）",
+      "aliases": []
+    },
+    {
+      "name": "error",
+      "description": "错误、失败",
+      "source": "src/error.svg",
+      "origin": "原创，为理与念绘制",
+      "license": "随仓库许可；开源协议待项目作者选定（待定）",
+      "aliases": []
+    }
+  ]
+}

@@ -8,7 +8,7 @@
 
 已经有的：
 
-- 设计文档：`docs/design/liyunian-gelv/` 下的 19 份，覆盖 Token 运行时、主题度量、盒模型/布局/排版/文本输入、颜色/抬升、焦点/无障碍/浮层/滚动/动效、内核组件和工程基座。
+- 设计文档：`docs/design/liyunian-gelv/` 下的 25 份，覆盖 Token 运行时、主题度量、盒模型/布局/排版/文本输入、颜色/抬升、焦点/无障碍/浮层/滚动/动效、内核组件、工程基座，以及图标集、图像资源、字段框架、RadioGroup、Listbox、Toast 六份组件规格。
 - Token 核：`gelv/token/` 里的标量部分已经能用。key 语法、`RawValue`、JSON/TOML adapter、`SourceToken`、`Token<T>`、引用解析、`TokenStore`、`ThemeSnapshot`、`DemandSet`、错误模型，以及 Color、Length、Number、Duration、Easing、FontWeight、FontFamily 七种转换器都在，tokens.md §9 的运行时条款有自动化测试，标准 Cargo 检查通过。
 - 一批初始数值只写在文档里，还没进主题文件：`space.*`、`size.*`、`radius.*`、`border.*`、排版角色、动效时长与曲线、`layer.*`、`layout.*` 断点、`opacity.*`。其中 `border.hairline` 表示最细可见线，由渲染适配层按 1 物理像素解释，不进 KV 文件。
 - 仓库是标准 Cargo workspace：根 `Cargo.toml` 是 `Liyunian` 入口包与 workspace 根，成员是 `gelv/*`；Rust 1.99、edition 2024。
@@ -129,7 +129,7 @@ M1.5 的复合值契约是 M2 复合主题与 M3 之前的硬前置，先定下 
 
 每批同时产出：陈列室条目（全部变体、状态、四主题、四缩放、长中文）、截图与几何基线、无障碍语义树快照、事件与键盘测试。分批只是施工上的先后，不代表可以提前开业务页面：内核组件和陈列室补齐后（M6）才写业务页面。
 
-进入对应批次前还要补几份设计件：图标集规格与来源、字段框架、RadioGroup、Listbox、Toast 队列与宿主、图片解码与资源策略。它们现在散落在内核组件文档与子系统的引用里，没有独立规格。
+组件前置规格已经独立成文：`icon-set.md`、`image-assets.md`、`field-framework.md`、`radio-group.md`、`listbox.md`、`toast.md`，实现各批次时按它们执行。
 
 ## M6 · 集成样例与业务页面
 
