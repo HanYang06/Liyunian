@@ -1,0 +1,10 @@
+# M4 字体前置：GPUI 0.3.0 下 COLR 彩色 emoji 的一次性实验工作区。
+# 自带 [workspace]，不加入仓库根 workspace，也不改根 Cargo.toml / Cargo.lock。
+[workspace]
+resolver = "3"
+members = ["probe"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+publish = false

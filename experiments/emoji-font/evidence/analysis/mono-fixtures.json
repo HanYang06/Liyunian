@@ -1,0 +1,406 @@
+{
+  "scenario": "mono-fixtures",
+  "os": "windows",
+  "gpui": "0.3.0",
+  "font_family_primary": "Noto Emoji",
+  "window": {
+    "bounds": "Bounds { origin: Point { x: 268px, y: 90.4px }, size: Size { 1000px × 660px } }",
+    "viewport": "Size { 1000px × 660px }",
+    "scale_factor": 1.25
+  },
+  "noto_font_names_visible": [
+    "Noto Color Emoji",
+    "Noto Emoji",
+    "Noto Sans SC",
+    "Noto Serif SC"
+  ],
+  "font_files": [
+    {
+      "file": "Noto-COLRv1.ttf",
+      "expected_family": "Noto Color Emoji",
+      "bytes": 5038236
+    },
+    {
+      "file": "NotoEmoji-Regular.ttf",
+      "expected_family": "Noto Emoji",
+      "bytes": 886936
+    },
+    {
+      "file": "Twemoji.Mozilla.ttf",
+      "expected_family": "Twemoji Mozilla",
+      "bytes": 1474284
+    }
+  ],
+  "screenshot": "evidence/screenshots/mono-fixtures.png",
+  "image": {
+    "width": 1250,
+    "height": 825
+  },
+  "save_ok": true,
+  "rows": [
+    {
+      "text": "❤️",
+      "family": "Noto Emoji",
+      "fallbacks": [
+        "Noto Color Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 25.390625,
+      "ascent": 18.5546875,
+      "descent": 4.8828125,
+      "runs": [
+        {
+          "family": "Noto Emoji",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 170,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "⚠️",
+      "family": "Noto Emoji",
+      "fallbacks": [
+        "Noto Color Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 25.390625,
+      "ascent": 18.5546875,
+      "descent": 4.8828125,
+      "runs": [
+        {
+          "family": "Noto Emoji",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 114,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "☀️",
+      "family": "Noto Emoji",
+      "fallbacks": [
+        "Noto Color Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 25.390625,
+      "ascent": 18.5546875,
+      "descent": 4.8828125,
+      "runs": [
+        {
+          "family": "Noto Emoji",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 61,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "1️⃣",
+      "family": "Noto Emoji",
+      "fallbacks": [
+        "Noto Color Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 25.390625,
+      "ascent": 18.5546875,
+      "descent": 4.8828125,
+      "runs": [
+        {
+          "family": "Noto Emoji",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 1550,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "🇨🇳",
+      "family": "Noto Emoji",
+      "fallbacks": [
+        "Noto Color Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 25.390625,
+      "ascent": 18.5546875,
+      "descent": 4.8828125,
+      "runs": [
+        {
+          "family": "Noto Emoji",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 1673,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "👍🏽",
+      "family": "Noto Emoji",
+      "fallbacks": [
+        "Noto Color Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 25.390625,
+      "ascent": 18.5546875,
+      "descent": 4.8828125,
+      "runs": [
+        {
+          "family": "Noto Emoji",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 578,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "👨‍👩‍👧‍👦",
+      "family": "Noto Emoji",
+      "fallbacks": [
+        "Noto Color Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 25.390625,
+      "ascent": 18.5546875,
+      "descent": 4.8828125,
+      "runs": [
+        {
+          "family": "Noto Emoji",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 1486,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "🧑‍💻",
+      "family": "Noto Emoji",
+      "fallbacks": [
+        "Noto Color Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 25.390625,
+      "ascent": 18.5546875,
+      "descent": 4.8828125,
+      "runs": [
+        {
+          "family": "Noto Emoji",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 1455,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "⭐",
+      "family": "Noto Emoji",
+      "fallbacks": [
+        "Noto Color Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 25.390625,
+      "ascent": 18.5546875,
+      "descent": 4.8828125,
+      "runs": [
+        {
+          "family": "Noto Emoji",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 184,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "✅",
+      "family": "Noto Emoji",
+      "fallbacks": [
+        "Noto Color Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 25.390625,
+      "ascent": 18.5546875,
+      "descent": 4.8828125,
+      "runs": [
+        {
+          "family": "Noto Emoji",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 145,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "❌",
+      "family": "Noto Emoji",
+      "fallbacks": [
+        "Noto Color Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 25.390625,
+      "ascent": 18.5546875,
+      "descent": 4.8828125,
+      "runs": [
+        {
+          "family": "Noto Emoji",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 163,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "✓",
+      "family": "Noto Emoji",
+      "fallbacks": [
+        "Noto Color Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 9.765625,
+      "ascent": 18.5546875,
+      "descent": 4.8828125,
+      "runs": [
+        {
+          "family": "Noto Emoji",
+          "glyph_count": 1,
+          "tofu_glyphs": 1,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 0,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "❤",
+      "family": "Noto Emoji",
+      "fallbacks": [
+        "Noto Color Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 25.390625,
+      "ascent": 18.5546875,
+      "descent": 4.8828125,
+      "runs": [
+        {
+          "family": "Noto Emoji",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 170,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": false
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

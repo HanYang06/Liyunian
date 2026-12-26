@@ -37,7 +37,7 @@
 - 字距调整（kerning）与常用连字按塑形引擎的默认结果开启；禁用某个特性必须由排版角色或局部显式设置，不靠全局关闭。
 - 随应用打包的字体不能依赖系统回退：Windows 的 DirectWrite 回退只查询系统字体集合，经 `add_fonts` 注册的打包字体只能作为主字体被选中。排版层因此按脚本与字形覆盖在 `FontStack` 中定位打包字体，把它作为该文本段的主字体分段塑形，再把各段结果组成行；系统字体只作为最终缺字兜底，不承担主题指定的回退角色。栈的顺序仍是主题定义的语义顺序。
 - Emoji 呈现序列优先于文字回退：`Emoji_Presentation=Yes` 的字符、带 `U+FE0F` 的序列、keycap 序列、区域指示符对、肤色修饰符序列与含 `U+200D` 的 ZWJ 序列，作为一个用户感知字符整体先路由到 `font.emoji` 的字体栈解析；不拆分，也不被 Inter 等 UI 字体里的单色同名字形抢先命中。默认文字呈现的符号（如不带 VS16 的 `❤`、`✓`）仍走 UI 或 Mono 字体。
-- 彩色 emoji 只使用底座能实际绘制的彩色字形格式（如 COLRv1）。CBDT/CBLC 位图彩色字形在 GPUI 0.3.0 的 DirectWrite 路径上不产生墨迹，不能作为可用的彩色来源；排版层按 `font.emoji` 顺序选择字体时跳过无法光栅化成字形的字体，继续回退到单色 emoji 字体（当前打包的 Noto Emoji），emoji 不以空白或缺字方框呈现。彩色格式的最终字体在验证字形覆盖与许可后确定。
+- 彩色 emoji 只使用底座能实际绘制的彩色字形格式。当前打包的彩色来源是 Twemoji Mozilla 0.7.0（COLRv0；字体构建代码 Apache-2.0、Twemoji 图形 CC-BY 4.0，发布须随附署名与许可文本）。GPUI 0.3.0 的 DirectWrite 路径能绘制 COLRv0，不能绘制 COLRv1 paint（`Noto-COLRv1.ttf` 已实测无墨迹）与 CBDT/CBLC 位图彩色字形（不产生墨迹），这两类不能作为当前可用的彩色来源。Twemoji Mozilla 覆盖的 emoji 画成彩色；它不覆盖的较新 emoji 与 keycap 序列按 `font.emoji` 的顺序显式回退到 Noto Emoji 单色（GPUI 下 `1️⃣` 即走该回退），emoji 不以空白或缺字方框呈现。emoji 呈现序列的字体运行固定用 400 字重，避免 DirectWrite 对单字面字体模拟加粗。更换彩色 emoji 字体或渲染后端前，须重新实测字形覆盖、可绘制性与许可/署名义务，再更新本条款、主题链与记录。
 
 ## 3. 排版角色与 token
 

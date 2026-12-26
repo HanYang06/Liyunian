@@ -599,10 +599,13 @@ pub fn typography_roles_from_doc() -> Vec<(String, f64, f64, u16, bool)> {
     roles
 }
 
-/// 从字体选型记录 §9 的 CSS 块抽取三条 `font.*` 回退链。
+/// 从 emoji 资产切换记录 §5 的 CSS 块抽取三条 `font.*` 回退链（当前真值）。
+///
+/// 历史字体选型记录 `2026-12-26-font-selection.md` §9 保留原结论，不再作为当前链的核对依据；
+/// 资产切换记录 §5 取代它，并写明取代关系。
 pub fn documented_font_stacks() -> BTreeMap<String, Vec<String>> {
-    let note = notes_doc("2026-12-26-font-selection.md");
-    let block = fenced_block(&note, "## 9. CSS / token 建议写法", "```css");
+    let note = notes_doc("2026-12-26-emoji-asset-switch.md");
+    let block = fenced_block(&note, "## 5. 三条最终字体链（落盘值）", "```css");
     let mut stacks = BTreeMap::new();
     for line in block.lines() {
         let trimmed = line.trim();

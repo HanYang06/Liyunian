@@ -1,0 +1,412 @@
+{
+  "scenario": "twemoji-fixtures",
+  "os": "windows",
+  "gpui": "0.3.0",
+  "font_family_primary": "Twemoji Mozilla",
+  "window": {
+    "bounds": "Bounds { origin: Point { x: 268px, y: 90.4px }, size: Size { 1000px × 660px } }",
+    "viewport": "Size { 1000px × 660px }",
+    "scale_factor": 1.25
+  },
+  "noto_font_names_visible": [
+    "Noto Color Emoji",
+    "Noto Emoji",
+    "Noto Sans SC",
+    "Noto Serif SC"
+  ],
+  "font_files": [
+    {
+      "file": "Noto-COLRv1.ttf",
+      "expected_family": "Noto Color Emoji",
+      "bytes": 5038236
+    },
+    {
+      "file": "NotoEmoji-Regular.ttf",
+      "expected_family": "Noto Emoji",
+      "bytes": 886936
+    },
+    {
+      "file": "Twemoji.Mozilla.ttf",
+      "expected_family": "Twemoji Mozilla",
+      "bytes": 1474284
+    }
+  ],
+  "screenshot": "evidence/screenshots/twemoji-fixtures.png",
+  "image": {
+    "width": 1250,
+    "height": 825
+  },
+  "save_ok": true,
+  "rows": [
+    {
+      "text": "❤️",
+      "family": "Twemoji Mozilla",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 20.0,
+      "ascent": 19.296875,
+      "descent": 2.5,
+      "runs": [
+        {
+          "family": "Twemoji Mozilla",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": true,
+          "glyphs": [
+            {
+              "id": 167,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "⚠️",
+      "family": "Twemoji Mozilla",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 20.0,
+      "ascent": 19.296875,
+      "descent": 2.5,
+      "runs": [
+        {
+          "family": "Twemoji Mozilla",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": true,
+          "glyphs": [
+            {
+              "id": 111,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "☀️",
+      "family": "Twemoji Mozilla",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 20.0,
+      "ascent": 19.296875,
+      "descent": 2.5,
+      "runs": [
+        {
+          "family": "Twemoji Mozilla",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": true,
+          "glyphs": [
+            {
+              "id": 58,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "1️⃣",
+      "family": "Twemoji Mozilla",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 40.0,
+      "ascent": 19.296875,
+      "descent": 2.5,
+      "runs": [
+        {
+          "family": "Twemoji Mozilla",
+          "glyph_count": 2,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 6,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": false
+            },
+            {
+              "id": 20,
+              "byte_index": 0,
+              "x": 20.0,
+              "is_emoji": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "🇨🇳",
+      "family": "Twemoji Mozilla",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 20.0,
+      "ascent": 19.296875,
+      "descent": 2.5,
+      "runs": [
+        {
+          "family": "Twemoji Mozilla",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": true,
+          "glyphs": [
+            {
+              "id": 1830,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "👍🏽",
+      "family": "Twemoji Mozilla",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 20.0,
+      "ascent": 19.296875,
+      "descent": 2.5,
+      "runs": [
+        {
+          "family": "Twemoji Mozilla",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": true,
+          "glyphs": [
+            {
+              "id": 5137,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "👨‍👩‍👧‍👦",
+      "family": "Twemoji Mozilla",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 20.0,
+      "ascent": 19.296875,
+      "descent": 2.5,
+      "runs": [
+        {
+          "family": "Twemoji Mozilla",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": true,
+          "glyphs": [
+            {
+              "id": 6000,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "🧑‍💻",
+      "family": "Twemoji Mozilla",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 20.0,
+      "ascent": 19.296875,
+      "descent": 2.5,
+      "runs": [
+        {
+          "family": "Twemoji Mozilla",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": true,
+          "glyphs": [
+            {
+              "id": 11735,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "⭐",
+      "family": "Twemoji Mozilla",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 20.0,
+      "ascent": 19.296875,
+      "descent": 2.5,
+      "runs": [
+        {
+          "family": "Twemoji Mozilla",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": true,
+          "glyphs": [
+            {
+              "id": 181,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "✅",
+      "family": "Twemoji Mozilla",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 20.0,
+      "ascent": 19.296875,
+      "descent": 2.5,
+      "runs": [
+        {
+          "family": "Twemoji Mozilla",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": true,
+          "glyphs": [
+            {
+              "id": 142,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "❌",
+      "family": "Twemoji Mozilla",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 20.0,
+      "ascent": 19.296875,
+      "descent": 2.5,
+      "runs": [
+        {
+          "family": "Twemoji Mozilla",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": true,
+          "glyphs": [
+            {
+              "id": 160,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "✓",
+      "family": "Twemoji Mozilla",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 20.0,
+      "ascent": 21.58203125,
+      "descent": 5.01953125,
+      "runs": [
+        {
+          "family": "<unknown>",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": false,
+          "glyphs": [
+            {
+              "id": 16272,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "text": "❤",
+      "family": "Twemoji Mozilla",
+      "fallbacks": [
+        "Noto Emoji"
+      ],
+      "size_px": 20.0,
+      "weight": 400.0,
+      "width": 20.0,
+      "ascent": 19.296875,
+      "descent": 2.5,
+      "runs": [
+        {
+          "family": "Twemoji Mozilla",
+          "glyph_count": 1,
+          "tofu_glyphs": 0,
+          "any_is_emoji": true,
+          "glyphs": [
+            {
+              "id": 167,
+              "byte_index": 0,
+              "x": 0.0,
+              "is_emoji": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
