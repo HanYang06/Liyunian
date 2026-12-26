@@ -587,9 +587,9 @@ fn elevation_recipes_match_base_css_snapshot_and_manifest() {
     }
 }
 
-/// 字体回退链与字体选型记录 §9 / 字体资产：顺序、打包字体存在性、许可证文本与权重文件。
+/// 字体回退链与 emoji 资产切换记录 §5 / 字体资产：顺序、打包字体存在性、许可证文本与权重文件。
 #[test]
-fn font_stacks_match_selection_note_and_asset_licenses() {
+fn font_stacks_match_asset_switch_note_and_asset_licenses() {
     let base_decls = declarations(&read_file(themes_dir().join("base.css")));
     let documented = documented_font_stacks();
     let catalog = real_catalog();
@@ -602,7 +602,7 @@ fn font_stacks_match_selection_note_and_asset_licenses() {
         let css_stack = parse_font_stack(css_value);
         assert_eq!(
             &css_stack, expected,
-            "{key}: base.css vs font selection note"
+            "{key}: base.css vs emoji asset switch note"
         );
         let manifest_stack = match light
             .manifest()
@@ -615,7 +615,7 @@ fn font_stacks_match_selection_note_and_asset_licenses() {
         };
         assert_eq!(
             &manifest_stack, expected,
-            "{key}: manifest vs font selection note"
+            "{key}: manifest vs emoji asset switch note"
         );
         let snapshot = light.snapshot().get(Token::<FontStack>::new(leaked(key)));
         let snapshot_names: Vec<String> = snapshot
@@ -625,7 +625,7 @@ fn font_stacks_match_selection_note_and_asset_licenses() {
             .collect();
         assert_eq!(
             &snapshot_names, expected,
-            "{key}: snapshot vs font selection note"
+            "{key}: snapshot vs emoji asset switch note"
         );
         let unique: BTreeSet<&String> = expected.iter().collect();
         assert_eq!(
@@ -648,8 +648,8 @@ fn font_stacks_match_selection_note_and_asset_licenses() {
     let ui = &documented["font.ui"];
     let mono = &documented["font.mono"];
     let emoji = &documented["font.emoji"];
-    assert_eq!((ui.len(), mono.len(), emoji.len()), (11, 12, 9));
-    let ui_prefix: Vec<&str> = ui[..6].iter().map(String::as_str).collect();
+    assert_eq!((ui.len(), mono.len(), emoji.len()), (10, 11, 9));
+    let ui_prefix: Vec<&str> = ui[..5].iter().map(String::as_str).collect();
     assert_eq!(
         ui_prefix,
         vec![
@@ -657,11 +657,10 @@ fn font_stacks_match_selection_note_and_asset_licenses() {
             "Noto Sans SC",
             "Noto Sans Math",
             "Noto Sans Symbols 2",
-            "Noto Color Emoji",
             "Noto Emoji",
         ]
     );
-    let mono_prefix: Vec<&str> = mono[..6].iter().map(String::as_str).collect();
+    let mono_prefix: Vec<&str> = mono[..5].iter().map(String::as_str).collect();
     assert_eq!(
         mono_prefix,
         vec![
@@ -669,7 +668,6 @@ fn font_stacks_match_selection_note_and_asset_licenses() {
             "Noto Sans SC",
             "Noto Sans Math",
             "Noto Sans Symbols 2",
-            "Noto Color Emoji",
             "Noto Emoji",
         ]
     );
@@ -677,7 +675,7 @@ fn font_stacks_match_selection_note_and_asset_licenses() {
     assert_eq!(
         emoji_prefix,
         vec![
-            "Noto Color Emoji",
+            "Twemoji Mozilla",
             "Noto Emoji",
             "Noto Sans Symbols 2",
             "Noto Sans Math",
@@ -694,7 +692,7 @@ fn font_stacks_match_selection_note_and_asset_licenses() {
         "Noto Sans SC",
         "Noto Sans Math",
         "Noto Sans Symbols 2",
-        "Noto Color Emoji",
+        "Twemoji Mozilla",
         "Noto Emoji",
         "JetBrains Mono",
     ];
@@ -724,14 +722,15 @@ fn font_stacks_match_selection_note_and_asset_licenses() {
         );
     }
 
-    // 字体资产：每个打包族都有字体文件与 OFL 1.1 许可证；系统回退族没有被打包成资产。
+    // 字体资产：每个打包族都有字体文件与许可证文本（OFL 1.1，或 Twemoji 的 Apache-2.0 + CC-BY-4.0）；
+    // 系统回退族没有被打包成资产。
     let assets = repo_root().join("assets").join("fonts");
     let asset_map = [
         ("Inter", "inter", 3_usize),
         ("Noto Sans SC", "noto-sans-sc", 3),
         ("Noto Sans Math", "noto-sans-math", 1),
         ("Noto Sans Symbols 2", "noto-sans-symbols-2", 1),
-        ("Noto Color Emoji", "noto-color-emoji", 1),
+        ("Twemoji Mozilla", "twemoji-mozilla", 1),
         ("Noto Emoji", "noto-emoji", 1),
         ("JetBrains Mono", "jetbrains-mono", 3),
     ];
@@ -747,7 +746,7 @@ fn font_stacks_match_selection_note_and_asset_licenses() {
             dir.display()
         );
         let mut ttf_files = Vec::new();
-        let mut license_ok = false;
+        let mut text_files: BTreeMap<String, String> = BTreeMap::new();
         for entry in std::fs::read_dir(&dir).expect("asset dir readable") {
             let path = entry.expect("dir entry").path();
             let file_name = path
@@ -775,14 +774,8 @@ fn font_stacks_match_selection_note_and_asset_licenses() {
                 );
                 ttf_files.push(file_name);
                 total_font_files += 1;
-            } else if file_name == "LICENSE.txt" || file_name == "OFL.txt" {
-                let text = read_file(&path).to_ascii_lowercase();
-                assert!(
-                    text.contains("open font license") && text.contains("1.1"),
-                    "{family}: {} must carry the OFL 1.1 license text",
-                    path.display()
-                );
-                license_ok = true;
+            } else if matches!(extension, Some("txt" | "md")) {
+                text_files.insert(file_name, read_file(&path));
             }
         }
         assert_eq!(
@@ -790,17 +783,70 @@ fn font_stacks_match_selection_note_and_asset_licenses() {
             expected_ttf,
             "{family}: expected {expected_ttf} TTF files, got {ttf_files:?}"
         );
-        assert!(
-            license_ok,
-            "{family}: missing OFL/License file in {}",
-            dir.display()
-        );
-        if family == "Noto Color Emoji" {
-            let authors = dir.join("AUTHORS");
-            assert!(authors.is_file(), "Noto Color Emoji keeps its AUTHORS file");
-            assert_ne!(read_file(&authors).trim(), "");
+        if family == "Twemoji Mozilla" {
+            // Twemoji Mozilla 不是 OFL 字体：构建代码 Apache-2.0、图形 CC-BY 4.0，必须随附署名与两份完整许可。
+            let license = text_files
+                .get("LICENSE.md")
+                .unwrap_or_else(|| panic!("{family}: missing LICENSE.md in {}", dir.display()));
+            assert!(
+                license.contains("Apache License, Version 2.0"),
+                "{family}: LICENSE.md must carry the Apache-2.0 code notice"
+            );
+            assert!(
+                license.contains("CC-BY-4.0") && license.contains("Attribution 4.0 International"),
+                "{family}: LICENSE.md must carry the CC-BY-4.0 visual design notice"
+            );
+            let apache = text_files
+                .get("Apache-2.0.txt")
+                .unwrap_or_else(|| panic!("{family}: missing full Apache-2.0.txt text"));
+            assert!(
+                apache.contains("Apache License") && apache.contains("Version 2.0, January 2004"),
+                "{family}: Apache-2.0.txt must carry the full Apache License 2.0 text"
+            );
+            let cc_by = text_files
+                .get("CC-BY-4.0.txt")
+                .unwrap_or_else(|| panic!("{family}: missing full CC-BY-4.0.txt text"));
+            assert!(
+                cc_by.contains("Attribution 4.0 International")
+                    && cc_by.contains("Creative Commons"),
+                "{family}: CC-BY-4.0.txt must carry the full CC BY 4.0 legal code"
+            );
+            let attribution = text_files
+                .get("ATTRIBUTION.md")
+                .unwrap_or_else(|| panic!("{family}: missing ATTRIBUTION.md"));
+            assert!(
+                attribution.contains("Twemoji")
+                    && attribution.contains("CC BY 4.0")
+                    && attribution.contains("Apache License"),
+                "{family}: ATTRIBUTION.md must name Twemoji, CC BY 4.0 and Apache-2.0"
+            );
+            assert!(
+                !text_files.contains_key("OFL.txt") && !text_files.contains_key("LICENSE.txt"),
+                "{family}: Twemoji Mozilla is not OFL-licensed"
+            );
+        } else {
+            let mut license_ok = false;
+            for (file_name, text) in &text_files {
+                if file_name == "LICENSE.txt" || file_name == "OFL.txt" {
+                    let lower = text.to_ascii_lowercase();
+                    assert!(
+                        lower.contains("open font license") && lower.contains("1.1"),
+                        "{family}: {file_name} must carry the OFL 1.1 license text"
+                    );
+                    license_ok = true;
+                }
+            }
+            assert!(
+                license_ok,
+                "{family}: missing OFL license file in {}",
+                dir.display()
+            );
         }
     }
+    assert!(
+        !assets.join("noto-color-emoji").exists(),
+        "Noto Color Emoji (CBDT/CBLC) must not ship: GPUI 0.3.0 cannot rasterize it"
+    );
     assert_eq!(
         total_font_files, 13,
         "expected 13 bundled TTF files in total"

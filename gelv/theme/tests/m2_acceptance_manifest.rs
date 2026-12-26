@@ -268,7 +268,7 @@ fn manifest_schema_order_roles_values_and_snapshot_agreement() {
             "{profile}: font-family is not used by the standard inventory"
         );
 
-        // font-stack 三类：形态与字体选型记录一致。
+        // font-stack 三类：形态与 emoji 资产切换记录 §5 一致。
         for (key, expected_families) in &documented_fonts {
             let token = manifest
                 .token(key)
