@@ -264,6 +264,9 @@ fn merge_sources(sources: &[SourceToken]) -> Result<RawTable, TokenError> {
             };
             let mut token_error =
                 TokenError::new(stage, error.message().to_owned()).with_source(source.id());
+            if let Some(key) = error.key() {
+                token_error = token_error.with_key(key.to_owned());
+            }
             if let Some(position) = error.position() {
                 token_error = token_error.with_location(position.to_owned());
             }

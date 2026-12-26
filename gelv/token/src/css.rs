@@ -271,38 +271,47 @@ impl Parser {
                 ),
             ));
         }
-        self.skip_trivia()?;
+        let key = name.replace('-', ".");
+        self.skip_trivia()
+            .map_err(|error| error.with_key(key.as_str()))?;
         let colon_pos = self.position();
         if self.peek() != Some(':') {
             return Err(Self::error(
                 colon_pos,
                 format!("expected `:` after declaration name `--{name}`"),
-            ));
+            )
+            .with_key(key));
         }
         self.bump();
-        self.skip_trivia()?;
+        self.skip_trivia()
+            .map_err(|error| error.with_key(key.as_str()))?;
         if matches!(self.peek(), None | Some(';' | '}')) {
             return Err(Self::error(
                 self.position(),
                 format!("declaration `--{name}` is missing a value"),
-            ));
+            )
+            .with_key(key));
         }
-        let value = self.parse_value()?;
-        self.skip_trivia()?;
+        let value = self
+            .parse_value()
+            .map_err(|error| error.with_key(key.as_str()))?;
+        self.skip_trivia()
+            .map_err(|error| error.with_key(key.as_str()))?;
         let semi_pos = self.position();
         if self.peek() != Some(';') {
             return Err(Self::error(
                 semi_pos,
                 format!("declaration `--{name}` must end with `;`"),
-            ));
+            )
+            .with_key(key));
         }
         self.bump();
-        let key = name.replace('-', ".");
         if !seen.insert(key.clone()) {
             return Err(Self::error(
                 start,
                 format!("duplicate token key `{key}` in the same source"),
-            ));
+            )
+            .with_key(key));
         }
         let origin = format!("line {}, column {}", start.line, start.column);
         Ok(KvEntry::new(key, value).with_origin(origin))
@@ -514,7 +523,7 @@ impl Parser {
         let arg_pos = self.position();
         let mut name = String::new();
         while let Some(ch) = self.peek() {
-            if ch.is_whitespace() || ch == ',' || ch == ')' {
+            if ch.is_whitespace() || ch == ',' || ch == ')' || ch == '/' {
                 break;
             }
             name.push(ch);

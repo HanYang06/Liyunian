@@ -65,6 +65,7 @@ KvBatch = { entries: [ (key, RawValue, origin) ], diagnostics: [...] }
 - 把一种文件或内容格式转成扁平的 token key -> RawValue 表。
 - 嵌套对象按路径展平；数组保持数组；带类型标签的复合值保持为整个值，不展平；origin 记录在版本允许时能给出的位置。
 - key 必须符合规范语法；同一份源内出现重复 key 是错误，不是“后一个赢”。
+- 读取源文本时，文件与内嵌源开头可选的一个 UTF-8 BOM（U+FEFF）在适配器入口统一剥除；BOM 不参与词法、内容与列号。三种内置适配器（CSS、JSON、TOML）看到的是同一份剥除后的文本。
 - 内置 CSS、JSON、TOML 适配器。规范主题文件用 CSS 自定义属性方言，由 `CssAdapter` 读取；JSON 与 TOML 适配器是兼容源格式，支持同一套值模型与复合值写法。其他格式只有实现 adapter 才能读。格式差异只能存在于 adapter 内。
 - `SourceToken` 为三种内置适配器提供 `css` / `css_file` / `css_inline`、`json` / `json_file` / `json_inline`、`toml` / `toml_file` / `toml_inline` 构造入口。
 
@@ -142,7 +143,7 @@ RawValue 是格式无关的未解析值：布尔、数字、字符串、列表�
 
 ### 3.4 规范主题文件：受限 CSS 自定义属性方言
 
-规范主题源是 UTF-8 文本的 `.css` 文件，或同内容的内嵌源，由内置的 `CssAdapter` 读取。它借用 CSS 自定义属性的外观，只是一份扁平的 token 表：没有选择器匹配，没有级联，也没有继承。设计文档里的 `key = value` 写法只表示逻辑取值；主题文件的唯一语法是本节定义的 CSS 方言。
+规范主题源是 UTF-8 文本的 `.css` 文件，或同内容的内嵌源（开头的可选 UTF-8 BOM 已由适配器入口剥除），由内置的 `CssAdapter` 读取。它借用 CSS 自定义属性的外观，只是一份扁平的 token 表：没有选择器匹配，没有级联，也没有继承。设计文档里的 `key = value` 写法只表示逻辑取值；主题文件的唯一语法是本节定义的 CSS 方言。
 
 **文件结构。** 文件只由注释与恰好一个 `:root { ... }` 规则组成。规则外只允许空白与注释；规则内只允许 `--token-name: value;` 形式的声明，每条声明都以 `;` 结尾，最后一条也一样。`:root` 之外的选择器、多于一个的 `:root` 规则、任何 at-rule（`@import`、`@media`、`@supports`、`@property` 等）以及规则外的普通声明都是读取错误。空规则 `:root {}` 合法，产生零条条目。
 
@@ -239,8 +240,8 @@ JSON 与 TOML 是兼容源格式，由内置的 `JsonAdapter` 与 `TomlAdapter` 
 - 带 `$ref` 的对象是引用：它只能包含 `$ref` 一个键，值必须是字符串，形状不合法是读取错误；目标 key 是否符合 key 语法、以及目标是否存在，在合并阶段检查。`$ref` 可以出现在顶层别名、列表项、复合值字段与嵌套对象中。
 - 带 `$type` 的对象不能同时含 `$ref`；`$type` 必须是字符串，类型标签遵循小写 kebab-case 语法。`$type` 的值未知或与期望类型不符时，在预热时作为类型错误报告；`$type` 不是字符串，或与 `$ref` 同时出现，是读取错误。
 - 复合值字段内的普通对象保留为 `Map`（或按 `$type`/`$ref` 变为 `Typed`/`Ref`），不展平；是否合法由字段类型判定。
-- 没有 `$type` 的普通嵌套对象始终展平：`{"space":{"3":"8dp"}}` 与 `{"space.3":"8dp"}` 都得到 key `space.3`。复合 token 漏写 `$type` 时，它按普通对象展平成若干点分 key，需求的复合 key 因此缺失，预热报告缺少需求 key；适配器不会猜测补全。
-- TOML 的整数与浮点都转成 `Number`；TOML 日期时间不是 token 值，是读取错误；TOML 的实例表与内联表等价。JSON 同一对象内的重复键是读取错误，适配器显式检测，不由后一个静默覆盖。
+- 没有 `$type` 的普通嵌套对象始终展平：`{"space":{"3":"8dp"}}` 与 `{"space.3":"8dp"}` 都得到 key `space.3`。复合 token 漏写 `$type` 时同样按普通对象展平，展平出的每个 key 都必须通过 §3.1 的 key 语法校验。只要有展平 key 含下划线、大写等非法字符，读取阶段就报 invalid token key：例如漏写 `$type` 的 `text-style` 会把字段 `font_family` 展平成 `type.body.font_family`，这是读取错误。只有全部展平 key 合法时（例如 `elevation` 的 `shadow`、`surface`、`border`），需求句柄指向的复合 key 才在合并表里不存在，预热阶段报告缺少需求 key。适配器不会猜测补全 `$type`。
+- TOML 的整数与浮点都转成 `Number`；`Number` 是有限 f64，TOML 的 `nan`、`+nan`、`-nan`、`inf`、`+inf`、`-inf` 在读取阶段拒绝并附上 `bytes start..end` 位置，TOML 日期时间不是 token 值，是读取错误；TOML 的实例表与内联表等价。JSON 同一对象内的重复键是读取错误，适配器显式检测，不由后一个静默覆盖。
 
 下面是 §3.4 示例的 JSON 等价写法：
 
@@ -334,7 +335,8 @@ shadow = [
 | `{"x":{"$ref":"y","extra":1}}` | 读取 | `$ref` 对象只能含 `$ref` |
 | `{"x":{"$type":1}}` | 读取 | `$type` 必须是字符串 |
 | `{"x":{"$type":"text-style","$ref":"y"}}` | 读取 | 复合值不能同时是引用 |
-| `{"type":{"body":{"font_family":{"$ref":"font.ui"},...}}}` | 预热 | 无 `$type` 时按普通对象展平，`type.body` 缺失 |
+| `{"type":{"body":{"font_family":{"$ref":"font.ui"},...}}}` | 读取 | 漏写 `$type` 后按普通对象展平，`type.body.font_family` 含下划线，报 invalid token key |
+| `{"elevation":{"raised":{"shadow":[],"surface":{"$ref":"color.bg.raised"}}}}` | 预热 | 漏写 `$type` 后展平出的 key 都合法，但 `elevation.raised` 不存在，报缺少需求 key |
 | `{"elevation":{"raised":{"$type":"elevation","shadow":[{"offset_x":"0dp",...}],"surface":{"$ref":"color.bg.raised"}}}}` | 预热 | 列表项不是 `shadow-layer` 复合值，路径 `shadow[0]` |
 
 ### 3.6 引用与解析上下文
@@ -344,7 +346,7 @@ shadow = [
 解析规则：
 
 - 引用链一直追到不再是 `Ref` 的最终值。目标必须存在，目标 key 必须符合 key 语法；否则是引用错误（合并阶段）。
-- 任何引用若回到当前解析栈上已有的 key（根 key 或经字段/列表引用进入的复合值 key），或回到本次引用链上已访问的 key，就是引用环，属于引用错误。错误消息按顺序列出 key 链，并带引用所在的字段路径。
+- 任何引用若回到当前解析栈上已有的 key（根 key 或经字段/列表引用进入的复合值 key），或回到本次引用链上已访问的 key，就是引用环，属于引用错误。错误消息按顺序列出完整 key 链，并带引用所在的字段路径：活动栈上的环从栈上最早的相关 key 开始，经活动前缀与本次引用链回到重复的 key（例如 `elevation.raised -> shadow.a -> elevation.raised`，自环写成 `elevation.raised -> elevation.raised`）；同一引用链内的环列出从起点到重复结束的链（如 `font.ui -> font.alt -> font.ui`）。
 - 类型一致性按位置判定：顶层按需求句柄的期望类型，复合值字段按字段类型，列表项按元素类型。最终值转换失败是类型错误（预热阶段）。key 表本身不携带类型声明，因此目标“类型”由转换结果体现。
 - 语义角色字段（§3.7）在解析前必须先是一个引用；内联字面量即使类型相符也被拒绝。引用解析后的值再按字段的标量类型转换。
 - 解析到另一个复合值或列表中的引用时，活动解析栈继续延伸，因此嵌套环同样会被发现。
@@ -539,14 +541,14 @@ Token 运行时本身不猜“页面会用到哪些 token”。它接受一个�
 | 阶段 | 错误 | 行为 |
 | --- | --- | --- |
 | 挂载 | 源不可用或不可读、adapter 读取失败 | 主题不可激活 |
-| 读取 | 格式解析失败（CSS 方言违规、JSON/TOML 语法错误）、坏 key、同源重复、`$ref`/`$type` 对象形状非法 | 主题不可激活 |
+| 读取 | 格式解析失败（CSS 方言违规、JSON/TOML 语法错误）、坏 key、同源重复、`$ref`/`$type` 对象形状非法、非有限数字（TOML `nan`/`inf`） | 主题不可激活 |
 | 合并 | 引用不能解析：目标缺失、目标 key 非法、引用环（顶层或复合值/列表内） | 主题不可激活 |
 | 预热 | 缺失需求、值字面量非法、类型不符、复合值类型标签不符、必需字段缺失、未知字段、字段类型不符、语义角色字段不是引用、`FontStack` 条目不合法 | 主题不可激活 |
 | 使用 | 对未预热句柄取值、跨快照误用 | 编程错误；调试/测试中立即失败 |
 
 错误至少包含：阶段、源标识、token key、期望类型、原始值摘要与可用的位置；字段内的错误还带字段路径（如 `shadow[0].offset_x`）。规则：
 
-- 读取错误的 key 是源里违规的 key 或映射后的声明 key；适配器能给出位置时附上 `line L, column C`。声明名本身不合法时没有可映射的 key，消息直接指出声明名与位置。
+- 读取错误的 key 是源里违规的 key 或映射后的声明 key（适配器通过 `AdapterError::with_key` 携带，store 转写到 `TokenError::key()`）；CSS 中声明名合法后，该声明内的值/分号/重复声明等读取错误都带映射后的声明 key，同源重复声明带该 key。声明名本身不合法、选择器或规则级错误没有可映射的 key，消息直接指出违规内容与位置；适配器能给出位置时附上位置（CSS 为 `line L, column C`，TOML 解析错误与 TOML 非有限数字为 `bytes start..end`）。
 - 合并与预热错误里的 key 始终是正在预热的根 token key（解析的起点）；引用目标缺失或非法时，目标 key 写在消息里。`raw_summary` 是根 token 最终的 RawValue 摘要；引用解析在目标缺失或成环处失败时，取链上最后一条存在条目的原始值摘要。
 - `field_path`（由 `TokenError::field_path()` 读取）只出现在复合值或列表内部：字段名以 `.` 连接，列表项写成 `[i]` 紧跟在所属路径后。根级错误没有字段路径。
 - 源标识与位置来自提供最终原始值的那条条目（CSS 是声明名起始处的行列）；引用解析失败时来自链上最后一条存在的条目；适配器无法给出位置时省略。

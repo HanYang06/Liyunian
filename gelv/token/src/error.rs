@@ -42,6 +42,7 @@ impl fmt::Display for Stage {
 pub struct AdapterError {
     message: String,
     position: Option<String>,
+    key: Option<String>,
     unavailable: bool,
 }
 
@@ -52,6 +53,7 @@ impl AdapterError {
         Self {
             message: message.into(),
             position: None,
+            key: None,
             unavailable: true,
         }
     }
@@ -62,6 +64,7 @@ impl AdapterError {
         Self {
             message: message.into(),
             position: None,
+            key: None,
             unavailable: false,
         }
     }
@@ -71,6 +74,19 @@ impl AdapterError {
     pub fn with_position(mut self, position: impl Into<String>) -> Self {
         self.position = Some(position.into());
         self
+    }
+
+    /// 为读取错误附上已确定的 token key（声明映射后的 key 或违规的源 key）。
+    #[must_use]
+    pub fn with_key(mut self, key: impl Into<String>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+
+    /// 读取错误关联的 token key；适配器无法确定时为 `None`。
+    #[must_use]
+    pub fn key(&self) -> Option<&str> {
+        self.key.as_deref()
     }
 
     /// 可供人阅读的失败说明。

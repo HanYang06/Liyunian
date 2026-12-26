@@ -560,7 +560,33 @@ fn nested_reference_cycles_are_rejected_with_field_paths() {
     assert_eq!(error.stage(), Stage::Merge);
     assert_eq!(error.key(), Some("elevation.raised"));
     assert_eq!(error.field_path(), Some("shadow[0]"));
-    assert!(error.message().contains("reference cycle"));
+    assert!(
+        error
+            .message()
+            .contains("reference cycle: elevation.raised -> elevation.raised")
+    );
+
+    // 活动栈前缀与字段引用链组成完整环：elevation.raised -> shadow.a -> elevation.raised。
+    let source = css(r##":root {
+            --color-bg-raised: #FFFFFF;
+            --shadow-a: shadow-layer(offset_x: 0dp, offset_y: 1dp, blur: 2dp, spread: 0dp, color: var(--elevation-raised));
+            --elevation-raised: elevation(shadow: [var(--shadow-a)], surface: var(--color-bg-raised));
+        }"##);
+    let error = TokenStore::new()
+        .mount(source)
+        .require(RAISED)
+        .prepare()
+        .unwrap_err();
+    assert_eq!(error.stage(), Stage::Merge);
+    assert_eq!(error.key(), Some("elevation.raised"));
+    assert_eq!(error.field_path(), Some("shadow[0].color"));
+    assert!(
+        error
+            .message()
+            .contains("reference cycle: elevation.raised -> shadow.a -> elevation.raised"),
+        "{}",
+        error.message()
+    );
 
     // 顶层别名环仍然是合并阶段错误，字段路径为空。
     let source = css(
@@ -663,7 +689,21 @@ fn json_and_toml_flatten_plain_objects_but_keep_typed_values() {
         .expect("typed object must stay whole");
     assert_eq!(snapshot.get(TYPE_BODY).font_size.dp(), 14.0);
 
-    // 漏写 `$type` 的复合对象按普通嵌套对象展平，需求的复合 key 缺失。
+    // 漏写 `$type` 的 text-style 按普通对象展平，font_family 变成含下划线的非法 key，读取阶段失败。
+    let source = json(
+        r##"{"font":{"ui":["Inter"]},"type":{"body":{"font_family":{"$ref":"font.ui"},"font_size":"14dp","font_weight":400,"line_height":"22dp","tracking":"0dp"}}}"##,
+    );
+    let error = TokenStore::new()
+        .mount(source)
+        .require(TYPE_BODY)
+        .prepare()
+        .unwrap_err();
+    assert_eq!(error.stage(), Stage::Read);
+    assert_eq!(error.key(), Some("type.body.font_family"));
+    assert!(error.message().contains("invalid token key syntax"));
+    assert_eq!(error.source(), Some("theme"));
+
+    // 漏写 `$type` 的 elevation 展平出的 key 都合法，但需求句柄指向的复合 key 不存在，预热报缺失。
     let source = json(
         r##"{"color":{"bg":{"raised":"#FFFFFF"}},"elevation":{"raised":{"shadow":[],"surface":{"$ref":"color.bg.raised"}}}}"##,
     );
@@ -702,27 +742,54 @@ canvas = "#FFFFFF"
     assert_eq!(snapshot.get(FLAT).shadow.len(), 0);
 }
 
-/// JSON/TOML 的 `$type`/`$ref` 对象形状不合法时是读取错误。
+/// JSON/TOML 的 `$type`/`$ref` 对象形状不合法时是读取错误，并带上已展平的 key。
 #[test]
 fn malformed_typed_and_reference_objects_fail_reading() {
-    let cases: &[(&str, &str)] = &[
-        (r##"{"x":{"$type":1}}"##, "`$type` must be a string"),
-        (r##"{"x":{"$type":"TextStyle"}}"##, "lowercase type tag"),
-        (r##"{"x":{"$type":"text-style","$ref":"y"}}"##, "`$ref`"),
+    let cases: &[(&str, &str, Option<&str>)] = &[
+        (
+            r##"{"x":{"$type":1}}"##,
+            "`$type` must be a string",
+            Some("x"),
+        ),
+        (
+            r##"{"x":{"$type":"TextStyle"}}"##,
+            "lowercase type tag",
+            Some("x"),
+        ),
+        (
+            r##"{"x":{"$type":"text-style","$ref":"y"}}"##,
+            "`$ref`",
+            Some("x"),
+        ),
         (
             r##"{"$type":"elevation","shadow":[]}"##,
             "typed value itself",
+            None,
         ),
-        (r##"{"x":{"$ref":1}}"##, "`$ref` must be a string"),
-        (r##"{"x":{"$ref":"y","extra":1}}"##, "only the `$ref` key"),
+        (
+            r##"{"x":{"$ref":1}}"##,
+            "`$ref` must be a string",
+            Some("x"),
+        ),
+        (
+            r##"{"x":{"$ref":"y","extra":1}}"##,
+            "only the `$ref` key",
+            Some("x"),
+        ),
+        (
+            r##"{"a":{"b":{"$ref":1}}}"##,
+            "`$ref` must be a string",
+            Some("a.b"),
+        ),
     ];
-    for (content, expected) in cases {
+    for (content, expected, expected_key) in cases {
         let error = TokenStore::new()
             .mount(json(content))
             .require(TYPE_BODY)
             .prepare()
             .unwrap_err();
         assert_eq!(error.stage(), Stage::Read, "{content}");
+        assert_eq!(error.key(), *expected_key, "{content}");
         assert!(
             error.message().contains(expected),
             "{content}: {}",

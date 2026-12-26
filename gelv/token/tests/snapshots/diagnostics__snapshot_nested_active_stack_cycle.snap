@@ -1,0 +1,5 @@
+---
+source: gelv/token/tests/diagnostics.rs
+expression: error.to_string()
+---
+[merge] reference cycle: elevation.raised -> shadow.a -> elevation.raised (key: elevation.raised) (field: shadow[0].color) (expected: Elevation) (raw: elevation with 2 field(s)) (source: theme) (at: line 4, column 3)

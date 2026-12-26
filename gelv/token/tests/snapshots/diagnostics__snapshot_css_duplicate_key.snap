@@ -2,4 +2,4 @@
 source: gelv/token/tests/diagnostics.rs
 expression: error.to_string()
 ---
-[read] duplicate token key `space.3` in the same source (source: theme) (at: line 1, column 25)
+[read] duplicate token key `space.3` in the same source (key: space.3) (source: theme) (at: line 1, column 25)
