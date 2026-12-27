@@ -20,7 +20,7 @@ use gelv_components::{
     Spinner, SplitDirection, SplitPane, SplitRatio, SplitState, StatusTone, Surface, Switch,
     TabItem, Tabs, Text, TextArea, TextAreaHeight, TextField, TextInputState, TextTone, Toast,
     ToastEndReason, ToastHost, ToastHostState, ToastId, Tooltip, VStack, VirtualItemHeight,
-    VirtualListState, tokens,
+    VirtualList, VirtualListState, tokens,
 };
 use gelv_ui::icons::IconGlyph;
 use gelv_ui::{Icon as ClosedIcon, tokens as raw_tokens};
@@ -1283,4 +1283,71 @@ fn batch4b_select_error_table_is_readable() {
         .disabled(true)
         .into();
     both.validate().expect("read_only+disabled 合法");
+}
+
+/// 批 3b 样例：VirtualList 的精确构造形状、默认值与静态校验错误文本（纯 CPU，不开窗口）。
+#[test]
+fn batch3b_virtual_list_samples_and_error_table() {
+    let keys: Vec<u32> = (0..10).collect();
+    let state: VirtualListState<u32> = VirtualListState::new();
+    let list: Element<Msg> = VirtualList::new(keys.len(), move |index| keys[index])
+        .item(move |index| {
+            ListRow::new(format!("第 {index} 项"))
+                .selected(index == 0)
+                .on_press(Msg::Compose)
+                .into()
+        })
+        .state(state.clone())
+        .item_height(VirtualItemHeight::estimated(tokens::SPACE_10))
+        .selected_key(Some(0))
+        .overscan(4)
+        .width(SizeRule::fill(FillWeight::ONE))
+        .height(SizeRule::fill(FillWeight::ONE))
+        .into();
+    list.validate()
+        .expect("批 3b VirtualList 样例必须通过静态校验");
+    let same_keys: Vec<u32> = (0..10).collect();
+    let same: gelv_ui::VirtualList<u32, Msg> =
+        VirtualList::new(same_keys.len(), move |index| same_keys[index]);
+    let _: Element<Msg> = same
+        .item(|index| Text::body(format!("第 {index} 项")).into())
+        .state(state.clone())
+        .into();
+    let missing_item: Element<Msg> =
+        VirtualList::<u32, Msg>::new(3, |index| u32::try_from(index).unwrap_or_default())
+            .state(state.clone())
+            .into();
+    assert_eq!(
+        missing_item
+            .validate()
+            .expect_err("缺 item 必须报错")
+            .message(),
+        "VirtualList 缺少 item 构建器"
+    );
+    let missing_both: Element<Msg> =
+        VirtualList::<u32, Msg>::new(3, |index| u32::try_from(index).unwrap_or_default()).into();
+    assert_eq!(
+        missing_both
+            .validate()
+            .expect_err("缺 item/state 先报 item")
+            .message(),
+        "VirtualList 缺少 item 构建器"
+    );
+    let missing_state: Element<Msg> =
+        VirtualList::<u32, Msg>::new(3, |index| u32::try_from(index).unwrap_or_default())
+            .item(|index| Text::body(format!("第 {index} 项")).into())
+            .into();
+    assert_eq!(
+        missing_state
+            .validate()
+            .expect_err("缺 state 必须报错")
+            .message(),
+        "VirtualList 缺少 VirtualListState"
+    );
+    let empty: Element<Msg> =
+        VirtualList::<u32, Msg>::new(0, |index| u32::try_from(index).unwrap_or_default())
+            .item(|index| Text::body(format!("第 {index} 项")).into())
+            .state(state)
+            .into();
+    empty.validate().expect("空虚拟列表静态合法");
 }

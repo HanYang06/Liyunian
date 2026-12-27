@@ -31,7 +31,7 @@ fn read_public_file(name: &str) -> String {
 }
 
 /// 公共 API 所在的源文件清单；新增公开模块时必须把文件加进来。
-const PUBLIC_FILES: [&str; 24] = [
+const PUBLIC_FILES: [&str; 25] = [
     "lib.rs",
     "accessible_name.rs",
     "box_model.rs",
@@ -56,6 +56,7 @@ const PUBLIC_FILES: [&str; 24] = [
     "tokens.rs",
     "typography.rs",
     "testing.rs",
+    "virtual_list.rs",
 ];
 
 /// 样式面文件：公开原语/组件的构造器只能接受 token 句柄与闭集语义参数。
@@ -484,6 +485,7 @@ fn export_list_matches_frozen_snapshot() {
         "pub use text_input::{TextInput, TextInputState};",
         "pub use scroll::{ScrollAlign, ScrollAxis, ScrollBarVisibility, ScrollState};",
         "pub use scroll::{VirtualItemHeight, VirtualListState};",
+        "pub use virtual_list::VirtualList;",
         "pub use semantics::SemanticId;",
         "pub use theme::Theme;",
         "pub use time::{Clock, ManualClock, SystemClock};",

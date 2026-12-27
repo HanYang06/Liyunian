@@ -81,6 +81,12 @@ pub(crate) trait ElementNode<M: Clone + 'static>: 'static {
 
     /// 节点类别短名（失败产物与调试用，例如 `"box"`/`"text"`/`"diagnostic"`）。
     fn kind(&self) -> &'static str;
+
+    /// 虚拟列表节点（`VirtualList<K, M>`）：返回运行时的类型擦除访问接口（`VirtualListOps` 定义在
+    /// `virtual_list` 模块，crate 内）；其它节点返回 `None`。提供默认实现，不破坏既有节点类别。
+    fn as_virtual_list(&self) -> Option<&dyn crate::virtual_list::VirtualListOps<M>> {
+        None
+    }
 }
 
 /// 页面元素树的值：不透明、拥有型、拥有消息类型 `M: Clone + 'static`。

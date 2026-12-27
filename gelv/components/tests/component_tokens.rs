@@ -5,7 +5,8 @@ use gelv_components::{
     IconName, IconSize, Image, ListRow, Menu, MenuEntry, MenuItem, OverlayAlign, OverlayPlacement,
     OverlaySide, Popover, Progress, RadioGroup, RadioGroupDirection, RadioOption, Select,
     SelectOption, Spinner, StatusTone, Surface, Switch, TabItem, Tabs, Text, TextArea,
-    TextAreaHeight, TextField, TextInputState, Toast, ToastHost, ToastHostState, Tooltip, tokens,
+    TextAreaHeight, TextField, TextInputState, Toast, ToastHost, ToastHostState, Tooltip,
+    VirtualItemHeight, VirtualListState, tokens,
 };
 use gelv_theme::ThemeProfile;
 use gelv_ui::image::ImageSource;
@@ -691,4 +692,17 @@ fn select_components_construct_and_validate_in_every_profile() {
             view.validate().expect("批 4b Select 视图必须通过静态校验");
         }
     }
+}
+
+/// 批 3b：`VirtualList` 默认项高度估计与 `VirtualListState` 默认值一致（`Estimated(tokens::SPACE_10)`），
+/// 固定高度配置使用真实主题 token 解析。
+#[test]
+fn batch3b_virtual_list_default_item_height_is_space_10() {
+    let state: VirtualListState<u32> = VirtualListState::new();
+    assert_eq!(
+        state.item_height(),
+        VirtualItemHeight::estimated(tokens::SPACE_10),
+        "VirtualListState 默认项高度应为 Estimated(tokens::SPACE_10)（VirtualList 未指定 item_height 时沿用）"
+    );
+    let _ = VirtualItemHeight::fixed(tokens::SPACE_9);
 }

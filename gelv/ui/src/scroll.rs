@@ -125,8 +125,12 @@
     clippy::needless_pass_by_value
 )]
 
+use std::any::Any;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::fmt;
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -1683,10 +1687,85 @@ impl HeightIndex {
 struct PendingRequest<K> {
     // 目标项的稳定 key（数据更新后按 key 继续指向同一项）。
     key: K,
+    // 目标项的逻辑索引（惰性模式不查 key → 索引，修正时直接按索引复用；eager 模式由 key 决定）。
+    index: usize,
     // 对齐方式。
     align: ScrollAlign,
     // 请求发起时的纵向偏移（Nearest 修正时作为“是否已可见”的基准，避免反复抖动）。
     origin_y: f64,
+}
+
+/// 惰性 key 源（运行时接线用）：逻辑项 `count` 与 `key_at` 闭包；只有实现项/锚点/语义解析需要时
+/// 才调用 `key_at`，不预先物化全部 key。`active_index`/`selected_index` 让运行时按索引移动活动项、
+/// 记录集合语义，不因没有 key 列表而退化为全量扫描。
+struct LazyVirtual<K> {
+    // 逻辑项总数。
+    count: usize,
+    // 第 index 项稳定 key 的按需来源句柄（闭包按线程登记在 `LAZY_KEY_SOURCES`；这里只存数字句柄，
+    // 让 `VirtualListState<K>` 不因 `Rc<dyn Fn>` 变成 `!Send`——`ViewSession` 等要求状态 `Send`）。
+    key_source: usize,
+    // 活动项的逻辑索引（roving 焦点落点；固定实现项）。
+    active_index: Option<usize>,
+    // 选中项的逻辑索引（父层 selected_key 解析一次后缓存）。
+    selected_index: Option<usize>,
+    // 逻辑 key 类型占位（K 已由 `VirtualInner<K>` 的其它字段约束；这里只保持类型参数）。
+    _marker: std::marker::PhantomData<K>,
+}
+
+impl<K> Drop for LazyVirtual<K> {
+    fn drop(&mut self) {
+        unregister_lazy_keys(self.key_source);
+    }
+}
+
+impl<K: Clone + 'static> LazyVirtual<K> {
+    // 第 index 项的稳定 key：按需调用登记线程上的 key 闭包一次。
+    fn key_at(&self, index: usize) -> K {
+        lazy_key(self.key_source, index)
+    }
+}
+
+// 线程局部惰性 key 源登记表：`VirtualListState` 在互斥锁内只保存数字句柄（不保存闭包本身），因此保持
+// `Send`；闭包本体登记在配置它的线程上（页面视图/运行时都在 UI 线程访问同一个列表）。句柄按单调递增分配，
+// `LazyVirtual::drop` 注销（若在别的线程 drop，登记线程的表项会保留到进程结束，属跨线程 drop 的已知小泄漏）。
+thread_local! {
+    static LAZY_KEY_SOURCES: RefCell<HashMap<usize, Rc<dyn Any>>> = RefCell::new(HashMap::new());
+    static NEXT_LAZY_KEY_SOURCE: Cell<usize> = const { Cell::new(1) };
+}
+
+// 登记一份惰性 key 闭包并返回句柄。
+fn register_lazy_keys<K: Clone + 'static>(key_at: Rc<dyn Fn(usize) -> K>) -> usize {
+    let handle = NEXT_LAZY_KEY_SOURCE.with(|next| {
+        let handle = next.get();
+        next.set(handle + 1);
+        handle
+    });
+    let erased: Rc<dyn Any> = Rc::new(key_at);
+    LAZY_KEY_SOURCES.with(|sources| {
+        sources.borrow_mut().insert(handle, erased);
+    });
+    handle
+}
+
+// 注销句柄（已注销/其它线程登记时无操作）。
+fn unregister_lazy_keys(handle: usize) {
+    let _ = LAZY_KEY_SOURCES.try_with(|sources| {
+        sources.borrow_mut().remove(&handle);
+    });
+}
+
+// 按句柄在登记线程上取一次稳定 key；句柄缺失或类型不匹配是运行时接线错误（可读 panic）。
+fn lazy_key<K: Clone + 'static>(handle: usize, index: usize) -> K {
+    let source: Rc<dyn Fn(usize) -> K> = LAZY_KEY_SOURCES.with(|sources| {
+        let borrow = sources.borrow();
+        let Some(any) = borrow.get(&handle) else {
+            panic!("惰性虚拟列表 key 源缺失：VirtualListState 只能在配置它的线程上使用");
+        };
+        any.downcast_ref::<Rc<dyn Fn(usize) -> K>>()
+            .unwrap_or_else(|| panic!("惰性虚拟列表 key 源类型不匹配"))
+            .clone()
+    });
+    source(index)
 }
 
 /// 虚拟列表的内部纯值：所有字段由 [`VirtualListState`] 的互斥锁保护；`scroll` 是与
@@ -1694,7 +1773,9 @@ struct PendingRequest<K> {
 struct VirtualInner<K> {
     // 同一份共享滚动句柄（克隆自父层句柄的内部实例，不另建）。
     scroll: ScrollState,
-    // 按顺序的逻辑稳定 key。
+    // 惰性 key 源：`Some` 时 `keys` 为空、逻辑项由 `lazy.count` 与 `lazy.key_source` 描述（运行时不物化全量 key）。
+    lazy: Option<LazyVirtual<K>>,
+    // 按顺序的逻辑稳定 key（eager 模式；`set_keys`/`set_keys_unchecked` 填充）。
     keys: Vec<K>,
     // 与 keys 对齐的实测高度（None = 未测；Fixed 模式全为 None）。
     measured: Vec<Option<f64>>,
@@ -1716,6 +1797,8 @@ struct VirtualInner<K> {
     was_externally_animating: bool,
     // 滚动锚点：第一个可见项（key + 视口内 top 偏移）；空列表/视口为 0/待修正期间为 None。
     anchor: Option<VirtualAnchor<K>>,
+    // 锚点项的逻辑索引（与 anchor 同步维护；惰性模式按锚点调整时直接用，不做全表 key 扫描）。
+    anchor_index: Option<usize>,
     // 是否启用锚定（默认 true；false 时内容/高度变化只夹取偏移，不按锚点补偿，也不贴底）。
     anchoring_enabled: bool,
     // 活动项（roving 焦点落点）：按稳定 key 记录，同时是被实现集合的固定项。
@@ -1738,6 +1821,51 @@ fn index_of_key<K: Eq>(keys: &[K], key: &K) -> Option<usize> {
 }
 
 impl<K: Clone + Eq + 'static> VirtualInner<K> {
+    // 逻辑项总数（eager = keys.len；lazy = lazy.count）。
+    fn item_count(&self) -> usize {
+        self.lazy
+            .as_ref()
+            .map_or(self.keys.len(), |lazy| lazy.count)
+    }
+
+    // 第 index 项的稳定 key（eager 读 keys；lazy 按需调用一次 `key_at`）。
+    fn key_of(&self, index: usize) -> Option<K> {
+        match &self.lazy {
+            Some(lazy) => (index < lazy.count).then(|| lazy.key_at(index)),
+            None => self.keys.get(index).cloned(),
+        }
+    }
+
+    // 稳定 key → 逻辑索引（eager 线性扫 keys；lazy 逐项调用 `key_at` 的按需解析，只在按 key 操作时发生）。
+    fn index_of(&self, key: &K) -> Option<usize> {
+        match &self.lazy {
+            Some(lazy) => (0..lazy.count).find(|index| lazy.key_at(*index) == *key),
+            None => index_of_key(&self.keys, key),
+        }
+    }
+
+    // 活动项的逻辑索引（lazy 读缓存索引；eager 由 key 查索引）。
+    fn active_index_inner(&self) -> Option<usize> {
+        match &self.lazy {
+            Some(lazy) => lazy.active_index,
+            None => self
+                .active
+                .as_ref()
+                .and_then(|key| index_of_key(&self.keys, key)),
+        }
+    }
+
+    // 选中项的逻辑索引（lazy 读缓存索引；eager 由 key 查索引）。
+    fn selected_index_inner(&self) -> Option<usize> {
+        match &self.lazy {
+            Some(lazy) => lazy.selected_index,
+            None => self
+                .selected
+                .as_ref()
+                .and_then(|key| index_of_key(&self.keys, key)),
+        }
+    }
+
     // 某索引当前使用的高度（已测优先，否则配置高度）。
     fn height_at(&self, index: usize) -> f64 {
         self.measured
@@ -1779,7 +1907,7 @@ impl<K: Clone + Eq + 'static> VirtualInner<K> {
 
     // 可见逻辑区间（不含 overscan 与固定项）：与视口相交的逻辑项 [first, last)。
     fn visible_range_raw(&self) -> Range<usize> {
-        let count = self.keys.len();
+        let count = self.item_count();
         if count == 0 || self.viewport.height <= 0.0 {
             return 0..0;
         }
@@ -1794,22 +1922,28 @@ impl<K: Clone + Eq + 'static> VirtualInner<K> {
         }
     }
 
-    // 按当前偏移取锚点：第一个可见项 + 它顶部相对视口顶边的偏移。
-    fn derive_anchor(&self) -> Option<VirtualAnchor<K>> {
+    // 按当前偏移重取锚点（同时缓存锚点索引）：第一个可见项 + 它顶部相对视口顶边的偏移；无可见项时清空。
+    // 只用一次 `key_of`（O(1) 数值定位 + 一次按需 key），不做 key → 索引全表扫描。
+    fn refresh_anchor(&mut self) {
         let visible = self.visible_range_raw();
         if visible.is_empty() {
-            return None;
+            self.anchor = None;
+
+            self.anchor_index = None;
+            self.anchor_index = None;
+            return;
         }
         let index = visible.start;
-        Some(VirtualAnchor {
-            key: self.keys[index].clone(),
+        self.anchor = self.key_of(index).map(|key| VirtualAnchor {
+            key,
             viewport_offset: self.heights.prefix(index) - self.scroll.offset().y,
-        })
+        });
+        self.anchor_index = self.anchor.as_ref().map(|_| index);
     }
 
     // 被实现集合：可见 ± overscan 的区间 + 区间外的活动项/显式固定项（升序去重）。
     fn realized_items(&self) -> RealizedItems {
-        let count = self.keys.len();
+        let count = self.item_count();
         let visible = self.visible_range_raw();
         let range = if visible.is_empty() || count == 0 {
             0..0
@@ -1819,14 +1953,14 @@ impl<K: Clone + Eq + 'static> VirtualInner<K> {
             start..end
         };
         let mut fixed: Vec<usize> = Vec::new();
-        if let Some(key) = &self.active
-            && let Some(index) = index_of_key(&self.keys, key)
+        if let Some(index) = self.active_index_inner()
+            && index < count
             && !range.contains(&index)
         {
             fixed.push(index);
         }
         for (key, _) in &self.pinned {
-            if let Some(index) = index_of_key(&self.keys, key)
+            if let Some(index) = self.index_of(key)
                 && !range.contains(&index)
                 && !fixed.contains(&index)
             {
@@ -1849,13 +1983,15 @@ impl<K: Clone + Eq + 'static> VirtualInner<K> {
                 self.request_status = ScrollRequestStatus::Cancelled;
             }
             self.anchor = None;
+
+            self.anchor_index = None;
             self.last_observed_offset = observed;
             self.was_externally_animating = true;
             return;
         }
         if self.was_externally_animating {
             self.was_externally_animating = false;
-            self.anchor = self.derive_anchor();
+            self.refresh_anchor();
         }
         if observed != self.last_observed_offset {
             if self.pending.take().is_some()
@@ -1864,7 +2000,7 @@ impl<K: Clone + Eq + 'static> VirtualInner<K> {
                 self.request_status = ScrollRequestStatus::Cancelled;
             }
             self.last_observed_offset = observed;
-            self.anchor = self.derive_anchor();
+            self.refresh_anchor();
         }
     }
 
@@ -1884,39 +2020,37 @@ impl<K: Clone + Eq + 'static> VirtualInner<K> {
             return;
         }
         if !self.anchoring_allowed() {
-            self.anchor = self.derive_anchor();
+            self.refresh_anchor();
             self.sync_last_observed();
             return;
         }
-        let count = self.keys.len();
+        let count = self.item_count();
         let max = self.scroll.max_offset();
         if count == 0 || self.viewport.height <= 0.0 {
-            self.anchor = if count == 0 {
-                None
-            } else {
-                self.derive_anchor()
-            };
+            self.refresh_anchor();
             self.sync_last_observed();
             return;
         }
         if stick_ok && at_bottom_before && max.y > 0.0 {
             let x = self.scroll.offset().x;
             self.scroll.scroll_to(Point::new(x, max.y));
-            self.anchor = self.derive_anchor();
+            self.refresh_anchor();
             self.sync_last_observed();
             return;
         }
         let Some(old_anchor) = old_anchor else {
-            self.anchor = self.derive_anchor();
+            self.refresh_anchor();
             self.sync_last_observed();
             return;
         };
-        let target_index = match index_of_key(&self.keys, &old_anchor.key) {
-            Some(index) => Some(index),
-            None => Some(old_anchor_index.map_or(0, |index| index.min(count - 1))),
-        };
+        // 惰性模式不按 key 扫描：沿用缓存/变化前的锚点索引，锚点已被删除时退回旧位置最近的存活项。
+        let target_index = Some(
+            self.anchor_index
+                .or(old_anchor_index)
+                .map_or(0, |index| index.min(count - 1)),
+        );
         let Some(index) = target_index else {
-            self.anchor = self.derive_anchor();
+            self.refresh_anchor();
             self.sync_last_observed();
             return;
         };
@@ -1925,10 +2059,16 @@ impl<K: Clone + Eq + 'static> VirtualInner<K> {
         let x = self.scroll.offset().x;
         self.scroll.scroll_to(Point::new(x, desired));
         let actual = self.scroll.offset().y;
+        let Some(key) = self.key_of(index) else {
+            self.refresh_anchor();
+            self.sync_last_observed();
+            return;
+        };
         self.anchor = Some(VirtualAnchor {
-            key: self.keys[index].clone(),
+            key,
             viewport_offset: top - actual,
         });
+        self.anchor_index = Some(index);
         self.sync_last_observed();
     }
 
@@ -1956,7 +2096,7 @@ impl<K: Clone + Eq + 'static> VirtualInner<K> {
     // 发起按 index 的定位：先按当前高度落点；目标未实测（Estimated 模式）时记待修正，待其
     // 实测后修正一次；已实测或 Fixed 模式直接完成。越界取消。
     fn start_scroll_to_index(&mut self, index: usize, align: ScrollAlign) {
-        let count = self.keys.len();
+        let count = self.item_count();
         if index >= count {
             self.pending = None;
             self.request_status = ScrollRequestStatus::CancelledOutOfRange;
@@ -1964,7 +2104,7 @@ impl<K: Clone + Eq + 'static> VirtualInner<K> {
         }
         self.refresh_scroll_metrics();
         let origin_y = self.scroll.offset().y;
-        let key = self.keys[index].clone();
+        let key = self.key_of(index).expect("索引在界内");
         let target_y = self.target_y_for(index, align, origin_y);
         let max = self.scroll.max_offset();
         let target_y = target_y.clamp(0.0, max.y);
@@ -1974,15 +2114,18 @@ impl<K: Clone + Eq + 'static> VirtualInner<K> {
         if !self.fixed_height && self.measured[index].is_none() {
             self.pending = Some(PendingRequest {
                 key,
+                index,
                 align,
                 origin_y,
             });
             self.request_status = ScrollRequestStatus::PendingCorrection;
             self.anchor = None;
+
+            self.anchor_index = None;
         } else {
             self.pending = None;
             self.request_status = ScrollRequestStatus::Completed;
-            self.anchor = self.derive_anchor();
+            self.refresh_anchor();
         }
     }
 
@@ -1992,9 +2135,13 @@ impl<K: Clone + Eq + 'static> VirtualInner<K> {
         let Some(pending) = self.pending.take() else {
             return;
         };
-        let Some(index) = index_of_key(&self.keys, &pending.key) else {
+        let index = match &self.lazy {
+            Some(lazy) => (pending.index < lazy.count).then_some(pending.index),
+            None => index_of_key(&self.keys, &pending.key),
+        };
+        let Some(index) = index else {
             self.request_status = ScrollRequestStatus::CancelledMissingKey;
-            self.anchor = self.derive_anchor();
+            self.refresh_anchor();
             self.sync_last_observed();
             return;
         };
@@ -2009,9 +2156,76 @@ impl<K: Clone + Eq + 'static> VirtualInner<K> {
             self.pending = Some(pending);
             self.request_status = ScrollRequestStatus::PendingCorrection;
             self.anchor = None;
+
+            self.anchor_index = None;
         } else {
             self.request_status = ScrollRequestStatus::Completed;
-            self.anchor = self.derive_anchor();
+            self.refresh_anchor();
+        }
+    }
+
+    // 运行时惰性模式：配置逻辑项数、按需 key 来源与高度配置；不物化全量 key、不逐项调用 key_at。
+    // 相同 count 下只替换 key 来源/必要时更新高度；计数变化重建估计高度表（O(n) 数值数组，不调用 key_at），
+    // 按 key 重新解析活动/选中索引（一次按需解析）。
+    #[allow(clippy::too_many_lines)]
+    fn configure_lazy_inner(
+        &mut self,
+        count: usize,
+        key_at: Rc<dyn Fn(usize) -> K>,
+        height: VirtualItemHeight,
+        theme: &Theme,
+    ) {
+        let (VirtualItemHeight::Fixed(token) | VirtualItemHeight::Estimated(token)) = height;
+        let dp = theme.snapshot().get(token).dp();
+        let dp = if dp.is_finite() { dp.max(0.0) } else { 0.0 };
+        self.observe_external();
+        let key_source = register_lazy_keys(key_at);
+        if self.lazy.as_ref().is_some_and(|lazy| lazy.count == count) {
+            if let Some(lazy) = &mut self.lazy {
+                let old = std::mem::replace(&mut lazy.key_source, key_source);
+                unregister_lazy_keys(old);
+            }
+            if self.height != height {
+                self.set_height(height, dp);
+            }
+            return;
+        }
+        let old_active = self.active.clone();
+        let old_selected = self.selected.clone();
+        // 旧惰性源随旧的 `LazyVirtual` drop 注销，再装入新源。
+        self.lazy = None;
+        self.lazy = Some(LazyVirtual {
+            count,
+            key_source,
+            active_index: None,
+            selected_index: None,
+            _marker: std::marker::PhantomData,
+        });
+        self.keys.clear();
+        self.measured = vec![None; count];
+        self.height = height;
+        self.height_dp = dp;
+        self.fixed_height = matches!(height, VirtualItemHeight::Fixed(_));
+        let heights: Vec<f64> = vec![dp; count];
+        self.heights = HeightIndex::build(&heights);
+        let active_index = old_active.as_ref().and_then(|key| self.index_of(key));
+        let selected_index = old_selected.as_ref().and_then(|key| self.index_of(key));
+        if let Some(lazy) = &mut self.lazy {
+            lazy.active_index = active_index;
+            lazy.selected_index = selected_index;
+        }
+        self.active = if active_index.is_some() {
+            old_active
+        } else {
+            None
+        };
+        self.selected = old_selected;
+        self.refresh_scroll_metrics();
+        if self.pending.is_some() {
+            self.correct_pending();
+        } else {
+            self.refresh_anchor();
+            self.sync_last_observed();
         }
     }
 
@@ -2024,6 +2238,15 @@ impl<K: Clone + Eq + 'static> VirtualInner<K> {
         validate_duplicates: bool,
     ) -> Result<(), ScrollError> {
         self.observe_external();
+        // 显式 set_keys 切回 eager 模式：清掉惰性 key 源（惰性索引缓存的活动/选中项在 eager 下按 key 重新解析）。
+        if let Some(lazy) = self.lazy.take() {
+            self.active = lazy
+                .active_index
+                .and_then(|index| (index < new_keys.len()).then(|| new_keys[index].clone()));
+            self.selected = lazy
+                .selected_index
+                .and_then(|index| (index < new_keys.len()).then(|| new_keys[index].clone()));
+        }
         if new_keys.len() == self.keys.len()
             && new_keys.iter().zip(&self.keys).all(|(new, old)| new == old)
         {
@@ -2081,11 +2304,13 @@ impl<K: Clone + Eq + 'static> VirtualInner<K> {
         self.pinned
             .retain(|(key, _)| index_of_key(&self.keys, key).is_some());
         // 待修正请求：目标 key 被删除时明确取消；仍存在则继续指向同一项。
-        if let Some(pending) = &self.pending
-            && index_of_key(&self.keys, &pending.key).is_none()
-        {
-            self.pending = None;
-            self.request_status = ScrollRequestStatus::CancelledMissingKey;
+        if let Some(pending) = &mut self.pending {
+            if let Some(index) = index_of_key(&self.keys, &pending.key) {
+                pending.index = index;
+            } else {
+                self.pending = None;
+                self.request_status = ScrollRequestStatus::CancelledMissingKey;
+            }
         }
         let heights: Vec<f64> = (0..new_count).map(|index| self.height_at(index)).collect();
         self.heights = HeightIndex::build(&heights);
@@ -2100,7 +2325,7 @@ impl<K: Clone + Eq + 'static> VirtualInner<K> {
 
     // 回填某索引的实测高度并触发待修正请求的修正或锚定/贴底调整；Fixed 模式忽略回填。
     fn report_height_at(&mut self, index: usize, height: f64) -> Result<(), ScrollError> {
-        let count = self.keys.len();
+        let count = self.item_count();
         if index >= count {
             return Err(ScrollError::IndexOutOfRange { index, count });
         }
@@ -2117,28 +2342,32 @@ impl<K: Clone + Eq + 'static> VirtualInner<K> {
         }
         let at_bottom_before = self.at_bottom();
         let old_anchor = self.anchor.clone();
-        let old_anchor_index = old_anchor
-            .as_ref()
-            .and_then(|anchor| index_of_key(&self.keys, &anchor.key));
+        let old_anchor_index = self.anchor_index;
         let old_height = self.height_at(index);
         self.measured[index] = Some(height);
         self.heights.add(index, height - old_height);
-        let pending_key = self.pending.as_ref().map(|pending| pending.key.clone());
-        match pending_key {
-            Some(key) if key == self.keys[index] => self.correct_pending(),
-            Some(_) => {
+        let pending_matches = match &self.pending {
+            Some(pending) => match &self.lazy {
+                Some(_) => pending.index == index,
+                None => self.key_of(index).as_ref() == Some(&pending.key),
+            },
+            None => false,
+        };
+        if self.pending.is_some() {
+            if pending_matches {
+                self.correct_pending();
+            } else {
                 // 待修正请求压过锚定：只刷新边界并保持当前位置；目标实测后再修正。
                 self.refresh_scroll_metrics();
                 self.sync_last_observed();
             }
-            None => {
-                self.adjust_after_change(
-                    true,
-                    at_bottom_before,
-                    old_anchor.as_ref(),
-                    old_anchor_index,
-                );
-            }
+        } else {
+            self.adjust_after_change(
+                true,
+                at_bottom_before,
+                old_anchor.as_ref(),
+                old_anchor_index,
+            );
         }
         Ok(())
     }
@@ -2151,16 +2380,14 @@ impl<K: Clone + Eq + 'static> VirtualInner<K> {
         let fixed = matches!(height, VirtualItemHeight::Fixed(_));
         let dp = if dp.is_finite() { dp.max(0.0) } else { 0.0 };
         let old_anchor = self.anchor.clone();
-        let old_anchor_index = old_anchor
-            .as_ref()
-            .and_then(|anchor| index_of_key(&self.keys, &anchor.key));
+        let old_anchor_index = self.anchor_index;
         self.height = height;
         self.height_dp = dp;
         self.fixed_height = fixed;
         if fixed {
             self.measured.fill(None);
         }
-        let heights: Vec<f64> = (0..self.keys.len())
+        let heights: Vec<f64> = (0..self.item_count())
             .map(|index| self.height_at(index))
             .collect();
         self.heights = HeightIndex::build(&heights);
@@ -2175,15 +2402,13 @@ impl<K: Clone + Eq + 'static> VirtualInner<K> {
     fn invalidate_heights(&mut self) {
         self.observe_external();
         if self.fixed_height || self.measured.iter().all(Option::is_none) {
-            self.anchor = self.derive_anchor();
+            self.refresh_anchor();
             return;
         }
         let old_anchor = self.anchor.clone();
-        let old_anchor_index = old_anchor
-            .as_ref()
-            .and_then(|anchor| index_of_key(&self.keys, &anchor.key));
+        let old_anchor_index = self.anchor_index;
         self.measured.fill(None);
-        let heights: Vec<f64> = vec![self.height_dp; self.keys.len()];
+        let heights: Vec<f64> = vec![self.height_dp; self.item_count()];
         self.heights = HeightIndex::build(&heights);
         if self.pending.is_some() {
             self.correct_pending();
@@ -2200,7 +2425,7 @@ impl<K: Clone + Eq + 'static> VirtualInner<K> {
         if self.pending.is_some() {
             self.correct_pending();
         } else {
-            self.anchor = self.derive_anchor();
+            self.refresh_anchor();
             self.sync_last_observed();
         }
     }
@@ -2237,7 +2462,13 @@ impl<K: fmt::Debug> fmt::Debug for VirtualListState<K> {
         let inner = self.lock();
         formatter
             .debug_struct("VirtualListState")
-            .field("items", &inner.keys.len())
+            .field(
+                "items",
+                &inner
+                    .lazy
+                    .as_ref()
+                    .map_or(inner.keys.len(), |lazy| lazy.count),
+            )
             .field("overscan", &inner.overscan)
             .field("offset", &inner.scroll.offset())
             .finish()
@@ -2265,6 +2496,7 @@ impl<K: Clone + Eq + 'static> VirtualListState<K> {
         Self {
             inner: Arc::new(Mutex::new(VirtualInner {
                 scroll: ScrollState::new(),
+                lazy: None,
                 keys: Vec::new(),
                 measured: Vec::new(),
                 heights: HeightIndex::default(),
@@ -2276,6 +2508,7 @@ impl<K: Clone + Eq + 'static> VirtualListState<K> {
                 last_observed_offset: Point::new(0.0, 0.0),
                 was_externally_animating: false,
                 anchor: None,
+                anchor_index: None,
                 anchoring_enabled: true,
                 active: None,
                 selected: None,
@@ -2352,20 +2585,20 @@ impl<K: Clone + Eq + 'static> VirtualListState<K> {
     /// 当前逻辑项数。
     #[must_use]
     pub fn item_count(&self) -> usize {
-        self.lock().keys.len()
+        self.lock().item_count()
     }
 
     /// 第 `index` 个逻辑项的稳定 key（克隆）；越界返回 `None`。
     #[must_use]
     pub fn key_at(&self, index: usize) -> Option<K> {
-        self.lock().keys.get(index).cloned()
+        self.lock().key_of(index)
     }
 
     /// 稳定 key 的 0 起逻辑索引（线性扫描，`K` 只有 `Eq`）；不在当前数据中返回 `None`。
     #[must_use]
     pub fn index_of(&self, key: &K) -> Option<usize> {
         let inner = self.lock();
-        index_of_key(&inner.keys, key)
+        inner.index_of(key)
     }
 
     /// 配置项高度：`Fixed(token)` 所有项同一固定高度（不测量、不修正）；`Estimated(token)` 未测项
@@ -2418,7 +2651,7 @@ impl<K: Clone + Eq + 'static> VirtualListState<K> {
     #[must_use]
     pub fn item_top(&self, index: usize) -> Option<f64> {
         let inner = self.lock();
-        if index < inner.keys.len() {
+        if index < inner.item_count() {
             Some(inner.heights.prefix(index))
         } else {
             None
@@ -2429,7 +2662,7 @@ impl<K: Clone + Eq + 'static> VirtualListState<K> {
     #[must_use]
     pub fn item_height_at(&self, index: usize) -> Option<f64> {
         let inner = self.lock();
-        if index < inner.keys.len() {
+        if index < inner.item_count() {
             Some(inner.height_at(index))
         } else {
             None
@@ -2441,7 +2674,8 @@ impl<K: Clone + Eq + 'static> VirtualListState<K> {
     pub fn report_item_height(&self, key: &K, height: f64) -> Result<(), ScrollError> {
         let mut inner = self.lock();
         inner.observe_external();
-        let Some(index) = index_of_key(&inner.keys, key) else {
+        // 惰性模式没有 keys 列表：按需解析索引（一次 key_at 扫描，仅在回填按 key 的实测高度时）。
+        let Some(index) = inner.index_of(key) else {
             return Err(ScrollError::UnknownKey);
         };
         inner.report_height_at(index, height)
@@ -2484,11 +2718,11 @@ impl<K: Clone + Eq + 'static> VirtualListState<K> {
     pub fn set_active_key(&self, key: Option<K>) {
         let mut inner = self.lock();
         inner.observe_external();
-        let accepted = match &key {
-            Some(candidate) => index_of_key(&inner.keys, candidate).is_some(),
-            None => false,
-        };
-        inner.active = if accepted { key } else { None };
+        let index = key.as_ref().and_then(|candidate| inner.index_of(candidate));
+        if let Some(lazy) = &mut inner.lazy {
+            lazy.active_index = index;
+        }
+        inner.active = if index.is_some() { key } else { None };
     }
 
     /// 当前活动项的稳定 key。
@@ -2502,12 +2736,12 @@ impl<K: Clone + Eq + 'static> VirtualListState<K> {
     pub fn reveal_active(&self) -> bool {
         let mut inner = self.lock();
         inner.observe_external();
-        let Some(key) = inner.active.clone() else {
+        let Some(index) = inner.active_index_inner() else {
             return false;
         };
-        let Some(index) = index_of_key(&inner.keys, &key) else {
+        if index >= inner.item_count() {
             return false;
-        };
+        }
         inner.start_scroll_to_index(index, ScrollAlign::Nearest);
         true
     }
@@ -2515,7 +2749,20 @@ impl<K: Clone + Eq + 'static> VirtualListState<K> {
     /// 设置父层受控的选中 key（用于集合语义与 roving 落点）：按原样保留，跨滚动/回收/重排不变；
     /// 数据中没有该 key 时语义 `selected_index` 为 `None`，不报错。
     pub fn set_selected_key(&self, key: Option<K>) {
-        self.lock().selected = key;
+        let mut inner = self.lock();
+        if inner.lazy.is_some() && inner.selected == key {
+            return;
+        }
+        inner.selected = key;
+        if inner.lazy.is_some() {
+            let index = inner
+                .selected
+                .as_ref()
+                .and_then(|candidate| inner.index_of(candidate));
+            if let Some(lazy) = &mut inner.lazy {
+                lazy.selected_index = index;
+            }
+        }
     }
 
     /// 当前选中的稳定 key（父层设置的值）。
@@ -2530,7 +2777,7 @@ impl<K: Clone + Eq + 'static> VirtualListState<K> {
         inner.observe_external();
         let mut expanded: Vec<K> = Vec::new();
         for key in keys {
-            if index_of_key(&inner.keys, &key).is_some() && !expanded.contains(&key) {
+            if inner.index_of(&key).is_some() && !expanded.contains(&key) {
                 expanded.push(key);
             }
         }
@@ -2558,7 +2805,7 @@ impl<K: Clone + Eq + 'static> VirtualListState<K> {
     pub fn pin_key(&self, key: K, kind: FixedItemKind) -> bool {
         let mut inner = self.lock();
         inner.observe_external();
-        if index_of_key(&inner.keys, &key).is_none() {
+        if inner.index_of(&key).is_none() {
             return false;
         }
         if !inner
@@ -2630,6 +2877,48 @@ impl<K: Clone + Eq + 'static> VirtualListState<K> {
         }
     }
 
+    /// 运行时惰性接线：配置逻辑项数、按需 key 来源与高度配置（不物化全量 key，只在实际需要时调用 `key_at`）。
+    ///
+    /// 相同 count 下重复调用只替换 key 来源并（如变化）更新高度配置；count 变化重建估计高度表、
+    /// 按 key 重新解析活动/选中索引（各一次按需解析）。语义/锚定/实现集合/按 key 定位都基于惰性源，
+    /// 行为与 eager 模式一致；`set_keys` 会切回 eager 模式。
+    pub(crate) fn configure_lazy(
+        &self,
+        count: usize,
+        key_at: Rc<dyn Fn(usize) -> K>,
+        height: VirtualItemHeight,
+        theme: &Theme,
+    ) {
+        self.lock()
+            .configure_lazy_inner(count, key_at, height, theme);
+    }
+
+    /// 运行时惰性接线：按逻辑索引设置活动项（roving 焦点落点；固定实现项）。越界索引清除活动项。
+    /// 不解析 key → 索引；活动 key 取 `key_at(index)` 一次（该项在实现集合内）。
+    pub(crate) fn set_active_index(&self, index: Option<usize>) {
+        let mut inner = self.lock();
+        inner.observe_external();
+        let count = inner.item_count();
+        let index = index.filter(|index| *index < count);
+        let key = index.and_then(|index| inner.key_of(index));
+        if let Some(lazy) = &mut inner.lazy {
+            lazy.active_index = index;
+        }
+        inner.active = key;
+    }
+
+    /// 运行时惰性接线：当前活动项逻辑索引（eager 由 key 查索引；lazy 读缓存索引）。
+    #[must_use]
+    pub(crate) fn active_index(&self) -> Option<usize> {
+        self.lock().active_index_inner()
+    }
+
+    /// 运行时惰性接线：当前选中项逻辑索引（父层 selected_key 解析后的缓存）。
+    #[must_use]
+    pub(crate) fn selected_index(&self) -> Option<usize> {
+        self.lock().selected_index_inner()
+    }
+
     /// 给语义层的集合快照：逻辑总项数、活动项/选中项索引与当前实现集合（未实现项仍计入总数）。
     ///
     /// 用 [`VirtualListSemantics::container`] / [`item`](VirtualListSemantics::item) /
@@ -2639,15 +2928,9 @@ impl<K: Clone + Eq + 'static> VirtualListState<K> {
     pub fn semantics(&self) -> VirtualListSemantics {
         let mut inner = self.lock();
         inner.observe_external();
-        let total = inner.keys.len();
-        let active_index = inner
-            .active
-            .as_ref()
-            .and_then(|key| index_of_key(&inner.keys, key));
-        let selected_index = inner
-            .selected
-            .as_ref()
-            .and_then(|key| index_of_key(&inner.keys, key));
+        let total = inner.item_count();
+        let active_index = inner.active_index_inner();
+        let selected_index = inner.selected_index_inner();
         let realized = inner.realized_items();
         VirtualListSemantics {
             total,

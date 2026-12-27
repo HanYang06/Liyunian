@@ -110,6 +110,7 @@ mod state;
 mod svg;
 mod text_input_runtime;
 mod text_input_wiring;
+mod virtual_list;
 
 pub mod box_model;
 pub mod element;
@@ -158,3 +159,4 @@ pub use text_input::{TextInput, TextInputState};
 pub use theme::Theme;
 pub use time::{Clock, ManualClock, SystemClock};
 pub use typography::{Text, TextAlign, TextOverflow, TextRole, TextTone, TextWrap};
+pub use virtual_list::VirtualList;
