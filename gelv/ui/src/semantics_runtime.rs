@@ -1,0 +1,2030 @@
+//! 无障碍语义树的运行时构建与动作派发（crate 私有、平台无关）。
+//!
+//! 设计依据：component-runtime.md §6.5（语义树与 UIA）、§6.6（语义 id、作用域与关系）、
+//! accessibility.md 与 [2026-12-27-uia.md](../../../docs/notes/2026-12-27-uia.md)。本模块只做三件事：
+//! 1) 从已挂载 `Element<M>` 树按逻辑阅读顺序构建 `semantics::Node` 并经 `TreeBuilder` 校验为 `SemanticTree`；
+//! 2) 把 `semantics::ActionHandler` 派发成与指针/键盘相同的命令（`SemanticCommand` + `SemanticCommandSink`）；
+//! 3) 产出确定性 `Snapshot`，供 `adapter::a11y` 映射到 AccessKit 节点与测试断言。
+//!
+//! # 作用域与 id 规则
+//!
+//! - 语义树根是合成的 Window 节点，id 固定为 `window`；顶层节点的声明作用域前缀也是 `window`：
+//!   相对 id `save` 的全局 `NodeId` 是 `window/save`；根 window 的 `name` 来自运行时窗口标题。
+//! - 带 `semantic_scope` 的节点成为作用域根：它自己的 id 是 `前缀/相对id`（没有显式 id 时自动生成），其后代的相对 id 以它的全局 id 为前缀；
+//!   作用域节点的关系在当前（外层）作用域解析，后代的相对 id 在最近作用域内解析。
+//! - 没有显式 `semantic_id` 的语义节点按角色自动生成段：`{role-kebab}-{n}`（n 是同一作用域内该角色的出现序号，1 起；跳过已占用的 id）。
+//!   自动 id 与显式 id 共用同一命名空间；同一作用域内显式 id 重复是挂载期诊断。
+//! - 关系目标只在声明者的最近作用域内解析（不跨作用域向上找）；目标不存在、自指、类型不符（labelled_by/described_by/error_message
+//!   须指向 `Text`/`Heading` 静态文本；`controls` 须指向非静态文本节点）与 `error_message` 缺 `invalid` 都是可读中文 `UiError`。
+//!
+//! # 节点类别到语义
+//!
+//! - `Pressable`（有 `role`）：按 `interaction::InteractiveSemantics` 建节点（role/name/description/states/actions），内容是展示子树、
+//!   不继续产生子语义节点（原子）；未设 `role` 时沿内容继续遍历（有语义标记时先合成 `Group` 节点）。
+//! - `FocusScope`（有 `role`）：按 `ScopeSemantics` 建组节点并遍历内容为子节点；未设 `role` 时透明（有语义标记时合成 `Group`）；`trap(true)` 仅允许 `Dialog`。
+//! - `Text`：`TextRole::Heading` → `Role::Heading`，其余 `Role::Text`，name 是文本内容；空/仅空白文本不建节点（装饰或未成形内容）。
+//! - 其余元素（layout/Box/未知容器）：自身不建节点，按子元素顺序透传；带任意语义标记（id/scope/关系/live）时合成 `Role::Group` 节点，
+//!   承载语义 id、作用域根与关系（例如在布局容器上声明 `.semantic_id("field").semantic_scope()`）。
+//! - `Image` 节点、文本输入原语、浮层/滚动节点尚未合入 main：当前只经 `SemanticNodeExtras`（value/help/collection/range/level）与
+//!   `hidden`/`focus` 输入覆盖，运行时集成时按同一 `SemanticBuildInput` 接入。
+//!
+//! # 焦点、模态、inert 与可见性
+//!
+//! - `SemanticFocusState` 是解析后的语义节点身份：`focused`/`modal` 是全局 `NodeId`，`inert` 是 NodeId 列表；
+//!   `resolve_focus_state` 把 `FocusSnapshot` 的 `FocusId`/`ScopeId` 经运行时映射（`FocusId -> NodeId`、`ScopeId -> NodeId`）解析过来。
+//! - `focused` → `TreeBuilder::focus`（唯一焦点；节点须启用、声明 Focus 动作且可达，否则报语义映射 `UiError`）；`modal` → 对应 `Dialog` 节点的
+//!   `states.modal = true`（非 Dialog 报错）；`inert` → `TreeBuilder::inert`（目标须存在）；`hidden` 里的节点连同子树不进入语义树（不可见浮层/未选方案）。
+//! - `TreeBuilder` 计算 `accessible`（模态范围与 inert 子树不可达）；`SemanticsRuntime::dispatch_action` 对不可达/禁用/未声明动作一律 `Rejected`。
+//!
+//! # 几何与 bounds
+//!
+//! `SemanticGeometry` 由运行时（`m4-runtime-integration`）按最终布局回填：`bounds(&NodeId) -> Option<PixelBounds>`（物理像素）。
+//! 本模块提供 `BoundsTable`（`NodeId -> PixelBounds` 的纯表）；`None` 表示该节点没有几何（例如被完全裁剪/屏幕外/尚未布局），
+//! 对应语义节点不写 `bounds` 但仍留在语义树里（inert/不可见才隐藏）。完全屏幕外或被父级裁剪到零面积的节点由运行时决定不填 bounds（记录在 README）。
+//!
+//! # 动作派发（`SemanticCommandSink`）
+//!
+//! 运行时实现 `SemanticCommandSink::dispatch(SemanticCommand) -> ActionOutcome`，把命令接到与指针/键盘相同的挂载节点路径：
+//! - `Activate { node }`（Invoke/Toggle/Select/Expand/Collapse）→ 对应 `PressableNode::activate()`（消息走 `MessageSender`，disabled/loading 已在语义层拒绝）；
+//! - `Focus { node }` → `FocusModel::focus(FocusId, cause)`；`Dismiss { node }` → 浮层 `request_dismiss_for_scope(DismissReason)`；
+//! - `SetValueText`/`SetValueNumber` → 文本输入 `TextInputState::replace_text_with_history` / 滑块数值；`Increment`/`Decrement` → 滑块步进。
+//!
+//! `SemanticsRuntime::dispatch_action` 先经 `SemanticTree::dispatch` 做存在/可达/禁用/动作/值校验，再交给 `SemanticDispatcher`
+//! （同样复核可达/禁用/动作/只读），最后调用 sink；sink 返回 `ActionOutcome::Rejected` 时原样返回。不存在/非法请求在语义层被拒绝为 `Rejected`。
+//! 语义 SetValue/Increment/Decrement 目前没有合入的文本输入/滑块节点可产生（保留命令路径与单元测试）；文本输入、滑块、Image 与浮层节点的语义接入由后续组件/接线任务提供。
+
+#![allow(clippy::too_many_lines, clippy::module_name_repetitions)]
+#![allow(dead_code)] // 运行时集成（m4-runtime-integration）随后调用；当前切片由单元测试覆盖。
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::element::Element;
+use crate::error::UiError;
+use crate::focus::{FocusId, FocusSnapshot, ScopeId};
+use crate::interaction::{FocusScopeNode, PressableNode, SemanticAttrs, semantic_attrs_of};
+use crate::semantics::{
+    Action, ActionHandler, ActionOutcome, ActionRequest, ActionValue, Collection, Node, NodeId,
+    PixelBounds, RangeValue, Role, SemanticError, SemanticTree, Snapshot, States, TreeBuilder,
+};
+use crate::state as state_layer;
+use crate::typography::TextRole;
+
+/// 语义树根节点的保留 id（合成 Window；顶层相对 id 的作用域前缀是 `window`）。
+pub(crate) const ROOT_ID: &str = "window";
+
+/// 解析后的语义焦点状态：`focused`/`modal` 是全局语义 `NodeId`，`inert` 是 NodeId 列表。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SemanticFocusState {
+    /// 唯一焦点所在的语义节点。
+    pub(crate) focused: Option<NodeId>,
+    /// 活动模态作用域对应的语义节点（须是 `Dialog`）。
+    pub(crate) modal: Option<NodeId>,
+    /// 显式 inert 子树根（按 NodeId）。
+    pub(crate) inert: Vec<NodeId>,
+}
+
+/// 把 `FocusSnapshot` 的 `FocusId`/`ScopeId` 经运行时映射解析成语义节点身份。
+///
+/// `node_of_focus` 把焦点身份映射到语义节点（没有语义节点的焦点目标返回 None，跳过）；`node_of_scope` 把模态作用域映射到
+/// 其语义组节点。映射由运行时集成层提供（它知道每个节点分配了什么焦点身份）。
+pub(crate) fn resolve_focus_state<F, S>(
+    snapshot: &FocusSnapshot,
+    node_of_focus: F,
+    node_of_scope: S,
+) -> SemanticFocusState
+where
+    F: Fn(&FocusId) -> Option<NodeId>,
+    S: Fn(&ScopeId) -> Option<NodeId>,
+{
+    let focused = snapshot.focused.as_ref().and_then(&node_of_focus);
+    let modal = snapshot.modal.as_ref().and_then(&node_of_scope);
+    let mut inert: Vec<NodeId> = snapshot.inert.iter().filter_map(&node_of_focus).collect();
+    inert.sort();
+    inert.dedup();
+    SemanticFocusState {
+        focused,
+        modal,
+        inert,
+    }
+}
+
+/// 语义节点的物理像素几何表访问器（由运行时按最终布局回填）。
+pub(crate) trait SemanticGeometry {
+    /// 语义节点（全局 `NodeId`）的物理像素 bounds；`None` 表示不写 bounds（无几何/被裁掉/屏幕外）。
+    fn bounds(&self, node: &NodeId) -> Option<PixelBounds>;
+}
+
+/// 可测试的纯表实现：`NodeId -> PixelBounds`。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct BoundsTable {
+    bounds: BTreeMap<NodeId, PixelBounds>,
+}
+
+impl BoundsTable {
+    /// 空几何表（所有节点不写 bounds）。
+    #[must_use]
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// 记录一个节点的物理像素 bounds。
+    pub(crate) fn insert(&mut self, node: impl Into<NodeId>, bounds: PixelBounds) {
+        self.bounds.insert(node.into(), bounds);
+    }
+
+    /// 读取一个节点的 bounds。
+    #[must_use]
+    pub(crate) fn get(&self, node: &NodeId) -> Option<PixelBounds> {
+        self.bounds.get(node).copied()
+    }
+}
+
+impl SemanticGeometry for BoundsTable {
+    fn bounds(&self, node: &NodeId) -> Option<PixelBounds> {
+        self.bounds.get(node).copied()
+    }
+}
+
+/// 节点级额外语义输入（由组件/运行时在已有语义描述之外补充，按全局 `NodeId` 键）。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct SemanticNodeExtras {
+    /// 当前值（文本输入/组合框；`Node::value`）。
+    pub(crate) value: Option<String>,
+    /// 帮助文本（`Node::help`）。
+    pub(crate) help: Option<String>,
+    /// 集合位置（虚拟列表的容器/项，0 起索引）。
+    pub(crate) collection: Option<Collection>,
+    /// 数值/范围值（滑块、进度）。
+    pub(crate) range: Option<RangeValue>,
+    /// 标题级别（仅 `Heading`，1–6）。
+    pub(crate) level: Option<u8>,
+}
+
+/// 权威构建输入：运行时按挂载结果与最终布局填写。
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SemanticBuildInput {
+    /// 语义根 Window 的可访问名称（通常是窗口标题）；None/空白时不写 name。
+    pub(crate) root_name: Option<String>,
+    /// 语义根 Window 的描述。
+    pub(crate) root_description: Option<String>,
+    /// 解析后的焦点/模态/inert 语义状态。
+    pub(crate) focus: SemanticFocusState,
+    /// 物理像素几何表。
+    pub(crate) bounds: BoundsTable,
+    /// 每个含语义节点的 `Pressable` 当前的状态机状态（按全局 `NodeId`；缺省为静止新建状态）。
+    pub(crate) pressable_states: BTreeMap<NodeId, state_layer::InteractionState>,
+    /// 节点级额外语义输入（value/help/collection/range/level）。
+    pub(crate) extras: BTreeMap<NodeId, SemanticNodeExtras>,
+    /// 不进入语义树的节点（连同子树；如不可见浮层、未选布局方案）；语义 NodeId 列表。
+    pub(crate) hidden: BTreeSet<NodeId>,
+}
+
+/// 语义命令：与指针/键盘相同的挂载节点命令路径（运行时实现 `SemanticCommandSink` 消费）。
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum SemanticCommand {
+    /// 激活一个 `Pressable`（Invoke/Toggle/Select/Expand/Collapse 共用；禁用/加载由语义层拒绝）。
+    Activate {
+        /// 目标语义节点。
+        node: NodeId,
+    },
+    /// 请求焦点（`FocusModel::focus`）。
+    Focus {
+        /// 目标语义节点。
+        node: NodeId,
+    },
+    /// 关闭浮层/对话框（`Dialog`/`Menu`/`ListBox` 的 Dismiss；对应 `DismissReason` 路径）。
+    Dismiss {
+        /// 目标语义节点。
+        node: NodeId,
+    },
+    /// 设置文本值（`TextInputState::replace_text_with_history` / SetValue 文本）。
+    SetValueText {
+        /// 目标语义节点。
+        node: NodeId,
+        /// 新文本。
+        value: String,
+    },
+    /// 设置数值（滑块 SetValue 数值）。
+    SetValueNumber {
+        /// 目标语义节点。
+        node: NodeId,
+        /// 新数值（有限）。
+        value: f64,
+    },
+    /// 增加一步（滑块）。
+    Increment {
+        /// 目标语义节点。
+        node: NodeId,
+    },
+    /// 减少一步（滑块）。
+    Decrement {
+        /// 目标语义节点。
+        node: NodeId,
+    },
+}
+
+/// 语义命令接收者：运行时实现它，把命令接到与指针/键盘相同的挂载节点逻辑。
+pub(crate) trait SemanticCommandSink {
+    /// 执行一条命令；返回 `Handled` 表示已接受，`Rejected` 表示业务/能力拒绝（不产生消息或状态变化）。
+    fn dispatch(&mut self, command: SemanticCommand) -> ActionOutcome;
+}
+
+/// 构建完成的语义树与动作派发索引（不可变，跨帧重建）。
+#[derive(Clone, Debug)]
+pub(crate) struct SemanticsRuntime {
+    tree: SemanticTree,
+    nodes: BTreeMap<NodeId, crate::semantics::NodeSnapshot>,
+}
+
+impl SemanticsRuntime {
+    /// 底层不可变语义树（`snapshot()`/`dispatch()` 公共 API 可用）。
+    #[must_use]
+    pub(crate) fn tree(&self) -> &SemanticTree {
+        &self.tree
+    }
+
+    /// 当前确定性语义快照（克隆）。
+    #[must_use]
+    pub(crate) fn snapshot(&self) -> Snapshot {
+        self.tree.snapshot()
+    }
+
+    /// 按 id 读取快照节点（测试/诊断/桥接用）。
+    #[must_use]
+    pub(crate) fn node(&self, id: &str) -> Option<&crate::semantics::NodeSnapshot> {
+        self.nodes.get(&NodeId::new(id))
+    }
+
+    /// 动作派发入口：语义校验失败（不存在/不可达/禁用/未声明动作/非法值）→ `Rejected`；否则交给 sink。
+    pub(crate) fn dispatch_action<S: SemanticCommandSink>(
+        &self,
+        request: &ActionRequest,
+        sink: &mut S,
+    ) -> ActionOutcome {
+        let mut dispatcher = SemanticDispatcher {
+            nodes: &self.nodes,
+            sink,
+        };
+        match self.tree.dispatch(request, &mut dispatcher) {
+            Ok(outcome) => outcome,
+            Err(_) => ActionOutcome::Rejected,
+        }
+    }
+
+    /// 带语义错误文本的动作派发（调用方需要区分拒绝原因时使用）；sink 只在语义校验通过后被调用。
+    pub(crate) fn dispatch_checked<S: SemanticCommandSink>(
+        &self,
+        request: &ActionRequest,
+        sink: &mut S,
+    ) -> Result<ActionOutcome, SemanticError> {
+        let mut dispatcher = SemanticDispatcher {
+            nodes: &self.nodes,
+            sink,
+        };
+        self.tree.dispatch(request, &mut dispatcher)
+    }
+}
+
+/// 动作 → 命令的纯映射（不读 sink；供 `perform` 与单元测试直接覆盖全部闭集动作）。
+#[must_use]
+pub(crate) fn semantic_command(request: &ActionRequest) -> Option<SemanticCommand> {
+    let node = request.target.clone();
+    match request.action {
+        Action::Invoke | Action::Toggle | Action::Select | Action::Expand | Action::Collapse => {
+            Some(SemanticCommand::Activate { node })
+        }
+        Action::Focus => Some(SemanticCommand::Focus { node }),
+        Action::Dismiss => Some(SemanticCommand::Dismiss { node }),
+        Action::SetValue => match request.value.as_ref() {
+            Some(ActionValue::Text(value)) => Some(SemanticCommand::SetValueText {
+                node,
+                value: value.clone(),
+            }),
+            Some(ActionValue::Number(value)) => Some(SemanticCommand::SetValueNumber {
+                node,
+                value: *value,
+            }),
+            None => None,
+        },
+        Action::Increment => Some(SemanticCommand::Increment { node }),
+        Action::Decrement => Some(SemanticCommand::Decrement { node }),
+    }
+}
+
+/// `ActionHandler` 实现：复核可达/禁用/动作/只读后映射为命令并交给 sink。
+struct SemanticDispatcher<'a, S: SemanticCommandSink> {
+    nodes: &'a BTreeMap<NodeId, crate::semantics::NodeSnapshot>,
+    sink: &'a mut S,
+}
+
+impl<S: SemanticCommandSink> ActionHandler for SemanticDispatcher<'_, S> {
+    fn perform(&mut self, request: &ActionRequest) -> ActionOutcome {
+        let Some(node) = self.nodes.get(&request.target) else {
+            return ActionOutcome::Rejected;
+        };
+        if !node.accessible || node.states.disabled || !node.actions.contains(&request.action) {
+            return ActionOutcome::Rejected;
+        }
+        if request.action == Action::SetValue && node.states.read_only {
+            return ActionOutcome::Rejected;
+        }
+        let Some(command) = semantic_command(request) else {
+            return ActionOutcome::Rejected;
+        };
+        self.sink.dispatch(command)
+    }
+}
+
+/// 语义标记是否为空（决定无固有语义的容器是否合成 `Group`）。
+fn has_semantic_marks(attrs: &SemanticAttrs) -> bool {
+    attrs.id.is_some()
+        || attrs.scope
+        || attrs.labelled_by.is_some()
+        || !attrs.described_by.is_empty()
+        || attrs.error_message.is_some()
+        || !attrs.controls.is_empty()
+        || attrs.live.is_some()
+}
+
+/// 应用合并后的 `live` 到状态集合。
+fn states_with_live(attrs: &SemanticAttrs, mut states: States) -> States {
+    if let Some(live) = attrs.live {
+        states.live = live;
+    }
+    states
+}
+
+/// 解析后的关系目标（labelled_by、described_by、error_message、controls）。
+type ResolvedRelations = (Option<NodeId>, Vec<NodeId>, Option<NodeId>, Vec<NodeId>);
+
+/// 构建期原始节点（关系解析与 `Node` 生成前的中间形态）。
+struct RawSemanticNode {
+    id: NodeId,
+    role: Role,
+    parent: Option<NodeId>,
+    name: Option<String>,
+    description: Option<String>,
+    states: States,
+    actions: Vec<Action>,
+    attrs: SemanticAttrs,
+    scope: String,
+}
+
+/// 遍历期构建器状态。
+struct Walker<'a, M: Clone + 'static> {
+    input: &'a SemanticBuildInput,
+    raw: Vec<RawSemanticNode>,
+    used: BTreeSet<NodeId>,
+    auto: BTreeMap<String, usize>,
+    _marker: std::marker::PhantomData<M>,
+}
+
+#[allow(clippy::unused_self)]
+impl<M: Clone + 'static> Walker<'_, M> {
+    fn push(&mut self, node: RawSemanticNode) {
+        self.raw.push(node);
+    }
+
+    /// 分配全局语义 `NodeId`：显式 `semantic_id` 或按角色自动段；重复 id 是可读诊断。
+    fn alloc_id(
+        &mut self,
+        attrs: &SemanticAttrs,
+        scope: &str,
+        role: Role,
+    ) -> Result<NodeId, UiError> {
+        if let Some(explicit) = &attrs.id {
+            let segment = explicit.as_str();
+            let global = format!("{scope}/{segment}");
+            let id = NodeId::new(global);
+            if self.used.contains(&id) {
+                return Err(UiError::new(format!(
+                    "语义节点 id 重复：`{id}`（作用域 `{scope}` 内相对 id `{segment}` 必须唯一）"
+                )));
+            }
+            self.used.insert(id.clone());
+            return Ok(id);
+        }
+        let base = role.as_str();
+        let key = format!("{scope}|{base}");
+        loop {
+            let slot = self.auto.entry(key.clone()).or_insert(0);
+            *slot += 1;
+            let id = NodeId::new(format!("{scope}/{base}-{slot}"));
+            if !self.used.contains(&id) {
+                self.used.insert(id.clone());
+                return Ok(id);
+            }
+        }
+    }
+
+    /// 检查角色的状态兼容性（与 `semantics` 的校验表一致，先给可读诊断）。
+    fn check_states(&self, id: &NodeId, role: Role, states: &States) -> Result<(), UiError> {
+        let bad = if states.checked.is_some()
+            && !matches!(role, Role::CheckBox | Role::RadioButton | Role::Switch)
+        {
+            Some("checked")
+        } else if states.pressed.is_some() && role != Role::Button {
+            Some("pressed")
+        } else if states.selected.is_some()
+            && !matches!(role, Role::ListItem | Role::ListBoxOption | Role::Tab)
+        {
+            Some("selected")
+        } else if states.expanded.is_some()
+            && !matches!(
+                role,
+                Role::ComboBox | Role::Button | Role::Menu | Role::ListBox
+            )
+        {
+            Some("expanded")
+        } else if states.read_only && !matches!(role, Role::TextInput | Role::MultilineTextInput) {
+            Some("read_only")
+        } else if states.multiselectable && !matches!(role, Role::List | Role::ListBox) {
+            Some("multiselectable")
+        } else {
+            None
+        };
+        if let Some(state) = bad {
+            return Err(UiError::new(format!(
+                "语义状态与角色不兼容：节点 `{id}`（{}）不支持状态 {state}",
+                role.as_str()
+            )));
+        }
+        if states.modal && role != Role::Dialog {
+            return Err(UiError::new(format!(
+                "语义状态与角色不兼容：节点 `{id}`（{}）只有 dialog 角色可以是模态（modal）",
+                role.as_str()
+            )));
+        }
+        Ok(())
+    }
+
+    /// 检查动作闭集与角色的兼容性（先给可读诊断，避免落到语义树的英文错误）。
+    fn check_actions(&self, id: &NodeId, role: Role, actions: &[Action]) -> Result<(), UiError> {
+        for action in actions {
+            if !role.allows(*action) {
+                return Err(UiError::new(format!(
+                    "语义动作与角色不兼容：节点 `{id}`（{}）不允许动作 {}",
+                    role.as_str(),
+                    action.as_str()
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// 检查 `error_message` 与 `invalid` 必须同时成立（可读诊断，早于语义树校验）。
+    fn check_error_state(
+        &self,
+        id: &NodeId,
+        attrs: &SemanticAttrs,
+        states: &States,
+    ) -> Result<(), UiError> {
+        if attrs.error_message.is_some() && !states.invalid {
+            return Err(UiError::new(format!(
+                "语义关系 error_message 要求节点 `{id}` 的 invalid 状态为 true（错误消息与 invalid 必须同时成立）"
+            )));
+        }
+        Ok(())
+    }
+
+    /// 遍历一个元素：先合并其语义附着（含包装链），再按节点类别处理。
+    fn walk(&mut self, element: &Element<M>, parent: &NodeId, scope: &str) -> Result<(), UiError> {
+        let attrs = semantic_attrs_of(element);
+        self.walk_target(element, parent, scope, attrs)
+    }
+
+    fn walk_target(
+        &mut self,
+        element: &Element<M>,
+        parent: &NodeId,
+        scope: &str,
+        attrs: SemanticAttrs,
+    ) -> Result<(), UiError> {
+        if element.node().kind() == "semantic" {
+            if let Some(inner) = element.node().children().first() {
+                return self.walk_target(inner, parent, scope, attrs);
+            }
+            return Ok(());
+        }
+        if let Some(text) = element.as_text() {
+            return self.emit_text(text, &attrs, parent, scope);
+        }
+        match element.node().kind() {
+            "pressable" => self.emit_pressable(element, &attrs, parent, scope),
+            "focus_scope" => self.emit_focus_scope(element, &attrs, parent, scope),
+            _ => {
+                if has_semantic_marks(&attrs) {
+                    self.emit_group(element, &attrs, parent, scope)
+                } else {
+                    for child in element.node().children() {
+                        self.walk(child, parent, scope)?;
+                    }
+                    Ok(())
+                }
+            }
+        }
+    }
+
+    /// 无固有语义但有语义标记的容器：合成 `Group` 节点作为 id/作用域/关系宿主。
+    fn emit_group(
+        &mut self,
+        element: &Element<M>,
+        attrs: &SemanticAttrs,
+        parent: &NodeId,
+        scope: &str,
+    ) -> Result<(), UiError> {
+        let id = self.alloc_id(attrs, scope, Role::Group)?;
+        if self.input.hidden.contains(&id) {
+            return Ok(());
+        }
+        let states = states_with_live(attrs, States::default());
+        self.check_error_state(&id, attrs, &states)?;
+        let child_scope = if attrs.scope {
+            id.as_str().to_owned()
+        } else {
+            scope.to_owned()
+        };
+        self.push(RawSemanticNode {
+            id: id.clone(),
+            role: Role::Group,
+            parent: Some(parent.clone()),
+            name: None,
+            description: None,
+            states,
+            actions: Vec::new(),
+            attrs: attrs.clone(),
+            scope: scope.to_owned(),
+        });
+        for child in element.node().children() {
+            self.walk(child, &id, &child_scope)?;
+        }
+        Ok(())
+    }
+
+    fn emit_text(
+        &mut self,
+        text: &crate::typography::Text,
+        attrs: &SemanticAttrs,
+        parent: &NodeId,
+        scope: &str,
+    ) -> Result<(), UiError> {
+        let content = text.content();
+        if content.trim().is_empty() {
+            return Ok(());
+        }
+        let role = if text.role() == TextRole::Heading {
+            Role::Heading
+        } else {
+            Role::Text
+        };
+        let id = self.alloc_id(attrs, scope, role)?;
+        if self.input.hidden.contains(&id) {
+            return Ok(());
+        }
+        let states = states_with_live(attrs, States::default());
+        self.check_error_state(&id, attrs, &states)?;
+        self.push(RawSemanticNode {
+            id,
+            role,
+            parent: Some(parent.clone()),
+            name: Some(content.to_owned()),
+            description: None,
+            states,
+            actions: Vec::new(),
+            attrs: attrs.clone(),
+            scope: scope.to_owned(),
+        });
+        Ok(())
+    }
+
+    fn emit_pressable(
+        &mut self,
+        element: &Element<M>,
+        attrs: &SemanticAttrs,
+        parent: &NodeId,
+        scope: &str,
+    ) -> Result<(), UiError> {
+        let Some(node) = element.node().as_any().downcast_ref::<PressableNode<M>>() else {
+            return Err(UiError::new("语义构建内部错误：pressable 节点无法读取"));
+        };
+        let Some(role) = node.role() else {
+            if has_semantic_marks(attrs) {
+                return self.emit_group(element, attrs, parent, scope);
+            }
+            for child in element.node().children() {
+                self.walk(child, parent, scope)?;
+            }
+            return Ok(());
+        };
+        let id = self.alloc_id(attrs, scope, role)?;
+        if self.input.hidden.contains(&id) {
+            return Ok(());
+        }
+        let resting = state_layer::InteractionState::new();
+        let transient = self.input.pressable_states.get(&id).unwrap_or(&resting);
+        let semantics = node.semantics(transient);
+        let states = states_with_live(attrs, semantics.states);
+        self.check_states(&id, role, &states)?;
+        self.check_actions(&id, role, &semantics.actions)?;
+        self.check_error_state(&id, attrs, &states)?;
+        self.push(RawSemanticNode {
+            id,
+            role,
+            parent: Some(parent.clone()),
+            name: semantics.name,
+            description: semantics.description,
+            states,
+            actions: semantics.actions,
+            attrs: attrs.clone(),
+            scope: scope.to_owned(),
+        });
+        // 激活原语的内容是展示子树：不再产生子语义节点（原子语义）。
+        Ok(())
+    }
+
+    fn emit_focus_scope(
+        &mut self,
+        element: &Element<M>,
+        attrs: &SemanticAttrs,
+        parent: &NodeId,
+        scope: &str,
+    ) -> Result<(), UiError> {
+        let Some(node) = element.node().as_any().downcast_ref::<FocusScopeNode<M>>() else {
+            return Err(UiError::new("语义构建内部错误：focus_scope 节点无法读取"));
+        };
+        let semantics = node.semantics();
+        let Some(role) = semantics.role else {
+            if has_semantic_marks(attrs) {
+                return self.emit_group(element, attrs, parent, scope);
+            }
+            for child in element.node().children() {
+                self.walk(child, parent, scope)?;
+            }
+            return Ok(());
+        };
+        let id = self.alloc_id(attrs, scope, role)?;
+        if self.input.hidden.contains(&id) {
+            return Ok(());
+        }
+        let states = states_with_live(attrs, semantics.states);
+        if states.modal && role != Role::Dialog {
+            return Err(UiError::new(format!(
+                "语义状态与角色不兼容：节点 `{id}`（{}）只有 dialog 角色可以是模态（FocusScope trap(true) 只用于 Dialog）",
+                role.as_str()
+            )));
+        }
+        self.check_states(&id, role, &states)?;
+        self.check_actions(&id, role, &semantics.actions)?;
+        self.check_error_state(&id, attrs, &states)?;
+        let child_scope = if attrs.scope {
+            id.as_str().to_owned()
+        } else {
+            scope.to_owned()
+        };
+        self.push(RawSemanticNode {
+            id: id.clone(),
+            role,
+            parent: Some(parent.clone()),
+            name: semantics.name,
+            description: semantics.description,
+            states,
+            actions: semantics.actions,
+            attrs: attrs.clone(),
+            scope: scope.to_owned(),
+        });
+        for child in element.node().children() {
+            self.walk(child, &id, &child_scope)?;
+        }
+        Ok(())
+    }
+}
+
+/// 运行时入口：从元素树与构建输入生成语义树 + 动作派发索引。
+///
+/// 错误都是可读中文 `UiError`（重复 id、关系目标缺失/自指/类型不符、状态或动作与角色不兼容、焦点/模态/inert 映射错误、
+/// 语义树校验失败）；不吞诊断。
+pub(crate) fn build_semantics<M: Clone + 'static>(
+    root: &Element<M>,
+    input: &SemanticBuildInput,
+) -> Result<SemanticsRuntime, UiError> {
+    let root_id = NodeId::new(ROOT_ID);
+    if input.hidden.contains(&root_id) {
+        let tree = TreeBuilder::new()
+            .build()
+            .map_err(|error| UiError::new(format!("语义树构建失败：{error}")))?;
+        return Ok(SemanticsRuntime {
+            tree,
+            nodes: BTreeMap::new(),
+        });
+    }
+    let mut walker = Walker::<M> {
+        input,
+        raw: Vec::new(),
+        used: BTreeSet::new(),
+        auto: BTreeMap::new(),
+        _marker: std::marker::PhantomData,
+    };
+    walker.used.insert(root_id.clone());
+    let root_name = input
+        .root_name
+        .clone()
+        .filter(|name| !name.trim().is_empty());
+    let root_description = input
+        .root_description
+        .clone()
+        .filter(|text| !text.trim().is_empty());
+    walker.push(RawSemanticNode {
+        id: root_id.clone(),
+        role: Role::Window,
+        parent: None,
+        name: root_name,
+        description: root_description,
+        states: States::default(),
+        actions: Vec::new(),
+        attrs: SemanticAttrs::default(),
+        scope: ROOT_ID.to_owned(),
+    });
+    walker.walk(root, &root_id, ROOT_ID)?;
+    let raw = std::mem::take(&mut walker.raw);
+
+    // 1) 关系解析与诊断（目标存在、非自指、类型规则）。
+    let roles: BTreeMap<NodeId, Role> = raw
+        .iter()
+        .map(|node| (node.id.clone(), node.role))
+        .collect();
+    let mut resolved: Vec<ResolvedRelations> = Vec::with_capacity(raw.len());
+    for node in &raw {
+        let resolve = |rel: &crate::semantics::SemanticId,
+                       field: &str|
+         -> Result<NodeId, UiError> {
+            let target = NodeId::new(format!("{}/{}", node.scope, rel.as_str()));
+            let Some(&target_role) = roles.get(&target) else {
+                return Err(UiError::new(format!(
+                    "语义关系目标不存在：节点 `{}` 的 {field} 指向 `{target}`（相对 id `{}` 在作用域 `{}` 内未找到）",
+                    node.id,
+                    rel.as_str(),
+                    node.scope
+                )));
+            };
+            if target == node.id {
+                return Err(UiError::new(format!(
+                    "语义关系不能指向自身：节点 `{}` 的 {field} 指向 `{target}`",
+                    node.id
+                )));
+            }
+            let static_text = matches!(target_role, Role::Text | Role::Heading);
+            let ok = if field == "controls" {
+                !static_text
+            } else {
+                static_text
+            };
+            if !ok {
+                let expected = if field == "controls" {
+                    "非静态文本节点"
+                } else {
+                    "静态文本节点（Text/Heading）"
+                };
+                return Err(UiError::new(format!(
+                    "语义关系目标类型不符：节点 `{}` 的 {field} 需指向{expected}，而 `{target}` 是 {}",
+                    node.id,
+                    target_role.as_str()
+                )));
+            }
+            Ok(target)
+        };
+        let labelled_by = match &node.attrs.labelled_by {
+            Some(rel) => Some(resolve(rel, "labelled_by")?),
+            None => None,
+        };
+        let mut described_by = Vec::new();
+        for rel in &node.attrs.described_by {
+            described_by.push(resolve(rel, "described_by")?);
+        }
+        let error_message = match &node.attrs.error_message {
+            Some(rel) => Some(resolve(rel, "error_message")?),
+            None => None,
+        };
+        let mut controls = Vec::new();
+        for rel in &node.attrs.controls {
+            controls.push(resolve(rel, "controls")?);
+        }
+        resolved.push((labelled_by, described_by, error_message, controls));
+    }
+
+    // 2) 生成语义节点。
+    let mut builder = TreeBuilder::new();
+    let mut present: BTreeSet<NodeId> = BTreeSet::new();
+    for (node, (labelled_by, described_by, error_message, controls)) in raw.iter().zip(resolved) {
+        present.insert(node.id.clone());
+        let mut states = node.states.clone();
+        states.focused = false;
+        if input.focus.modal.as_ref() == Some(&node.id) {
+            if node.role != Role::Dialog {
+                return Err(UiError::new(format!(
+                    "模态语义映射错误：节点 `{}`（{}）不是 dialog，不能承载 FocusSnapshot 的模态作用域",
+                    node.id,
+                    node.role.as_str()
+                )));
+            }
+            states.modal = true;
+        }
+        let mut out = Node::new(node.id.clone(), node.role);
+        if let Some(parent) = &node.parent {
+            out = out.parent(parent.clone());
+        }
+        if let Some(name) = &node.name {
+            out = out.name(name.clone());
+        }
+        if let Some(description) = &node.description {
+            out = out.description(description.clone());
+        }
+        out = out.states(states);
+        for action in &node.actions {
+            out = out.action(*action);
+        }
+        if let Some(extra) = input.extras.get(&node.id) {
+            if let Some(value) = &extra.value {
+                out = out.value(value.clone());
+            }
+            if let Some(help) = &extra.help {
+                out = out.help(help.clone());
+            }
+            if let Some(collection) = extra.collection {
+                out = out.collection(collection);
+            }
+            if let Some(range) = extra.range {
+                out = out.range(range);
+            }
+            if let Some(level) = extra.level {
+                out = out.level(level);
+            }
+        }
+        if let Some(bounds) = input.bounds.get(&node.id) {
+            out = out.bounds(bounds);
+        }
+        if let Some(target) = labelled_by {
+            out = out.labelled_by(target);
+        }
+        for target in described_by {
+            out = out.described_by(target);
+        }
+        if let Some(target) = error_message {
+            out = out.error_message(target);
+        }
+        for target in controls {
+            out = out.controls(target);
+        }
+        builder = builder.add(out);
+    }
+
+    // 3) 焦点与 inert 映射（目标必须存在）。
+    if let Some(focused) = &input.focus.focused {
+        if !present.contains(focused) {
+            return Err(UiError::new(format!(
+                "焦点语义映射错误：焦点目标 `{focused}` 不在语义树中"
+            )));
+        }
+        builder = builder.focus(focused.clone());
+    }
+    for inert in &input.focus.inert {
+        if !present.contains(inert) {
+            return Err(UiError::new(format!(
+                "inert 语义映射错误：inert 目标 `{inert}` 不在语义树中"
+            )));
+        }
+        builder = builder.inert(inert.clone());
+    }
+    let tree = builder
+        .build()
+        .map_err(|error| UiError::new(format!("语义树构建失败：{error}")))?;
+    let snapshot = tree.snapshot();
+    let nodes = snapshot
+        .nodes()
+        .iter()
+        .map(|node| (node.id.clone(), node.clone()))
+        .collect();
+    Ok(SemanticsRuntime { tree, nodes })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::assert_is_empty,
+        clippy::field_reassign_with_default,
+        clippy::type_complexity
+    )]
+
+    use super::*;
+    use crate::box_model::Box;
+    use crate::focus::{
+        FocusCause, FocusId, FocusModel, FocusRole, FocusScope as ModelFocusScope, FocusTarget,
+        ScopeId,
+    };
+    use crate::interaction::{FocusScope, Pressable};
+    use crate::layout::VStack;
+    use crate::semantics::{SemanticId, ToggleState};
+    use crate::typography::Text;
+
+    type Msg = &'static str;
+
+    fn text_body(text: &str) -> Element<Msg> {
+        Text::body(text).into()
+    }
+
+    fn pressable() -> Pressable<Msg> {
+        Pressable::new(|_| Element::from(Box::new()))
+    }
+
+    fn button(name: &str, id: &str) -> Element<Msg> {
+        let pressable: Pressable<Msg> = pressable().role(Role::Button).name(name).semantic_id(id);
+        pressable.into()
+    }
+
+    fn build(root: &Element<Msg>, input: &SemanticBuildInput) -> Result<SemanticsRuntime, UiError> {
+        build_semantics(root, input)
+    }
+
+    fn build_ok(root: &Element<Msg>) -> SemanticsRuntime {
+        build(root, &SemanticBuildInput::default()).expect("语义树应构建成功")
+    }
+
+    fn build_err(root: &Element<Msg>) -> String {
+        build(root, &SemanticBuildInput::default())
+            .expect_err("应返回挂载期诊断")
+            .message()
+            .to_owned()
+    }
+
+    fn ids(runtime: &SemanticsRuntime) -> Vec<String> {
+        runtime
+            .snapshot()
+            .nodes()
+            .iter()
+            .map(|node| node.id.as_str().to_owned())
+            .collect()
+    }
+
+    #[derive(Default)]
+    struct FakeSink {
+        commands: Vec<SemanticCommand>,
+        outcome: Option<ActionOutcome>,
+    }
+
+    impl SemanticCommandSink for FakeSink {
+        fn dispatch(&mut self, command: SemanticCommand) -> ActionOutcome {
+            self.commands.push(command);
+            self.outcome.unwrap_or(ActionOutcome::Handled)
+        }
+    }
+
+    #[test]
+    fn tree_reading_order_scope_prefix_relations_and_text() {
+        let label = text_body("邮箱").semantic_id("label");
+        let hint = text_body("用于登录").semantic_id("hint");
+        let pressable: Pressable<Msg> = pressable()
+            .role(Role::Button)
+            .name("提交")
+            .semantic_id("submit")
+            .labelled_by("label")
+            .described_by("hint")
+            .described_by("hint")
+            .invalid(true)
+            .error_message("error");
+        let submit: Element<Msg> = pressable.into();
+        let error = text_body("邮箱不能为空").semantic_id("error");
+        let field: Element<Msg> = VStack::<Msg>::new()
+            .child(label)
+            .child(hint)
+            .child(submit)
+            .child(error)
+            .into();
+        let field = field.semantic_id("field").semantic_scope();
+        let heading: Element<Msg> = Text::heading("设置").into();
+        let root: Element<Msg> = VStack::<Msg>::new().child(heading).child(field).into();
+        let mut input = SemanticBuildInput::default();
+        input.root_name = Some("设置 — 格律".to_owned());
+        let runtime = build(&root, &input).expect("语义树");
+        let snapshot = runtime.snapshot();
+        assert_eq!(
+            ids(&runtime),
+            vec![
+                "window",
+                "window/heading-1",
+                "window/field",
+                "window/field/label",
+                "window/field/hint",
+                "window/field/submit",
+                "window/field/error",
+            ]
+        );
+        let root_node = snapshot.node("window").expect("根");
+        assert_eq!(root_node.role, Role::Window);
+        assert_eq!(root_node.name.as_deref(), Some("设置 — 格律"));
+        assert_eq!(
+            root_node.children,
+            vec![NodeId::new("window/heading-1"), NodeId::new("window/field")]
+        );
+        let heading = snapshot.node("window/heading-1").expect("标题");
+        assert_eq!(heading.role, Role::Heading);
+        assert_eq!(heading.name.as_deref(), Some("设置"));
+        let field = snapshot.node("window/field").expect("字段组");
+        assert_eq!(field.role, Role::Group);
+        assert_eq!(
+            field.children,
+            vec![
+                NodeId::new("window/field/label"),
+                NodeId::new("window/field/hint"),
+                NodeId::new("window/field/submit"),
+                NodeId::new("window/field/error"),
+            ]
+        );
+        let submit = snapshot.node("window/field/submit").expect("按钮");
+        assert_eq!(submit.role, Role::Button);
+        assert_eq!(submit.name.as_deref(), Some("提交"));
+        assert_eq!(
+            submit.labelled_by.as_ref().map(NodeId::as_str),
+            Some("window/field/label")
+        );
+        assert_eq!(
+            submit
+                .described_by
+                .iter()
+                .map(NodeId::as_str)
+                .collect::<Vec<_>>(),
+            vec!["window/field/hint"],
+            "重复 described_by 去重"
+        );
+        assert_eq!(
+            submit.error_message.as_ref().map(NodeId::as_str),
+            Some("window/field/error")
+        );
+        assert!(submit.states.invalid);
+        assert_eq!(submit.actions, vec![Action::Invoke, Action::Focus]);
+        let error = snapshot.node("window/field/error").expect("错误文本");
+        assert_eq!(error.role, Role::Text);
+        assert_eq!(error.name.as_deref(), Some("邮箱不能为空"));
+    }
+
+    #[test]
+    fn static_text_roles_empty_skipped_and_live() {
+        let heading: Element<Msg> = Text::heading("标题").into();
+        let title: Element<Msg> = Text::title("面板").into();
+        let empty: Element<Msg> = Text::body("   ").into();
+        let live: Element<Msg> =
+            text_body("已保存").semantic_live(crate::semantics::Live::Assertive);
+        let root: Element<Msg> = VStack::<Msg>::new()
+            .child(heading)
+            .child(title)
+            .child(empty)
+            .child(live)
+            .into();
+        let runtime = build_ok(&root);
+        let snapshot = runtime.snapshot();
+        assert_eq!(
+            ids(&runtime),
+            vec![
+                "window",
+                "window/heading-1",
+                "window/text-1",
+                "window/text-2"
+            ]
+        );
+        assert_eq!(
+            snapshot.node("window/heading-1").expect("heading").role,
+            Role::Heading
+        );
+        assert_eq!(
+            snapshot
+                .node("window/text-1")
+                .expect("text")
+                .name
+                .as_deref(),
+            Some("面板")
+        );
+        assert_eq!(
+            snapshot.node("window/text-1").expect("text").role,
+            Role::Text
+        );
+        assert_eq!(
+            snapshot.node("window/text-2").expect("live").states.live,
+            crate::semantics::Live::Assertive
+        );
+    }
+
+    #[test]
+    fn pressable_semantics_states_actions_and_focus_scope_trap() {
+        let check: Element<Msg> = {
+            let pressable: Pressable<Msg> = pressable()
+                .role(Role::CheckBox)
+                .name("同意")
+                .checked(ToggleState::On)
+                .semantic_id("agree");
+            pressable.into()
+        };
+        let combo: Element<Msg> = {
+            let pressable: Pressable<Msg> = pressable()
+                .role(Role::ComboBox)
+                .name("选择")
+                .expanded(true)
+                .semantic_id("combo");
+            pressable.into()
+        };
+        let radio: Element<Msg> = FocusScope::new(Box::new())
+            .role(Role::RadioGroup)
+            .name("通知")
+            .semantic_id("notify")
+            .into();
+        let dialog_content: Element<Msg> = button("确认", "ok");
+        let dialog: Element<Msg> = FocusScope::new(dialog_content)
+            .trap(true)
+            .role(Role::Dialog)
+            .name("删除确认")
+            .semantic_id("confirm")
+            .into();
+        let dialog = dialog.semantic_scope();
+        let root: Element<Msg> = VStack::<Msg>::new()
+            .child(check)
+            .child(combo)
+            .child(radio)
+            .child(dialog)
+            .into();
+        let runtime = build_ok(&root);
+        let snapshot = runtime.snapshot();
+        let check = snapshot.node("window/agree").expect("复选框");
+        assert_eq!(check.states.checked, Some(ToggleState::On));
+        assert_eq!(check.actions, vec![Action::Toggle, Action::Focus]);
+        let combo = snapshot.node("window/combo").expect("组合框");
+        assert_eq!(combo.states.expanded, Some(true));
+        assert_eq!(combo.actions, vec![Action::Collapse, Action::Focus]);
+        let radio = snapshot.node("window/notify").expect("单选组");
+        assert_eq!(radio.role, Role::RadioGroup);
+        assert_eq!(radio.actions, vec![Action::Focus]);
+        assert!(!radio.states.modal);
+        let dialog = snapshot.node("window/confirm").expect("对话框");
+        assert_eq!(dialog.role, Role::Dialog);
+        assert!(dialog.states.modal);
+        assert_eq!(dialog.actions, vec![Action::Dismiss]);
+        assert_eq!(dialog.name.as_deref(), Some("删除确认"));
+        assert_eq!(dialog.children, vec![NodeId::new("window/confirm/ok")]);
+        // 焦点组只允许 Dialog 使用 trap(true)。
+        let bad: Element<Msg> = FocusScope::new(Box::new())
+            .trap(true)
+            .role(Role::RadioGroup)
+            .name("组")
+            .into();
+        assert!(build_err(&bad).contains("只有 dialog 角色可以是模态"));
+    }
+
+    #[test]
+    fn pressable_states_come_from_state_layer_lookup() {
+        let pressable: Pressable<Msg> = pressable()
+            .role(Role::Button)
+            .name("保存")
+            .semantic_id("save");
+        let element: Element<Msg> = pressable.into();
+        let root: Element<Msg> = VStack::<Msg>::new().child(element).into();
+        let mut layer = state_layer::InteractionState::new();
+        let _ = layer.apply(state_layer::InteractionEvent::SetLoading(true));
+        let mut input = SemanticBuildInput::default();
+        input
+            .pressable_states
+            .insert(NodeId::new("window/save"), layer);
+        let runtime = build(&root, &input).expect("语义树");
+        let node = runtime.node("window/save").expect("按钮").clone();
+        assert!(node.states.busy, "状态机 loading → 语义 busy");
+        assert!(!node.states.disabled);
+    }
+
+    #[test]
+    fn relations_resolve_and_diagnose_missing_self_duplicate_type_and_scope() {
+        // 目标缺失。
+        let missing: Element<Msg> = {
+            let pressable: Pressable<Msg> = pressable()
+                .role(Role::Button)
+                .name("按钮")
+                .labelled_by("missing");
+            pressable.into()
+        };
+        let error = build_err(&missing);
+        assert!(error.contains("语义关系目标不存在"), "{error}");
+        assert!(error.contains("window/missing"), "{error}");
+        // 自指。
+        let selfish: Element<Msg> = {
+            let pressable: Pressable<Msg> = pressable()
+                .role(Role::Button)
+                .name("按钮")
+                .semantic_id("self-id")
+                .labelled_by("self-id");
+            pressable.into()
+        };
+        assert!(build_err(&selfish).contains("语义关系不能指向自身"));
+        // 重复 id。
+        let dup: Element<Msg> = VStack::<Msg>::new()
+            .child(button("一", "dup"))
+            .child(button("二", "dup"))
+            .into();
+        let error = build_err(&dup);
+        assert!(error.contains("语义节点 id 重复"), "{error}");
+        assert!(error.contains("window/dup"), "{error}");
+        // 类型规则：labelled_by 必须指向静态文本。
+        let other = button("另一个按钮", "other");
+        let bad_type: Element<Msg> = {
+            let pressable: Pressable<Msg> = pressable()
+                .role(Role::Button)
+                .name("按钮")
+                .labelled_by("other");
+            let element: Element<Msg> = pressable.into();
+            VStack::<Msg>::new().child(other).child(element).into()
+        };
+        let error = build_err(&bad_type);
+        assert!(error.contains("语义关系目标类型不符"), "{error}");
+        // error_message 要求 invalid。
+        let bad_error: Element<Msg> = VStack::<Msg>::new()
+            .child(text_body("出错了").semantic_id("err"))
+            .child({
+                let pressable: Pressable<Msg> = pressable()
+                    .role(Role::Button)
+                    .name("按钮")
+                    .error_message("err");
+                let element: Element<Msg> = pressable.into();
+                element
+            })
+            .into();
+        assert!(build_err(&bad_error).contains("error_message 要求节点"));
+        // 作用域内解析：外层 label 不能被内层按钮引用。
+        let outer_label = VStack::<Msg>::new().child(text_body("邮件").semantic_id("label"));
+        let inner_button: Element<Msg> = {
+            let pressable: Pressable<Msg> = pressable()
+                .role(Role::Button)
+                .name("按钮")
+                .labelled_by("label");
+            pressable.into()
+        };
+        let scope: Element<Msg> = VStack::<Msg>::new().child(inner_button).into();
+        let scope = scope.semantic_id("form").semantic_scope();
+        let cross: Element<Msg> = VStack::<Msg>::new().child(outer_label).child(scope).into();
+        let error = build_err(&cross);
+        assert!(error.contains("语义关系目标不存在"), "{error}");
+        assert!(
+            error.contains("window/form/label"),
+            "关系在最近作用域内解析：{error}"
+        );
+        // controls 必须指向非静态文本节点。
+        let bad_controls: Element<Msg> = VStack::<Msg>::new()
+            .child(text_body("说明").semantic_id("hint"))
+            .child({
+                let pressable: Pressable<Msg> =
+                    pressable().role(Role::Button).name("按钮").controls("hint");
+                let element: Element<Msg> = pressable.into();
+                element
+            })
+            .into();
+        assert!(build_err(&bad_controls).contains("语义关系目标类型不符"));
+    }
+
+    #[test]
+    fn focus_modal_inert_are_applied_and_action_dispatch_rejects_unreachable() {
+        let outside = button("外部", "outside");
+        let inside = button("确认", "inside");
+        let dialog: Element<Msg> = FocusScope::new(inside)
+            .trap(true)
+            .role(Role::Dialog)
+            .name("确认框")
+            .semantic_id("dialog")
+            .into();
+        let dialog = dialog.semantic_scope();
+        let root: Element<Msg> = VStack::<Msg>::new().child(outside).child(dialog).into();
+        let mut input = SemanticBuildInput::default();
+        input.focus = SemanticFocusState {
+            focused: Some(NodeId::new("window/dialog/inside")),
+            modal: Some(NodeId::new("window/dialog")),
+            inert: vec![NodeId::new("window/outside")],
+        };
+        let runtime = build(&root, &input).expect("语义树");
+        let snapshot = runtime.snapshot();
+        assert_eq!(snapshot.focus(), Some(&NodeId::new("window/dialog/inside")));
+        assert_eq!(snapshot.modal(), Some(&NodeId::new("window/dialog")));
+        assert!(
+            runtime
+                .node("window/dialog/inside")
+                .expect("inside")
+                .states
+                .focused
+        );
+        assert!(!runtime.node("window/outside").expect("outside").accessible);
+        assert!(
+            runtime
+                .node("window/dialog/inside")
+                .expect("inside")
+                .accessible
+        );
+        assert!(runtime.node("window/dialog").expect("dialog").states.modal);
+
+        let mut sink = FakeSink::default();
+        let outcome = runtime.dispatch_action(
+            &ActionRequest::new("window/dialog/inside", Action::Invoke),
+            &mut sink,
+        );
+        assert_eq!(outcome, ActionOutcome::Handled);
+        assert_eq!(
+            sink.commands,
+            vec![SemanticCommand::Activate {
+                node: NodeId::new("window/dialog/inside")
+            }]
+        );
+        assert_eq!(
+            runtime.dispatch_action(
+                &ActionRequest::new("window/dialog/inside", Action::Focus),
+                &mut sink
+            ),
+            ActionOutcome::Handled
+        );
+        assert_eq!(
+            sink.commands.last(),
+            Some(&SemanticCommand::Focus {
+                node: NodeId::new("window/dialog/inside")
+            })
+        );
+        assert_eq!(
+            runtime.dispatch_action(
+                &ActionRequest::new("window/dialog", Action::Dismiss),
+                &mut sink
+            ),
+            ActionOutcome::Handled
+        );
+        assert_eq!(
+            sink.commands.last(),
+            Some(&SemanticCommand::Dismiss {
+                node: NodeId::new("window/dialog")
+            })
+        );
+        // inert/不可达：语义层拒绝，不到 sink。
+        let before = sink.commands.len();
+        assert_eq!(
+            runtime.dispatch_action(
+                &ActionRequest::new("window/outside", Action::Invoke),
+                &mut sink
+            ),
+            ActionOutcome::Rejected
+        );
+        assert_eq!(sink.commands.len(), before);
+        // 未知目标、未声明动作、值不合法都拒绝。
+        assert_eq!(
+            runtime.dispatch_action(
+                &ActionRequest::new("window/nope", Action::Invoke),
+                &mut sink
+            ),
+            ActionOutcome::Rejected
+        );
+        assert_eq!(
+            runtime.dispatch_action(
+                &ActionRequest::new("window/dialog", Action::Invoke),
+                &mut sink
+            ),
+            ActionOutcome::Rejected
+        );
+        // sink 拒绝时原样返回。
+        let mut rejecting = FakeSink {
+            commands: Vec::new(),
+            outcome: Some(ActionOutcome::Rejected),
+        };
+        assert_eq!(
+            runtime.dispatch_action(
+                &ActionRequest::new("window/dialog/inside", Action::Invoke),
+                &mut rejecting
+            ),
+            ActionOutcome::Rejected
+        );
+        assert_eq!(rejecting.commands.len(), 1);
+    }
+
+    #[test]
+    fn resolve_focus_state_maps_focus_snapshot_ids() {
+        let mut focus = FocusModel::new();
+        focus.register_target(
+            FocusTarget::new("inside")
+                .scope("dialog")
+                .role(FocusRole::Button),
+        );
+        focus.register_target(FocusTarget::new("outside").role(FocusRole::Button));
+        focus
+            .focus(&FocusId::new("outside"), FocusCause::Keyboard)
+            .expect("聚焦 outside");
+        focus
+            .open_scope(
+                ModelFocusScope::new("dialog")
+                    .trap(true)
+                    .opener("outside")
+                    .initial("inside"),
+            )
+            .expect("打开模态");
+        let snapshot = focus.snapshot();
+        let state = resolve_focus_state(
+            &snapshot,
+            |id| match id.as_str() {
+                "inside" => Some(NodeId::new("window/dialog/inside")),
+                "outside" => Some(NodeId::new("window/outside")),
+                _ => None,
+            },
+            |scope| (scope.as_str() == "dialog").then(|| NodeId::new("window/dialog")),
+        );
+        assert_eq!(state.focused, Some(NodeId::new("window/dialog/inside")));
+        assert_eq!(state.modal, Some(NodeId::new("window/dialog")));
+        assert_eq!(state.inert, vec![NodeId::new("window/outside")]);
+        // 映射不到的焦点身份被忽略。
+        let ignored = resolve_focus_state(&snapshot, |_| None, |_| None);
+        assert_eq!(ignored, SemanticFocusState::default());
+        let _ = ScopeId::new("dialog");
+    }
+
+    #[test]
+    fn focus_and_inert_mapping_errors_are_readable() {
+        let root = button("按钮", "save");
+        let mut input = SemanticBuildInput::default();
+        input.focus.focused = Some(NodeId::new("window/missing"));
+        let error = build(&root, &input)
+            .expect_err("焦点目标缺失")
+            .message()
+            .to_owned();
+        assert!(error.contains("焦点语义映射错误"), "{error}");
+        // 没有 Focus 动作的节点不能承载焦点（focusable(false) 的按钮只有 Invoke）。
+        let no_focus: Element<Msg> = {
+            let pressable: Pressable<Msg> = pressable()
+                .role(Role::Button)
+                .name("无焦点")
+                .focusable(false)
+                .semantic_id("nofocus");
+            pressable.into()
+        };
+        let mut input = SemanticBuildInput::default();
+        input.focus.focused = Some(NodeId::new("window/nofocus"));
+        let error = build(&no_focus, &input)
+            .expect_err("非焦点角色")
+            .message()
+            .to_owned();
+        assert!(error.contains("语义树构建失败"), "{error}");
+        assert!(error.contains("没有声明 focus 动作"), "{error}");
+        // inert 缺失。
+        let root = button("按钮", "save");
+        let mut input = SemanticBuildInput::default();
+        input.focus.inert = vec![NodeId::new("window/none")];
+        let error = build(&root, &input)
+            .expect_err("inert 缺失")
+            .message()
+            .to_owned();
+        assert!(error.contains("inert 语义映射错误"), "{error}");
+        // 模态目标不是 Dialog。
+        let root = button("按钮", "save");
+        let mut input = SemanticBuildInput::default();
+        input.focus.modal = Some(NodeId::new("window/save"));
+        let error = build(&root, &input)
+            .expect_err("模态角色错误")
+            .message()
+            .to_owned();
+        assert!(error.contains("不是 dialog"), "{error}");
+    }
+
+    #[test]
+    fn geometry_extras_collection_range_level_and_hidden() {
+        let item0: Element<Msg> = {
+            let pressable: Pressable<Msg> = pressable()
+                .role(Role::ListItem)
+                .name("条目一")
+                .selected(true)
+                .semantic_id("item-0");
+            pressable.into()
+        };
+        let item1: Element<Msg> = {
+            let pressable: Pressable<Msg> = pressable()
+                .role(Role::ListItem)
+                .name("条目二")
+                .semantic_id("item-1");
+            pressable.into()
+        };
+        let list: Element<Msg> = FocusScope::new(VStack::<Msg>::new().child(item0).child(item1))
+            .role(Role::ListBox)
+            .name("条目列表")
+            .semantic_id("list")
+            .into();
+        let list = list.semantic_scope();
+        let heading: Element<Msg> = Text::heading("标题").into();
+        let heading = heading.semantic_id("title");
+        let hidden_hint = text_body("隐藏说明").semantic_id("hidden-hint");
+        let volume: Element<Msg> = FocusScope::new(Box::new())
+            .role(Role::Slider)
+            .name("音量")
+            .semantic_id("volume")
+            .into();
+        let root: Element<Msg> = VStack::<Msg>::new()
+            .child(heading)
+            .child(list)
+            .child(hidden_hint)
+            .child(volume)
+            .into();
+        let mut input = SemanticBuildInput::default();
+        input.extras.insert(
+            NodeId::new("window/list"),
+            SemanticNodeExtras {
+                help: Some("可用方向键".to_owned()),
+                collection: Some(Collection::container(120)),
+                ..SemanticNodeExtras::default()
+            },
+        );
+        input.extras.insert(
+            NodeId::new("window/list/item-0"),
+            SemanticNodeExtras {
+                collection: Some(Collection::item(120, 0)),
+                ..SemanticNodeExtras::default()
+            },
+        );
+        input.extras.insert(
+            NodeId::new("window/list/item-1"),
+            SemanticNodeExtras {
+                collection: Some(Collection::item(120, 5)),
+                ..SemanticNodeExtras::default()
+            },
+        );
+        input.extras.insert(
+            NodeId::new("window/title"),
+            SemanticNodeExtras {
+                level: Some(2),
+                ..SemanticNodeExtras::default()
+            },
+        );
+        input.extras.insert(
+            NodeId::new("window/volume"),
+            SemanticNodeExtras {
+                range: Some(RangeValue::new(40.0, 0.0, 100.0).step(5.0)),
+                ..SemanticNodeExtras::default()
+            },
+        );
+        input
+            .bounds
+            .insert("window/list", PixelBounds::new(10.0, 20.0, 300.0, 400.0));
+        input.bounds.insert(
+            "window/list/item-0",
+            PixelBounds::new(10.0, 20.0, 300.0, 48.0),
+        );
+        input.hidden.insert(NodeId::new("window/hidden-hint"));
+        let runtime = build(&root, &input).expect("语义树");
+        let snapshot = runtime.snapshot();
+        assert!(
+            snapshot.node("window/hidden-hint").is_none(),
+            " hidden 节点不进入语义树"
+        );
+        let list = snapshot.node("window/list").expect("列表");
+        assert_eq!(list.collection, Some(Collection::container(120)));
+        assert_eq!(list.help.as_deref(), Some("可用方向键"));
+        assert_eq!(
+            list.bounds,
+            Some(PixelBounds::new(10.0, 20.0, 300.0, 400.0))
+        );
+        assert_eq!(list.role, Role::ListBox);
+        assert_eq!(list.actions, vec![Action::Focus, Action::Dismiss]);
+        let item0 = snapshot.node("window/list/item-0").expect("item0");
+        assert_eq!(item0.collection, Some(Collection::item(120, 0)));
+        assert_eq!(item0.states.selected, Some(true));
+        assert_eq!(
+            item0.actions,
+            vec![Action::Invoke, Action::Select, Action::Focus]
+        );
+        assert_eq!(
+            item0.bounds,
+            Some(PixelBounds::new(10.0, 20.0, 300.0, 48.0))
+        );
+        let item1 = snapshot.node("window/list/item-1").expect("item1");
+        assert_eq!(item1.collection, Some(Collection::item(120, 5)));
+        let title = snapshot.node("window/title").expect("标题");
+        assert_eq!(title.level, Some(2));
+        let volume = snapshot.node("window/volume").expect("滑块");
+        assert_eq!(
+            volume.range,
+            Some(RangeValue::new(40.0, 0.0, 100.0).step(5.0))
+        );
+    }
+
+    #[test]
+    fn hidden_scope_and_root_and_deterministic_reruns() {
+        let inner = button("内部", "inner");
+        let scope: Element<Msg> = VStack::<Msg>::new().child(inner).into();
+        let scope = scope.semantic_id("form").semantic_scope();
+        let root: Element<Msg> = VStack::<Msg>::new()
+            .child(text_body("外部").semantic_id("outer"))
+            .child(scope)
+            .into();
+        let mut input = SemanticBuildInput::default();
+        input.root_name = Some("窗口".to_owned());
+        input.hidden.insert(NodeId::new("window/form"));
+        let runtime = build(&root, &input).expect("语义树");
+        assert_eq!(ids(&runtime), vec!["window", "window/outer"]);
+        // 根隐藏 → 空语义树。
+        let mut hidden_root = SemanticBuildInput::default();
+        hidden_root.hidden.insert(NodeId::new(ROOT_ID));
+        let empty = build(&root, &hidden_root).expect("空树合法");
+        let snapshot = empty.snapshot();
+        assert!(snapshot.nodes().is_empty());
+        assert_eq!(snapshot.root(), None);
+        assert_eq!(snapshot.focus(), None);
+        // 确定性复跑：快照与固定字段 JSON 完全一致。
+        let runtime = build(
+            &root,
+            &SemanticBuildInput {
+                root_name: Some("窗口".to_owned()),
+                ..SemanticBuildInput::default()
+            },
+        )
+        .expect("语义树");
+        let first = runtime.snapshot();
+        let second = build(
+            &root,
+            &SemanticBuildInput {
+                root_name: Some("窗口".to_owned()),
+                ..SemanticBuildInput::default()
+            },
+        )
+        .expect("语义树")
+        .snapshot();
+        assert_eq!(first, second);
+        assert_eq!(first.to_json_string(), second.to_json_string());
+        assert_eq!(
+            first.to_json_string(),
+            r#"{
+  "schema": "gelv-ui.semantics.v1",
+  "root": "window",
+  "focus": null,
+  "modal": null,
+  "nodes": [
+    {
+      "id": "window",
+      "role": "window",
+      "parent": null,
+      "name": "窗口",
+      "description": null,
+      "help": null,
+      "value": null,
+      "states": {"focused": false, "disabled": false, "selected": null, "checked": null, "pressed": null, "expanded": null, "required": false, "invalid": false, "modal": false, "read_only": false, "busy": false, "multiselectable": false, "live": "off"},
+      "actions": [],
+      "bounds": null,
+      "collection": null,
+      "range": null,
+      "level": null,
+      "labelled_by": null,
+      "described_by": [],
+      "error_message": null,
+      "controls": [],
+      "children": ["window/outer", "window/form"],
+      "accessible": true
+    },
+    {
+      "id": "window/outer",
+      "role": "text",
+      "parent": "window",
+      "name": "外部",
+      "description": null,
+      "help": null,
+      "value": null,
+      "states": {"focused": false, "disabled": false, "selected": null, "checked": null, "pressed": null, "expanded": null, "required": false, "invalid": false, "modal": false, "read_only": false, "busy": false, "multiselectable": false, "live": "off"},
+      "actions": [],
+      "bounds": null,
+      "collection": null,
+      "range": null,
+      "level": null,
+      "labelled_by": null,
+      "described_by": [],
+      "error_message": null,
+      "controls": [],
+      "children": [],
+      "accessible": true
+    },
+    {
+      "id": "window/form",
+      "role": "group",
+      "parent": "window",
+      "name": null,
+      "description": null,
+      "help": null,
+      "value": null,
+      "states": {"focused": false, "disabled": false, "selected": null, "checked": null, "pressed": null, "expanded": null, "required": false, "invalid": false, "modal": false, "read_only": false, "busy": false, "multiselectable": false, "live": "off"},
+      "actions": [],
+      "bounds": null,
+      "collection": null,
+      "range": null,
+      "level": null,
+      "labelled_by": null,
+      "described_by": [],
+      "error_message": null,
+      "controls": [],
+      "children": ["window/form/inner"],
+      "accessible": true
+    },
+    {
+      "id": "window/form/inner",
+      "role": "button",
+      "parent": "window/form",
+      "name": "内部",
+      "description": null,
+      "help": null,
+      "value": null,
+      "states": {"focused": false, "disabled": false, "selected": null, "checked": null, "pressed": null, "expanded": null, "required": false, "invalid": false, "modal": false, "read_only": false, "busy": false, "multiselectable": false, "live": "off"},
+      "actions": ["invoke", "focus"],
+      "bounds": null,
+      "collection": null,
+      "range": null,
+      "level": null,
+      "labelled_by": null,
+      "described_by": [],
+      "error_message": null,
+      "controls": [],
+      "children": [],
+      "accessible": true
+    }
+  ]
+}"#,
+        );
+    }
+
+    #[test]
+    fn action_handler_maps_all_actions_and_checks_permissions() {
+        // 用公共语义 API 构造含文本输入/滑块的快照（当前原语层还没有它们，验证命令映射与复核逻辑）。
+        let snapshot = TreeBuilder::new()
+            .add(Node::new("window", Role::Window).name("窗口"))
+            .add(
+                Node::new("window/ti", Role::TextInput)
+                    .parent("window")
+                    .name("名称")
+                    .action(Action::SetValue)
+                    .action(Action::Focus),
+            )
+            .add(
+                Node::new("window/sl", Role::Slider)
+                    .parent("window")
+                    .name("音量")
+                    .action(Action::SetValue)
+                    .action(Action::Increment)
+                    .action(Action::Decrement)
+                    .action(Action::Focus),
+            )
+            .build()
+            .expect("语义树")
+            .snapshot();
+        let nodes: BTreeMap<NodeId, crate::semantics::NodeSnapshot> = snapshot
+            .nodes()
+            .iter()
+            .map(|node| (node.id.clone(), node.clone()))
+            .collect();
+        let mut sink = FakeSink::default();
+        {
+            let mut dispatcher = SemanticDispatcher {
+                nodes: &nodes,
+                sink: &mut sink,
+            };
+            let request = ActionRequest::new("window/ti", Action::SetValue)
+                .with_value(ActionValue::Text("新值".to_owned()));
+            assert_eq!(dispatcher.perform(&request), ActionOutcome::Handled);
+            let request = ActionRequest::new("window/sl", Action::SetValue)
+                .with_value(ActionValue::Number(12.0));
+            assert_eq!(dispatcher.perform(&request), ActionOutcome::Handled);
+            assert_eq!(
+                dispatcher.perform(&ActionRequest::new("window/sl", Action::Increment)),
+                ActionOutcome::Handled
+            );
+            assert_eq!(
+                dispatcher.perform(&ActionRequest::new("window/sl", Action::Decrement)),
+                ActionOutcome::Handled
+            );
+            assert_eq!(
+                dispatcher.perform(&ActionRequest::new("window/sl", Action::Invoke)),
+                ActionOutcome::Rejected,
+                "未声明动作拒绝"
+            );
+            assert_eq!(
+                dispatcher.perform(&ActionRequest::new("window/nope", Action::Invoke)),
+                ActionOutcome::Rejected
+            );
+        }
+        assert_eq!(
+            sink.commands,
+            vec![
+                SemanticCommand::SetValueText {
+                    node: NodeId::new("window/ti"),
+                    value: "新值".to_owned()
+                },
+                SemanticCommand::SetValueNumber {
+                    node: NodeId::new("window/sl"),
+                    value: 12.0
+                },
+                SemanticCommand::Increment {
+                    node: NodeId::new("window/sl")
+                },
+                SemanticCommand::Decrement {
+                    node: NodeId::new("window/sl")
+                },
+            ]
+        );
+        // 闭集动作纯映射。
+        for (action, expected) in [
+            (
+                Action::Invoke,
+                SemanticCommand::Activate {
+                    node: NodeId::new("n"),
+                },
+            ),
+            (
+                Action::Toggle,
+                SemanticCommand::Activate {
+                    node: NodeId::new("n"),
+                },
+            ),
+            (
+                Action::Select,
+                SemanticCommand::Activate {
+                    node: NodeId::new("n"),
+                },
+            ),
+            (
+                Action::Expand,
+                SemanticCommand::Activate {
+                    node: NodeId::new("n"),
+                },
+            ),
+            (
+                Action::Collapse,
+                SemanticCommand::Activate {
+                    node: NodeId::new("n"),
+                },
+            ),
+            (
+                Action::Focus,
+                SemanticCommand::Focus {
+                    node: NodeId::new("n"),
+                },
+            ),
+            (
+                Action::Dismiss,
+                SemanticCommand::Dismiss {
+                    node: NodeId::new("n"),
+                },
+            ),
+            (
+                Action::Increment,
+                SemanticCommand::Increment {
+                    node: NodeId::new("n"),
+                },
+            ),
+            (
+                Action::Decrement,
+                SemanticCommand::Decrement {
+                    node: NodeId::new("n"),
+                },
+            ),
+        ] {
+            assert_eq!(
+                semantic_command(&ActionRequest::new("n", action)),
+                Some(expected),
+                "{action:?}"
+            );
+        }
+        assert_eq!(
+            semantic_command(&ActionRequest::new("n", Action::SetValue)),
+            None,
+            "SetValue 缺值没有命令"
+        );
+    }
+
+    #[test]
+    fn handler_rejects_inaccessible_and_read_only_nodes() {
+        let snapshot = TreeBuilder::new()
+            .add(Node::new("window", Role::Window).name("窗口"))
+            .add(
+                Node::new("window/ti", Role::TextInput)
+                    .parent("window")
+                    .name("名称")
+                    .read_only(true)
+                    .action(Action::SetValue),
+            )
+            .add(
+                Node::new("window/hidden", Role::Button)
+                    .parent("window")
+                    .name("隐藏")
+                    .action(Action::Invoke),
+            )
+            .inert("window/hidden")
+            .build()
+            .expect("语义树")
+            .snapshot();
+        let nodes: BTreeMap<NodeId, crate::semantics::NodeSnapshot> = snapshot
+            .nodes()
+            .iter()
+            .map(|node| (node.id.clone(), node.clone()))
+            .collect();
+        let mut sink = FakeSink::default();
+        {
+            let mut dispatcher = SemanticDispatcher {
+                nodes: &nodes,
+                sink: &mut sink,
+            };
+            let request = ActionRequest::new("window/ti", Action::SetValue)
+                .with_value(ActionValue::Text("值".to_owned()));
+            assert_eq!(
+                dispatcher.perform(&request),
+                ActionOutcome::Rejected,
+                "只读拒绝 SetValue"
+            );
+            assert_eq!(
+                dispatcher.perform(&ActionRequest::new("window/hidden", Action::Invoke)),
+                ActionOutcome::Rejected,
+                "inert 拒绝"
+            );
+        }
+        assert!(sink.commands.is_empty());
+        // 通过运行时的 dispatch_action 同样拒绝（校验在语义树层）。
+        let runtime = SemanticsRuntime {
+            tree: TreeBuilder::new()
+                .add(Node::new("window", Role::Window).name("窗口"))
+                .add(
+                    Node::new("window/hidden", Role::Button)
+                        .parent("window")
+                        .name("隐藏")
+                        .action(Action::Invoke),
+                )
+                .inert("window/hidden")
+                .build()
+                .expect("语义树"),
+            nodes,
+        };
+        let mut sink = FakeSink::default();
+        assert_eq!(
+            runtime.dispatch_action(
+                &ActionRequest::new("window/hidden", Action::Invoke),
+                &mut sink
+            ),
+            ActionOutcome::Rejected
+        );
+        assert!(sink.commands.is_empty());
+        assert!(
+            runtime
+                .dispatch_checked(
+                    &ActionRequest::new("window/hidden", Action::Invoke),
+                    &mut sink
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn duplicate_auto_ids_are_avoided_and_reserved_root_id_is_diagnosed() {
+        let root: Element<Msg> = VStack::<Msg>::new()
+            .child(button("一", "button-1"))
+            .child(button("二", "button-2"))
+            .into();
+        let runtime = build_ok(&root);
+        assert_eq!(
+            ids(&runtime),
+            vec!["window", "window/button-1", "window/button-2"]
+        );
+        // 自动 id 遇到显式占用会跳过。
+        let first: Element<Msg> = {
+            let pressable: Pressable<Msg> = pressable()
+                .role(Role::Button)
+                .name("一")
+                .semantic_id("button-1");
+            pressable.into()
+        };
+        let auto: Element<Msg> = {
+            let pressable: Pressable<Msg> = pressable().role(Role::Button).name("二");
+            pressable.into()
+        };
+        let root: Element<Msg> = VStack::<Msg>::new().child(first).child(auto).into();
+        let runtime = build_ok(&root);
+        assert_eq!(
+            ids(&runtime),
+            vec!["window", "window/button-1", "window/button-2"]
+        );
+        // 顶层显式相对 id `window` 落在 `window/window`（作用域前缀避免与根 id 冲突）。
+        let named: Element<Msg> = {
+            let pressable: Pressable<Msg> = pressable()
+                .role(Role::Button)
+                .name("根")
+                .semantic_id(ROOT_ID);
+            pressable.into()
+        };
+        let runtime = build_ok(&named);
+        assert_eq!(ids(&runtime), vec!["window", "window/window"]);
+    }
+
+    #[test]
+    fn semantic_id_scope_prefix_is_used_for_auto_ids_inside_scope() {
+        let a = button("一", "a");
+        let scope: Element<Msg> = VStack::<Msg>::new().child(a).into();
+        let scope = scope.semantic_id("form").semantic_scope();
+        let outside = button("二", "b");
+        let root: Element<Msg> = VStack::<Msg>::new().child(scope).child(outside).into();
+        let runtime = build_ok(&root);
+        assert_eq!(
+            ids(&runtime),
+            vec!["window", "window/form", "window/form/a", "window/b"],
+            "作用域节点后代用作用域 id 前缀，作用域外仍用 window 前缀"
+        );
+        let _ = SemanticId::from("ok");
+    }
+}

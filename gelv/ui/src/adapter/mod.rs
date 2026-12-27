@@ -14,6 +14,7 @@
 //! - [`test_support`]（仅 `test-support` 特性）：真实窗口测试会话、帧等待、输入事件派发与持续刷新驱动；
 //! - [`view_session`]（仅 `test-support` 特性）：ViewSession 的独立 UI 线程驱动（多次脚本/时钟/捕获复用真实窗口）。
 
+pub(crate) mod a11y;
 pub(crate) mod app;
 pub(crate) mod fonts;
 pub(crate) mod paint;
