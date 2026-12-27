@@ -2038,7 +2038,7 @@
     },
     {
       "path": "/1/1/c",
-      "kind": "box",
+      "kind": "scroll",
       "border_box": {
         "x": 16.0,
         "y": 88.0,
@@ -2295,7 +2295,7 @@
     },
     {
       "path": "/1/1/c/0/0/1/0/c/0",
-      "kind": "box",
+      "kind": "icon",
       "border_box": {
         "x": 28.0,
         "y": 126.0,
@@ -2547,7 +2547,7 @@
     },
     {
       "path": "/1/1/c/0/0/1/0/c/3/c/0",
-      "kind": "box",
+      "kind": "icon",
       "border_box": {
         "x": 1550.0,
         "y": 126.0,
@@ -3447,7 +3447,7 @@
     },
     {
       "path": "/1/1/c/0/1/1/0/c/0/c/0/0",
-      "kind": "box",
+      "kind": "icon",
       "border_box": {
         "x": 24.0,
         "y": 343.0,
@@ -4136,7 +4136,7 @@
     },
     {
       "path": "/1/1/c/0/2/1/0",
-      "kind": "box",
+      "kind": "scroll",
       "border_box": {
         "x": 17.0,
         "y": 455.0,
@@ -6166,5 +6166,57 @@
       }
     }
   ],
-  "overlays": []
+  "overlays": [],
+  "scrollbars": [
+    {
+      "path": "/1/1/c/0/2/1/0#scrollbar-v",
+      "area": "/1/1/c/0/2/1/0",
+      "orientation": "vertical",
+      "track": {
+        "x": 1573.0,
+        "y": 457.0,
+        "width": 8.0,
+        "height": 60.0
+      },
+      "thumb": {
+        "x": 1573.0,
+        "y": 457.0,
+        "width": 8.0,
+        "height": 24.0
+      },
+      "clip_rect": {
+        "x": 17.0,
+        "y": 455.0,
+        "width": 1566.0,
+        "height": 64.0
+      },
+      "visible": false,
+      "opacity": 0.0
+    },
+    {
+      "path": "/1/1/c/0/3/1/c#scrollbar-v",
+      "area": "/1/1/c/0/3/1/c",
+      "orientation": "vertical",
+      "track": {
+        "x": 1574.0,
+        "y": 552.0,
+        "width": 8.0,
+        "height": 92.0
+      },
+      "thumb": {
+        "x": 1574.0,
+        "y": 552.0,
+        "width": 8.0,
+        "height": 24.0
+      },
+      "clip_rect": {
+        "x": 16.0,
+        "y": 550.0,
+        "width": 1568.0,
+        "height": 96.0
+      },
+      "visible": false,
+      "opacity": 0.0
+    }
+  ]
 }
