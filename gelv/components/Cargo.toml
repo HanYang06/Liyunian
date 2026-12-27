@@ -1,0 +1,20 @@
+[package]
+name = "gelv-components"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# 组件 crate 只依赖原语层 gelv_ui 的公开 API 与 token 值类型；不直接依赖底座/适配层。
+gelv-ui = { path = "../ui" }
+gelv-token = { path = "../token" }
+
+[dev-dependencies]
+# 测试用真实主题准备与 test-support 兼容（不改生产特性和公开 API）。
+gelv-ui = { path = "../ui", features = ["test-support"] }
+gelv-theme = { path = "../theme" }
+trybuild = "1.0.128"

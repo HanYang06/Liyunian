@@ -21,12 +21,16 @@
 //! `IconButton` 组件与语义层处理，本任务不建语义节点。绘制按目标尺寸与有效缩放从几何矢量重画
 //! （不预栅格化、不拉伸），DPI/UiScale 改变后以新物理像素重画。
 
+use std::any::Any;
 use std::fmt;
 
 use gelv_token::{Length, Token};
 
+use crate::accessible_name::AccessibleName;
+use crate::element::{Element, ElementNode};
 use crate::theme::Theme;
 use crate::tokens;
+use crate::typography::TextTone;
 
 /// 图标画布边长（图标单位）。
 pub const ICON_CANVAS: f64 = 24.0;
@@ -243,6 +247,142 @@ pub fn icon_geometry(icon: Icon) -> &'static IconGeometry {
     &ICON_GEOMETRIES[icon.index()]
 }
 
+/// 低层图标元素原语（M5 `Icon` 组件与 `Button`/`IconButton` 图标槽的展开目标）。
+///
+/// 只携带语义属性：图标、尺寸档、文字语义 tone、装饰性/可访问名称；不接收裸颜色或像素，
+/// 不建语义节点。默认装饰性（对辅助技术隐藏）；调用 [`IconGlyph::accessible_name`] 后成为
+/// 信息性图标（语义角色 Image + 显式名称；名称不从图标登记名推断）。`decorative(false)` 而
+/// 未给名称是静态校验错误（信息图标必须有名称）。颜色由适配层按 `tone` 的语义 token 解析；
+/// 矢量绘制走 crate 私有 `adapter::icon`，运行时 lowering/挂载与语义树输出由后续运行时接线
+/// 完成（当前 `Element` 节点只存属性，crate 内可用 `icon_glyph_of` 读取）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IconGlyph {
+    icon: Icon,
+    size: IconSize,
+    tone: TextTone,
+    decorative: bool,
+    accessible_name: Option<AccessibleName>,
+}
+
+impl IconGlyph {
+    /// 用图标名构造：默认中档（`size.icon.md`）、`TextTone::Primary`、装饰性、无名称。
+    #[must_use]
+    pub fn new(icon: Icon) -> Self {
+        Self {
+            icon,
+            size: IconSize::Md,
+            tone: TextTone::Primary,
+            decorative: true,
+            accessible_name: None,
+        }
+    }
+
+    /// 尺寸档（只接 [`IconSize`]，不接收像素值）。
+    #[must_use]
+    pub fn size(mut self, size: IconSize) -> Self {
+        self.size = size;
+        self
+    }
+
+    /// 语义 tone（只接 [`TextTone`]；颜色由适配层按 `color.text.*` token 解析，不接裸颜色）。
+    #[must_use]
+    pub fn tone(mut self, tone: TextTone) -> Self {
+        self.tone = tone;
+        self
+    }
+
+    /// 是否装饰性（默认 true：语义隐藏）；`false` 时必须同时给出可访问名称。
+    #[must_use]
+    pub fn decorative(mut self, decorative: bool) -> Self {
+        self.decorative = decorative;
+        self
+    }
+
+    /// 信息性图标的显式可访问名称（同时标记为非装饰性）；图标登记名不会自动成为名称。
+    #[must_use]
+    pub fn accessible_name(mut self, name: impl Into<AccessibleName>) -> Self {
+        self.accessible_name = Some(name.into());
+        self.decorative = false;
+        self
+    }
+
+    /// crate 内：图标标识（运行时 lowering/绘制用）。
+    #[must_use]
+    #[allow(dead_code)] // 运行时/语义接线后消费。
+    pub(crate) fn icon(&self) -> Icon {
+        self.icon
+    }
+
+    /// crate 内：尺寸档（运行时 lowering/布局用）。
+    #[must_use]
+    #[allow(dead_code)] // 运行时/语义接线后消费。
+    pub(crate) fn glyph_size(&self) -> IconSize {
+        self.size
+    }
+
+    /// crate 内：语义 tone（适配层取色用）。
+    #[must_use]
+    #[allow(dead_code)] // 运行时/语义接线后消费。
+    pub(crate) fn glyph_tone(&self) -> TextTone {
+        self.tone
+    }
+
+    /// crate 内：是否装饰性（语义构建器隐藏/暴露用）。
+    #[must_use]
+    #[allow(dead_code)] // 运行时/语义接线后消费。
+    pub(crate) fn is_decorative(&self) -> bool {
+        self.decorative
+    }
+
+    /// crate 内：信息性图标的可访问名称（Image 角色 + 名称的来源）。
+    #[must_use]
+    #[allow(dead_code)] // 运行时/语义接线后消费。
+    pub(crate) fn name(&self) -> Option<&AccessibleName> {
+        self.accessible_name.as_ref()
+    }
+}
+
+/// `IconGlyph` 的元素节点（crate 私有）：子元素为空；装饰性图标隐藏，信息性图标缺名是静态诊断。
+struct IconGlyphNode {
+    glyph: IconGlyph,
+}
+
+impl<M: Clone + 'static> ElementNode<M> for IconGlyphNode {
+    fn diagnostic(&self) -> Option<String> {
+        if !self.glyph.decorative && self.glyph.accessible_name.is_none() {
+            Some("IconGlyph 声明为信息性图标，必须提供可访问名称（accessible_name）".to_owned())
+        } else {
+            None
+        }
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn kind(&self) -> &'static str {
+        "icon-glyph"
+    }
+}
+
+impl<M: Clone + 'static> From<IconGlyph> for Element<M> {
+    /// 把低层图标元素作为无消息子树嵌入元素树：子元素为空，保留图标/尺寸/tone/语义属性。
+    fn from(glyph: IconGlyph) -> Self {
+        Self::from_node(IconGlyphNode { glyph })
+    }
+}
+
+/// crate 内：从元素节点读取低层图标元素属性（供后续运行时 lowering/语义使用）。
+#[must_use]
+#[allow(dead_code)] // 运行时/语义接线后消费。
+pub(crate) fn icon_glyph_of<M: Clone + 'static>(element: &Element<M>) -> Option<&IconGlyph> {
+    element
+        .node()
+        .as_any()
+        .downcast_ref::<IconGlyphNode>()
+        .map(|node| &node.glyph)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -433,5 +573,34 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn icon_glyph_element_keeps_semantic_attributes() {
+        let glyph = IconGlyph::new(Icon::Close)
+            .size(IconSize::Lg)
+            .tone(TextTone::Danger)
+            .accessible_name("关闭");
+        let element: Element<()> = glyph.clone().into();
+        element.validate().expect("信息性图标带名称合法");
+        let read = icon_glyph_of(&element).expect("IconGlyph 节点可读取");
+        assert_eq!(read.icon(), Icon::Close);
+        assert_eq!(read.glyph_size(), IconSize::Lg);
+        assert_eq!(read.glyph_tone(), TextTone::Danger);
+        assert!(!read.is_decorative());
+        assert_eq!(read.name().map(AccessibleName::as_str), Some("关闭"));
+        // 默认装饰性：hidden，无名称。
+        let default: Element<()> = IconGlyph::new(Icon::Check).into();
+        default.validate().expect("装饰性图标合法");
+        let read = icon_glyph_of(&default).expect("IconGlyph 节点可读取");
+        assert!(read.is_decorative());
+        assert!(read.name().is_none());
+        assert_eq!(read.glyph_size(), IconSize::Md);
+        assert_eq!(read.glyph_tone(), TextTone::Primary);
+        // 声明为信息性但缺名称是静态诊断（信息图标必须有名称）。
+        let missing: Element<()> = IconGlyph::new(Icon::Info).decorative(false).into();
+        let error = missing.validate().expect_err("缺名称的信息性图标必须报错");
+        assert!(error.message().contains("IconGlyph"));
+        assert!(error.message().contains("accessible_name"));
     }
 }

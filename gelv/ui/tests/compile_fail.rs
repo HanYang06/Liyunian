@@ -50,4 +50,6 @@ fn api_sealing_compile_failures_hold() {
     cases.pass("tests/ui/pass_scroll_area_public_api.rs");
     cases.compile_fail("tests/ui/fail_text_input_raw_style.rs");
     cases.pass("tests/ui/pass_text_input_public_api.rs");
+    cases.compile_fail("tests/ui/fail_icon_glyph_raw_style.rs");
+    cases.pass("tests/ui/pass_icon_glyph_public_api.rs");
 }
