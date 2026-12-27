@@ -23,12 +23,13 @@ use gelv_ui::testing::{self, ViewSession};
 use gelv_ui::text_input::{EditCommand, TextInputModel};
 use gelv_ui::{
     AccessibleName, Adaptive, Box, Clock, CrossAxis, DismissReason, Element, FocusScope, Grid,
-    GridTrack, HStack, InteractionState, MainAxis, ManualClock, MessageSender, Modal, OverlayAlign,
-    OverlayPlacement, OverlaySide, Popup, Pressable, RovingActivation, RovingAxis, RovingFocus,
-    ScrollAlign, ScrollArea, ScrollAxis, ScrollBarVisibility, ScrollState, SemanticId, SizeRule,
-    Spacer, SplitDirection, SplitPane, SplitRatio, SplitState, Text, TextAlign, TextInput,
-    TextInputState, TextOverflow, TextRole, TextTone, TextWrap, ToastEndReason, ToastHost,
-    ToastHostState, ToastId, ToastSpec, Tooltip, VStack, ViewHost, VirtualListState, tokens,
+    GridTrack, HStack, Icon, IconSize, InteractionState, MainAxis, ManualClock, MessageSender,
+    Modal, OverlayAlign, OverlayPlacement, OverlaySide, Popup, Pressable, RovingActivation,
+    RovingAxis, RovingFocus, ScrollAlign, ScrollArea, ScrollAxis, ScrollBarVisibility, ScrollState,
+    SemanticId, SizeRule, Spacer, SplitDirection, SplitPane, SplitRatio, SplitState, Text,
+    TextAlign, TextInput, TextInputState, TextOverflow, TextRole, TextTone, TextWrap,
+    ToastEndReason, ToastHost, ToastHostState, ToastId, ToastSpec, Tooltip, VStack, ViewHost,
+    VirtualListState, tokens,
 };
 
 /// 页面样例状态（仅用于公开构造链与签名引用，不打开窗口）。
@@ -789,4 +790,173 @@ fn runtime_host_and_view_session_public_signatures_are_referenceable() {
     let session_fn: fn(Option<ViewSession<State, Msg>>) = assert_session_type;
     assert!(std::any::type_name::<ViewSession<State, Msg>>().contains("ViewSession"));
     let _ = session_fn;
+}
+
+#[test]
+fn icon_glyph_and_image_view_public_shapes_and_diagnostics() {
+    use gelv_ui::icons::IconGlyph;
+    use gelv_ui::image::ImageView;
+
+    // IconGlyph：装饰性（默认）不建语义节点；信息性必须给可访问名称，缺名是静态校验诊断。
+    let decorative: Element<Msg> = IconGlyph::new(Icon::Check)
+        .size(IconSize::Md)
+        .tone(TextTone::Primary)
+        .decorative(true)
+        .into();
+    decorative.validate().expect("装饰性图标合法");
+    let informative: Element<Msg> = IconGlyph::new(Icon::Info)
+        .size(IconSize::Sm)
+        .tone(TextTone::Secondary)
+        .accessible_name("提示")
+        .into();
+    informative.validate().expect("信息性图标带名称合法");
+    let missing: Element<Msg> = IconGlyph::new(Icon::Info).decorative(false).into();
+    expect_diag(
+        &missing,
+        "IconGlyph 声明为信息性图标，必须提供可访问名称（accessible_name）",
+    );
+
+    // ImageView：信息性（alt 经 AccessibleName）与装饰性（语义隐藏）两种公开形状；尺寸用 SizeRule 闭集。
+    let source = ImageSource::from_bytes(
+        "fixture-icon-source",
+        1,
+        b"not-decoded-cpu-fixture".to_vec(),
+    )
+    .expect("合法来源");
+    let portrait: Element<Msg> = ImageView::new(source.clone(), "示例图像")
+        .fit(ImageFit::Contain)
+        .radius(tokens::RADIUS_3)
+        .width(SizeRule::fixed(tokens::SPACE_8))
+        .height(SizeRule::fixed(tokens::SPACE_8))
+        .into();
+    portrait.validate().expect("信息性 ImageView 合法");
+    let decorative_image: Element<Msg> = ImageView::<Msg>::decorative(source)
+        .width(SizeRule::fill(FillWeight::ONE))
+        .height(SizeRule::fixed(tokens::SPACE_8))
+        .into();
+    decorative_image.validate().expect("装饰性 ImageView 合法");
+    // alt 在构造前经 AccessibleName 校验：空/仅空白不可作为信息性图像名称。
+    assert!(AccessibleName::new("  ").is_err());
+}
+
+#[test]
+fn full_acceptance_page_composes_public_primitives() {
+    // 跨原语验收页（纯 CPU 静态校验）：Text + IconGlyph + ImageView + TextInput（字段与语义关系）
+    // + ScrollArea + Pressable + Popup（Menu 内容）+ Modal（Dialog 内容）+ Tooltip + ToastHost 同一棵树。
+    use gelv_ui::icons::IconGlyph;
+    use gelv_ui::image::ImageView;
+
+    let input = TextInputState::single_line();
+    input.set_text("草稿");
+    let source = ImageSource::from_bytes("fixture-page-image", 1, b"cpu-fixture".to_vec())
+        .expect("合法来源");
+    let name_input: Element<Msg> = TextInput::new(input)
+        .placeholder("例如：理与念")
+        .required(true)
+        .invalid(true)
+        .semantic_id("name-input")
+        .labelled_by("name-label")
+        .described_by("name-hint")
+        .error_message("name-error")
+        .on_change(Msg::Changed)
+        .on_submit(Msg::Submitted)
+        .into();
+    let button = |label: &'static str, id: &'static str, message: Msg| -> Element<Msg> {
+        Element::from(
+            Pressable::new(|_: InteractionState| {
+                Element::from(
+                    Box::new()
+                        .width(SizeRule::fixed(tokens::SPACE_10))
+                        .height(SizeRule::fixed(tokens::SPACE_7))
+                        .background(tokens::BG_SURFACE),
+                )
+            })
+            .role(Role::Button)
+            .name(label)
+            .semantic_id(id)
+            .on_press(message),
+        )
+    };
+    let menu: Element<Msg> = Element::from(
+        FocusScope::new(
+            VStack::new()
+                .gap(tokens::SPACE_2)
+                .child(button("弹层甲", "menu-a", Msg::Save))
+                .child(button("弹层乙", "menu-b", Msg::Undo)),
+        )
+        .role(Role::Menu)
+        .name("操作菜单")
+        .semantic_id("menu"),
+    );
+    let popup = Popup::new(button("菜单", "menu-trigger", Msg::Open(true)))
+        .open(false)
+        .content(menu)
+        .on_open_change(Msg::Open)
+        .on_dismiss(Msg::Dismiss);
+    let modal = Modal::new(
+        "删除文件？",
+        VStack::new()
+            .gap(tokens::SPACE_2)
+            .child(button("确认", "modal-ok", Msg::Save))
+            .child(button("取消", "modal-cancel", Msg::Undo)),
+    )
+    .description("不可恢复")
+    .open(false)
+    .on_open_change(Msg::Open)
+    .on_dismiss(Msg::Dismiss);
+    let tooltip = Tooltip::new(button("帮助", "help", Msg::Reset), "显示帮助");
+    let scroll: Element<Msg> = ScrollArea::new(ScrollState::new())
+        .axis(ScrollAxis::Vertical)
+        .scrollbar(ScrollBarVisibility::Auto)
+        .width(SizeRule::fixed(tokens::SPACE_10))
+        .height(SizeRule::fixed(tokens::SPACE_9))
+        .on_scroll(Msg::Scroll)
+        .child(VStack::new().child(Text::body("滚动内容")))
+        .into();
+    let field: Element<Msg> = VStack::new()
+        .gap(tokens::SPACE_1)
+        .child(Element::from(Text::label("显示名称")).semantic_id("name-label"))
+        .child(name_input)
+        .child(Element::from(Text::caption("必填；最多 32 个字符")).semantic_id("name-hint"))
+        .child(
+            Element::from(Text::caption("显示名称不能为空"))
+                .semantic_id("name-error")
+                .semantic_live(Live::Polite),
+        )
+        .into();
+    let page: Element<Msg> = VStack::new()
+        .gap(tokens::SPACE_3)
+        .width(SizeRule::fill(FillWeight::ONE))
+        .height(SizeRule::fill(FillWeight::ONE))
+        .child(Text::title("格律 M4 运行时验收"))
+        .child(
+            HStack::new()
+                .gap(tokens::SPACE_2)
+                .child(IconGlyph::new(Icon::Info).accessible_name("提示"))
+                .child(IconGlyph::new(Icon::Check))
+                .child(
+                    ImageView::new(source.clone(), "示例图像")
+                        .width(SizeRule::fixed(tokens::SPACE_8))
+                        .height(SizeRule::fixed(tokens::SPACE_8)),
+                )
+                .child(
+                    ImageView::<Msg>::decorative(source)
+                        .width(SizeRule::fixed(tokens::SPACE_8))
+                        .height(SizeRule::fixed(tokens::SPACE_8)),
+                ),
+        )
+        .child(field)
+        .child(
+            HStack::new()
+                .gap(tokens::SPACE_2)
+                .child(button("保存", "save", Msg::Save))
+                .child(button("打开对话框", "open-modal", Msg::Open(true))),
+        )
+        .child(scroll)
+        .child(popup)
+        .child(tooltip)
+        .child(ToastHost::new(ToastHostState::<Msg>::new()).on_remove(Msg::ToastEnded))
+        .child(modal)
+        .into();
+    page.validate().expect("跨原语验收样例页应通过静态校验");
 }
