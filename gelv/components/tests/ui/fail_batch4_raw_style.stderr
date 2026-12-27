@@ -1,0 +1,321 @@
+error[E0599]: no method named `background` found for struct `Dialog<M>` in the current scope
+ --> tests/ui/fail_batch4_raw_style.rs:8:37
+  |
+8 |     let _ = Dialog::<()>::new("确认").background("#fff");
+  |                                       ^^^^^^^^^^ method not found in `Dialog<()>`
+
+error[E0308]: mismatched types
+ --> tests/ui/fail_batch4_raw_style.rs:9:42
+  |
+9 |     let _ = Dialog::<()>::new("确认").size(320.0);
+  |                                       ---- ^^^^^ expected `DialogSize`, found floating-point number
+  |                                       |
+  |                                       arguments to this method are incorrect
+  |
+note: method defined here
+ --> src/dialog.rs
+  |
+  | impl<M: Clone + 'static> Dialog<M> {
+...
+  |     pub fn size(mut self, size: DialogSize) -> Self {
+  |            ^^^^
+
+error[E0599]: no method named `width` found for struct `Dialog<M>` in the current scope
+  --> tests/ui/fail_batch4_raw_style.rs:10:37
+   |
+10 |     let _ = Dialog::<()>::new("确认").width(320.0);
+   |                                       ^^^^^ method not found in `Dialog<()>`
+
+error[E0599]: no method named `gap` found for struct `Dialog<M>` in the current scope
+  --> tests/ui/fail_batch4_raw_style.rs:11:37
+   |
+11 |     let _ = Dialog::<()>::new("确认").gap(8.0);
+   |                                       ^^^ method not found in `Dialog<()>`
+
+error[E0599]: no method named `on_click` found for struct `Dialog<M>` in the current scope
+  --> tests/ui/fail_batch4_raw_style.rs:12:37
+   |
+12 |     let _ = Dialog::<()>::new("确认").on_click(());
+   |                                       ^^^^^^^^ method not found in `Dialog<()>`
+
+error[E0308]: mismatched types
+  --> tests/ui/fail_batch4_raw_style.rs:13:55
+   |
+13 |     let _ = Dialog::<()>::new("确认").show_close_button(1);
+   |                                       ----------------- ^ expected `bool`, found integer
+   |                                       |
+   |                                       arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/dialog.rs
+   |
+   | impl<M: Clone + 'static> Dialog<M> {
+...
+   |     pub fn show_close_button(mut self, show: bool) -> Self {
+   |            ^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail_batch4_raw_style.rs:14:55
+   |
+14 |     let _ = Dialog::<()>::new("确认").dismiss_on_escape("yes");
+   |                                       ----------------- ^^^^^ expected `bool`, found `&str`
+   |                                       |
+   |                                       arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/dialog.rs
+   |
+   | impl<M: Clone + 'static> Dialog<M> {
+...
+   |     pub fn dismiss_on_escape(mut self, allow: bool) -> Self {
+   |            ^^^^^^^^^^^^^^^^^
+
+error[E0599]: no method named `background` found for struct `Tooltip<M>` in the current scope
+  --> tests/ui/fail_batch4_raw_style.rs:15:74
+   |
+15 |     let _ = Tooltip::<()>::new(Button::primary("保存").on_press(()), "提示").background("#fff");
+   |                                                                              ^^^^^^^^^^ method not found in `Tooltip<()>`
+
+error[E0599]: no method named `open` found for struct `Tooltip<M>` in the current scope
+  --> tests/ui/fail_batch4_raw_style.rs:16:74
+   |
+16 |     let _ = Tooltip::<()>::new(Button::primary("保存").on_press(()), "提示").open(true);
+   |                                                                              ^^^^ method not found in `Tooltip<()>`
+
+error[E0599]: no method named `background` found for struct `Popover<M>` in the current scope
+  --> tests/ui/fail_batch4_raw_style.rs:17:68
+   |
+17 |     let _ = Popover::<()>::new(Button::primary("触发").on_press(())).background("#fff");
+   |                                                                      ^^^^^^^^^^ method not found in `Popover<()>`
+
+error[E0308]: mismatched types
+  --> tests/ui/fail_batch4_raw_style.rs:18:78
+   |
+18 |     let _ = Popover::<()>::new(Button::primary("触发").on_press(())).placement("bottom");
+   |                                                                      --------- ^^^^^^^^ expected `OverlayPlacement`, found `&str`
+   |                                                                      |
+   |                                                                      arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/popover.rs
+   |
+   | impl<M: Clone + 'static> Popover<M> {
+...
+   |     pub fn placement(mut self, placement: OverlayPlacement) -> Self {
+   |            ^^^^^^^^^
+
+error[E0277]: the trait bound `gelv_components::Element<()>: From<{float}>` is not satisfied
+  --> tests/ui/fail_batch4_raw_style.rs:19:76
+   |
+19 |     let _ = Popover::<()>::new(Button::primary("触发").on_press(())).content(300.0);
+   |                                                                      ------- ^^^^^ the trait `From<{float}>` is not implemented for `gelv_components::Element<()>`
+   |                                                                      |
+   |                                                                      required by a bound introduced by this call
+   |
+   = help: `gelv_components::Element<M>` implements trait `From<T>`:
+             From<Adaptive<M>>
+             From<Grid<M>>
+             From<HStack<M>>
+             From<Spacer>
+             From<SplitPane<M>>
+             From<Text>
+             From<VStack<M>>
+             From<gelv_components::Box>
+             From<gelv_ui::icons::IconGlyph>
+             From<gelv_ui::image::ImageNode<M>>
+             From<gelv_ui::image::ImageView<M>>
+             From<gelv_ui::interaction::FocusScope<M>>
+             From<gelv_ui::interaction::Pressable<M>>
+             From<gelv_ui::layout::Frame<M>>
+             From<gelv_ui::overlays::Modal<M>>
+             From<gelv_ui::overlays::Popup<M>>
+             From<gelv_ui::overlays::ToastHost<M>>
+             From<gelv_ui::overlays::Tooltip<M>>
+             From<gelv_ui::scroll::ScrollArea<M>>
+             From<gelv_ui::text_input::TextInput<M>>
+   = note: required for `{float}` to implement `Into<gelv_components::Element<()>>`
+note: required by a bound in `Popover::<M>::content`
+  --> src/popover.rs
+   |
+   | impl<M: Clone + 'static> Popover<M> {
+...
+   |     pub fn content(mut self, content: impl Into<Element<M>>) -> Self {
+   |                                            ^^^^^^^^^^^^^^^^ required by this bound in `Popover::<M>::content`
+
+error[E0599]: no method named `gap` found for struct `Menu<K, M>` in the current scope
+  --> tests/ui/fail_batch4_raw_style.rs:20:69
+   |
+20 |     let _ = Menu::<u8, ()>::new(Button::primary("菜单").on_press(())).gap(8.0);
+   |                                                                       ^^^ method not found in `Menu<u8, ()>`
+
+error[E0599]: no method named `background` found for struct `Menu<K, M>` in the current scope
+  --> tests/ui/fail_batch4_raw_style.rs:21:69
+   |
+21 |     let _ = Menu::<u8, ()>::new(Button::primary("菜单").on_press(())).background("#fff");
+   |                                                                       ^^^^^^^^^^ method not found in `Menu<u8, ()>`
+
+error[E0277]: expected `Fn(u8)` signature, found `u8`
+  --> tests/ui/fail_batch4_raw_style.rs:22:79
+   |
+22 |     let _ = Menu::<u8, ()>::new(Button::primary("菜单").on_press(())).on_select(1_u8);
+   |                                                                       --------- ^^^^ expected `Fn(u8)` signature, found `u8`
+   |                                                                       |
+   |                                                                       required by a bound introduced by this call
+   |
+   = help: the trait `Fn(u8)` is not implemented for `u8`
+note: required by a bound in `Menu::<K, M>::on_select`
+  --> src/menu.rs
+   |
+   | impl<K: Clone + Eq + 'static, M: Clone + 'static> Menu<K, M> {
+...
+   |     pub fn on_select(mut self, map: impl Fn(K) -> M + 'static) -> Self {
+   |                                          ^^^^^^^^^^ required by this bound in `Menu::<K, M>::on_select`
+
+error[E0599]: no method named `color` found for enum `MenuEntry<K>` in the current scope
+  --> tests/ui/fail_batch4_raw_style.rs:23:42
+   |
+23 |     let _ = MenuEntry::<u8>::separator().color("#fff");
+   |                                          ^^^^^ method not found in `MenuEntry<u8>`
+
+error[E0308]: mismatched types
+  --> tests/ui/fail_batch4_raw_style.rs:24:48
+   |
+24 |     let _ = MenuItem::new(1_u8, "复制").disabled("yes");
+   |                                         -------- ^^^^^ expected `bool`, found `&str`
+   |                                         |
+   |                                         arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/menu.rs
+   |
+   | impl<K> MenuItem<K> {
+...
+   |     pub fn disabled(mut self, disabled: bool) -> Self {
+   |            ^^^^^^^^
+
+error[E0599]: no method named `background` found for struct `Toast<M>` in the current scope
+  --> tests/ui/fail_batch4_raw_style.rs:25:38
+   |
+25 |     let _ = Toast::<()>::info("已保存").background("#fff");
+   |                                         ^^^^^^^^^^ method not found in `Toast<()>`
+
+error[E0599]: no method named `tone` found for struct `Toast<M>` in the current scope
+  --> tests/ui/fail_batch4_raw_style.rs:26:38
+   |
+26 |     let _ = Toast::<()>::info("已保存").tone("success");
+   |                                         ^^^^ private field, not a method
+   |
+help: there is a method `to_owned` with a similar name, but with different arguments
+  --> $RUST/alloc/src/borrow.rs
+   |
+   | pub trait ToOwned {
+...
+   |     fn to_owned(&self) -> Self::Owned;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0599]: no method named `background` found for struct `ToastHost<M>` in the current scope
+  --> tests/ui/fail_batch4_raw_style.rs:27:57
+   |
+27 |     let _ = ToastHost::<()>::new(ToastHostState::new()).background("#fff");
+   |                                                         ^^^^^^^^^^ method not found in `ToastHost<()>`
+
+error[E0308]: mismatched types
+  --> tests/ui/fail_batch4_raw_style.rs:28:38
+   |
+28 |     let _ = Spinner::new("加载中").tone("accent");
+   |                                    ---- ^^^^^^^^ expected `StatusTone`, found `&str`
+   |                                    |
+   |                                    arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/spinner.rs
+   |
+   | impl Spinner {
+...
+   |     pub fn tone(mut self, tone: StatusTone) -> Self {
+   |            ^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail_batch4_raw_style.rs:29:38
+   |
+29 |     let _ = Spinner::new("加载中").size(20.0);
+   |                                    ---- ^^^^ expected `ControlSize`, found floating-point number
+   |                                    |
+   |                                    arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/spinner.rs
+   |
+   | impl Spinner {
+...
+   |     pub fn size(mut self, size: ControlSize) -> Self {
+   |            ^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail_batch4_raw_style.rs:30:39
+   |
+30 |     let _ = Progress::new("进度").value("half");
+   |                                   ----- ^^^^^^ expected `f64`, found `&str`
+   |                                   |
+   |                                   arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/progress.rs
+   |
+   | impl Progress {
+...
+   |     pub fn value(mut self, value: f64) -> Self {
+   |            ^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail_batch4_raw_style.rs:31:39
+   |
+31 |     let _ = Progress::new("进度").value(50.0_f32);
+   |                                   ----- ^^^^^^^^ expected `f64`, found `f32`
+   |                                   |
+   |                                   arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/progress.rs
+   |
+   | impl Progress {
+...
+   |     pub fn value(mut self, value: f64) -> Self {
+   |            ^^^^^
+help: change the type of the numeric literal from `f32` to `f64`
+   |
+31 -     let _ = Progress::new("进度").value(50.0_f32);
+31 +     let _ = Progress::new("进度").value(50.0_f64);
+   |
+
+error[E0308]: mismatched types
+  --> tests/ui/fail_batch4_raw_style.rs:32:38
+   |
+32 |     let _ = Progress::new("进度").tone("red");
+   |                                   ---- ^^^^^ expected `StatusTone`, found `&str`
+   |                                   |
+   |                                   arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/progress.rs
+   |
+   | impl Progress {
+...
+   |     pub fn tone(mut self, tone: StatusTone) -> Self {
+   |            ^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail_batch4_raw_style.rs:33:38
+   |
+33 |     let _ = Progress::new("进度").size(8.0);
+   |                                   ---- ^^^ expected `ControlSize`, found floating-point number
+   |                                   |
+   |                                   arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/progress.rs
+   |
+   | impl Progress {
+...
+   |     pub fn size(mut self, size: ControlSize) -> Self {
+   |            ^^^^

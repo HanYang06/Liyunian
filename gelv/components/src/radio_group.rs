@@ -350,11 +350,16 @@ impl<V: Clone + PartialEq + 'static, M: Clone + 'static> Into<Element<M>> for Ra
             .wrap(true)
             .home_end(false)
             .typeahead(false);
+        // 组级语义状态：required/disabled 来自字段属性；invalid 与 error_message 成对成立（禁用时
+        // effective_error 被抑制，invalid 也随之为 false，故不会出现「有错误关联但非 invalid」）。
         let mut group = FocusScope::new(layout)
             .role(Role::RadioGroup)
             .name(self.label)
             .roving(roving)
             .trap(false)
+            .required(props.required)
+            .invalid(invalid)
+            .disabled(props.disabled)
             .semantic_id("group");
         if let Some(description) = description {
             group = group.description(description).described_by("description");
@@ -362,7 +367,6 @@ impl<V: Clone + PartialEq + 'static, M: Clone + 'static> Into<Element<M>> for Ra
         if active_error {
             group = group.error_message("error");
         }
-        let _ = invalid;
         field_root(&props, group.into())
     }
 }
