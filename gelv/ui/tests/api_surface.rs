@@ -474,6 +474,7 @@ fn export_list_matches_frozen_snapshot() {
         "pub use layout::{Adaptive, CrossAxis, Frame, Grid, GridTrack, HStack, MainAxis};",
         "pub use layout::{SizeClass, Spacer, SplitDirection, SplitPane, SplitRatio, SplitState, VStack};",
         "pub use metrics::UiScale;",
+        "pub use motion::Activity;",
         "pub use motion::{CompletedTransition, DurationRole, EasingCurve, EasingRole, Interpolate};",
         "pub use motion::{ReducedMotion, StandardTransition, Track, TransitionRuntime};",
         "pub use motion::{TransitionStatus, TransitionTiming, TransitionTokens, TransitionView};",
@@ -635,6 +636,7 @@ fn style_surface_builders_only_accept_token_handles_and_closed_types() {
         "Size",
         "LaidOutBox",
         "Point",
+        "Activity",
         // 布局原语（layout.rs）的合法词表：子元素/消息泛型、共享闭集与 AccessibleName。
         "Element",
         "M",

@@ -36,7 +36,7 @@ use crate::overlays_wiring::{
 };
 use crate::runtime::{FocusRingPaint, OverlayContentScene, ToastButtonState, ToastPaintState};
 use crate::state as state_layer;
-use crate::state::{StateSurface, StateWeights};
+use crate::state::StateSurface;
 use crate::theme::Theme;
 use crate::time::Clock;
 use crate::tokens;
@@ -251,6 +251,11 @@ pub(crate) fn paint_overlay_content_scene(
         &content.overlays,
         render,
     ));
+    // 活动指示叠加层（Spinner 弧/不定进度段）：内容局部坐标，随内容内边距平移。
+    inner_elements.extend(super::paint::paint_motion_items(
+        &content.motion_items,
+        render,
+    ));
     // 低层图标：内容 laid 树局部坐标，裁剪 = 有效裁剪 ∩ 内容内矩形（tone 已在运行时按当前状态闭包解析）。
     inner_elements.extend(paint_icon_items(&content.icons, render));
     // 文本项 + 内容内文本输入（文本/占位/光标/选区/组字下划线；局部坐标与裁剪，随内容内边距平移）。
@@ -334,14 +339,10 @@ fn toast_button_background(
     rect: Rect,
     state: ToastButtonState,
 ) -> Option<AnyElement> {
-    if !state.hovered && !state.pressed {
+    let weights = state.weights;
+    if !state.hovered && !state.pressed && weights.hover <= 0.0 && weights.pressed <= 0.0 {
         return None;
     }
-    let weights = StateWeights {
-        hover: if state.hovered { 1.0 } else { 0.0 },
-        pressed: if state.pressed { 1.0 } else { 0.0 },
-        ..StateWeights::default()
-    };
     let snapshot = theme.snapshot();
     let paint = state_layer::paint_state(
         weights,

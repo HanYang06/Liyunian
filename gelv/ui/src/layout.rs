@@ -77,6 +77,7 @@ use crate::contract::LayoutContext;
 use crate::element::{Element, ElementNode};
 use crate::error::UiError;
 use crate::geometry::{Point, Rect, Size};
+use crate::motion::Activity;
 use crate::theme::Theme;
 use crate::tokens;
 use crate::typography::{FontCatalog, MeasureShaper, Text, TextMeasure};
@@ -850,6 +851,7 @@ pub struct Frame<M: Clone + 'static> {
     radius: Option<Token<Length>>,
     elevation: Option<Token<Elevation>>,
     clip: bool,
+    activity: Option<Activity>,
     children: Vec<Element<M>>,
 }
 
@@ -874,6 +876,7 @@ impl<M: Clone + 'static> Frame<M> {
             radius: None,
             elevation: None,
             clip: false,
+            activity: None,
             children: Vec::new(),
         }
     }
@@ -992,6 +995,14 @@ impl<M: Clone + 'static> Frame<M> {
     #[must_use]
     pub fn clip(mut self, clip: bool) -> Self {
         self.clip = clip;
+        self
+    }
+
+    /// 声明运行时驱动的活动指示动画（[`Activity`]）：运行时按注入时钟与 `ProgressLoop` token 驱动相位，
+    /// 在容器矩形内叠加绘制（Spinner 旋转弧 / 不定进度滑动段）；不改变布局尺寸、命中与语义。
+    #[must_use]
+    pub fn activity(mut self, activity: Activity) -> Self {
+        self.activity = Some(activity);
         self
     }
 
@@ -1860,6 +1871,9 @@ fn lower_inner<M: Clone + 'static>(
         }
         if frame.clip {
             root = root.clip(true);
+        }
+        if let Some(activity) = frame.activity {
+            root = root.activity(activity);
         }
         if frame.padding_x.is_some() || frame.padding_y.is_some() {
             root.layout = Some(Arc::new(FrameLayout {

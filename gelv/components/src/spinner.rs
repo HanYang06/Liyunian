@@ -1,16 +1,18 @@
-//! `Spinner`：不定进度指示器（纯静态视觉 + 语义名称/role Progress）。
+//! `Spinner`：不定进度指示器（旋转弧段由运行时按动效 token 驱动 + 语义名称/role Progress/busy）。
 //!
-//! 视觉：圆环轨道（`border 2dp`、语气色）+ 中心点（4dp、语气色），边长取自 `ControlSize` 的图标槽
-//!（Sm 16 / Md 20 / Lg 24dp，见 `control_size.rs`）。减少动态效果下静态可辨（静态视觉本身即可辨认）。
-//! 动画（循环旋转帧调度）当前未接线：本任务不改运行时，不建全局计时器；待动效运行时/主题帧调度接点后补。
-//! 语义：`FocusScope`（role Progress，名称必填 `AccessibleName`，空/仅空白名称按 `AccessibleName` 规则
-//! panic）；名称承载 spinner 的可读名称，`range=RangeValue::indeterminate(0..1)` 表达不确定进度（无确定值）。
+//! 视觉：圆环轨道（`border 2dp`、`color.border.subtle`）+ 中心点（4dp、语气色）+ 运行时叠加的旋转弧段
+//!（`Activity::Spinner`：强调弧色=语气色，弧宽=边框线宽，相位来自 `ProgressLoop` 的 `slow`+`linear`），
+//! 边长取自 `ControlSize` 的图标槽（Sm 16 / Md 20 / Lg 24dp，见 `control_size.rs`）。静态轨道与中心点
+//! 在减少动态效果下仍清晰可辨；此时弧段停在静态起点（相位 0），运行时不为它请求动画帧，空闲亦不渲染。
+//! 语义：`FocusScope`（role Progress、busy=true，名称必填 `AccessibleName`，空/仅空白名称按 `AccessibleName`
+//! 规则 panic）；`range=RangeValue::indeterminate(0..1)` 表达不确定进度（无确定值）。
 
 use gelv_token::{Color, Token};
 
 use gelv_ui::semantics::{RangeValue, Role};
 use gelv_ui::{
-    AccessibleName, Box, CrossAxis, Element, FocusScope, Frame, MainAxis, SizeRule, tokens,
+    AccessibleName, Activity, Box, CrossAxis, Element, FocusScope, Frame, MainAxis, SizeRule,
+    tokens,
 };
 
 use crate::ControlSize;
@@ -92,7 +94,9 @@ impl<M: Clone + 'static> Into<Element<M>> for Spinner {
             .justify(MainAxis::Center)
             .align(CrossAxis::Center)
             .radius(tokens::RADIUS_FULL)
-            .border(color, tokens::BORDER_2)
+            .border(tokens::BORDER_SUBTLE, tokens::BORDER_2)
+            // 运行时在环内接圆上叠加旋转强调弧（语气色、弧宽=边框线宽）；轨道环本身保持低干扰的静态底色。
+            .activity(Activity::Spinner { color })
             .child(
                 Box::new()
                     .width(SizeRule::fixed(tokens::SPACE_2))
@@ -105,6 +109,7 @@ impl<M: Clone + 'static> Into<Element<M>> for Spinner {
             .name(self.name.as_str().to_owned())
             // 不定进度：范围 0..1、无当前值（value=None 表达不确定态）。
             .range(RangeValue::indeterminate(0.0, 1.0))
+            .busy(true)
             .trap(false)
             .into()
     }

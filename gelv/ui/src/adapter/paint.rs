@@ -24,14 +24,17 @@ use crate::color::Srgb;
 use crate::contract::{RenderContext, TextNode};
 use crate::geometry::Rect;
 use gpui::{
-    AnyElement, BoxShadow, Div, Hsla, Rgba, Styled as _, TextAlign, canvas, div, point, prelude::*,
-    px,
+    AnyElement, Bounds, BoxShadow, Div, Hsla, LineCap, LineJoin, PathBuilder, PathStyle, Pixels,
+    Rgba, StrokeOptions, Styled as _, TextAlign, canvas, div, point, prelude::*, px,
 };
 
-use crate::runtime::{FocusRingPaint, StateOverlay};
+use crate::runtime::{FocusRingPaint, MotionPaintItem, MotionPaintKind, StateOverlay};
 use crate::tokens;
 
 use super::text::ShapedText;
+
+/// 三次贝塞尔近似四分之一圆的控制点比例（k = 4(√2 − 1) / 3），与图标/圆点绘制同一近似。
+const KAPPA: f64 = 0.552_284_749_831_0;
 
 /// 一条叠加色带（物理像素）：选区背景、光标竖线、组字下划线共用（颜色来自语义 token）。
 pub(crate) struct PaintBand {
@@ -130,6 +133,185 @@ pub(crate) fn paint_state_overlays(
             element.into_any_element()
         })
         .collect()
+}
+
+/// 绘制活动指示叠加层（运行时驱动的相位）：Spinner 弧段与 Progress 不定进度段。
+///
+/// 每个绘制项按物理像素吸附的盒子矩形定位并尊重有效裁剪（`overflow_hidden` 裁剪容器）；Spinner 用
+/// 圆头描边弧沿内接圆旋转（相位 0 在 12 点钟方向起、顺时针 90° 弧），按盒子边框线宽取弧宽并不细于
+/// 1 物理像素；不定进度用圆角填充重绘轨道底色并在其上按相位滑动 1/3 宽强调段（减少动态效果下相位
+/// 固定为 0，停在左端静态起点）。颜色都是运行时已解析的 sRGB；适配层不读时钟与 token。
+pub(crate) fn paint_motion_items(
+    items: &[MotionPaintItem],
+    render: &RenderContext<'_>,
+) -> Vec<AnyElement> {
+    let app_scale = render.app_scale();
+    let mut elements: Vec<AnyElement> = Vec::with_capacity(items.len());
+    for item in items {
+        let rect = render.physical_rect(item.rect);
+        if rect.width <= 0 || rect.height <= 0 {
+            continue;
+        }
+        let item = *item;
+        let canvas = canvas(
+            |_, _, _| {},
+            move |bounds, (), window, _cx| {
+                paint_motion_item(&item, app_scale, bounds, window);
+            },
+        )
+        .absolute()
+        .w(px(render.physical_to_logical(rect.width)))
+        .h(px(render.physical_to_logical(rect.height)));
+        match item.clip.map(|clip| render.physical_rect(clip)) {
+            Some(clip) if clip.width > 0 && clip.height > 0 => {
+                let canvas = canvas
+                    .left(px(render.physical_to_logical(rect.x - clip.x)))
+                    .top(px(render.physical_to_logical(rect.y - clip.y)));
+                elements.push(
+                    div()
+                        .absolute()
+                        .left(px(render.physical_to_logical(clip.x)))
+                        .top(px(render.physical_to_logical(clip.y)))
+                        .w(px(render.physical_to_logical(clip.width)))
+                        .h(px(render.physical_to_logical(clip.height)))
+                        .overflow_hidden()
+                        .child(canvas)
+                        .into_any_element(),
+                );
+            }
+            Some(_) => {}
+            None => {
+                elements.push(
+                    canvas
+                        .left(px(render.physical_to_logical(rect.x)))
+                        .top(px(render.physical_to_logical(rect.y)))
+                        .into_any_element(),
+                );
+            }
+        }
+    }
+    elements
+}
+
+/// 在 `bounds`（窗口逻辑像素）内绘制单个活动指示项（Spinner 弧或不定进度轨道+段）。
+fn paint_motion_item(
+    item: &MotionPaintItem,
+    app_scale: f64,
+    bounds: Bounds<Pixels>,
+    window: &mut gpui::Window,
+) {
+    let scale = f64::from(window.scale_factor());
+    if !scale.is_finite() || scale <= 0.0 || !app_scale.is_finite() || app_scale <= 0.0 {
+        return;
+    }
+    let x = bounds.origin.x.to_f64();
+    let y = bounds.origin.y.to_f64();
+    let width = bounds.size.width.to_f64();
+    let height = bounds.size.height.to_f64();
+    if !x.is_finite() || !y.is_finite() || width <= 0.0 || height <= 0.0 {
+        return;
+    }
+    match item.kind {
+        MotionPaintKind::Spinner => {
+            let stroke = (item.border_dp * app_scale).max(1.0 / scale);
+            let cx = x + width / 2.0;
+            let cy = y + height / 2.0;
+            let radius = (width.min(height) - stroke) / 2.0;
+            if radius <= 0.0 {
+                return;
+            }
+            let start = -std::f64::consts::FRAC_PI_2 + item.phase * std::f64::consts::TAU;
+            let sweep = std::f64::consts::FRAC_PI_2;
+            let steps = 12_u32;
+            let mut builder = PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions {
+                line_width: stroke as f32,
+                line_cap: LineCap::Round,
+                line_join: LineJoin::Round,
+                miter_limit: 4.0,
+            }));
+            for step in 0..=steps {
+                let t = f64::from(step) / f64::from(steps);
+                let angle = start + sweep * t;
+                let x_pos = cx + radius * angle.cos();
+                let y_pos = cy + radius * angle.sin();
+                let point = point(px(x_pos as f32), px(y_pos as f32));
+                if step == 0 {
+                    builder.move_to(point);
+                } else {
+                    builder.line_to(point);
+                }
+            }
+            if let Ok(path) = builder.build() {
+                window.paint_path(path, to_hsla(item.color));
+            }
+        }
+        MotionPaintKind::Indeterminate => {
+            let radius = (item.radius_dp * app_scale).clamp(0.0, height / 2.0);
+            if let Some(track) = item.track {
+                let mut builder = PathBuilder::fill();
+                push_rounded_rect(&mut builder, x, y, width, height, radius);
+                if let Ok(path) = builder.build() {
+                    window.paint_path(path, to_hsla(track));
+                }
+            }
+            let segment_width = width / 3.0;
+            let travel = (width - segment_width).max(0.0);
+            let segment_x = x + item.phase.clamp(0.0, 1.0) * travel;
+            let mut builder = PathBuilder::fill();
+            push_rounded_rect(&mut builder, segment_x, y, segment_width, height, radius);
+            if let Ok(path) = builder.build() {
+                window.paint_path(path, to_hsla(item.color));
+            }
+        }
+    }
+}
+
+/// 往路径构造器追加一个圆角矩形（逻辑像素坐标；圆角用三次贝塞尔近似，半径夹到半边长）。
+fn push_rounded_rect(
+    builder: &mut PathBuilder,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    radius: f64,
+) {
+    let r = radius.min(width / 2.0).min(height / 2.0).max(0.0);
+    let to_point = |px_x: f64, px_y: f64| point(px(px_x as f32), px(px_y as f32));
+    if r <= 0.0 {
+        builder.move_to(to_point(x, y));
+        builder.line_to(to_point(x + width, y));
+        builder.line_to(to_point(x + width, y + height));
+        builder.line_to(to_point(x, y + height));
+        builder.close();
+        return;
+    }
+    let k = r * KAPPA;
+    builder.move_to(to_point(x + r, y));
+    builder.line_to(to_point(x + width - r, y));
+    builder.cubic_bezier_to(
+        to_point(x + width, y + r),
+        to_point(x + width - r + k, y),
+        to_point(x + width, y + r - k),
+    );
+    builder.line_to(to_point(x + width, y + height - r));
+    builder.cubic_bezier_to(
+        to_point(x + width - r, y + height),
+        to_point(x + width, y + height - r + k),
+        to_point(x + width - r + k, y + height),
+    );
+    builder.line_to(to_point(x + r, y + height));
+    builder.cubic_bezier_to(
+        to_point(x, y + height - r),
+        to_point(x + r - k, y + height),
+        to_point(x, y + height - r + k),
+    );
+    builder.line_to(to_point(x, y + r));
+    builder.cubic_bezier_to(
+        to_point(x + r, y),
+        to_point(x, y + r - k),
+        to_point(x + r - k, y),
+    );
+    builder.close();
 }
 
 /// 绘制窗口级焦点环：在基础树与文本之后、所有裁剪之外，按控件 border box 外扩「间隔 + 环宽」

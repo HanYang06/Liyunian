@@ -362,6 +362,7 @@ fn batch4_overlays_and_feedback_behave_over_real_window() {
     let canvas = rgb_of(&theme, tokens::BG_CANVAS);
     let accent = rgb_of(&theme, tokens::ACCENT_DEFAULT);
     let bg_subtle = rgb_of(&theme, tokens::BG_SUBTLE);
+    let border_subtle = rgb_of(&theme, tokens::BORDER_SUBTLE);
     let overlay_surface = rgb_of(&theme, tokens::BG_OVERLAY);
     let modal_surface = rgb_of(&theme, tokens::BG_MODAL);
     let scrim_rgba = rgba_of(&theme, tokens::BG_SCRIM);
@@ -407,7 +408,8 @@ fn batch4_overlays_and_feedback_behave_over_real_window() {
             && close(popover_trigger.size.height, 32.0),
         "Popover 触发者应在 (112,0) 96×32：{popover_trigger:?}"
     );
-    // Spinner Md：20dp 圆环（边框 2dp 强调色）+ 4dp 中心点（强调色）。
+    // Spinner Md：20dp 圆环轨道（边框 2dp 低干扰轨道色 border.subtle）+ 4dp 中心点（强调色）
+    // + 运行时叠加的旋转强调弧（相位 0 在右上象限，不覆盖左侧边框/中心/环内探针）。
     let ring = node_rect(&initial, "/6/c");
     assert!(
         close(ring.size.width, 20.0) && close(ring.size.height, 20.0),
@@ -430,8 +432,8 @@ fn batch4_overlays_and_feedback_behave_over_real_window() {
     );
     assert_eq!(
         probe(&initial, ring.origin.x + 1.0, ring_center.1),
-        accent,
-        "Spinner 圆环边框语气色"
+        border_subtle,
+        "Spinner 圆环轨道边框（border.subtle）"
     );
     assert_eq!(
         probe(&initial, ring.origin.x + 5.0, ring_center.1),

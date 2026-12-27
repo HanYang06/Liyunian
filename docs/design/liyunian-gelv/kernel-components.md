@@ -136,7 +136,7 @@ default / hover / pressed / focus-visible / disabled / selected / loading / inva
 - 作用：多行纯文本输入。
 - 构造：`TextArea<M>::new(label, state)`；链式 `.description`、`.error`、`.placeholder`、`.height(TextAreaHeight)`（默认 `rows(3)`）、`.required`、`.read_only`、`.disabled`、`.size(ControlSize)`、`.show_label`、`.on_change(M)`、`.on_submit(M)`、`.on_focus(M)`、`.on_blur(M)`。
 - `TextAreaHeight`：`rows(n)`（0 归一为 1）固定可见行数；`auto_grow(min_rows, max_rows)`（min≥1、max≥min 夹取）自动增高到最大行数。组件把行数范围交给 `TextInput::min_rows/max_rows`，运行时按真实主题 `type.body` 行高换算输入叶 min/max 高度；外框高度 = 输入叶高度 + 上下 `space.2` + 上下 `border.1`（真实主题 3 行 = 66dp 叶、76dp 外框）。
-- 行为：Enter 插入换行；主修饰键（Ctrl/Cmd）+Enter 在设了 `on_submit` 且非组字时发出一次 `on_submit`（不插入换行、不改文本、不发 on_change）；自动增高超过最大行数后输入内容由内容盒裁剪（内部滚动尚未接，是当前边界）；v0 不提供手工拖拽改大小；Tab 走焦点顺序；标签点击同样聚焦绑定输入。
+ - 行为：Enter 插入换行；主修饰键（Ctrl/Cmd）+Enter 在设了 `on_submit` 且非组字时发出一次 `on_submit`（不插入换行、不改文本、不发 on_change）；内容超过可见行上限（AutoGrow 超 `max_rows` 或固定 `rows`）后由输入内部纵向 `ScrollState` 承载滚动：滚轮指针在输入内容区内先滚输入、到边界后的剩余量交给外层滚动链；键盘移动/编辑后光标最小必要滚入内部视口（不居中）；向上/或聚焦时内容被用户滚出可见区时不强制回滚；外层 `ScrollArea` 的焦点/光标滚入按可见光标矩形计算；输入叶与外框高度始终由行数范围决定，不随内容增长。v0 不提供手工拖拽改大小；Tab 走焦点顺序；标签点击同样聚焦绑定输入。
 - 事件：`on_change`（已提交文本变化）、`on_submit`、`on_focus`、`on_blur`。
 - 诊断：`TextArea 缺少标签（可访问名称来源）`、`TextArea 需要 TextInputState::multiline()，收到单行状态`。
 - 无障碍：`Role::MultilineTextInput`；其余同 TextField（名称、值、选区平台桥接点、只读/无效/必填/禁用状态与关系）。
@@ -268,22 +268,22 @@ default / hover / pressed / focus-visible / disabled / selected / loading / inva
 - 构造：`Toast<M>::info/success/warning/danger(message: impl Into<String>)` + `.action(label, message)`（单槽位，后设覆盖先设）+ `.dismissible(bool)`（默认 false）；`Toast::validate() -> Result<(), UiError>`（空/空白消息「Toast 消息不能为空」，空动作标签「Toast 动作标签不能为空（可访问名称来源）」；`Toast` 不是元素节点，`Element::validate()` 不覆盖其内容，页面投递前须自行调用 `Toast::validate()` 或保证入参合法）；`ToastHost<M>::new(state: ToastHostState<M>)` + `.on_remove(impl Fn(ToastId, ToastEndReason) -> M + 'static)`。`Toast<M>` 实现 `IntoToastSpec<M>`；页面也可直接投递 `ToastSpec`。
 - 队列/时长/暂停：可见堆叠 ≤3；等待队列 FIFO ≤16；模态暂缓区 ≤3；无动作 4 秒、带动作 8 秒（仅关闭按钮不延长），退场 90ms（`motion.duration.fast`，减少动态效果为 0）；悬停、焦点在按钮上、窗口失活暂停并从剩余时长继续；等待/暂缓不计时；模态期间只有无动作且无关闭按钮的信息型可显示/播报/计时，交互式等待项跳过且保持相对顺序；可见可交互 Toast 在模态打开时以冻结剩余时长进入暂缓区、全部模态关闭后优先于等待队列恢复且不重播；`push`/`clear` 只入队，宿主下一次 `tick` 按顺序消费，有待处理操作时 `next_deadline` 返回当前时刻。
 - 结束原因与消息：`on_remove(id, reason)` 的 `ToastEndReason` 为 `Timeout`/`Dismissed`/`ActionTriggered`/`HostCleared`；动作激活只发一次动作消息并以 `ActionTriggered` 结束（不再另发用户关闭）；关闭按钮或焦点在 Toast 内按 Esc → `Dismissed`；宿主清理/等待队列溢出丢弃 → `HostCleared`（不显示、不播报、不触发动作）。
-- 交互与焦点：不抢焦点、不移动当前焦点、无焦点陷阱；每条可见可交互 Toast 的动作按钮与关闭按钮是焦点目标（先动作后「关闭通知」，追加在普通焦点顺序末尾），焦点进入暂停计时、显示窗口级焦点环与二值 hover/pressed 状态层（无过渡动画）；指针命中的按钮在按下时激活一次（动作/关闭在按下时生效，退场期间仍有 pressed 可绘制），表面其他区域不关闭 Toast；焦点在 Toast 按钮上按 Esc 关闭该条。
+ - 交互与焦点：不抢焦点、不移动当前焦点、无焦点陷阱；每条可见可交互 Toast 的动作按钮与关闭按钮是焦点目标（先动作后「关闭通知」，追加在普通焦点顺序末尾），焦点进入暂停计时并显示窗口级焦点环；按钮悬停/按下使用与控件相同的状态层（权重按 `motion.duration.fast` + `standard` 过渡，非二值，背景着色由状态层权重驱动）。指针在命中区内按下显示 pressed，在命中区内释放才激活一次（动作消息先于按 `ActionTriggered` 的移除；关闭按 `Dismissed`）；按下后在按钮外释放或拖出即取消，拖出后回到按钮也不恢复（需重新按下）。键盘 Enter/Space 与指针走同一 Toast 激活入口，Space 按住期间显示 pressed，只激活一次；指针按在 Toast 表面的其它区域不关闭。焦点在 Toast 按钮上按 Esc 关闭该条。Toast 按钮没有 disabled/loading 状态入口（模型未提供），始终按启用处理。
 - 无障碍与播报：公告首次进入可见堆叠时以 `Role::Text` + `states.live` 节点进入语义树（info/success/warning → Polite，danger → Assertive），保留最近一批；等待、暂缓、重显、丢弃、移除都不再播报；动作/关闭按钮合成 `Role::Button`（`Invoke`/`Focus`，bounds 取 Toast 条目内的命中矩形），不在 live 内容里；Toast 自身没有独立的文本容器节点；图标对辅助技术隐藏。
 - 诊断/安全：Toast 内容不能为空（`Toast::validate()`），`ToastHost` 自身无静态诊断；`ToastHostState` 是 `Clone` 共享句柄；`ToastHost` 元素非 `Send`（含 `Rc` 闭包），`ViewSession` 的 `M: Send` 约束下含 ToastHost 的页面在真实窗口测试中使用非 Send 生产 `ViewHost` 或受限路径（见 README 限制）。
 
 ### Spinner
 
 - 作用：表示正在进行的非定量等待。
-- 构造：`Spinner::new(name: impl Into<AccessibleName>)`（名称必填，空/空白 panic）+ `.size(ControlSize)`（默认 Md；直径 = `size.icon.*` = 16/20/24dp）+ `.tone(StatusTone)`（`Neutral`/`Accent`(默认)/`Success`/`Warning`/`Danger`）；展开为 `FocusScope`（`Role::Progress`、名称、`trap(false)`）包裹的圆环 `Frame`（固定边长、居中、`radius.full`、`border(tone, border.2)`）与中心点 `Box`（`space.2` 4dp 圆点，语气色）。
-- 行为：当前静态圆环 + 中心点，不旋转（旋转动画与动效运行时接点未接）；减少动态效果下仍可辨；不抢焦点，不响应点击。
-- 无障碍：`Role::Progress` + 名称；当前未写入 range/value 语义（`Progress`/Spinner 的 `min`/`max`/`now` 待接）。
+ - 构造：`Spinner::new(name: impl Into<AccessibleName>)`（名称必填，空/空白 panic）+ `.size(ControlSize)`（默认 Md；直径 = `size.icon.*` = 16/20/24dp）+ `.tone(StatusTone)`（`Neutral`/`Accent`(默认)/`Success`/`Warning`/`Danger`）；展开为 `FocusScope`（`Role::Progress`、名称、`busy(true)`、`trap(false)`）包裹的圆环 `Frame`（固定边长、居中、`radius.full`、`border(border.subtle, border.2)`、`activity(Activity::Spinner { color: 语气色 })`）与中心点 `Box`（`space.2` 4dp 圆点，语气色）。
+ - 行为：圆环是低干扰的静态轨道，运行时在环内接圆上按 `StandardTransition::ProgressLoop`（`slow` + `linear`）相位叠加旋转强调弧（弧宽 = 边框线宽、颜色 = 语气色）；中心点固定居中。活动期间由运行时连续帧节奏驱动，空闲不请求帧；减少动态效果下相位固定为 0（右上象限静态弧 + 中心点仍清晰表达忙碌）且不请求动画帧；不抢焦点，不响应点击。
+ - 无障碍：`Role::Progress` + 名称 + `busy` 状态；当前未写入 range/value 语义（`min`/`max`/`now` 待语义树运行时接 Progress 的 `RangeValue`）。
 
 ### Progress
 
 - 作用：表示 0–100% 的确定性或不确定性进度。
 - 构造：`Progress::new(name: impl Into<AccessibleName>)`（名称必填）+ `.value(f64)`（0.0..=1.0 归一化：NaN→0、越界夹取）+ `.indeterminate(bool)` + `.label(impl Into<String>)`（可见 `Text::label` Secondary，同时覆盖可访问名称）+ `.size(ControlSize)`（轨道厚 Sm/Md/Lg = `space.1/space.2/space.3` = 2/4/8dp）+ `.tone(StatusTone)`；展开为 `FocusScope`（`Role::Progress`、名称、`trap(false)`）包裹 `Frame::column` gap `space.1`：可选标签 + 轨道 `Frame` 行（宽 `Fill(1)`、高尺寸 token、`radius.full`、`bg.subtle`）+ 进度段 `Box`。
-- 分段：确定模式 0 无填充段，≥100% 单段 (1)，其它 (filled, 100−filled) 两段按水平 FillWeight 分配、高 Fill(1)、`radius.full`，填充段用语气色；不确定模式静态 (1, true)/(2, false) 两段（约 1/3 强调段），不伪造百分比；当前不做动画（不定循环与值过渡待动效运行时接点）；确定与不确定不自动回退到 0。
+ - 分段：确定模式 0 无填充段，≥100% 单段 (1)，其它 (filled, 100−filled) 两段按水平 FillWeight 分配、高 Fill(1)、`radius.full`，填充段用语气色；确定模式随数据更新直接显示（不做值插值，motion.md §3「进度」）。不确定模式：组件静态兜底分段为 (1, true)/(2, false) 两段（约 1/3 强调段），不伪造百分比，并在轨道 `Frame` 声明 `Activity::Indeterminate { fill: 语气色 }`：运行时用轨道底色重绘轨道并按 `ProgressLoop`（`slow` + `linear`）相位在轨道内滑动 1/3 宽强调段（覆盖静态分段）；减少动态效果下相位固定为 0（与静态分段一致）且不请求帧；确定与不确定不自动回退到 0。
 - 无障碍：`Role::Progress` + 名称；值/最小/最大/now 的 `RangeValue` 语义尚未接（`FocusScope` 无值/范围入口），为当前缺口；减少动态效果下静态分段仍可辨。
 
 ### Badge

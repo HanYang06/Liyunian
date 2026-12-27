@@ -1023,6 +1023,7 @@ pub struct FocusScope<M: Clone + 'static> {
     required: bool,
     invalid: bool,
     disabled: bool,
+    busy: bool,
     attrs: SemanticAttrs,
 }
 
@@ -1040,6 +1041,7 @@ impl<M: Clone + 'static> FocusScope<M> {
             required: false,
             invalid: false,
             disabled: false,
+            busy: false,
             attrs: SemanticAttrs::default(),
         }
     }
@@ -1077,6 +1079,14 @@ impl<M: Clone + 'static> FocusScope<M> {
     #[must_use]
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// 组语义：忙碌/加载中（写入 `states.busy`；只影响语义，不改变焦点/键盘行为；例如 Spinner 的
+    /// `Role::Progress` 名称与 busy 并存，读屏不只听到一个无名转动图形）。
+    #[must_use]
+    pub fn busy(mut self, busy: bool) -> Self {
+        self.busy = busy;
         self
     }
 
@@ -1159,6 +1169,7 @@ impl<M: Clone + 'static> From<FocusScope<M>> for Element<M> {
             required: scope.required,
             invalid: scope.invalid,
             disabled: scope.disabled,
+            busy: scope.busy,
             attrs: scope.attrs,
         })
     }
@@ -1176,6 +1187,7 @@ pub(crate) struct FocusScopeNode<M: Clone + 'static> {
     required: bool,
     invalid: bool,
     disabled: bool,
+    busy: bool,
     attrs: SemanticAttrs,
 }
 
@@ -1254,6 +1266,7 @@ impl<M: Clone + 'static> FocusScopeNode<M> {
                 required: self.required,
                 invalid: self.invalid,
                 disabled: self.disabled,
+                busy: self.busy,
                 ..States::default()
             },
             actions: scope_actions(self.role),
