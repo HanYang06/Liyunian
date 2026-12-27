@@ -103,6 +103,7 @@ use crate::element::{Element, ElementNode};
 use crate::focus::{FocusRole, RovingFocus, ScopeId};
 use crate::semantics::{Action, Live, Role, SemanticId, States, ToggleState};
 use crate::state as state_layer;
+use crate::text_input::TextInputNode;
 
 /// 组件内容闭包与语义推导使用的只读交互状态快照（公共类型；与 crate 私有 `state::InteractionState` 不同层）。
 ///
@@ -368,8 +369,8 @@ impl<M: Clone + 'static> Element<M> {
     }
 }
 
-/// crate 内：读取元素自身（含嵌套语义包装层）的合并语义属性；`Pressable`/`FocusScope` 节点自身属性也是
-/// 该合并链的底层。相对 id 只原样返回，不解析作用域前缀与关系目标。
+/// crate 内：读取元素自身（含嵌套语义包装层）的合并语义属性；`Pressable`/`FocusScope`/`TextInput` 节点自身
+/// 属性也是该合并链的底层。相对 id 只原样返回，不解析作用域前缀与关系目标。
 #[allow(dead_code)] // 运行时/语义桥随后续任务消费；当前切片由单元测试覆盖。
 pub(crate) fn semantic_attrs_of<M: Clone + 'static>(element: &Element<M>) -> SemanticAttrs {
     let node = element.node();
@@ -381,6 +382,9 @@ pub(crate) fn semantic_attrs_of<M: Clone + 'static>(element: &Element<M>) -> Sem
     }
     if let Some(scope) = node.as_any().downcast_ref::<FocusScopeNode<M>>() {
         return scope.attrs.clone();
+    }
+    if let Some(input) = node.as_any().downcast_ref::<TextInputNode<M>>() {
+        return input.semantic_attrs().clone();
     }
     SemanticAttrs::default()
 }

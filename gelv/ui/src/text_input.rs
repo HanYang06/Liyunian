@@ -1,8 +1,9 @@
 //! 文本输入编辑内核：纯逻辑的文本缓冲、选区、编辑命令、撤销重做、事务与输入法会话状态。
 //!
-//! 本模块是 TextField、TextArea 及任何可编辑文本表面共享的编辑内核（text-input.md）。它不依赖
-//! GPUI，不调用操作系统剪贴板，不接收窗口或输入法事件，也不做绘制；键盘/指针/IME 事件如何
-//! 映射到这里的命令由后续接线层负责。
+//! 本模块是 TextField、TextArea 及任何可编辑文本表面共享的编辑内核（text-input.md）。内核部分不依赖
+//! GPUI、不调用操作系统剪贴板、不接收窗口或输入法事件、不做绘制；键盘/指针/IME 事件到命令的映射、
+//! 共享句柄 [`TextInputState`]、[`TextInput`] 原语与几何/语义接线由本模块后半与 crate 私有
+//! `text_input_wiring` 承担（运行时的系统剪贴板/IME/绘制接线仍由 adapter 与 `m4-text-wiring` 完成）。
 //!
 //! # 位置单位
 //!
@@ -29,10 +30,11 @@
 //!
 //! # 命名
 //!
-//! 本模块的纯值内核类型是 [`TextInputModel`]（`&mut self` 值语义）。设计 text-input.md §2.3 的
-//! `TextInputState` 是父层或组件持有的编辑会话句柄（一个缓冲区同一时间只有一个所有者），由后续
-//! 接线任务作为共享句柄落地并包装本内核；本模块不预定义该句柄。
-//!//! # 结果与版本号
+//! 本模块的纯值内核类型是 [`TextInputModel`]（`&mut self` 值语义）；父层/组件持有的是共享句柄
+//! [`TextInputState`]（`Clone`、`&self`、内部可变，包装一个 `TextInputModel`；一个缓冲区同一时间只有一个所有者），
+//! 由 [`TextInput`] 原语绑定并配合 crate 私有 `text_input_wiring` 驱动编辑、IME、指针、几何与语义。
+//!
+//! # 结果与版本号
 //!
 //! 每个命令或编辑方法返回 [`EditOutcome`]：`text_changed` 只在已提交文本改变时为真（对应
 //! on_change 的条件），`selection_changed` 对应选区/光标变化，`composition_changed` 对应需要重绘的
@@ -43,14 +45,23 @@
 //! # 尚未由内核承担的部分
 //!
 //! 视觉行（软换行）的上下移动与“目标列”保持、指针坐标到文本偏移的映射、IME 候选框定位、自动滚动、
-//! 剪贴板 IPC 与按键映射都需要排版层或平台接线；内核提供已归一化的偏移接口 [`TextInputModel::set_caret`]
-//! 与 [`TextInputModel::set_selection`]，以及逻辑行首尾与文档首尾的移动命令。
+//! 剪贴板 IPC 与按键映射由接线层（本模块后半的 `TextInputState`/`TextInput` 与 crate 私有 `text_input_wiring`）
+//! 基于排版层的行盒/簇度量实现；内核提供已归一化的偏移接口 [`TextInputModel::set_caret`] 与
+//! [`TextInputModel::set_selection`]，以及逻辑行首尾与文档首尾的移动命令。
 
+use std::any::Any;
 use std::collections::VecDeque;
 use std::ops::Range;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use unicode_segmentation::UnicodeSegmentation;
+
+use crate::element::{Element, ElementNode};
+use crate::interaction::SemanticAttrs;
+use crate::semantics::SemanticId;
+use crate::text_input_wiring::{DisplayComposition, TextInputDisplay};
+use crate::typography::{TextRole, TextTone};
 
 /// 合并连续键入的默认时间间隔：停顿达到该间隔时断开撤销组。
 pub const UNDO_MERGE_INTERVAL: Duration = Duration::from_millis(500);
@@ -1167,6 +1178,471 @@ fn motion_target(text: &str, motion: Motion, offset: usize) -> usize {
     }
 }
 
+// ===== 接线层：父层共享句柄、TextInput 原语与元素节点 =====
+
+/// 父层或组件持有的文本输入共享句柄：克隆共享同一缓冲区，`&self` 内部可变，包装内核 [`TextInputModel`]。
+///
+/// 每个输入控件显式持有/绑定一个句柄，没有全局「当前输入框」；一个缓冲区同一时间只允许一个可编辑控件绑定
+/// （运行时用 [`TextInputState::bind_owner`] 检查，冲突时按 `component-api` 契约报告可读的挂载诊断）。
+/// 克隆句柄跨重建保留同一缓冲区与内核状态（选区、撤销历史、组字会话）；互斥锁中毒按恢复处理（继续使用
+/// 内部数据，不会因一次 panic 永久失效）；锁只包住一次内核调用、不跨回调持有（不会与回调里的再次访问死锁）。
+///
+/// - [`single_line`](Self::single_line)：TextField 用；换行/制表符归一化为空格；Enter 提交（不插入换行）；
+/// - [`multiline`](Self::multiline)：TextArea 用；保留换行（CRLF/CR 归一化为 LF）；Enter 插入换行；
+/// - [`text`](Self::text) 是已提交文本快照（不含 preedit）；[`set_text`](Self::set_text) 清空撤销/重做历史；
+///   [`replace_text_with_history`](Self::replace_text_with_history) 把程序替换记为单个可撤销事务。
+///
+/// 键/IME/指针/几何/语义的纯接线在 crate 私有模块 `text_input_wiring`；运行时通过 [`TextInput`] 节点读取
+/// 句柄与属性并驱动它。`TextInputState` 是 `Send + Sync`（`Arc<Mutex<..>>`），可跨线程持有；所有方法只做
+/// 内存操作，不读主题/文件/时间/剪贴板。
+#[derive(Clone)]
+pub struct TextInputState {
+    multiline: bool,
+    inner: Arc<Mutex<TextInputStateInner>>,
+}
+
+/// 句柄内部的共享状态：编辑内核与当前绑定者（缓冲区身份/绑定诊断）。
+#[allow(dead_code)] // binding 由 crate 内绑定检查读写，运行时接线（m4-text-wiring）接入前暂无生产调用点。
+struct TextInputStateInner {
+    model: TextInputModel,
+    // 当前绑定的输入控件标识（运行时分配的稳定标识）；None 表示未绑定。
+    binding: Option<u64>,
+}
+
+// crate 内身份/绑定/显示快照等方法由运行时与接线层调用；运行时接入前放行 dead_code（公共句柄方法照常使用）。
+#[allow(dead_code)]
+impl TextInputState {
+    /// 创建一个空的单行输入句柄（TextField 用；单行归一化与 Enter 提交规则由接线层执行）。
+    #[must_use]
+    pub fn single_line() -> Self {
+        Self::wrapping(TextInputModel::single_line())
+    }
+
+    /// 创建一个空的多行输入句柄（TextArea 用；保留换行，CRLF/CR 归一化为 LF）。
+    #[must_use]
+    pub fn multiline() -> Self {
+        Self::wrapping(TextInputModel::new())
+    }
+
+    /// 用内核构造共享句柄。
+    fn wrapping(model: TextInputModel) -> Self {
+        Self {
+            multiline: model.is_multiline(),
+            inner: Arc::new(Mutex::new(TextInputStateInner {
+                model,
+                binding: None,
+            })),
+        }
+    }
+
+    /// 锁住内部状态；互斥锁中毒时取回内部值（临界区只有一次内核调用，不留下半改状态）。
+    fn lock(&self) -> MutexGuard<'_, TextInputStateInner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 是否多行句柄（决定 Enter 行为与粘贴归一化）。
+    #[must_use]
+    pub fn is_multiline(&self) -> bool {
+        self.multiline
+    }
+
+    /// 已提交文本的快照（LF 规范化；不含 preedit）。`on_change` 无载荷，应用在读消息时用它取值。
+    #[must_use]
+    pub fn text(&self) -> String {
+        self.lock().model.text().to_owned()
+    }
+
+    /// 程序设置初始文本：规范化（单行换行/制表符转空格；多行 CRLF/CR 归一化为 LF）、取消活动组字、
+    /// 清空撤销/重做历史、把光标放到文本末尾。不进入用户历史；不触发 on_change（需要通知时由调用方发消息）。
+    /// 事务进行中时内核忽略该调用。
+    pub fn set_text(&self, text: impl AsRef<str>) {
+        let mut inner = self.lock();
+        let _ = inner.model.set_text(text);
+    }
+
+    /// 面向用户的程序替换（例如清除按钮）：把文本替换记为**单个可撤销事务**并进入历史，光标放到末尾，
+    /// 取消活动组字；文本改变时是 on_change 的来源（运行时按 `text_changed` 规则发一次）。
+    pub fn replace_text_with_history(&self, text: impl AsRef<str>) {
+        let mut inner = self.lock();
+        let _ = inner.model.replace_text_with_history(text);
+    }
+
+    // ---- crate 内：运行时/适配层/接线层需要的接口 ----
+
+    /// 缓冲区身份（`Arc` 指针）：同一句柄的克隆得到相同值；用于重建对齐与诊断。
+    #[must_use]
+    pub(crate) fn buffer_identity(&self) -> usize {
+        Arc::as_ptr(&self.inner) as usize
+    }
+
+    /// 两个句柄是否指向同一缓冲区（同一 `TextInputState` 的克隆）。
+    #[must_use]
+    pub(crate) fn same_buffer(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+    }
+
+    /// 尝试把缓冲区绑定到一个已挂载输入控件（`owner` 是运行时分配的稳定控件标识）。
+    ///
+    /// 已有其它控件绑定时返回 `Err(existing_owner)`：运行时据此报「一个缓冲区只能有一个可编辑控件」的
+    /// 挂载诊断（不静默共享）。同一控件重复绑定（重建）幂等成功；绑定不改变内核状态。
+    ///
+    /// # Errors
+    ///
+    /// 返回当前占用该缓冲区的另一个控件标识。
+    pub(crate) fn bind_owner(&self, owner: u64) -> Result<(), u64> {
+        let mut inner = self.lock();
+        match inner.binding {
+            Some(existing) if existing != owner => Err(existing),
+            _ => {
+                inner.binding = Some(owner);
+                Ok(())
+            }
+        }
+    }
+
+    /// 解除绑定（控件卸载/消失时调用）；只有当前绑定者能解除，解除后可重新绑定到别的控件。
+    pub(crate) fn unbind_owner(&self, owner: u64) {
+        let mut inner = self.lock();
+        if inner.binding == Some(owner) {
+            inner.binding = None;
+        }
+    }
+
+    /// 当前绑定的控件标识；未绑定时为 `None`。
+    #[must_use]
+    pub(crate) fn bound_owner(&self) -> Option<u64> {
+        self.lock().binding
+    }
+
+    /// 在锁内访问内核模型并返回闭包结果（一次调用持锁，不跨回调、不嵌套加锁）。
+    pub(crate) fn with_model<R>(&self, run: impl FnOnce(&mut TextInputModel) -> R) -> R {
+        let mut inner = self.lock();
+        run(&mut inner.model)
+    }
+
+    /// 当前显示快照：未组字时等于已提交文本 + 模型选区/光标；组字时组合区间被 preedit 替换、
+    /// 选区为 `None`、光标为 preedit 内光标（显示文本偏移），供排版、绘制、指针映射与 IME 候选锚定。
+    #[must_use]
+    pub(crate) fn display(&self) -> TextInputDisplay {
+        let inner = self.lock();
+        let model = &inner.model;
+        match model.composition() {
+            None => TextInputDisplay {
+                text: model.text().to_owned(),
+                caret: model.caret(),
+                selection: Some(model.selection()),
+                composition: None,
+            },
+            Some(composition) => {
+                let range = composition.range();
+                let preedit = composition.preedit();
+                let text = model.text();
+                let mut display =
+                    String::with_capacity(text.len() - (range.end - range.start) + preedit.len());
+                display.push_str(&text[..range.start]);
+                display.push_str(preedit);
+                display.push_str(&text[range.end..]);
+                let start = range.start;
+                let end = start + preedit.len();
+                let caret = start + composition.caret();
+                TextInputDisplay {
+                    text: display,
+                    caret,
+                    selection: None,
+                    composition: Some(DisplayComposition { start, end, caret }),
+                }
+            }
+        }
+    }
+}
+
+/// 文本输入原语 `TextInput<M>`：共享句柄 + 文本排版角色/tone + 占位/只读/禁用/无效属性 + 无载荷消息回调。
+///
+/// 由 `TextInput` 原语加字段框架组合成 `TextField`/`TextArea`（M5 组件）；单行/多行由绑定句柄决定，
+/// 行数与可见行数由 `TextArea` 的布局约束给出。原语负责接线（焦点与键盘/IME/指针选区、编辑命令与事务、
+/// 光标/选区/preedit 绘制与滚入、只读/禁用行为、textbox 语义与 SetValue）；不负责字段标签/说明/错误布局、
+/// 清除按钮（组件用 `Pressable` + `on_press_with` 写回 `set_text("")` 并发 `on_change`）、提交按钮与业务校验。
+///
+/// 回调是**无载荷消息值**：`on_change` 只在已提交文本改变时发一次（应用读 `state.text()`；preedit 更新、
+/// 仅移动光标不发）；`on_submit` 只在单行 Enter（非组字）时发一次（多行 Enter 只插入换行；多行是否用
+/// 主修饰键+Enter 提交由 `TextArea` 组件决定，本原语不映射主修饰键+Enter）；`on_focus`/`on_blur` 由运行时在
+/// 焦点变化时各发一次。回调返回 `M` 入队的语义由运行时负责。
+///
+/// 属性：`disabled` 不接收焦点/指针/编辑；`read_only` 可聚焦、可选择、可复制但不能修改文本与历史；
+/// `invalid` 只影响语义与视觉，不改变文本也不拦截下一次输入（text-input.md §6）。文本用 `text_role`/`tone`
+/// 选排版角色与语义颜色，不暴露字体、字号、字重或裸颜色。
+///
+/// 语义属性：`semantic_id`/`labelled_by`/`described_by`/`error_message(impl Into<SemanticId>)` 写入节点的
+/// `SemanticAttrs`（与 `Pressable`/`FocusScope` 同一约定）；运行时用 `interaction::semantic_attrs_of` 从内到外
+/// 合并读取（外层 `Element::semantic_id` 等附着可覆盖 id/labelled_by/error_message 并追加 described_by）。
+/// `SemanticId` 是 `semantics` 的相对标识（非空、无 `/` 与空白）；名称/标签/说明/错误关系由字段组件通过
+/// 语义属性建立，本原语不设置名称。
+pub struct TextInput<M: Clone + 'static> {
+    state: TextInputState,
+    text_role: TextRole,
+    tone: TextTone,
+    placeholder: Option<String>,
+    disabled: bool,
+    read_only: bool,
+    invalid: bool,
+    on_change: Option<M>,
+    on_submit: Option<M>,
+    on_focus: Option<M>,
+    on_blur: Option<M>,
+    attrs: SemanticAttrs,
+}
+
+impl<M: Clone + 'static> TextInput<M> {
+    /// 用父层共享句柄创建一个输入原语：默认 `TextRole::Body`、`TextTone::Primary`、可编辑、非只读、非无效、
+    /// 无占位文字、无回调。
+    #[must_use]
+    pub fn new(state: TextInputState) -> Self {
+        Self {
+            state,
+            text_role: TextRole::Body,
+            tone: TextTone::Primary,
+            placeholder: None,
+            disabled: false,
+            read_only: false,
+            invalid: false,
+            on_change: None,
+            on_submit: None,
+            on_focus: None,
+            on_blur: None,
+            attrs: SemanticAttrs::default(),
+        }
+    }
+
+    /// 文本的排版角色（默认 `TextRole::Body`；决定字号/行高/字体栈 token，不接受裸字号或族名）。
+    #[must_use]
+    pub fn text_role(mut self, role: TextRole) -> Self {
+        self.text_role = role;
+        self
+    }
+
+    /// 文本的语义 tone（默认 `TextTone::Primary`；颜色经角色映射到 `color.text.*`）。
+    #[must_use]
+    pub fn tone(mut self, tone: TextTone) -> Self {
+        self.tone = tone;
+        self
+    }
+
+    /// 占位文字（文本为空时由绘制层显示；不进入值、不影响 on_change 与语义值）。
+    #[must_use]
+    pub fn placeholder(mut self, text: impl Into<String>) -> Self {
+        self.placeholder = Some(text.into());
+        self
+    }
+
+    /// 禁用：不接收焦点、指针与编辑（运行时据此拒绝路由；语义 `states.disabled`）。
+    #[must_use]
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// 只读：可聚焦、可选择、可复制，不能修改文本与历史（语义 `states.read_only`；SetValue 被拒绝）。
+    #[must_use]
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
+    }
+
+    /// 校验失败：只影响语义/视觉（`states.invalid`），不改变文本也不拦截下一次输入。
+    #[must_use]
+    pub fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
+        self
+    }
+
+    /// 已提交文本改变时发出的无载荷消息（preedit 更新、仅移动光标不发；应用读 `state.text()`）。
+    #[must_use]
+    pub fn on_change(mut self, message: M) -> Self {
+        self.on_change = Some(message);
+        self
+    }
+
+    /// 单行 Enter 提交时发出的消息（多行 Enter 插入换行不触发；组字中 Enter 只确认组字，不提交）。
+    #[must_use]
+    pub fn on_submit(mut self, message: M) -> Self {
+        self.on_submit = Some(message);
+        self
+    }
+
+    /// 获得焦点时发出的消息（由运行时在焦点变化时发一次）。
+    #[must_use]
+    pub fn on_focus(mut self, message: M) -> Self {
+        self.on_focus = Some(message);
+        self
+    }
+
+    /// 失去焦点时发出的消息（由运行时在焦点变化时发一次）。
+    #[must_use]
+    pub fn on_blur(mut self, message: M) -> Self {
+        self.on_blur = Some(message);
+        self
+    }
+
+    /// 相对语义 id（相对当前语义作用域，见组件契约 §6.6）；运行时按 `semantic_attrs_of` 合并读取。
+    #[must_use]
+    pub fn semantic_id(mut self, id: impl Into<SemanticId>) -> Self {
+        self.attrs.id = Some(id.into());
+        self
+    }
+
+    /// 关联标签节点（相对当前语义作用域的 id；字段组件用它指向 label）。
+    #[must_use]
+    pub fn labelled_by(mut self, id: impl Into<SemanticId>) -> Self {
+        self.attrs.labelled_by = Some(id.into());
+        self
+    }
+
+    /// 关联描述节点（相对当前语义作用域的 id）；按调用顺序累积，重复 id 只保留第一次。
+    #[must_use]
+    pub fn described_by(mut self, id: impl Into<SemanticId>) -> Self {
+        let id = id.into();
+        if !self.attrs.described_by.contains(&id) {
+            self.attrs.described_by.push(id);
+        }
+        self
+    }
+
+    /// 关联错误消息节点（相对当前语义作用域的 id；字段组件用它指向错误文案）。
+    #[must_use]
+    pub fn error_message(mut self, id: impl Into<SemanticId>) -> Self {
+        self.attrs.error_message = Some(id.into());
+        self
+    }
+}
+
+/// `TextInput` 的元素树节点（crate 内运行时用 `node.as_any().downcast_ref::<TextInputNode<M>>()` 读取）。
+///
+/// 子元素为空、静态校验没有诊断（单行/多行与 TextField/TextArea 的匹配由 M5 字段组件校验；同一句柄被两个
+/// 已挂载控件绑定是运行时挂载诊断，用 `TextInputState::bind_owner` 检查）。节点不是 `Clone`：元素树重建时
+/// 由视图函数重新构造，父层句柄（`TextInputState`）的克隆保持同一缓冲区。节点自身携带 `SemanticAttrs`
+/// （`semantic_id`/`labelled_by`/`described_by`/`error_message`），运行时用 `interaction::semantic_attrs_of`
+/// 与外层语义附着合并读取（合并链的底层）。
+#[allow(dead_code)] // 运行时通过 downcast 读取句柄/属性/回调；运行时接线接入前暂无生产读取方。
+pub(crate) struct TextInputNode<M: Clone + 'static> {
+    state: TextInputState,
+    text_role: TextRole,
+    tone: TextTone,
+    placeholder: Option<String>,
+    disabled: bool,
+    read_only: bool,
+    invalid: bool,
+    on_change: Option<M>,
+    on_submit: Option<M>,
+    on_focus: Option<M>,
+    on_blur: Option<M>,
+    attrs: SemanticAttrs,
+}
+
+#[allow(dead_code)]
+impl<M: Clone + 'static> TextInputNode<M> {
+    /// 绑定的共享句柄。
+    #[must_use]
+    pub(crate) fn state(&self) -> &TextInputState {
+        &self.state
+    }
+
+    /// 文本排版角色。
+    #[must_use]
+    pub(crate) fn text_role(&self) -> TextRole {
+        self.text_role
+    }
+
+    /// 文本语义 tone。
+    #[must_use]
+    pub(crate) fn tone(&self) -> TextTone {
+        self.tone
+    }
+
+    /// 占位文字；未设置时为 `None`。
+    #[must_use]
+    pub(crate) fn placeholder(&self) -> Option<&str> {
+        self.placeholder.as_deref()
+    }
+
+    /// 是否禁用。
+    #[must_use]
+    pub(crate) fn disabled(&self) -> bool {
+        self.disabled
+    }
+
+    /// 是否只读。
+    #[must_use]
+    pub(crate) fn read_only(&self) -> bool {
+        self.read_only
+    }
+
+    /// 是否校验失败。
+    #[must_use]
+    pub(crate) fn invalid(&self) -> bool {
+        self.invalid
+    }
+
+    /// `on_change` 的无载荷消息（已提交文本改变时发一次）。
+    #[must_use]
+    pub(crate) fn on_change_message(&self) -> Option<&M> {
+        self.on_change.as_ref()
+    }
+
+    /// `on_submit` 的无载荷消息（单行 Enter 提交时发一次）。
+    #[must_use]
+    pub(crate) fn on_submit_message(&self) -> Option<&M> {
+        self.on_submit.as_ref()
+    }
+
+    /// `on_focus` 的无载荷消息。
+    #[must_use]
+    pub(crate) fn on_focus_message(&self) -> Option<&M> {
+        self.on_focus.as_ref()
+    }
+
+    /// `on_blur` 的无载荷消息。
+    #[must_use]
+    pub(crate) fn on_blur_message(&self) -> Option<&M> {
+        self.on_blur.as_ref()
+    }
+
+    /// 语义附着属性（相对 id、标签/描述/错误关系；由 `interaction::semantic_attrs_of` 从内到外合并读取）。
+    #[must_use]
+    pub(crate) fn semantic_attrs(&self) -> &SemanticAttrs {
+        &self.attrs
+    }
+}
+
+impl<M: Clone + 'static> ElementNode<M> for TextInputNode<M> {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn kind(&self) -> &'static str {
+        "text-input"
+    }
+}
+
+impl<M: Clone + 'static> From<TextInput<M>> for Element<M> {
+    /// 把输入原语转成元素树节点；运行时通过节点读取句柄、属性与回调消息并驱动接线。
+    fn from(input: TextInput<M>) -> Self {
+        Element::from_node(TextInputNode {
+            state: input.state,
+            text_role: input.text_role,
+            tone: input.tone,
+            placeholder: input.placeholder,
+            disabled: input.disabled,
+            read_only: input.read_only,
+            invalid: input.invalid,
+            on_change: input.on_change,
+            on_submit: input.on_submit,
+            on_focus: input.on_focus,
+            on_blur: input.on_blur,
+            attrs: input.attrs,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1243,5 +1719,96 @@ mod tests {
         assert_eq!(Selection::new(4, 4).range(), 4..4);
         assert!(Selection::new(4, 4).is_collapsed());
         assert!(!backward.is_collapsed());
+    }
+
+    /// TextInput 的语义属性写入节点 `SemanticAttrs`；外层 `Element::semantic_id` 等附着按 interaction 的
+    /// 合并约定覆盖/追加；`semantic_attrs_of` 直接读取 TextInputNode 自身属性。
+    #[test]
+    fn semantic_attributes_of_text_input_merge_with_element_attachments() {
+        use crate::interaction::{SemanticAttrs, semantic_attrs_of};
+
+        let state = TextInputState::single_line();
+        // 未设置语义属性时是默认值。
+        let plain: Element<()> = TextInput::<()>::new(state.clone()).into();
+        assert_eq!(semantic_attrs_of(&plain), SemanticAttrs::default());
+        // 四个 builder 写入节点自身属性；described_by 按顺序累积并去重。
+        let node_element: Element<()> = TextInput::<()>::new(state.clone())
+            .semantic_id("recipient")
+            .labelled_by("label")
+            .described_by("hint")
+            .described_by("hint")
+            .described_by("extra")
+            .error_message("error")
+            .into();
+        assert!(node_element.validate().is_ok());
+        let node = node_element
+            .node()
+            .as_any()
+            .downcast_ref::<TextInputNode<()>>()
+            .expect("TextInput 元素节点应为 TextInputNode");
+        let attrs = node.semantic_attrs();
+        assert_eq!(attrs.id.as_ref().map(SemanticId::as_str), Some("recipient"));
+        assert_eq!(
+            attrs.labelled_by.as_ref().map(SemanticId::as_str),
+            Some("label")
+        );
+        assert_eq!(
+            attrs
+                .described_by
+                .iter()
+                .map(SemanticId::as_str)
+                .collect::<Vec<_>>(),
+            vec!["hint", "extra"],
+            "described_by 按顺序累积并去重"
+        );
+        assert_eq!(
+            attrs.error_message.as_ref().map(SemanticId::as_str),
+            Some("error")
+        );
+        let direct = semantic_attrs_of(&node_element);
+        assert_eq!(
+            direct.id.as_ref().map(SemanticId::as_str),
+            Some("recipient")
+        );
+        assert_eq!(direct.described_by.len(), 2);
+        assert!(!direct.scope);
+        // 外层 Element 语义附着（同一约定）：id/labelled_by/error_message 后者覆盖，described_by 追加去重，
+        // semantic_scope 取或；内层 TextInput 节点属性是合并链的底层。
+        let wrapped = node_element
+            .described_by("hint")
+            .described_by("outer-hint")
+            .semantic_id("outer")
+            .labelled_by("outer-label")
+            .error_message("outer-error")
+            .semantic_scope();
+        let merged = semantic_attrs_of(&wrapped);
+        assert_eq!(merged.id.as_ref().map(SemanticId::as_str), Some("outer"));
+        assert_eq!(
+            merged.labelled_by.as_ref().map(SemanticId::as_str),
+            Some("outer-label")
+        );
+        assert_eq!(
+            merged.error_message.as_ref().map(SemanticId::as_str),
+            Some("outer-error")
+        );
+        assert_eq!(
+            merged
+                .described_by
+                .iter()
+                .map(SemanticId::as_str)
+                .collect::<Vec<_>>(),
+            vec!["hint", "extra", "outer-hint"]
+        );
+        assert!(merged.scope);
+        // 只读/禁用等属性不影响语义附着；语义描述仍给出相同的角色/值/状态（§semantics 的接线在 text_input_wiring）。
+        let disabled: Element<()> = TextInput::new(state)
+            .disabled(true)
+            .semantic_id("off")
+            .into();
+        let disabled_attrs = semantic_attrs_of(&disabled);
+        assert_eq!(
+            disabled_attrs.id.as_ref().map(SemanticId::as_str),
+            Some("off")
+        );
     }
 }

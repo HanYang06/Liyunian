@@ -1,0 +1,41 @@
+error[E0599]: no method named `font_size` found for struct `gelv_ui::TextInput<M>` in the current scope
+ --> tests/ui/fail_text_input_raw_style.rs:7:49
+  |
+7 |     let _ = TextInput::<()>::new(state.clone()).font_size(14.0);
+  |                                                 ^^^^^^^^^ method not found in `gelv_ui::TextInput<()>`
+
+error[E0599]: no method named `text_color` found for struct `gelv_ui::TextInput<M>` in the current scope
+ --> tests/ui/fail_text_input_raw_style.rs:8:49
+  |
+8 |     let _ = TextInput::<()>::new(state.clone()).text_color("#ff0000");
+  |                                                 ^^^^^^^^^^
+  |
+help: there is a method `text_role` with a similar name
+  |
+8 -     let _ = TextInput::<()>::new(state.clone()).text_color("#ff0000");
+8 +     let _ = TextInput::<()>::new(state.clone()).text_role("#ff0000");
+  |
+
+error[E0599]: no method named `background` found for struct `gelv_ui::TextInput<M>` in the current scope
+ --> tests/ui/fail_text_input_raw_style.rs:9:49
+  |
+9 |     let _ = TextInput::<()>::new(state.clone()).background(tokens::BG_SURFACE);
+  |                                                 ^^^^^^^^^^ method not found in `gelv_ui::TextInput<()>`
+
+error[E0599]: no method named `font_family` found for struct `gelv_ui::TextInput<M>` in the current scope
+  --> tests/ui/fail_text_input_raw_style.rs:10:49
+   |
+10 |     let _ = TextInput::<()>::new(state.clone()).font_family("Inter");
+   |                                                 ^^^^^^^^^^^ method not found in `gelv_ui::TextInput<()>`
+
+error[E0599]: no method named `padding` found for struct `gelv_ui::TextInput<M>` in the current scope
+  --> tests/ui/fail_text_input_raw_style.rs:11:49
+   |
+11 |     let _ = TextInput::<()>::new(state.clone()).padding(tokens::SPACE_4);
+   |                                                 ^^^^^^^ method not found in `gelv_ui::TextInput<()>`
+
+error[E0599]: no method named `max_length` found for struct `gelv_ui::TextInput<M>` in the current scope
+  --> tests/ui/fail_text_input_raw_style.rs:12:41
+   |
+12 |     let _ = TextInput::<()>::new(state).max_length(10);
+   |                                         ^^^^^^^^^^ method not found in `gelv_ui::TextInput<()>`

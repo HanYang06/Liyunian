@@ -58,11 +58,12 @@ const PUBLIC_FILES: [&str; 23] = [
 ];
 
 /// 样式面文件：公开原语/组件的构造器只能接受 token 句柄与闭集语义参数。
-const STYLE_SURFACE_FILES: [&str; 4] = [
+const STYLE_SURFACE_FILES: [&str; 5] = [
     "box_model.rs",
     "interaction.rs",
     "layout.rs",
     "typography.rs",
+    "text_input.rs",
 ];
 
 /// 底座与底层绘制/语义桥 crate 的标识符（去掉注释/字符串后不得出现在公共文件里）。
@@ -477,6 +478,7 @@ fn export_list_matches_frozen_snapshot() {
         "pub use overlays::{ToastId, ToastSpec, ToastTone, Tooltip};",
         "pub use runtime::{MessageSender, ViewHost};",
         "pub use scroll::ScrollArea;",
+        "pub use text_input::{TextInput, TextInputState};",
         "pub use scroll::{ScrollAlign, ScrollAxis, ScrollBarVisibility, ScrollState};",
         "pub use scroll::{VirtualItemHeight, VirtualListState};",
         "pub use semantics::SemanticId;",
@@ -650,6 +652,18 @@ fn style_surface_builders_only_accept_token_handles_and_closed_types() {
         "RovingFocus",
         "Fn",
         "static",
+        // 文本输入接线（text_input.rs）的原语/句柄与内核类型：公开构造器只接受语义角色/tone、占位文本、
+        // 结构布尔、无载荷消息、共享句柄与语义 id；内核方法接受纯数据命令/选区/组合值与注入的 Duration，
+        // 不含裸样式（颜色/字号/间距/字体）。
+        "TextInput",
+        "TextInputState",
+        "TextInputModel",
+        "EditCommand",
+        "EditOutcome",
+        "Composition",
+        "Selection",
+        "Duration",
+        "Range",
     ]
     .into_iter()
     .collect();
@@ -1407,4 +1421,141 @@ fn layout_module_is_public_and_accessible_name_module_stays_private() {
         accessible_raw.contains("可访问名称不能为空或仅空白"),
         "AccessibleName 的错误消息必须与契约原文一致"
     );
+}
+
+#[test]
+fn text_input_builder_exposes_only_semantic_controls() {
+    let code = strip_non_code(&read_public_file("text_input.rs"));
+    let start = code
+        .find("impl<M: Clone + 'static> TextInput<M> {")
+        .expect("text_input.rs 应有 impl<M: Clone + 'static> TextInput<M> 块");
+    let rest = &code[start..];
+    let bytes = rest.as_bytes();
+    let mut depth = 0i32;
+    let mut end = rest.len();
+    for (index, byte) in bytes.iter().enumerate() {
+        match byte {
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = index + 1;
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let block = &rest[..end];
+    // semantic_id/labelled_by/described_by/error_message 写入节点 SemanticAttrs（SemanticId 由 semantics 提供）；
+    // 本守卫强制它们只接受 impl Into<SemanticId>，不接受裸样式入口。
+    let expected: BTreeSet<&str> = [
+        "new",
+        "text_role",
+        "tone",
+        "placeholder",
+        "disabled",
+        "read_only",
+        "invalid",
+        "on_change",
+        "on_submit",
+        "on_focus",
+        "on_blur",
+        "semantic_id",
+        "labelled_by",
+        "described_by",
+        "error_message",
+    ]
+    .into_iter()
+    .collect();
+    let mut public_names = BTreeSet::new();
+    let allowed_types: BTreeSet<&str> = [
+        "self",
+        "mut",
+        "TextInput",
+        "M",
+        "TextInputState",
+        "TextRole",
+        "TextTone",
+        "impl",
+        "Into",
+        "String",
+        "bool",
+        "SemanticId",
+    ]
+    .into_iter()
+    .collect();
+    let keywords: BTreeSet<&str> = ["pub", "const", "fn", "Self", "async", "move"]
+        .into_iter()
+        .collect();
+    let mut violations = Vec::new();
+    for (is_public, name, signature) in fn_signatures(block) {
+        if !is_public {
+            continue;
+        }
+        public_names.insert(name.clone());
+        if !expected.contains(name.as_str()) {
+            violations.push(format!(
+                "TextInput::{name} 不是冻结契约里的语义构造器/可调项/回调"
+            ));
+        }
+        let stripped = strip_token_generics(&signature_type_text(&signature));
+        for identifier in identifiers(&stripped) {
+            if identifier == name || keywords.contains(identifier.as_str()) {
+                continue;
+            }
+            if !allowed_types.contains(identifier.as_str()) {
+                violations.push(format!(
+                    "TextInput::{name} 的参数/返回类型出现了非白名单标识符 [{identifier}]"
+                ));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "TextInput 只应暴露语义角色/tone、占位文本、结构布尔、无载荷消息、共享句柄与语义 id（不允许裸颜色/字号/字体/间距入口）:\n{}",
+        violations.join("\n")
+    );
+    let expected_names: BTreeSet<String> = expected.iter().map(|name| (*name).to_owned()).collect();
+    assert_eq!(
+        public_names, expected_names,
+        "TextInput 的公开方法集合必须恰好是冻结契约的构造器、可调项与回调方法"
+    );
+}
+
+#[test]
+fn text_input_wiring_stays_crate_private() {
+    // 键/IME/指针/几何/语义的纯接线只服务 crate 内运行时与适配层；页面只看到 TextInputState 与 TextInput。
+    let lib = strip_non_code(&read_public_file("lib.rs"));
+    assert!(
+        lib.contains("mod text_input_wiring;"),
+        "接线模块应以私有模块声明：mod text_input_wiring;"
+    );
+    for forbidden in [
+        "pub mod text_input_wiring",
+        "pub use text_input_wiring",
+        "pub use crate::text_input_wiring",
+    ] {
+        assert!(
+            !lib.contains(forbidden),
+            "文本输入接线模块不得公开：发现 [{forbidden}]"
+        );
+    }
+    let path = src_dir().join("text_input_wiring.rs");
+    assert!(path.exists(), "src/text_input_wiring.rs 应存在并保持私有");
+    assert!(
+        !PUBLIC_FILES.contains(&"text_input_wiring.rs"),
+        "text_input_wiring.rs 保持 crate 私有，不列入公共源文件清单"
+    );
+    let wiring = strip_non_code(
+        &fs::read_to_string(&path)
+            .expect("读取 text_input_wiring.rs 失败")
+            .replace("\r\n", "\n"),
+    );
+    for identifier in ["gpui", "gpui_platform", "Hsla", "Rgba", "Pixels", "Window"] {
+        assert!(
+            !identifiers(&wiring).iter().any(|found| found == identifier),
+            "文本输入接线不得依赖底座标识符 [{identifier}]（平台能力由 adapter/运行时负责）"
+        );
+    }
 }
