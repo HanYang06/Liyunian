@@ -1446,6 +1446,40 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
             recorded,
         ))
     }
+
+    /// （仅 `test-support`，性能基线用）在目标视口上执行一次完整布局/场景重建并返回耗时毫秒：
+    /// 求值 → 文本预排版（`build_text_factory`）→ `layout_frame`（布局/场景/语义记录），与 `render` 的
+    /// 布局段同口径，不绘制。调用后运行时视口停在目标视口，调用方须再刷新真实窗口恢复。
+    #[cfg(feature = "test-support")]
+    pub(crate) fn time_layout_reflow(
+        &mut self,
+        window: &Window,
+        viewport_dp: crate::geometry::Size,
+        now: Duration,
+    ) -> Result<f64, UiError> {
+        let started = std::time::Instant::now();
+        for _pass in 0..crate::runtime::MAX_MOUNT_PASSES {
+            self.core.borrow_mut().evaluate_live(now);
+            let texts: Vec<crate::typography::Text> = self.core.borrow().live_texts().to_vec();
+            let pass_catalog = if texts.is_empty() {
+                None
+            } else {
+                Some(self.ensure_catalog()?)
+            };
+            let factory: Option<crate::layout::TextLeafFactory> = match &pass_catalog {
+                Some(catalog) => Some(self.build_text_factory(window, &texts, catalog)?),
+                None => None,
+            };
+            let needs = self
+                .core
+                .borrow_mut()
+                .layout_frame(viewport_dp, factory.as_ref(), now)?;
+            if !needs {
+                break;
+            }
+        }
+        Ok(started.elapsed().as_secs_f64() * 1000.0)
+    }
 }
 
 /// 把 GPUI 的键名归一化为平台无关的 `focus::Key`（未识别的键返回 `None`，不进入分发）。

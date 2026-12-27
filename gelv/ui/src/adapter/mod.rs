@@ -36,4 +36,6 @@ pub(crate) mod text;
 pub(crate) mod text_input;
 pub(crate) mod view;
 #[cfg(feature = "test-support")]
+pub(crate) mod view_perf;
+#[cfg(feature = "test-support")]
 pub(crate) mod view_session;
