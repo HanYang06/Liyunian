@@ -22,42 +22,56 @@ fn read_public_file(name: &str) -> String {
 }
 
 /// 公开源文件清单：新增公开模块/文件必须登记。
-const PUBLIC_FILES: [&str; 17] = [
+const PUBLIC_FILES: [&str; 24] = [
     "lib.rs",
     "badge.rs",
     "button.rs",
     "checkbox.rs",
     "control_size.rs",
+    "dialog.rs",
     "divider.rs",
     "field.rs",
     "icon.rs",
     "icon_button.rs",
     "image.rs",
     "list_row.rs",
+    "menu.rs",
+    "popover.rs",
+    "progress.rs",
     "radio_group.rs",
+    "spinner.rs",
     "surface.rs",
     "switch.rs",
     "tabs.rs",
     "text_area.rs",
     "text_field.rs",
+    "toast.rs",
+    "tooltip.rs",
 ];
 
 /// 公开样式面构造器文件（签名只允许 token 句柄/闭集/结构布尔/文本内容/子 Element）。
-const STYLE_SURFACE_FILES: [&str; 14] = [
+const STYLE_SURFACE_FILES: [&str; 21] = [
     "badge.rs",
     "button.rs",
     "checkbox.rs",
+    "dialog.rs",
     "divider.rs",
     "icon.rs",
     "icon_button.rs",
     "image.rs",
     "list_row.rs",
+    "menu.rs",
+    "popover.rs",
+    "progress.rs",
     "radio_group.rs",
+    "spinner.rs",
     "surface.rs",
     "switch.rs",
     "tabs.rs",
     "text_area.rs",
     "text_field.rs",
+    "toast.rs",
+    "tooltip.rs",
 ];
 
 /// 底座标识符（公共文件里不得出现；`Element` 是 gelv_ui 的公开元素类型，不在此列）。
@@ -449,6 +463,9 @@ fn export_list_matches_frozen_snapshot() {
         "Checkbox",
         "ControlSize",
         "CrossAxis",
+        "Dialog",
+        "DialogSize",
+        "DismissReason",
         "Divider",
         "Element",
         "Grid",
@@ -463,6 +480,14 @@ fn export_list_matches_frozen_snapshot() {
         "ImageSource",
         "ListRow",
         "MainAxis",
+        "Menu",
+        "MenuEntry",
+        "MenuItem",
+        "OverlayAlign",
+        "OverlayPlacement",
+        "OverlaySide",
+        "Popover",
+        "Progress",
         "RadioGroup",
         "RadioGroupDirection",
         "RadioOption",
@@ -477,7 +502,9 @@ fn export_list_matches_frozen_snapshot() {
         "SplitDirection",
         "SplitPane",
         "SplitRatio",
+        "Spinner",
         "SplitState",
+        "StatusTone",
         "Surface",
         "Switch",
         "TabItem",
@@ -492,6 +519,13 @@ fn export_list_matches_frozen_snapshot() {
         "TextRole",
         "TextTone",
         "TextWrap",
+        "Toast",
+        "ToastEndReason",
+        "ToastHost",
+        "ToastHostState",
+        "ToastId",
+        "ToastTone",
+        "Tooltip",
         "UiError",
         "VStack",
         "VirtualItemHeight",
@@ -540,6 +574,11 @@ fn public_signatures_never_expose_bare_style_values() {
             let stripped = strip_token_generics(&signature_type_text(&signature));
             for identifier in identifiers(&stripped) {
                 if forbidden.contains(identifier.as_str()) {
+                    // 豁免：Progress::value 的 f64 是归一化进度值域 0.0..=1.0（数据语义，
+                    // 不是颜色/长度/字号等样式量）；组件内部把越界与 NaN 夹取后再转 FillWeight。
+                    if file == "progress.rs" && name == "value" && identifier == "f64" {
+                        continue;
+                    }
                     violations.push(format!(
                         "{file}: fn {name} 的签名出现裸样式/裸数值 [{identifier}]"
                     ));
@@ -588,6 +627,21 @@ fn style_surface_builders_only_accept_semantic_controls() {
         "V",
         "static",
         "u8",
+        // 批 4：浮层共享类型、组件闭集/数据语义值与诊断返回类型。
+        "OverlayPlacement",
+        "DismissReason",
+        "DialogSize",
+        "StatusTone",
+        "MenuEntry",
+        "MenuItem",
+        "ToastHostState",
+        "ToastId",
+        "ToastEndReason",
+        "Toast",
+        "Result",
+        "UiError",
+        // Progress::value 的归一化进度值域（0.0..=1.0），非样式量。
+        "f64",
     ]
     .into_iter()
     .collect();
@@ -671,6 +725,26 @@ fn crate_does_not_depend_on_gpui_and_readme_lists_public_names() {
         "TextInputState",
         "VirtualItemHeight",
         "VirtualListState",
+        "Tooltip",
+        "Popover",
+        "Menu",
+        "MenuItem",
+        "MenuEntry",
+        "Dialog",
+        "DialogSize",
+        "Toast",
+        "ToastHost",
+        "ToastHostState",
+        "ToastId",
+        "ToastEndReason",
+        "ToastTone",
+        "Spinner",
+        "Progress",
+        "StatusTone",
+        "DismissReason",
+        "OverlayPlacement",
+        "OverlaySide",
+        "OverlayAlign",
     ] {
         assert!(readme.contains(name), "README 公开 API 清单缺少 {name}");
     }
@@ -691,6 +765,13 @@ fn crate_does_not_depend_on_gpui_and_readme_lists_public_names() {
         "tabs.rs",
         "text_area.rs",
         "text_field.rs",
+        "dialog.rs",
+        "menu.rs",
+        "popover.rs",
+        "progress.rs",
+        "spinner.rs",
+        "toast.rs",
+        "tooltip.rs",
     ] {
         assert!(
             manifest.join("src").join(file).is_file(),

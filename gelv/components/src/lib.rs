@@ -30,9 +30,15 @@
 //!
 //! 图像（`m5-image-component`）：`Image<M>` 一对一转发 `gelv_ui::image::ImageView<M>`（`new(source, alt)`/`decorative(source)` + `fit`/`radius`/`width`/`height`/`on_load`/`on_error`；默认 `Cover` + `tokens::RADIUS_3` + `Hug`），并重导出 `ImageSource`/`ImageFit`；不可聚焦、无点击，error 占位由适配层画 `error` 图标与（空间允许时）“无法加载图片”文案，盒子不随状态改变。
 //!
-//! 不在本批：`Select`/`SelectOption`（批 4）、其余组织/浮层组件。
-//! 行为测试（点击/Enter/Space 激活、disabled/loading 不激活、hover/pressed 像素）依赖运行时
-//! interaction 挂载（`Pressable` 消费）合入，见 `docs/notes/2026-12-27-components-batch1.md`。
+//! 批 4 浮层与反馈（本批）：`Tooltip<M>`、`Popover<M>`、`Menu<K, M>`/`MenuItem<K>`/`MenuEntry<K>`、
+//! `Dialog<M>`/`DialogSize`、`Toast<M>`/`ToastHost<M>`、`Spinner`/`StatusTone`、`Progress`；映射
+//! `gelv_ui` 公开浮层原语（`Tooltip`/`Popup`/`Modal`/`ToastHost`/`ToastSpec`）与 `FocusScope`/`Pressable`/`Frame`。
+//! 页面共享类型 `DismissReason`/`OverlayPlacement`/`OverlaySide`/`OverlayAlign`/`ToastEndReason`/`ToastId`/
+//! `ToastHostState`/`ToastTone` 从 `gelv_ui` 重导出。打开归属、关闭协议、浮层内容交互节点挂载
+//! （m4-overlays-content）、Spinner/Progress 动画与进度语义、Toast 空消息静态校验等接点见
+//! `docs/notes/2026-12-27-components-batch4.md` 与 README 限制。
+//!
+//! 不在本批：`Select`/`SelectOption`（批 4b，依赖 VirtualList 与浮层内容接线）。
 
 #![warn(missing_docs)]
 #![allow(clippy::doc_markdown)]
@@ -41,46 +47,61 @@ mod badge;
 mod button;
 mod checkbox;
 mod control_size;
+mod dialog;
 mod divider;
 mod field;
 mod icon;
 mod icon_button;
 mod image;
 mod list_row;
+mod menu;
 mod palette;
+mod popover;
+mod progress;
 mod radio_group;
+mod spinner;
 mod surface;
 mod switch;
 mod tabs;
 mod text_area;
 mod text_field;
+mod toast;
+mod tooltip;
 
 pub use gelv_ui::box_model;
 pub use gelv_ui::image::{ImageFit, ImageSource};
 pub use gelv_ui::tokens;
 pub use gelv_ui::{
-    AccessibleName, Adaptive, Box, CrossAxis, Element, Grid, GridTrack, HStack, IconSize, MainAxis,
-    ScrollAlign, ScrollArea, ScrollAxis, ScrollBarVisibility, ScrollState, SizeClass, SizeRule,
-    Spacer, SplitDirection, SplitPane, SplitRatio, SplitState, Text, TextAlign, TextInputState,
-    TextOverflow, TextRole, TextTone, TextWrap, UiError, VStack, VirtualItemHeight,
-    VirtualListState,
+    AccessibleName, Adaptive, Box, CrossAxis, DismissReason, Element, Grid, GridTrack, HStack,
+    IconSize, MainAxis, OverlayAlign, OverlayPlacement, OverlaySide, ScrollAlign, ScrollArea,
+    ScrollAxis, ScrollBarVisibility, ScrollState, SizeClass, SizeRule, Spacer, SplitDirection,
+    SplitPane, SplitRatio, SplitState, Text, TextAlign, TextInputState, TextOverflow, TextRole,
+    TextTone, TextWrap, ToastEndReason, ToastHostState, ToastId, ToastTone, UiError, VStack,
+    VirtualItemHeight, VirtualListState,
 };
 
 pub use crate::badge::Badge;
 pub use crate::button::Button;
 pub use crate::checkbox::Checkbox;
 pub use crate::control_size::ControlSize;
+pub use crate::dialog::{Dialog, DialogSize};
 pub use crate::divider::Divider;
 pub use crate::icon::{Icon, IconName};
 pub use crate::icon_button::IconButton;
 pub use crate::image::Image;
 pub use crate::list_row::ListRow;
+pub use crate::menu::{Menu, MenuEntry, MenuItem};
+pub use crate::popover::Popover;
+pub use crate::progress::Progress;
 pub use crate::radio_group::{RadioGroup, RadioGroupDirection, RadioOption};
+pub use crate::spinner::{Spinner, StatusTone};
 pub use crate::surface::Surface;
 pub use crate::switch::Switch;
 pub use crate::tabs::{TabItem, Tabs};
 pub use crate::text_area::{TextArea, TextAreaHeight};
 pub use crate::text_field::TextField;
+pub use crate::toast::{Toast, ToastHost};
+pub use crate::tooltip::Tooltip;
 
 #[cfg(test)]
 mod tests {
