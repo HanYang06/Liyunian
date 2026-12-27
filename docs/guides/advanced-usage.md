@@ -384,7 +384,7 @@ struct ConfirmState {
     deleted: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     Rename,
     Delete,
@@ -825,7 +825,7 @@ if let Some(error) = &state.note_error {
             .semantic_live(Live::Polite),
     );
 }
-let field: Element<Msg> = column.into().semantic_scope();
+let field: Element<Msg> = Element::from(column).semantic_scope();
 ```
 
 关系与 id 的规则是：语义 id 是相对标识，只在最近的 `semantic_scope()` 内解析；把可重复的字段包进自己的作用域，就能在多个实例里复用同一组相对 id。关系目标必须存在且不自指，否则是挂载期诊断；带 `error_message` 关系的节点必须同时带 `invalid=true`，所以上例只在有错误时才设置 `invalid` 与 `error_message`，无错误时连错误节点都不创建。`semantic_id` / `semantic_scope` / 关系附着在任意 `Element<M>` 上（语义包装是透明的，不增加布局或身份段），`Pressable`、`FocusScope`、`TextInput` 也有同名方法转发到同一份属性。组件的字段实现是这套写法的现成参考：可以在 [fixtures_runtime.rs](../../gelv/ui/tests/fixtures_runtime.rs) 看到完整的手拼字段与关系断言。

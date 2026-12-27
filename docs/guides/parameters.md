@@ -11,7 +11,7 @@
 | 层 | 参数长什么样 | 默认值从哪来 | 想改时去哪里 | 例子 |
 | --- | --- | --- | --- | --- |
 | 主题数据 | token key 与它的值 | `themes/base.css` 与 `themes/<profile>.css` | 改主题文件并重新 `prepare` | `space.4` = 12dp、`color.bg.canvas`、`type.body`、`elevation.raised` |
-| 组件与布局参数 | token 句柄、闭集枚举、`bool`、`Option<...>` | 各自构造器与 builder | 在 `view` 里链式调用 | `SizeRule::fill(FillWeight::ONE)`、`ControlSize::Lg`、`DialogSize::Sm`、`TextWrap::Ellipsis` |
+| 组件与布局参数 | token 句柄、闭集枚举、`bool`、`Option<...>` | 各自构造器与 builder | 在 `view` 里链式调用 | `SizeRule::fill(FillWeight::ONE)`、`ControlSize::Lg`、`DialogSize::Sm`、`TextOverflow::Ellipsis` |
 | 宿主与运行参数 | 主题快照、`UiScale`、`ReducedMotion`、`Clock`、`InputScript` | `ViewHost` / `Host` / `ViewSession` 的构造器与 `with_*` | 开窗或创建会话时传入 | `with_app_scale(1.25)`、`with_reduced_motion(...)`、`UiScale::ONE` |
 
 这套分层替你挡住了三类错误：把颜色 token 传给需要长度的地方，编译期就过不去；主题缺了一个角色或值写错类型，`prepare` 阶段就会失败，而不是在屏幕上露出半套主题；组件收到了空标签、缺内容或非法行数，`Element::validate()` 会给出可读诊断，宿主在开窗前就能报错。参数不只是“可调的旋钮”，它们的类型和归属本身就是约束。
@@ -238,6 +238,7 @@ struct AppState {
     split: SplitState,
 }
 
+#[derive(Clone)]
 enum Msg {
     Refresh,
 }
@@ -431,6 +432,7 @@ struct Settings {
     confirm_open: bool,
 }
 
+#[derive(Clone)]
 enum Msg {
     ToggleNotify(bool),
     OpenConfirm,

@@ -189,7 +189,7 @@ use gelv_ui::{Theme, tokens};
 let adapter: Arc<dyn KvAdapter> = Arc::new(CssAdapter);
 let bundle = ThemeBundle::from_theme_dir("themes", &adapter);
 let theme = Theme::prepare(&bundle, ThemeProfile::Light)?;
-let gap = theme.snapshot().get(tokens::SPACE_4).dp(); // 4dp 对应的解析值
+let gap = theme.snapshot().get(tokens::SPACE_4).dp(); // 12dp 对应的解析值
 let background = theme.snapshot().get(tokens::BG_SURFACE);
 ```
 
