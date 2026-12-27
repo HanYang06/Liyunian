@@ -19,11 +19,13 @@ use crate::UiError;
 use crate::box_model::{Box, LaidOutBox};
 use crate::contract::{RenderContext, TextNode, TextScene};
 use crate::geometry::Size as GeometrySize;
+use crate::image::ImageScene;
 use crate::metrics::UiScale;
 use crate::theme::Theme;
 use crate::typography::FontCatalog;
 
 use super::fonts;
+use super::image::{ImageStage, ImageStageCapture};
 use super::paint;
 use super::text::{self, RenderedTextItem, ShapeTrace, ShapedTextInfo, TextShaper};
 
@@ -62,6 +64,13 @@ pub(crate) struct UiRoot {
     last_typography: Option<Vec<RenderedTextItem>>,
     /// 最近一次文本塑形失败的信息（设置节点时已校验；正常输入不会出现）。
     last_text_error: Option<String>,
+    /// 图像场景阶段（每窗口一个运行时 + 挂载项 + 纹理缓存；首次设置图像场景时创建）。
+    image_stage: Option<ImageStage>,
+    /// 最近一次渲染的图像绘制/场景错误（测试读回；正常输入不出现）。
+    last_image_error: Option<String>,
+    /// 测试支持：真实窗口图像脚本安装的解码闸门。
+    #[cfg(feature = "test-support")]
+    image_gate: Option<crate::image::ImageDecodeGate>,
     focus_handle: FocusHandle,
     #[cfg(feature = "test-support")]
     probe_log: Option<Rc<RefCell<Vec<String>>>>,
@@ -85,6 +94,10 @@ impl UiRoot {
             last_text: None,
             last_typography: None,
             last_text_error: None,
+            image_stage: None,
+            last_image_error: None,
+            #[cfg(feature = "test-support")]
+            image_gate: None,
             focus_handle,
             #[cfg(feature = "test-support")]
             probe_log: None,
@@ -227,6 +240,93 @@ impl UiRoot {
             self.catalog = Some(Arc::new(catalog));
         }
         Ok(())
+    }
+
+    /// 设置（或清除）图像场景：按索引对账挂载/卸载/来源切换，首次设置时创建每窗口图像阶段。
+    ///
+    /// 密度取根视图当前有效 UiScale（100% = 1.0、200% = 2.0）；盒子由场景项显式尺寸或来源
+    /// 固有尺寸/已缓存元数据决定，缺失时返回可读 UiError（不等待像素撑开布局）。清除场景
+    /// （None）会卸载全部图像句柄并释放纹理缓存。
+    #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+    pub(crate) fn set_image_scene(
+        &mut self,
+        scene: Option<ImageScene>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), UiError> {
+        let density = self
+            .state
+            .as_ref()
+            .map_or(1.0, |state| state.ui_scale.effective());
+        if scene.is_some() && self.image_stage.is_none() {
+            let config = crate::image::ImageRuntimeConfig::new();
+            #[cfg(feature = "test-support")]
+            let stage = match self.image_gate.clone() {
+                Some(gate) => ImageStage::with_test_gate(config, gate)?,
+                None => ImageStage::new(config)?,
+            };
+            #[cfg(not(feature = "test-support"))]
+            let stage = ImageStage::new(config)?;
+            self.image_stage = Some(stage);
+        }
+        if let Some(stage) = self.image_stage.as_mut() {
+            match scene {
+                Some(scene) => stage.show(scene, density)?,
+                None => stage.clear(),
+            }
+        }
+        self.last_image_error = None;
+        cx.notify();
+        window.refresh();
+        Ok(())
+    }
+
+    /// 测试支持：在创建图像阶段之前安装解码闸门（真实窗口图像脚本用 CloseGate/ReleaseGate 捕获占位）。
+    #[cfg(feature = "test-support")]
+    pub(crate) fn install_image_gate(&mut self, gate: crate::image::ImageDecodeGate) {
+        self.image_gate = Some(gate);
+    }
+
+    /// 场景内全部图像项是否已离开 Loading（没有图像阶段视为已落定）。
+    #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+    pub(crate) fn image_all_settled(&self) -> bool {
+        self.image_stage
+            .as_ref()
+            .is_none_or(ImageStage::all_settled)
+    }
+
+    /// 清空运行时内存缓存（已显示条目保留固定）；返回移除条目数。
+    #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+    pub(crate) fn clear_image_cache(&mut self) -> usize {
+        self.image_stage.as_mut().map_or(0, ImageStage::clear_cache)
+    }
+
+    /// 最近一次图像场景的截图读回（图像项状态/盒子/内容矩形 + 纹理/运行时统计）。
+    ///
+    /// # Errors
+    ///
+    /// 最近一次渲染的图像绘制失败时返回该错误信息。
+    #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+    pub(crate) fn capture_image_info(
+        &self,
+        window: &Window,
+    ) -> Result<Option<ImageStageCapture>, UiError> {
+        if let Some(error) = &self.last_image_error {
+            return Err(UiError::new(error.clone()));
+        }
+        let Some(image_stage) = self.image_stage.as_ref() else {
+            return Ok(None);
+        };
+        let Some(root_state) = self.state.as_ref() else {
+            return Ok(None);
+        };
+        let render = RenderContext::new(
+            &root_state.theme,
+            root_state.ui_scale,
+            window.scale_factor(),
+            logical_size(window.viewport_size()),
+        );
+        Ok(Some(image_stage.capture_info(&render)))
     }
 
     /// 最近一次渲染的文本测量信息（没有文本节点时为 `None`）。
@@ -417,6 +517,29 @@ impl Render for UiRoot {
             self.last_text = None;
             self.last_typography = None;
             self.last_text_error = None;
+        }
+        // 图像场景：每帧先 poll 应用后台完成并刷新状态快照，再按当前主题/缩放绘制；
+        // 绘制失败只记录错误（由截图读回报告），不 panic。
+        let mut image_elements: Vec<AnyElement> = Vec::new();
+        let mut image_error: Option<String> = None;
+        if let Some(stage) = self.image_stage.as_mut() {
+            stage.poll();
+            if let Some(state) = self.state.as_ref() {
+                let render = RenderContext::new(
+                    &state.theme,
+                    state.ui_scale,
+                    system_scale,
+                    viewport_logical,
+                );
+                match stage.paint(&render) {
+                    Ok(elements) => image_elements = elements,
+                    Err(error) => image_error = Some(error.to_string()),
+                }
+            }
+        }
+        self.last_image_error = image_error;
+        for element in image_elements {
+            root = root.child(element);
         }
         root = root.track_focus(&self.focus_handle);
         #[cfg(feature = "test-support")]
