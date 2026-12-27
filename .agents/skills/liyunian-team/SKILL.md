@@ -1,0 +1,77 @@
+---
+name: liyunian-team
+description: Running the swarm-style team workflow in the Liyunian (Gelü) repository — the lead's integration branch and dispatch model, writing sizable task queues, spawning and rotating lane agents, lane self-merge, unified verification at gates, and resource/communication norms. Use whenever acting as lead, verifier, or lane/worker agent on this repo, when dispatching or taking a task, when deciding how big a task is or when to rotate an agent, or when verification/testing needs to be batched rather than repeated per task.
+---
+
+# Liyunian Team
+
+This repository is developed by a lead plus a swarm of interchangeable lane agents. The workflow below was learned the hard way during the 2026-12-27 resume: verification cost and coordination races were eating most of the time until the lead took over one integration branch and turned agents into self-merging queues. Treat this skill as the living record of how to run the team; update it when the mechanics change.
+
+## Roles
+
+- **Lead**: owns the landing line (`integrate`), gates to `main`, the hand-edited shared files (`AGENTS.md`, `docs/roadmap.md`, `docs/todo.md`, root `Cargo.toml`), task tree and board, decisions that cannot be settled from the repository, and the final unified verification. The lead does not implement whole modules; it writes detailed dispatches, reviews diffs after they land, resolves integration breakage, and keeps the project state truthful.
+- **Lane agents**: implement, test and document whole deliverables in their own worktree/branch, run only basic checks, and merge themselves back into `integrate` under the merge lock. Lanes are reusable but disposable.
+- **Verifier**: an independent agent that runs the complete four checks on a frozen `integrate` snapshot in a `verify/batch-N` worktree, tells flaky failures from stable ones, and never edits code.
+- **Docs/guard lanes**: keep design documents as current truth, run cross-check guards (token keys, exported names, links), and maintain the open-gap list.
+
+## The unit of work is a whole deliverable
+
+- One task = one coherent module, subsystem slice or component batch: implementation + tests + documentation + acceptance evidence, typically several files and hundreds to thousands of lines. Never treat a docs edit, a test edit, a single function or a single parameter as a task.
+- Bundle adjacent gaps of the same subsystem into the same task and branch. A lane that finds adjacent unfinished work it can do without unmerged dependencies finishes it inside the same task before reporting.
+- When a task is still larger than one comfortable sitting, tell the lane to split it into a few coherent sub-deliverables, each with its own branch and self-merge. Do not slice the work in advance into micro-tasks.
+- Report partial work as partial, with the remaining items and owners. Never mark a queue item complete on a partial diff.
+
+## Dispatch: write a complete brief, hand over a queue
+
+- Agents start without the lead's context. Every dispatch must be self-contained: goal, must-read design documents and process records, files/areas to touch, constraints and decisions already made, tests/guards required, docs to update, branch/worktree conventions and the merge procedure.
+- Give several tasks at once as a queue (e.g. 2–4 items) and tell the lane to keep going: deliver → basic checks → self-merge → immediately start the next item. Do not open a new round-trip for every small step.
+- Put standing rules (merge lock, basic checks, scripts/dev wrappers, resource limits, shared-file ownership) in the brief or point to `AGENTS.md`; repeat the few lines that matter for the task.
+- A fresh agent follows a queue faithfully; a long-context agent starts picking and shrinking tasks. **Rotate**: give new work to fresh agents (new subagents) and retire long-context ones once their assigned queue is done. Do not keep feeding an agent whose budget is exhausted or whose output shrank. Spawn a fresh verifier for the final gate.
+- Keep the task tree and shared board accurate: short descriptions (the timeline tool rejects long fields ~320 chars), short notes (~400 chars), statuses updated when work lands. Do not poll for progress in a loop; wait for completion messages.
+- Urgent steering only for real decisions/blockers (design interpretation, cross-lane API, security). Batch non-urgent follow-ups into the next queue or a fresh lane.
+
+## Merge model in one paragraph
+
+The lead owns `integrate`; workers open their own worktrees/branches from `integrate`, keep the branch linear on it (`git rebase integrate`), run basic checks, then merge themselves with `git merge --no-ff` under the short merge lock `.git/integrate.lock`; the lead reviews diffs afterwards and runs the unified verification at gates, then merges `integrate` into `main` in one step and pushes at milestones. Details, lock protocol and recovery playbook live in the `liyunian-git` skill.
+
+## Verification: basic checks per task, full checks per gate
+
+- Workers run only `cargo fmt --all -- --check` and a `cargo check`/scoped `cargo clippy --all-targets --all-features --locked -- -D warnings` (single cargo at a time, `-j 4`), plus cheap targeted tests when useful. Full suites, trybuild, real-window runs and `--workspace` checks belong to the lead's unified verification.
+- At checkpoints/gates the verifier runs the four standard checks on a frozen `integrate` snapshot: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`, `cargo test --workspace --locked` (including trybuild compile-fail; `--no-fail-fast` when collecting everything), `cargo deny check`. Record snapshot commit, exit codes, pass/fail/ignored counts, durations, and the log locations.
+- Known flaky real-window tests (frame counts, hover/focus pixel timing) are re-run singly 1–2 times before being called failures; stable failures are listed with test name, assertion and suspected file, then routed to the owning lane or fixed by a gate-fix lane. Verification is never allowed to “hide” output: everything is captured in logs (`scripts/dev/gelv-logs.ps1 -Failures`).
+- Public-surface changes can invalidate trybuild `.stderr` snapshots (e.g. a new `From<VirtualList<K, M>>` appears in an `Element<M>` trait list). Regenerate with `TRYBUILD=overwrite`, inspect the diff, and commit only the expected changes.
+- Only when the unified four checks are green on the final `integrate` snapshot does the lead merge `integrate` into `main` and push at a milestone gate.
+
+## Resource governance
+
+- Use `scripts/dev/gelv-cargo.ps1` / `gelv-dev.ps1 -Run` for cargo work: they take the build lock (serialized builds), default to `-j 4` and BelowNormal priority, and capture all output to the shared log root `D:/Project/Liyunian-logs`. Query logs with `gelv-logs.ps1 -Latest|-Failures|-Tail N|-Grep`.
+- One heavy cargo build/test at a time; no long-lived polling shells; no release builds unless the task requires them. Real-window tests are silent by default (off-screen, no focus); set `GELV_VISIBLE_WINDOWS=1` only when a human must watch.
+- `scripts/dev/gelv-dev.ps1 -List|-CleanStale` lists/stops only repository-owned processes; never `-Clean` while other lanes build.
+- A green exit code is only trustable after the exit-code fix (`dbe00cf`): wrapper runs now write `exit_code.txt` into the run directory. When in doubt, read the captured output (look for `error[`, FAILED, test summary) rather than the exit code alone.
+
+## Communication norms
+
+- User-facing conversation is Chinese; agent-facing documents and skills are English (locked rule); code comments are Chinese, identifiers English.
+- Lane reports to the lead: merge commit/HEAD, what changed, key decisions/known gaps, what was not run (verification state), and any cross-lane interface. Lead updates the user with condensed progress: what landed, what is in flight, what decision was made.
+- Decisions are written into code, tests, docs or dated process records (`docs/notes/2026-12-27-*.md`). Result documents state current truth; process goes to notes (see `liyunian-docs`).
+- When implementation shows a design rule cannot hold, update the design document first, then code and tests.
+
+## Failure modes to watch for
+
+- Workers merging concurrently without a lock → race, revert-and-rebase mess. Fix: merge lock + self-merge protocol.
+- Per-task full test runs → time and tokens burn. Fix: basic checks per task, unified verification at gates.
+- Wrapper exit code false zero in Windows PowerShell 5.1 (no `WaitForExit` before reading `ExitCode`) → green checks that were not green. Fix: marker file + `WaitForExit/Refresh` + null guard; read the logs.
+- Long rebase/conflict resolution while holding the merge lock → other lanes blocked for minutes. Fix: finish rebase/conflicts in your own worktree before taking the lock; release immediately on merge conflict.
+- Agents claiming “done” on a tiny diff or a partial queue → refuse and re-dispatch as a whole deliverable (prefer fresh agents).
+- Long-context laziness (picking easy tasks, skipping tests/docs) → rotate to a fresh subagent.
+- Hanging real-window tests under heavy parallel load → serialize builds, rely on silent windows, re-run singly to confirm.
+- Stale verification snapshots reporting failures already fixed on `integrate` → always name the snapshot commit and re-check against the latest.
+
+## Anti-patterns
+
+- Micromanaging every merge or running the whole suite after each task.
+- Adding more work to an exhausted or degraded agent.
+- Sending a queue without must-read references and acceptance criteria.
+- Letting workers edit shared files or the lead's branch; letting them push or force-push.
+- Hiding noisy output to make tests look clean.
+- Stopping at a skeleton or a minimal loop and calling a module done.

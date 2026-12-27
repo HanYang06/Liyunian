@@ -63,6 +63,7 @@ Everything the user has provided for this task is available to use. Within the D
 
 ## Repository notes
 
+- Team and repository workflow skills live under `.agents/skills/`: `liyunian-team` (swarm roles, whole-deliverable dispatch and task queues, agent rotation, self-merge model, unified verification at gates, resource and communication norms) and `liyunian-git` (integrate/main model, task/verify/fix branches, rebase-only sync, `.git/integrate.lock` merge lock, conflict and trybuild-snapshot handling, worktree and gate/push policy, recovery playbook). Read the relevant skill when acting as lead, verifier, or lane agent or when touching branches, worktrees, merges and the remote. They are living documents: update them when the mechanics or real incidents change.
 - Design documents live under `docs/design/liyunian-gelv/`. Write and maintain documentation according to the `liyunian-docs` skill: result documents state current truth as narrative description, process belongs in separate notes.
 - The development plan is `docs/roadmap.md`; current actions are `docs/todo.md`.
 - The repository is a standard Cargo workspace rooted at `Cargo.toml` (the `Liyunian` entry package); subsystem crates live under the `gelv/` grouping directory as workspace members. Keep the root manifest so `cargo` commands and rust-analyzer work. The toolchain is pinned by `rust-toolchain.toml`.
