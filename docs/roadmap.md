@@ -18,7 +18,7 @@
 
 还缺的：
 
-- **M4 暂停中（2026-12-27）**：subagent 因账户配额（HTTP 402）中断并收到暂停请求；排版集成（`Text`→`Node::Text`/Box `LeafMeasure`）、布局原语、焦点/键盘/指针、UIA/AccessKit 桥、文本输入接线、浮层、滚动与虚拟化、图像资源、元素树与组件运行时（`Element<M>`、`ViewHost`、测试扩展）尚未完成；性能预算冻结也还没做。已完成但未合并的 WIP 检查点保存在各 worktree/分支：`task/m4-element`@`29a1f7c`、`task/m4-typography-integration`@`107d441`、`task/m4-focus-model`@`0e61194`、`task/m4-image`@`9f734c0`，`task/m4-scroll` 无改动；详见 `docs/notes/2026-12-27-pause-checkpoint.md`。
+- **M4 恢复中（2026-12-27）**：此前因账户配额（HTTP 402）中断并暂停的 WIP 任务已按恢复请求继续（`m4-element`、`m4-typography` 集成、`m4-focus`、`m4-image`、`m4-scroll`）；其余叶子任务依赖未满足暂未恢复（`m4-layout` 等 `m4-element` 合入、文本输入接线与 UIA 桥等焦点/运行时、`m4-overlays` 等运行时/滚动、`m4-fixtures` 与 M5/M6 等全部 M4、性能预算冻结等 M4 完成）。排版集成（`Text`→`Node::Text`/Box `LeafMeasure`）、布局原语、焦点/键盘/指针、UIA/AccessKit 桥、文本输入接线、浮层、滚动与虚拟化、图像资源、元素树与组件运行时（`Element<M>`、`ViewHost`、测试扩展）尚未完成；性能预算冻结也还没做。WIP 检查点仍在各 worktree/分支继续：`task/m4-element`@`29a1f7c`、`task/m4-typography-integration`@`107d441`、`task/m4-focus-model`@`0e61194`、`task/m4-image`@`9f734c0`，`task/m4-scroll` 从 `dd639a2` 起步；详见 `docs/notes/2026-12-27-pause-checkpoint.md`。
 - **M5–M6 还没开始**：内核组件与陈列室、集成样例。
 - **开源协议与版权声明还没定**（需要项目作者拍板）。
 - **rust-analyzer 人工核对还没做**（tokens.md §9 第 8 条）。
