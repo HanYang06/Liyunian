@@ -7,4 +7,6 @@ fn batch1_component_compile_surface() {
     t.compile_fail("tests/ui/fail_batch1_raw_style.rs");
     t.compile_fail("tests/ui/fail_icon_button_missing_name.rs");
     t.pass("tests/ui/pass_batch1_public_api.rs");
+    t.compile_fail("tests/ui/fail_batch2_raw_style.rs");
+    t.pass("tests/ui/pass_batch2_public_api.rs");
 }

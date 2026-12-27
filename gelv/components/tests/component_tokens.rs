@@ -1,8 +1,9 @@
 //! 批 1 公开 token 映射：ControlSize/IconSize/ControlSize→图标槽、真实主题快照解析 dp、
 //! 以及组件公开构造/变体在四个主题下的静态校验。
 use gelv_components::{
-    Badge, Button, ControlSize, Divider, Element, Icon, IconButton, IconName, IconSize, Surface,
-    Text, tokens,
+    Badge, Button, Checkbox, ControlSize, Divider, Element, Icon, IconButton, IconName, IconSize,
+    RadioGroup, RadioGroupDirection, RadioOption, Surface, Switch, Text, TextArea, TextAreaHeight,
+    TextField, TextInputState, tokens,
 };
 use gelv_theme::ThemeProfile;
 use gelv_ui::testing;
@@ -159,4 +160,144 @@ fn icon_name_closed_set_has_fourteen_variants() {
     assert_eq!(all.len(), 14);
     assert_eq!(IconName::Close.name(), "close");
     assert_eq!(IconName::MoreHorizontal.name(), "more-horizontal");
+}
+
+#[test]
+fn batch2_text_area_height_normalizes_rows_and_defaults() {
+    assert_eq!(TextAreaHeight::rows(3), TextAreaHeight::FixedRows(3));
+    assert_eq!(TextAreaHeight::rows(0), TextAreaHeight::FixedRows(1));
+    assert_eq!(TextAreaHeight::rows(255), TextAreaHeight::FixedRows(255));
+    assert_eq!(
+        TextAreaHeight::auto_grow(6, 14),
+        TextAreaHeight::AutoGrow {
+            min_rows: 6,
+            max_rows: 14
+        }
+    );
+    assert_eq!(
+        TextAreaHeight::auto_grow(0, 0),
+        TextAreaHeight::AutoGrow {
+            min_rows: 1,
+            max_rows: 1
+        }
+    );
+    assert_eq!(
+        TextAreaHeight::auto_grow(5, 2),
+        TextAreaHeight::AutoGrow {
+            min_rows: 5,
+            max_rows: 5
+        }
+    );
+    // 真实主题：type.body 行高 22dp、控件上下内边距各 space.2=4dp（高度公式 = 行数×22 + 8）。
+    // 组件当前在 Into 时无法解析主题行高（TextInput 原语无高度/行数参数）；实际像素高度待文本输入接线，
+    // 公式在 crate 内单测 text_area_height_formula_maps_body_line_height_and_padding 中核对。
+    let theme = testing::repository_theme(ThemeProfile::Light).expect("仓库真实主题必须能准备");
+    let line = gelv_ui::typography::resolve_text_style(
+        &theme,
+        gelv_ui::TextRole::Body,
+        gelv_components::TextTone::Primary,
+    )
+    .line_height;
+    let padding = theme.snapshot().get(tokens::SPACE_2).dp() * 2.0;
+    assert!((line - 22.0).abs() < 1e-9);
+    assert!((padding - 8.0).abs() < 1e-9);
+    let TextAreaHeight::AutoGrow { min_rows, max_rows } = TextAreaHeight::auto_grow(6, 14) else {
+        unreachable!("auto_grow 必须产生 AutoGrow");
+    };
+    assert_eq!((min_rows, max_rows), (6, 14));
+    assert!((f64::from(min_rows) * line + padding - 140.0).abs() < 1e-9);
+    assert!((f64::from(max_rows) * line + padding - 316.0).abs() < 1e-9);
+}
+
+#[test]
+fn batch2_components_construct_and_validate_in_every_profile() {
+    let _ = ThemeProfile::ALL;
+    let mut views: Vec<Element<()>> = Vec::new();
+    for size in ControlSize::ALL {
+        let to = TextInputState::single_line();
+        let body = TextInputState::multiline();
+        views.push(
+            TextField::new("收件人", to.clone())
+                .description("说明")
+                .error(None::<String>)
+                .placeholder("提示")
+                .required(true)
+                .read_only(false)
+                .disabled(false)
+                .size(size)
+                .show_label(true)
+                .leading_icon(Icon::Search)
+                .trailing_icon(Icon::Close)
+                .clearable(true)
+                .on_change(())
+                .into(),
+        );
+        views.push(
+            TextField::new("主题", to.clone())
+                .error(Some("错误".to_owned()))
+                .size(size)
+                .show_label(false)
+                .disabled(true)
+                .into(),
+        );
+        views.push(
+            TextArea::new("正文", body.clone())
+                .description("多行")
+                .height(TextAreaHeight::auto_grow(6, 14))
+                .required(true)
+                .size(size)
+                .on_change(())
+                .on_submit(())
+                .into(),
+        );
+        views.push(
+            Checkbox::new("勾选")
+                .checked(true)
+                .indeterminate(false)
+                .disabled(false)
+                .invalid(false)
+                .size(size)
+                .on_change(|_| ())
+                .into(),
+        );
+        views.push(
+            Switch::new("开关")
+                .checked(false)
+                .disabled(true)
+                .invalid(true)
+                .size(size)
+                .on_change(|_| ())
+                .into(),
+        );
+        views.push(
+            RadioGroup::new(
+                "频率",
+                Some(1_u8),
+                [
+                    RadioOption::new(1_u8, "每天"),
+                    RadioOption::new(2_u8, "每周"),
+                ],
+            )
+            .description("说明")
+            .required(true)
+            .direction(RadioGroupDirection::Vertical)
+            .size(size)
+            .on_change(|_| ())
+            .into(),
+        );
+        views.push(
+            RadioGroup::new(
+                "方向",
+                None::<u8>,
+                [RadioOption::new(1_u8, "是"), RadioOption::new(2_u8, "否")],
+            )
+            .error(Some("请选择".to_owned()))
+            .direction(RadioGroupDirection::Horizontal)
+            .size(size)
+            .into(),
+        );
+    }
+    for view in views {
+        view.validate().expect("批 2 组件视图必须通过静态校验");
+    }
 }
