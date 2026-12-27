@@ -15,8 +15,8 @@ use crate::{ControlSize, IconName};
 ///
 /// 构造：`new(icon, name)` 等价 `quiet`；`primary`/`secondary`/`quiet`/`danger` 与 Button 同色组。
 /// 默认命中区为 `size.control.*` 正方形且不小于 `size.hit.min`（min 宽高亦声明为 hit.min）；图标
-/// 尺寸由控件尺寸档决定、tone 随状态、装饰隐藏；`tooltip` 只记录补充提示（Tooltip 原语在批 4/
-/// 浮层接线，届时读取 [`IconButton::tooltip_text`] 的 crate 接口），不是可访问名称的替代。
+/// 尺寸由控件尺寸档决定、tone 随状态、装饰隐藏；`tooltip` 只记录补充提示（不自动挂载 Tooltip，读取
+/// [`IconButton::tooltip_text`] 的 crate 接口），不是可访问名称的替代。
 /// 键盘/状态/阻止重复激活与 Button 相同（由 `Pressable` 与运行时键层处理）。
 pub struct IconButton<M: Clone + 'static> {
     icon: IconName,
@@ -111,7 +111,7 @@ impl<M: Clone + 'static> IconButton<M> {
         self
     }
 
-    /// 补充工具提示文本（只记录；Tooltip 原语在批 4/浮层接线，不作为可访问名称的替代）。
+    /// 补充工具提示文本（只记录、不自动挂载 Tooltip；不作为可访问名称的替代）。
     #[must_use]
     pub fn tooltip(mut self, text: impl Into<String>) -> Self {
         self.tooltip = Some(text.into());

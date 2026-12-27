@@ -76,7 +76,7 @@ pub enum Msg {
     NotesChanged,
     /// Select 提交了不同的摘要频率。
     DigestChanged(Digest),
-    /// Select 的打开状态请求（页面写回 `digest_open`；样例 Select 展开列表依赖浮层内容交互接线）。
+    /// Select 的打开状态请求（页面写回 `digest_open`；运行时经 `on_open_change` 转发打开/关闭请求）。
     DigestOpenChanged(bool),
     /// RadioGroup 选择提醒方式。
     PlanChanged(Plan),

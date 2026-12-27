@@ -4,21 +4,19 @@
 //! 与 [2026-12-27-element-runtime-contract.md](../../../docs/notes/2026-12-27-element-runtime-contract.md)。
 //! 本模块是平台无关的公开入口：GPUI 只出现在 `adapter` 私有层（`adapter::view`），本模块不引用 GPUI。
 //!
-//! # 当前分批状态（m4-host-runtime 最小垂直切片）
+//! # 结构与状态
 //!
-//! - 已实现：`ViewHost` 公开入口（固定主题、单窗口、应用缩放、减少动态效果与注入时钟）、
-//!   `MessageSender`（线程安全队列、关闭后 no-op、入队即唤醒）、FIFO 批处理（每批更新后一次
-//!   `view` + `validate` + 挂载，批内新投递进入下一批，每帧最多 [`MAX_MESSAGES_PER_FRAME`] 条、
-//!   超出留到下一帧）、初始视图在开窗前校验（失败返回 `Err` 不挂载窗口）、后续重建失败结束宿主、
-//!   帧步进与 `next_deadline` 预留、焦点/键盘/指针模型接入点（`FocusModel`/`KeyDispatcher`/
-//!   `PointerModel` 由运行时核心持有；键盘与指针事件经适配层归一后进入这三个模型）。
-//! - 当前可挂载的节点类别：`Box`（由既有 Box 布局/绘制协议画）与 `Text`（由排版核心排版、绘制）。
-//!   其它节点类别（布局原语节点、`Pressable`/`FocusScope`、`Scroll`、浮层、`TextInput` 等）在挂载时
-//!   以可读 `UiError` 结束，不静默跳过：它们由并行任务合入后在本模块的 `check_mountable`/
-//!   `RuntimeCore` 上按同一协议扩展（见 `docs/notes/2026-12-27-host-runtime.md` 的分批接口）。
-//! - 焦点/指针目标注册、`Pressable` 激活→消息、浮层/滚动/文本输入命令消费与状态层/过渡/计时器
-//!   调度是预留接口：`RuntimeCore` 持有模型并提供 `handle_key`/`handle_pointer` 的命令出口，
-//!   尚未有挂载节点注册可交互目标或持有过渡轨道（`next_deadline` 当前恒为 `None`）。
+//! - 公开入口：`ViewHost`（固定主题、单窗口，初始视图在开窗前校验）、`MessageSender`（线程安全队列、
+//!   关闭后 no-op、入队即唤醒）与 FIFO 批处理（每批更新后一次 `view` + `validate` + 挂载，批内新投递
+//!   进入下一批，每帧最多 [`MAX_MESSAGES_PER_FRAME`] 条、超出留到下一帧）。
+//! - 运行时核心 `RuntimeCore` 持有 `FocusModel`/`KeyDispatcher`/`PointerModel`、状态层、页面元素树、
+//!   挂载身份表、布局帧场景、滚动/浮层/文本输入/图像/图标/语义接线；每帧经 `evaluate_live → layout_frame`
+//!   至多 [`MAX_MOUNT_PASSES`] 轮收敛，输出 `FrameScene` 供适配层绘制。
+//! - 可挂载节点类别：`Box`/`Text`/`Image` 根、布局原语（含 `Frame`）、`Pressable`/`FocusScope`/语义包装、
+//!   `ScrollArea`、`VirtualList`、浮层节点（`Popup`/`Modal`/`Tooltip`/`ToastHost`，含内容子树）与
+//!   `TextInput`；未知类别由 `check_mountable` 以可读 `UiError` 结束，不静默跳过。
+//! - 帧调度：`next_deadline` 汇总状态层过渡、滚动、浮层/Tooltip/Toast 计时与活动指示的截止时间；
+//!   连续动画按 [`ANIMATION_FRAME_INTERVAL`]（16ms）预约，纯等待计时器不请求中间帧，空闲不请求帧。
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -744,7 +742,7 @@ pub(crate) struct IconPaintItem {
 /// 信息性图标（`accessible_name` 设置）的语义记录：角色固定 `Role::Image`、名称来自可访问名称。
 /// 与 `SemanticRecord` 分列表保存，避免与语义树构建（runtime-uia）正在写的主记录结构交叉；
 /// 语义树构建器应把每条记录作为不可聚焦、无动作的 Image 节点（名称、附着属性、相对 id/路径）并入语义树。
-#[allow(dead_code)] // 语义树构建（runtime-uia）随后续任务消费。
+#[allow(dead_code)] // 语义树构建消费。
 #[derive(Clone, Debug)]
 pub(crate) struct IconSemanticRecord {
     /// 元素身份路径键（与 `access_key` 同规则；语义相对 id/作用域前缀由构建器处理）。
@@ -978,7 +976,7 @@ pub(crate) struct FrameScene {
 /// 由 `layout_frame` 在 lowering → 布局后按最终 laid 路径收集（Adaptive 只保留选中方案内的图像叶），
 /// 适配层据此用每窗口 `ImageStage` 对账、轮询并绘制；图像不参与命中/焦点/状态层（不可聚焦、
 /// 不接收指针），但作为 `SemanticRecordKind::Image` 进入 `semantic_records`（alt/装饰性供
-/// `m4-uia` 的语义树构建消费：信息性 → `Role::Image` + alt 名称，装饰性隐藏）。
+/// 语义树构建消费：信息性 → `Role::Image` + alt 名称，装饰性隐藏）。
 #[derive(Clone)]
 pub(crate) struct FrameImageItem<M: Clone + 'static> {
     /// 元素身份路径（`access_key`，如 `/0/c`）。
@@ -1012,7 +1010,7 @@ struct MountState<M: Clone + 'static> {
     semantics: BTreeMap<String, SemanticAttrs>,
     /// 每帧 lowering 重新收集的「身份路径 → lowered Box 路径」（语义附着容器几何）。
     semantic_paths: BTreeMap<String, Vec<usize>>,
-    /// 上帧挂载后导出的语义记录（供 m4-uia 与单元测试读回）。
+    /// 上帧挂载后导出的语义记录（供语义树构建与单元测试读回）。
     semantic_records: Vec<SemanticRecord>,
     /// 本帧 lowering 捕获的低层图标元素（每轮 begin_pass 清空，布局后解析为绘制项）。
     icons: Vec<IconRecord>,
@@ -2678,8 +2676,8 @@ fn locate_element<M: Clone + 'static>(
 /// [`step`](Self::step) 处理消息与重建，再读取 [`current`](Self::current) 布局与绘制。
 ///
 /// 设计决定：核心与适配层之间只通过 `Element<M>` 交换视图描述；`Box`/`Text` 的布局与绘制复用
-/// 现有 Box 与排版/绘制路径（不在核心内重复一份几何）。后续子系统接入时在 `mount` 阶段按
-/// `ElementNode::as_any().downcast_ref` 扩展节点类别，并按 `MountedNode` 的接口挂到同一帧管线上。
+/// 现有 Box 与排版/绘制路径（不在核心内重复一份几何）。运行时在 `mount` 阶段按
+/// `ElementNode::as_any().downcast_ref` 识别节点类别，并按 `MountedNode` 的接口挂到同一帧管线上。
 // 运行时核心是整帧管线的单一聚合点，四个布尔量各自独立地记录不同子系统的状态（语义缓存失效、
 // 窗口失焦、活动指示循环、按下修饰键），并不构成互斥状态机；拆成枚举反而会让跨子系统读写变绕。
 #[allow(clippy::struct_excessive_bools)]
@@ -2738,7 +2736,7 @@ pub(crate) struct RuntimeCore<S: 'static, M: Clone + 'static> {
     motion_active: bool,
     /// 本帧待入队的 `on_resize` 消息（每帧每个分隔条至多一条，最终值以 `SplitState` 为准）。
     pending_resize: BTreeMap<String, M>,
-    /// 尚未接线命令的记录（文本输入/滚动/浮层关闭/快捷键由后续批次消费）。
+    /// 未被当前焦点/路由消费的键盘命令记录（诊断读回；不重试）。
     deferred_commands: Vec<KeyCommand>,
     /// 键盘 Space 按下挂起的目标（按下显示 pressed 视觉，释放激活后清除）。
     key_pressed: Option<FocusId>,
@@ -3097,7 +3095,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     }
 
     /// 消息句柄克隆（测试与异步回投用）。
-    #[allow(dead_code)] // 运行时接口：测试读回/后续子系统消费。
+    #[allow(dead_code)] // 运行时接口：测试/适配层读回或诊断消费。
     pub(crate) fn sender(&self) -> MessageSender<M> {
         self.sender.clone()
     }
@@ -3108,19 +3106,19 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     }
 
     /// 当前应用状态（只读；测试读回）。
-    #[allow(dead_code)] // 运行时接口：测试读回/后续子系统消费。
+    #[allow(dead_code)] // 运行时接口：测试/适配层读回或诊断消费。
     pub(crate) fn state(&self) -> Option<&S> {
         self.state.as_ref()
     }
 
     /// 取出应用状态（测试会话结束时把状态交还测试线程；之后核心不再使用）。
-    #[allow(dead_code)] // 运行时接口：测试读回/后续子系统消费。
+    #[allow(dead_code)] // 运行时接口：测试/适配层读回或诊断消费。
     pub(crate) fn take_state(&mut self) -> Option<S> {
         self.state.take()
     }
 
     /// 减少动态效果设置。
-    #[allow(dead_code)] // 运行时接口：测试读回/后续子系统消费。
+    #[allow(dead_code)] // 运行时接口：测试/适配层读回或诊断消费。
     pub(crate) fn reduced_motion(&self) -> ReducedMotion {
         self.reduced_motion
     }
@@ -3446,13 +3444,13 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     }
 
     /// 尚未被取走的 Toast 公告（live region：polite/assertive 按 tone；不重复播报由模型 Announce 事件保证）。
-    #[allow(dead_code)] // 语义树/live region 接线（m4-uia）消费。
+    #[allow(dead_code)] // 语义树/live region 接线消费。
     pub(crate) fn overlay_announcements(&self) -> &[ToastAnnouncement] {
         &self.overlay_announcements
     }
 
     /// 取走全部暂存的 Toast 公告（语义树/live region 消费一次）。
-    #[allow(dead_code)] // 语义树/live region 接线（m4-uia）消费。
+    #[allow(dead_code)] // 语义树/live region 接线消费。
     pub(crate) fn take_overlay_announcements(&mut self) -> Vec<ToastAnnouncement> {
         std::mem::take(&mut self.overlay_announcements)
     }
@@ -3468,7 +3466,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
 
     /// 浮层/Toast 的语义可见性与输入资格快照（按宿主有效顺序；供语义树/无障碍桥构建隐藏与 inert 状态：
     /// 被模态遮挡/非语义可见的浮层不可达；后台节点在模态打开时 inert 由宿主判断）。
-    #[allow(dead_code)] // 语义树/无障碍桥接线（m4-uia）消费。
+    #[allow(dead_code)] // 语义树/无障碍桥接线消费。
     pub(crate) fn overlay_visibility(&self) -> Vec<OverlayVisibility> {
         let mut out = Vec::new();
         for key in self.overlays.host().effective_order() {
@@ -3487,31 +3485,31 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     }
 
     /// 焦点模型只读访问（测试与后续焦点环绘制）。
-    #[allow(dead_code)] // 运行时接口：测试读回/后续子系统消费。
+    #[allow(dead_code)] // 运行时接口：测试/适配层读回或诊断消费。
     pub(crate) fn focus_model(&self) -> &FocusModel {
         &self.focus
     }
 
     /// 指针模型只读访问（测试读回 hover/pressed/捕获状态）。
-    #[allow(dead_code)] // 运行时接口：测试读回/后续子系统消费。
+    #[allow(dead_code)] // 运行时接口：测试/适配层读回或诊断消费。
     pub(crate) fn pointer_model(&self) -> &PointerModel {
         &self.pointer
     }
 
     /// 视图调用次数（初始挂载算第 1 次；每批消息后 +1）。
-    #[allow(dead_code)] // 运行时接口：测试读回/后续子系统消费。
+    #[allow(dead_code)] // 运行时接口：测试/适配层读回或诊断消费。
     pub(crate) fn views(&self) -> u64 {
         self.views
     }
 
     /// `update` 调用次数（每条消息一次）。
-    #[allow(dead_code)] // 运行时接口：测试读回/后续子系统消费。
+    #[allow(dead_code)] // 运行时接口：测试/适配层读回或诊断消费。
     pub(crate) fn updates(&self) -> u64 {
         self.updates
     }
 
     /// `step` 调用次数。
-    #[allow(dead_code)] // 运行时接口：测试读回/后续子系统消费。
+    #[allow(dead_code)] // 运行时接口：测试/适配层读回或诊断消费。
     pub(crate) fn frames(&self) -> u64 {
         self.frames
     }
@@ -3590,7 +3588,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         &self.image_items
     }
 
-    /// 最近一帧挂载导出的语义记录（供 `m4-uia` 与单元测试读回）。
+    /// 最近一帧挂载导出的语义记录（供语义树构建与单元测试读回）。
     #[allow(dead_code)] // 语义树集成与单元测试读回；运行时内部用 `semantic_frame` 按身份路径取 rect。
     pub(crate) fn semantic_records(&self) -> &[SemanticRecord] {
         &self.mount.semantic_records
@@ -4086,7 +4084,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     }
     /// 信息性图标的语义记录（角色固定 `Role::Image`、名称来自 `IconGlyph::accessible_name`、带元素身份路径）；
     /// 装饰性图标不在其中。语义树构建（runtime-uia）应把这些记录并入语义树（不可聚焦、无动作）。
-    #[allow(dead_code)] // 语义树构建（runtime-uia）随后续任务消费；本任务用单元测试读回。
+    #[allow(dead_code)] // 语义树构建与单元测试读回。
     pub(crate) fn icon_semantic_records(&self) -> &[IconSemanticRecord] {
         &self.mount.icon_semantic_records
     }
@@ -7132,7 +7130,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 Role::Text
             };
             // 浮层内容里的文本键带 `overlay:` 前缀、路径相对内容 laid 树：这里不按基础树查几何
-            // （避免误配到基础树同路径节点）；其几何由浮层内容场景自行绘制，语义几何待语义接点扩展。
+            // （避免误配到基础树同路径节点）；其几何由浮层内容语义映射（runtime_semantics::OverlayOrigin）按内容 laid 树单独合成。
             let overlay_text = key.starts_with("overlay:");
             let box_path = if overlay_text {
                 Vec::new()
@@ -7375,7 +7373,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         let mut semantics = Vec::new();
         for record in &self.mount.icons {
             // 浮层内容树里的图标：盒路径相对内容 laid 树，不能按基础树翻译/绘制（否则可能误配到基础树
-            // 同路径节点）。内容内 IconGlyph 的矢量绘制与信息性语义记录待接点扩展。
+            // 同路径节点）。内容内 IconGlyph 的矢量绘制与信息性语义记录由浮层内容场景单独解析（layout_overlay_contents）。
             if record.key.starts_with("overlay:") {
                 continue;
             }
@@ -7784,7 +7782,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         None
     }
 
-    /// 记录尚未接线的键盘命令（文本输入/滚动/浮层关闭/快捷键：后续批次消费）。
+    /// 记录未被当前焦点/路由消费的键盘命令（诊断读回；不重试）。
     fn record_deferred_command(&mut self, command: KeyCommand) {
         if self.deferred_commands.len() >= 16 {
             self.deferred_commands.remove(0);
@@ -8184,7 +8182,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
 
     /// 键盘事件入口（归一化后的平台无关按键）：经 `KeyDispatcher` 分发到焦点/键盘模型，再消费
     /// `KeyCommand`：`Activate`/`RovingSelect`/`RovingConfirm` 走同一激活入口（`PressableNode::activate`
-    /// →消息入队）；文本输入/滚动/浮层关闭/快捷键命令记录到待接线表（后续批次消费）。
+    /// →消息入队）；文本输入/滚动/浮层关闭/快捷键命令各自消费，未消费的命令记录到未消费命令表（诊断读回）。
     ///
     /// 焦点在分隔条上时，方向键/Home/End 由运行时映射为 `SplitNode::apply_key` 并发送 `on_resize`。
     /// 返回是否需要新的一帧（焦点变化、命令消费、分隔条调整或状态层变化）。
@@ -8286,7 +8284,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 }
                 KeyCommand::Scroll(command) => {
                     // 滚动接线：焦点在可滚动目标上时沿该目标所在滚动链只让第一个能改变偏移的容器消费；
-                    // 偏移没有变化（到边界/轴不活动）时不请求帧；焦点不在滚动目标上时仍记为待接线命令。
+                    // 偏移没有变化（到边界/轴不活动）时不请求帧；焦点不在滚动目标上时记录到未消费命令表。
                     if let Some(scrolled) = self.scroll_key_command(command, now) {
                         changed = scrolled || outcome.focus_change.is_some();
                     } else {
@@ -8616,7 +8614,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     }
 
     /// 指针按下先经浮层接线路由：外部点击/锚点切换/遮罩（返回唯一关闭消息并消费）、Toast 按钮（动作/关闭）、
-    /// 浮层内容（交还运行时按内容子树路由，本阶段不做基础树命中）、模态遮挡（后台不接收），否则交回基础树。
+    /// 浮层内容（交还运行时按内容子树路由，不走基础树命中）、模态遮挡（后台不接收），否则交回基础树。
     ///
     /// Toast 按钮按下只记录 pressed 视觉与命中候选（不激活）；激活发生在按钮命中区内的释放
     /// （[`handle_overlay_pointer_up`](Self::handle_overlay_pointer_up)），按钮外释放或拖出即取消。
@@ -8744,7 +8742,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     }
 
     /// 指针离开窗口：清 hover（`PointerEvent::Leave`）。
-    #[allow(dead_code)] // 运行时接口：测试读回/后续子系统消费。
+    #[allow(dead_code)] // 运行时接口：测试/适配层读回或诊断消费。
     pub(crate) fn handle_pointer_leave(&mut self) -> bool {
         let now = self.clock.now();
         let scroll_changed = self.scroll_blur(now);
@@ -8907,7 +8905,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 .key_scroll_in_chain(&self.scroll_frames, &chain, command, line_step, now);
         Some(consumed.is_some())
     }
-    /// 测试/后续集成用：在核心的焦点模型里注册一个焦点目标（`Pressable` 挂载时会调用同一模型）。
+    /// 测试用：在核心的焦点模型里注册一个焦点目标（`Pressable` 挂载时也调用同一模型）。
     #[cfg(test)]
     pub(crate) fn focus_mut_for_tests(&mut self) -> &mut FocusModel {
         &mut self.focus
@@ -8935,7 +8933,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
 ///   独立 `FocusScope` trap 对话框（不经浮层宿主）或关闭无消息时返回 `Rejected`；
 /// - `SetValueText` → 文本输入 `set_text_input_value`（按元素身份路径；走 `apply_set_value`：只读/禁用拒绝，
 ///   相同值不改变不发消息，文本变化发一次 `on_change`）；
-/// - `SetValueNumber` / `Increment` / `Decrement`：滑块接线尚未合入本运行时，返回 `Rejected` 且无副作用。
+/// - `SetValueNumber` / `Increment` / `Decrement`：v0 没有滑块节点/组件，返回 `Rejected` 且无副作用。
 struct RuntimeCommandSink<'a, S: 'static, M: Clone + 'static> {
     core: &'a mut RuntimeCore<S, M>,
     /// 语义节点 → 元素身份路径（与挂载目标键同一编码）。
@@ -9144,7 +9142,7 @@ impl<S: 'static, M: Clone + 'static> SemanticCommandSink for RuntimeCommandSink<
                     ActionOutcome::Rejected
                 }
             }
-            // 滑块数值/步进命令：对应节点/接线尚未合入运行时，按待接线拒绝。
+            // 滑块数值/步进命令：v0 没有滑块节点/组件，按未支持拒绝。
             SemanticCommand::SetValueNumber { .. }
             | SemanticCommand::Increment { .. }
             | SemanticCommand::Decrement { .. } => ActionOutcome::Rejected,
@@ -9152,11 +9150,11 @@ impl<S: 'static, M: Clone + 'static> SemanticCommandSink for RuntimeCommandSink<
     }
 }
 
-/// 检查根元素是否属于当前已接入挂载的节点类别（`Box`/`Text`/`Image` 根、布局原语、交互原语与
-/// `ScrollArea`）；其它节点类别报可读错误。
+/// 检查根元素是否属于当前已接入挂载的节点类别（`Box`/`Text`/`Image` 根、布局原语、交互原语、
+/// `ScrollArea`、`VirtualList`、浮层节点与 `TextInput`）；未知类别报可读错误。
 ///
 /// 用探针叶工厂与探针 hook 试降一次（`Pressable` 按默认/父层状态的公共快照求值内容、`ScrollArea` 递归
-/// 验证内容）：能降成 Box 即说明类别已挂载；文本输入/浮层等未接入类别返回含节点 kind 的可读错误，
+/// 验证内容）：能降成 Box 即说明类别已挂载；未知类别返回含节点 kind 的可读错误，
 /// 不静默跳过、不画空白界面。
 pub(crate) fn check_mountable<M: Clone + 'static>(element: &Element<M>) -> Result<(), UiError> {
     // 文本输入的双绑定是挂载期诊断：在开窗前/替换旧树前用纯扫描报同一文案（不在失败路径上改绑定）。
@@ -9462,15 +9460,11 @@ fn resolve_scroll_frames<M: Clone + 'static>(
     (frames, bars)
 }
 
-/// 视图描述缓存（预留给后续挂载树的身份对齐）：
+/// 单段身份路径拼接 helper（「父路径 + 子项序号」）。
 ///
-/// 身份规则（component-runtime.md §4.4）：虚拟列表项用稳定 key `K`；绑定父层交互句柄的控件
-/// （`TextInputState`/`ScrollState`/`SplitState`/`VirtualListState`/`ToastHostState`）按句柄身份；
-/// 其余节点按「父身份 + 声明顺序」的路径。当前挂载树只有 `Box`/`Text` 叶子，没有短暂状态/焦点
-/// 目标/句柄；接入交互原语时在本文件加 `MountedNode` 与身份路径表（`Vec` 稳定栈即可，使用
-/// `Rc<RefCell<...>>` 让核心保持单线程）。本类型先作为接口占位：`identity_path` 预留了
-/// 「父身份 + 子项序号」的字符串路径格式，供后续实现按同一规则比较。
-#[allow(dead_code)] // 身份表接口占位：交互/布局/滚动节点合入后使用。
+/// 当前运行时的元素身份由 `LowerStep` 的 `access_key` 生成（Child/Content/ItemId）；本函数保留
+/// 作为按父路径与子项序号拼接同形字符串的辅助，不再作为身份表入口。
+#[allow(dead_code)] // 保留的路径拼接 helper，供测试与外部调用。
 pub(crate) fn identity_path(parent: &str, index: usize) -> String {
     if parent.is_empty() {
         format!("/{index}")
@@ -11649,8 +11643,8 @@ mod tests {
         }
     }
 
-    /// 布局内图像叶进入 `semantic_records`（alt/装饰性；`m4-uia` 语义树消费：信息性 → `Role::Image` +
-    /// alt 名称，装饰性 → 标记隐藏）。根图像的语义由 `m4-uia` 从根元素读取（不在 `image_items` 表）。
+    /// 布局内图像叶进入 `semantic_records`（alt/装饰性；语义树构建消费：信息性 → `Role::Image` +
+    /// alt 名称，装饰性 → 标记隐藏）。根图像的语义由语义树构建从根元素读取（不在 `image_items` 表）。
     #[test]
     fn image_leaves_export_semantic_records_with_alt_and_decorative_flag() {
         use crate::image::{ImageSource, ImageView};
@@ -13009,7 +13003,7 @@ mod tests {
         assert_eq!(core.state().expect("状态").input.text(), "a\n", "多行换行");
     }
 
-    // ===== 虚拟列表（M5 批 3b）：惰性实现/回收、稳定身份段、roving 键盘、集合语义与运行时诊断 =====
+    // ===== 虚拟列表：惰性实现/回收、稳定身份段、roving 键盘、集合语义与运行时诊断 =====
 
     /// 虚拟列表 CPU 测试行：`Pressable`（role ListItem、名称 `行 N`）包裹一个宽 Fill、高 `tokens::SPACE_10`
     /// 的盒（行高 = 默认估计高度 96dp，估计与实测一致时首轮即收敛）。

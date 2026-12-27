@@ -13,9 +13,9 @@
 //! Badge（静态 Text、装饰点隐藏）、Divider（Separator / decorative 隐藏）、Image/Icon（alt/可访问名称 Role::Image、
 //! 装饰性不入树、损坏图像上「无法加载图片」描述）。
 //!
-//! 说明：Select 闭合态在本会话内验证（闭合浮层内容不 lowering，闭合 Select 可挂载）；展开态（ListBox 在 Popup 内容
-//! 里包 ScrollArea）受「浮层内容内暂不支持 ScrollArea」限制，展开语义留待 m4-overlay-followup。选项/列表的
-//! selected/disabled/集合语义由 gelv-ui 的 Popup/ListBoxOption CPU 单测覆盖，缺口记录于 docs/notes/2026-12-27-uia-semantics.md。
+//! 说明：Select 闭合态在本会话内验证（闭合浮层内容不 lowering，闭合 Select 可挂载）；展开态（ListBox 在 Popup 内容里包
+//! ScrollArea/VirtualList）由 `component_behavior_select.rs` 与 `component_behavior_select_virtual.rs` 覆盖（含展开语义
+//! 快照 expanded/controls/ListBox/Option/Collection/selected/disabled/焦点与 10,000 项惰性实现）。
 #![allow(
     clippy::assert_is_empty,
     clippy::cast_possible_truncation,
@@ -1311,7 +1311,7 @@ fn component_semantic_snapshots_cover_all_m5_components_and_key_states() {
     );
     let _ = capture(&mut session);
 
-    // ===== 10) Select（闭合态）：ComboBox 角色/名称/值/expanded/required/关系；展开态受内容内 ScrollArea 限制记录缺口 =====
+    // ===== 10) Select（闭合态）：ComboBox 角色/名称/值/expanded/required/关系；展开态由 component_behavior_select* 覆盖 =====
     // 同一 ViewSession 切换场景（一个测试二进制只启动一次 GPUI 应用）。
     session.sender().send(Msg::Show(Scene::SelectClosed));
     let cap = capture(&mut session);

@@ -13,7 +13,7 @@
 //!   meta 槽位属于行内容，leading/trailing 槽位随 `Element: Clone`（共享不可变节点）在状态闭包重求值
 //!   时保持；
 //! - 没有 `on_press` 时不显示可按压反馈：非交互静态行（`Frame`），`selected` 直接以 `color.state.selected`
-//!   作为行背景表达、`disabled` 只影响文字 tone；不建立 `ListItem` 语义（见过程记录的缺口与决定）。
+//!   作为行背景表达、`disabled` 只影响文字 tone；不建立 `ListItem` 语义（已知边界，见组件 README）。
 
 use gelv_token::{Length, Token};
 use gelv_ui::box_model::FillWeight;

@@ -37,7 +37,7 @@
 //!
 //! - 类型放在 `gelv_ui`（[\`gelv_ui::VirtualList\`]），`gelv_components` 根重导出同一类型：元素节点协议与运行时 lowering
 //!   都在 `gelv_ui` crate 私有，与 `ScrollArea`/`SplitPane` 先例一致；`gelv_components` 不定义第二套类型。
-//! - 仅纵向虚拟化（v0）；水平虚拟化不在本批。行内 typeahead 不做（留给 Select 批）。
+//! - 仅纵向虚拟化（v0）；水平虚拟化不在 v0。typeahead（按逻辑索引的惰性标签来源）由 `typeahead(labels)` 提供，供 Select 的 Listbox 等使用；未设置时字符键不做 typeahead。
 //! - `VirtualList` 没有滚动条 builder：滚动条固定 `Auto`（滚轮/键盘/滚动条仍共用同一 `ScrollState`）。
 //! - `selected_key` 解析成逻辑索引需要一次 `key_at` 扫描（只在 `selected_key` 变化时一次；不设 `selected_key` 时不发生），
 //!   用于 roving 初始落点与集合语义索引；活动/选中状态都按稳定 key 记在 `VirtualListState`，不随回收丢失。
@@ -46,8 +46,8 @@
 //!   列表 roving 仍把焦点停在其活动键上、语义集合索引仍正确。
 //! - 每帧布局快照（项前缀顶部与偏移）在 lowering 时取；父层直接对 `ScrollState` 做程序化动画时，占位盒位置在下一帧
 //!   收敛（`VirtualListState` 的按 key/index 定位与滚入不受影响，均为一次性落点）。
-//! - 焦点滚入（`reveal_rect`）对普通 `ScrollArea` 内的内容焦点仍未接（既有缺口）；虚拟列表自己的活动项移动经
-//!   `reveal_active` 做最小必要滚入。滚动条拖出窗口外的捕获沿用既有缺口。
+//! - 焦点变化的最小必要滚入由运行时统一处理（`reveal_focused_target` 覆盖普通内容目标与虚拟列表行；
+//!   虚拟列表自己的活动项移动经 `reveal_active` 做最小必要滚入）；滚动条拖出窗口外的指针捕获由窗口级鼠标监听转发（§19）。
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;

@@ -27,7 +27,7 @@
 //!   承载语义 id、作用域根与关系（例如在布局容器上声明 `.semantic_id("field").semantic_scope()`）。
 //! - 文本输入原语（`TextInputNode`）：单行 `TextInput`/多行 `MultilineTextInput`，状态取节点属性（只读/禁用/无效/必填），
 //!   动作 `SetValue` 与 `Focus`；名称/说明/错误关系来自语义附着（字段组件），当前值由运行时经 `SemanticNodeExtras::value` 提供。
-//! - 其余尚未接入的节点类别只经 `SemanticNodeExtras`（value/help/collection/range/level）与 `hidden`/`focus` 输入覆盖。
+//! - 运行时经 `SemanticNodeExtras`（value/help/collection/range/level）与 `hidden`/`focus` 输入为节点补充语义信息（例如滚动范围、图像失败描述与集合索引）。
 //!
 //! # 焦点、模态、inert 与可见性
 //!
@@ -39,7 +39,7 @@
 //!
 //! # 几何与 bounds
 //!
-//! `SemanticGeometry` 由运行时（`m4-runtime-integration`）按最终布局回填：`bounds(&NodeId) -> Option<PixelBounds>`（物理像素）。
+//! `SemanticGeometry` 由运行时按最终布局回填：`bounds(&NodeId) -> Option<PixelBounds>`（物理像素）。
 //! 本模块提供 `BoundsTable`（`NodeId -> PixelBounds` 的纯表）；`None` 表示该节点没有几何（例如被完全裁剪/屏幕外/尚未布局），
 //! 对应语义节点不写 `bounds` 但仍留在语义树里（inert/不可见才隐藏）。完全屏幕外或被父级裁剪到零面积的节点由运行时决定不填 bounds（记录在 README）。
 //!
@@ -52,10 +52,10 @@
 //!
 //! `SemanticsRuntime::dispatch_action` 先经 `SemanticTree::dispatch` 做存在/可达/禁用/动作/值校验，再交给 `SemanticDispatcher`
 //! （同样复核可达/禁用/动作/只读），最后调用 sink；sink 返回 `ActionOutcome::Rejected` 时原样返回。不存在/非法请求在语义层被拒绝为 `Rejected`。
-//! 语义 SetValue/Increment/Decrement 目前没有合入的文本输入/滑块节点可产生（保留命令路径与单元测试）；文本输入、滑块、Image 与浮层节点的语义接入由后续组件/接线任务提供。
+//! 语义 `SetValueText` 已由运行时接到文本输入；`SetValueNumber`/`Increment`/`Decrement` 在 v0 没有滑块组件消费者，sink 返回 `Rejected` 且无副作用。文本输入、Image、图标与浮层节点的语义接入由运行时接入（见 `runtime_semantics`）。
 
 #![allow(clippy::too_many_lines, clippy::module_name_repetitions)]
-#![allow(dead_code)] // 运行时集成（m4-runtime-integration）随后调用；当前切片由单元测试覆盖。
+#![allow(dead_code)] // 保留给测试与运行时的 crate 内接口；部分 helper 仅测试使用。
 
 use std::collections::{BTreeMap, BTreeSet};
 

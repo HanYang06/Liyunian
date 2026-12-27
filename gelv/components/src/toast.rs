@@ -9,8 +9,7 @@
 //!
 //! 诊断：`Toast::validate()` 对空/仅空白消息返回「Toast 消息不能为空」、空动作标签返回「Toast 动作标签不能
 //! 为空（可访问名称来源）」。`Toast` 不是元素节点、`ToastHostState` 是 `gelv_ui` 共享句柄且无待处理内容读取，
-//! 故空消息无法进入 `Element::validate()` 的静态校验；页面投递前调用 `Toast::validate()`（或在
-//! `gelv_ui` 的 ToastSpec/push 增加校验）——记录为缺口。
+//! 故空消息无法进入 `Element::validate()` 的静态校验；页面投递前调用 `Toast::validate()`（记录为边界）。
 
 use std::rc::Rc;
 

@@ -1,6 +1,6 @@
 //! `gelv-gallery` 应用入口：打开真实窗口运行组件陈列室（独立开发期工具，不接入产品包）。
 //!
-//! 运行：`cargo run -p gelv-gallery -- --profile dark --scale 1.25 --section actions`；
+//! 运行：`cargo run -p gelv-gallery -- --profile dark --scale 125 --section actions`；
 //! `--list` 打印分节与场景矩阵，`--help` 打印用法。
 
 use gelv_gallery::cli::{GalleryCli, help_text, listing_text};

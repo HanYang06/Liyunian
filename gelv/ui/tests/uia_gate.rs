@@ -1,7 +1,7 @@
 //! 真实 Windows UIA 读回冒烟（门禁脚手架，`#[ignore]`）：打开一个带标题/正文/按钮/复选框/文本输入/
 //! 禁用按钮的 `ViewSession` 窗口，运行 `scripts/uia/uia_readback.ps1` 用系统 `UIAutomationClient` 读取 UIA 树、
 //! 执行 Focus/Toggle/Invoke/SetValue，并把 JSON 报告写到 `target/gelv-ui-gate/uia-report.json`；本测试断言
-//! 名称/角色/状态与动作结果，并在缺少尚未合入的语义消费（如 `TextInput` 语义节点）时把待合并项写入摘要而不误报。
+//! 名称/角色/状态与动作结果，读回不到 Edit 节点时把 `text_input_semantics=pending` 记入摘要而不误报。
 //!
 //! 运行（桌面 Windows，需 powershell.exe 的 UIAutomationClient；普通 `cargo test` 自动跳过）：
 //! `cargo test -p gelv-ui --test uia_gate --features test-support --locked -- --ignored --nocapture`

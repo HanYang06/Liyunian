@@ -1,4 +1,4 @@
-//! M5 `Image` 组件（component-api §5.1）：页面级图像展示组件，一对一转发 `gelv_ui::image::ImageView<M>`。
+//! `Image` 组件（component-api §5.1）：页面级图像展示组件，一对一转发 `gelv_ui::image::ImageView<M>`。
 //!
 //! `Image` 不自己实现布局/解码/绘制：`new(source, alt)` / `decorative(source)` 决定信息性或装饰性，
 //! `fit`/`radius`/`width`/`height`/`on_load`/`on_error` 原样转发到低层 `ImageView`；默认 `Cover`、

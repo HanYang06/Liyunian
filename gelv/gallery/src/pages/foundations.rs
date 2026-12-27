@@ -12,7 +12,7 @@ use super::{El, block, caption, page_column, row, row_tight, sample_image_source
 use crate::catalog::COLOR_ROLES;
 use crate::state::{AppState, Msg};
 
-/// 概览（矩阵页）：已合入组件的紧凑总览；四主题 × 四缩放矩阵只截这一页。
+/// 概览（矩阵页）：组件的紧凑总览；四主题 × 四缩放矩阵只截这一页。
 ///
 /// 控件全部为 Sm 档以便在 200% 缩放（有效视口 640×400dp）下也尽量完整呈现；内容若超出则由外层
 /// `ScrollArea` 纵向滚动（滚动条 Hidden，避免截图受滚动条渐隐时机影响）。

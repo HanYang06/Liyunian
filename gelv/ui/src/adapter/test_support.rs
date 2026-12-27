@@ -726,8 +726,8 @@ pub(crate) fn dispatch_step(
             .map_err(|error| UiError::new(format!("派发指针释放失败: {error:#}")))
         }
         InputStep::ImeSetComposition(_) | InputStep::ImeCommit(_) | InputStep::ImeCancel => {
-            // IME 步骤是纯输入表示：运行时尚无文本输入消费者（TextInput/IME 归一化未接入），
-            // 保留真实帧刷新以维持脚本节拍，但不假装已消费。
+            // IME 步骤是纯输入表示：输入脚本不模拟平台 IME 组合事件（真实 IME 经 ViewRoot 的
+            // EntityInputHandler/WM_CHAR 路径），保留真实帧刷新以维持脚本节拍，但不假装已消费。
             any.update(cx, |_, window, _| {
                 window.refresh();
                 false
@@ -786,7 +786,7 @@ pub(crate) struct ViewRunReportRaw<S> {
     pub(crate) steps: Vec<ViewStepReportRaw>,
 }
 
-/// 跑一次视图宿主真实窗口会话（最小垂直切片）：与 `ViewHost::run` 共用 `RuntimeCore`、`ViewRoot`
+/// 跑一次视图宿主真实窗口会话（轻量驱动）：与 `ViewHost::run` 共用 `RuntimeCore`、`ViewRoot`
 /// 与消息唤醒泵，但由测试驱动脚本（发消息、真实输入、推进时钟、截图、关闭窗口）。一个测试二进制
 /// 只能调用一次（`application().run` 不重入）。
 pub(crate) fn run_view_script<S: 'static, M: Clone + Send + 'static>(

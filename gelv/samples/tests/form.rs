@@ -6,8 +6,8 @@
 //!    键盘 Tab 到「保存」并 Enter 提交进入加载（保存中按钮 busy、字段禁用、重复提交被忽略）；异步 `Msg::Saved` 完成 →
 //!    成功 Toast（动作「撤销」点击 → 撤销恢复保存前开关 → Toast 以 ActionTriggered 移除）；第二次保存后点关闭按钮 →
 //!    Toast 以 Dismissed 移除；`Msg::SaveFailed` → 危险 Toast；`Msg::Reset` 恢复默认。
-//! Select 的展开列表（Listbox 交互）依赖尚未合入的浮层内容交互 hook，本测试通过 `Msg::DigestChanged` 模拟页面已收到
-//! 选择结果（页面 update 写回值并关闭列表），不展开真实下拉；展开行为待 m4-overlays-content 合入后另补。
+//! 本测试通过 `Msg::DigestChanged` 模拟页面已收到 Select 的选择结果（页面 update 写回值并关闭列表），
+//! 不展开真实下拉；Select 展开列表的指针/键盘选择由 `gelv-components` 的 `component_behavior_select*` 测试覆盖。
 //! 一个测试二进制只能创建一个真实窗口会话：真实窗口测试单独一个 #[test]；CPU 测试不用窗口。
 
 #![allow(
@@ -288,7 +288,7 @@ fn form_page_real_window_input_validation_loading_submit_and_toast() {
         "输入后名称错误文本消失"
     );
 
-    // 4) 摘要频率：由页面消息模拟已选定（Select 展开列表待浮层内容 hook；见测试文件头）。
+    // 4) 摘要频率：由页面消息模拟已选定（Select 展开列表由组件行为测试覆盖；见测试文件头）。
     session.sender().send(Msg::DigestChanged(Digest::Daily));
     let _ = session.capture().expect("摘要频率选择后捕获");
     assert_eq!(session.state().digest, Some(Digest::Daily));

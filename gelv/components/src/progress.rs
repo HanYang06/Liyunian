@@ -58,7 +58,7 @@ impl Progress {
         self
     }
 
-    /// 设置不定模式（忽略 `value`；静态显示约 1/3 的强调段，循环动画待动效运行时接点）。
+    /// 设置不定模式（忽略 `value`；静态显示约 1/3 的强调段，运行时按 `ProgressLoop` 相位滑动强调段）。
     #[must_use]
     pub fn indeterminate(mut self, indeterminate: bool) -> Self {
         self.indeterminate = indeterminate;

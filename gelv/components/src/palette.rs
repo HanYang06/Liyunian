@@ -133,7 +133,7 @@ pub(crate) fn control_palette(
         }
     }
 }
-/// 静态忙态指示（批 4 `Spinner` 之前的静态表达）：图标槽大小的居中圆点，装饰性隐藏，不旋转图标。
+/// 静态忙态指示：图标槽大小的居中圆点，装饰性隐藏，不旋转图标。
 #[must_use]
 pub(crate) fn busy_indicator<M: Clone + 'static>(icon: IconSize, tone: TextTone) -> Element<M> {
     let dot = gelv_ui::Box::new()

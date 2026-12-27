@@ -1,6 +1,6 @@
 //! 确定性测试环境（`test-support` 特性）：真实窗口截图与几何、统一输入脚本、驻留测量入口。
 //!
-//! 只在测试、示例与后续陈列室启用（`test-support` 特性不在默认构建里）。这里的公开类型
+//! 只在测试与示例（含陈列室基线测试）启用（`test-support` 特性不在默认构建里）。这里的公开类型
 //! 全部是平台无关的值对象；GPUI 的窗口、图像读回与事件派发封在私有适配层里。
 //!
 //! 用法要点：
@@ -1114,11 +1114,11 @@ pub enum InputStep {
         /// 纵坐标（dp）。
         y: f64,
     },
-    /// IME 组字更新（preedit 文本）；运行时尚无文本输入消费者，派发为显式 no-op（handled=false）。
+    /// IME 组字更新（preedit 文本）；输入脚本不模拟平台 IME 事件，派发为显式 no-op（handled=false）；真实 IME 走适配层 `EntityInputHandler`。
     ImeSetComposition(String),
-    /// IME 提交文本；运行时尚无文本输入消费者，派发为显式 no-op（handled=false）。
+    /// IME 提交文本；输入脚本不模拟平台 IME 事件，派发为显式 no-op（handled=false）；真实 IME 走适配层 `EntityInputHandler`。
     ImeCommit(String),
-    /// IME 取消组字；运行时尚无文本输入消费者，派发为显式 no-op（handled=false）。
+    /// IME 取消组字；输入脚本不模拟平台 IME 事件，派发为显式 no-op（handled=false）；真实 IME 走适配层 `EntityInputHandler`。
     ImeCancel,
 }
 
@@ -1184,21 +1184,21 @@ impl InputScript {
         self
     }
 
-    /// 追加一个 IME 组字更新步骤（纯输入表示；当前运行时为 no-op）。
+    /// 追加一个 IME 组字更新步骤（纯输入表示；输入脚本派发为显式 no-op）。
     #[must_use]
     pub fn ime_set_composition(mut self, text: impl Into<String>) -> Self {
         self.steps.push(InputStep::ImeSetComposition(text.into()));
         self
     }
 
-    /// 追加一个 IME 提交步骤（纯输入表示；当前运行时为 no-op）。
+    /// 追加一个 IME 提交步骤（纯输入表示；输入脚本派发为显式 no-op）。
     #[must_use]
     pub fn ime_commit(mut self, text: impl Into<String>) -> Self {
         self.steps.push(InputStep::ImeCommit(text.into()));
         self
     }
 
-    /// 追加一个 IME 取消组字步骤（纯输入表示；当前运行时为 no-op）。
+    /// 追加一个 IME 取消组字步骤（纯输入表示；输入脚本派发为显式 no-op）。
     #[must_use]
     pub fn ime_cancel(mut self) -> Self {
         self.steps.push(InputStep::ImeCancel);
@@ -1309,14 +1309,14 @@ pub fn run_hold(
     })
 }
 
-// ===== 视图宿主（`ViewHost`）真实窗口测试脚本（最小版；完整 `ViewSession` 由 m4-testing-extension 冻结） =====
+// ===== 视图宿主（`ViewHost`）真实窗口测试脚本（轻量版；完整会话见 `ViewSession`） =====
 
 /// 视图宿主测试脚本的一步。
 ///
-/// 这是 m4-host-runtime 最小垂直切片的真实窗口驱动程序：[`run_view_script`] 与 `ViewHost::run`
+/// 这是 [`run_view_script`] 的真实窗口驱动步骤：[`run_view_script`] 与 `ViewHost::run`
 /// 共用同一 `RuntimeCore`/`ViewRoot`/消息唤醒泵，只把“发消息、真实输入、推进时钟、截图、关闭窗口”
-/// 写成脚本由测试驱动。完整的 `ViewSession`/`ViewCapture`/`ViewGeometry` 与 `InputStep` 扩展由
-/// 后续 `m4-testing-extension` 任务按契约冻结，本类型不与它们同名，避免抢占冻结签名。
+/// 写成脚本由测试驱动。需要多次脚本/捕获/几何读回的完整会话使用 `ViewSession`。
+
 #[derive(Clone, Debug)]
 pub enum ViewRunStep<M> {
     /// 在 UI 线程经 `MessageSender::send` 投递一条消息。
@@ -1390,9 +1390,9 @@ pub struct ViewRunReport<S> {
     pub steps: Vec<ViewRunStepReport>,
 }
 
-/// 跑一次 `ViewHost` 真实窗口测试脚本（最小垂直切片；一个测试二进制只能调用一次）。
+/// 跑一次 `ViewHost` 真实窗口测试脚本（轻量驱动；一个测试二进制只能调用一次）。
 ///
-/// 会话与 `ViewHost::run` 共用 `RuntimeCore`、`ViewRoot`（Box/Text 绘制、焦点/键盘/指针模型入口）
+/// 会话与 `ViewHost::run` 共用 `RuntimeCore`、`ViewRoot`（基础绘制与焦点/键盘/指针模型入口）
 /// 与 `MessageSender` 唤醒泵；窗口固定 1280×800 逻辑视口，测试显式注入主题、有效 `UiScale`、
 /// `ReducedMotion` 与 `ManualClock`。脚本在 UI 线程逐步驱动：消息经真实 `MessageSender` 入队并
 /// 由唤醒泵请求帧，输入走真实 GPUI 分发路径，`WaitIdle` 不主动刷新窗口（空闲 0 帧可信）。
@@ -1464,14 +1464,14 @@ pub fn run_view_script<S: 'static, M: Clone + Send + 'static>(
         steps,
     })
 }
-// ===== ViewSession / ViewGeometry / ViewCapture（真实窗口 + 运行时最小闭环） =====
+// ===== ViewSession / ViewGeometry / ViewCapture（真实窗口 + 运行时闭环） =====
 
 /// 视图元素几何节点的类别。
 ///
 /// `Box` 覆盖 Box 元素以及布局/交互原语（HStack/VStack/Grid/Spacer/Adaptive/SplitPane、Pressable、
 /// FocusScope 与透明语义包装下的被包装元素）；`Text` 是排版文本叶或 Text 根；`Divider` 是 SplitPane
-/// 的合成视觉分隔条（非元素子项，但运行时为其登记独立身份）。枚举标 `#[non_exhaustive]`，后续节点类别
-/// （滚动/虚拟列表项等）接入时追加。
+/// 的合成视觉分隔条（非元素子项，但运行时为其登记独立身份）。`Image`/`Icon`/`Scroll` 已有对应变体；
+/// 虚拟列表实现项按 Box 节点与 `/@<id>` 路径报告。枚举标 `#[non_exhaustive]`。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ViewNodeKind {
@@ -1498,7 +1498,7 @@ pub enum ViewNodeKind {
 /// - `Adaptive` 只报告选中方案的子树，路径使用该方案在 Adaptive 子项中的声明序号（未选方案不出现）；
 /// - `SplitPane` 两个窗格为 "/0"、"/1"，合成视觉分隔条为 `<SplitPane 路径>#divider`（如 "/2#divider"，
 ///   与运行时身份表/语义记录中的分隔条键一致）；
-/// - 列表项稳定 key 段在虚拟列表运行时接入后扩展（当前未挂载）。
+/// - 虚拟列表实现项追加 `/@<id>` 稳定段（如 "/0/@7"），与运行时身份/焦点/语义路径一致。
 ///
 /// 节点按先序（根 → 子项声明顺序；交互节点的内容紧随其交互父节点）排列，同一路径唯一。Text 根按
 /// `TextLayout.size` 与首行基线报告；布局中的 Text 叶按 lowering 后的 laid 盒（内容框、基线、clip、
@@ -1829,7 +1829,7 @@ pub struct ViewScriptReport {
     pub frames: u64,
 }
 
-/// 真实窗口视图会话（ViewHost 运行时最小闭环的确定性测试入口；仅 test-support）。
+/// 真实窗口视图会话（`ViewHost` 运行时闭环的确定性测试入口；仅 test-support）。
 ///
 /// 会话在一个独立 UI 线程上运行与 ViewHost::run 相同的 RuntimeCore/ViewRoot/消息唤醒泵，
 /// 测试线程经通道驱动多次 run_script/advance_clock/capture；窗口固定 1280×800 逻辑视口，
@@ -1899,8 +1899,8 @@ impl<S: Clone + Send + 'static, M: Clone + Send + 'static> ViewSession<S, M> {
     }
 
     /// 以真实窗口输入路径派发脚本（按键/点击/滚轮/指针移动/悬停/按下/释放/IME）；每步后等待运行时
-    /// 空闲并记录帧数。IME 步骤当前为显式 no-op（handled=false，等待文本输入接线）；实际事件
-    /// 派发与既有 run_input_script 共用同一真实路径。
+    /// 空闲并记录帧数。IME 步骤是显式 no-op（handled=false；输入脚本不模拟平台 IME 事件，真实 IME 走
+    /// 适配层 `EntityInputHandler`）；实际事件派发与既有 run_input_script 共用同一真实路径。
     ///
     /// # Errors
     ///
@@ -1917,8 +1917,8 @@ impl<S: Clone + Send + 'static, M: Clone + Send + 'static> ViewSession<S, M> {
         Ok(report)
     }
 
-    /// 推进注入的 ManualClock 并让运行时处理到期工作（消息、可用时的 next_deadline）；不真实等待。
-    /// 当前最小运行时没有到期过渡/计时器（next_deadline 恒 None），因此空闲时不产生帧。
+    /// 推进注入的 ManualClock 并让运行时处理到期工作（消息与 `next_deadline` 到期项）；不真实等待。
+    /// 空闲且无到期工作时（`next_deadline` 为 `None` 且无消息）不产生帧。
     ///
     /// # Errors
     ///
@@ -1947,7 +1947,7 @@ impl<S: Clone + Send + 'static, M: Clone + Send + 'static> ViewSession<S, M> {
     /// 在 UI 线程派发一条语义动作请求（与真实窗口 AccessKit/UIA 动作同一个入口：
     /// `RuntimeCore::dispatch_semantic_action` → 语义树校验 → 与指针/键盘相同的命令路径）。
     /// 返回 `Handled`（激活消息已入队/焦点已变化，并已等待下一帧稳定）或 `Rejected`（不可达/inert/
-    /// 禁用/未声明动作/非法值/当前待接线命令），随后更新 `state()`；下一次 `capture().semantics` 反映
+    /// 禁用/未声明动作/非法值/当前未支持的命令，例如滑块数值/步进），随后更新 `state()`；下一次 `capture().semantics` 反映
     /// 新的语义快照。请求目标使用语义 `NodeId`（见 `Snapshot::nodes()`）。
     ///
     /// # Errors

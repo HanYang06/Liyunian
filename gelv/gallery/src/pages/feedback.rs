@@ -1,4 +1,4 @@
-//! 反馈分节（批 4）：Spinner、Progress、Tooltip、Popover、Menu、Dialog 与 ToastHost。
+//! 反馈分节：Spinner、Progress、Tooltip、Popover、Menu、Dialog 与 ToastHost。
 //!
 //! 浮层（Popover/Menu/Dialog）的 `open` 由父层状态持有：触发器 `on_press` 写回 true，运行时按唯一
 //! 关闭协议经 `on_open_change` 发回 false；Toast 经共享 `ToastHostState` 投递、ToastHost 订阅显示。

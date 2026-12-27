@@ -28,7 +28,7 @@ pub(crate) const TEXT_FIELD_WRONG_STATE: &str =
 /// 回调转发给内部 `TextInput`（on_change/on_submit/on_focus/on_blur）；清除动作是字段自己的 `Pressable`
 /// （名称「清除输入」），点击用 `replace_text_with_history("")` 清空并发一次 `on_change`（需要设置 on_change；
 /// `TextInput` 自身只在输入命令改变文本时发 on_change，程序化清空不重复发；文本运行时接线后需核对次数）。
-/// 标签点击聚焦控件与 `show_label(false)` 的可访问名称来源依赖文本输入/焦点运行时接线（见过程记录缺口）。
+/// 标签点击聚焦控件与 `show_label(false)` 的可访问名称来源由文本输入/焦点运行时接线实现（标签行 `focus_text_input`、输入显式 `name(label)`）。
 #[allow(clippy::struct_excessive_bools)] // 字段契约的布尔属性（checked/indeterminate/disabled/invalid 等）逐个映射。
 pub struct TextField<M: Clone + 'static> {
     label: String,
