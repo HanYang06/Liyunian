@@ -4,11 +4,11 @@
 
 # gelv-samples
 
-格律 M6 的薄集成样例（engineering-foundation.md §4.5 规划五个；当前 crate 已合入 `form`/`editor`/`workspace`/`confirm` 四个，`samples::mail` 在途，由 `task/m6-sample-mail` 负责）：
+格律 M6 的五个薄集成样例（engineering-foundation.md §4.5）：当前 crate 已合入 `form`/`editor`/`workspace`/`confirm`/`mail` 五个。
 
 | 样例 | 模块 | 状态 | 验证 |
 | --- | --- | --- | --- |
-| 邮箱式多栏 + 虚拟列表 | `samples::mail` | 在途（未合入本分支，未验收） | 滚动、选中、键盘、浮层 |
+| 邮箱式多栏 + 10k 虚拟列表 | `samples::mail` | 已交付 | 10k 虚拟滚动、选中、键盘（方向键/End/Home）、Menu/Toast |
 | 工作区三栏与面板 | `samples::workspace` | 已交付 | SplitPane/Adaptive 三栏、面板切换（ListRow/Tabs）、ScrollArea/Button/IconButton、四主题与 100–200% 缩放 |
 | 设置/表单页 | `samples::form` | 已交付 | 输入、校验、加载与提交（TextField/TextArea/Select/RadioGroup/Checkbox/Switch/Button + 错误/加载/Toast；真实窗口 `tests/form.rs`） |
 | 删除确认模态流 | `samples::confirm` | 已交付 | 焦点陷阱、归还与危险操作 |
@@ -93,3 +93,46 @@ Menu 触发器 → `删除…` Dialog 触发器，**破坏性动作放最后**�
   随之可用。既有焦点纯模型单测见 `cargo test -p gelv-ui --lib focus`。
 - **运行：** `cargo test -p gelv-samples --test confirm -j 4 -- --test-threads=1`（真实窗口；单测约 34s，仅
   必要定向验证时单跑）。过程记录见 [docs/notes/2026-12-27-sample-confirm.md](../../docs/notes/2026-12-27-sample-confirm.md)。
+
+## samples::mail（邮箱式多栏 + 10k 虚拟列表，task-78）
+
+`src/samples/mail.rs` 是邮箱/收件箱式三栏薄页面（只组合公开组件/原语；不引入业务存储、网络或邮件协议）：
+
+- **布局与内容：** 根 `Surface::flat` → 纵向标题/三栏 HStack（`gap space.4`）→ `ToastHost`；左栏文件夹导航
+  `Surface::raised` 固定 `space.10` 宽（96dp），`ListRow` 收件箱(10,000 封)/已发送(12 封)/归档(24 封)，显示未读数、
+  选中态与 `on_press`；中栏 `Surface::raised` 权重 2，内含 `VirtualList<u32, MailMsg>`（10,000 项、固定行高
+  `space.10` = 96dp、`overscan(4)`、稳定 key = 索引、`selected_key` 同步选中行、行 = `ListRow` 标题/发件人+摘要/
+  时间/未读 `Badge::accent("未读")`/选中态/`on_press(MailMsg::Select(index))`）；右栏 `Surface::raised` 权重 3
+  阅读栏（主题、未读 Badge、发件人、时间、分隔线、正文；未选提示），工具栏「回复」`Button` 与「更多操作」
+  `Menu`（`focus_content(true)`，roving 面板嵌套在 Popup 内容根 FocusScope；条目 标为未读 / 归档 / 分隔条 /
+  删除（危险动作最后）；`Bottom/End`，Esc/外部点击关闭并归还触发器）。
+- **状态/消息（可发送 Clone 状态，`ToastHostState` 放线程本地）：** `MailFolder::{Inbox,Sent,Archive}`、
+  `mail_count`（10,000 / 12 / 24）、`mail_record(folder, index) -> MailRecord`（确定性生成，同文件夹主题唯一；
+  未读键基址按 0 / 10,000 / 20,000 分配，10k 收件箱索引不会与已发送/归档碰撞）、
+  `MailAction::{MarkUnread,Archive,Delete}`、`MailMsg::{Folder,Select,Reply,MenuOpen,MenuDismiss,MenuSelected,ToastRemoved}`、
+  `MailState { folder, selected, unread: BTreeSet<u32>, list: VirtualListState<u32>, menu_open, log }`、
+  `MailState::new()/default()/unread_count(folder)/selected_mail()`、`view(&MailState)`、`update(&mut MailState, MailMsg)`、
+  `toast_host()`/`reset_toasts()`。`update` 纯状态机：切文件夹重置选中/活动键/滚动到顶部；选择邮件标记已读
+  （越界忽略）；回复/菜单动作（标为未读重新入未读集合、归档成功 Toast、删除危险 Toast 可关闭）与关闭协议日志
+  （`folder:*`/`select:*`/`reply`/`menu:open`/`menu:dismiss:*`/`menu:<action>:<index>`/`toast:removed:<id>:<reason>`）。
+- **CPU 测试：** `src/samples/mail.rs` 的 `#[cfg(test)] mod tests`：`mail_state_machine_folders_selection_actions_and_views_validate`
+  （10k 收件箱初始未读 10,000、未读键跨文件夹唯一、10,000 个主题互不重复、末项 `Select(9_999)` 标已读与
+  `selected_key` 同步、越界 `Select(10_000)` 忽略、文件夹切换重置、归档选择/回复/菜单动作/关闭协议、未选中忽略、
+  三文件夹视图静态校验、ToastRemoved 日志）。
+- **真实窗口测试：** `tests/mail.rs` 单测 `mail_sample_three_columns_virtual_list_scroll_selection_keyboard_and_menu_overlay`
+  （Light + UiScale::ONE + ReducedMotion::Reduced + ManualClock；单次会话）：初始三栏语义（侧栏三个 `ListItem`、
+  `List` 容器 `Collection::container(10_000)`、`item_count() == 10_000`、首帧只实现可见窗口 ± overscan 且语义
+  `ListItem` 恰为侧栏 3 个 + 实现窗口、阅读栏提示）、三栏几何（列表列在侧栏右、标题在侧栏内）；
+  点击第 1 封 → 选中/已读（未读 9,999）/`selected_key`/阅读栏主题/`selected=true`；键盘 ↓ 移动活动项到第 2 行 → Enter 打开
+  （选中 2、未读 9,998）；滚轮 300dp → `list.scroll_state().offset().y` 前进、仅实现可见窗口（实现区间长度 < 60）、
+  选中行仍固定实现；键盘 End → 活动项 9,999、实现窗口贴底 `.end == 10_000` 且起点 > 9,000、末项 `ListItem` 语义集合 =
+  `Collection::item(10_000, 9_999)` → Enter 打开末项（选中 9,999、未读 9,997、阅读栏主题）→ Home 回顶（活动项 0、
+  偏移 0、实现窗口从 0 起）→ Enter 打开首项（未读 9,996）→ ↓↓ Enter 回到第 2 封；Tab 到「更多操作」Enter 开 Menu
+  （`ViewGeometry::overlays` 出现宿主条目）→ ↓ 落「归档」Enter（`menu:archive:2`、Toast `toast-item:1`、焦点归还触发器）→
+  Enter 再开 → Esc 关（`menu:dismiss:escape`）；点击侧栏「归档」切换（`Collection::container(24)`、选中清空、`folder:归档`）→
+  点击归档第 0 封（选中 0、未读 23、阅读栏主题、Toast 仍在栈）。
+- **限制：** 样例是薄演示（确定性生成邮件、不发真实网络/存储；归档/删除只记日志并弹 Toast，不实际从列表移除；
+  10k 规模只用于收件箱，已发送 12 / 归档 24 保留小文件夹便于切换验证；真实窗口测试覆盖收件箱（点击/键盘/End/Home/
+  滚轮/菜单）与归档切换，未单独覆盖 Sent 的真实窗口切换与四主题×缩放矩阵（workspace/editor 覆盖）；真实窗口测试
+  受资源治理约束按单次串行运行，由 lead 收口复跑）。过程记录见
+  [docs/notes/2026-12-27-sample-mail.md](../../docs/notes/2026-12-27-sample-mail.md)。

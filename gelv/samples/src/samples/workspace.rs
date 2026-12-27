@@ -702,7 +702,7 @@ mod tests {
         assert!(state.log.is_empty());
         assert!(view(&state).validate().is_ok(), "默认视图静态校验");
         assert!(
-            workspace_adaptive(&state).validate().is_ok(),
+            Element::from(workspace_adaptive(&state)).validate().is_ok(),
             "自适应节点三方案静态校验"
         );
 
@@ -754,7 +754,7 @@ mod tests {
             update(&mut state, WorkspaceMsg::Panel(panel));
             assert!(view(&state).validate().is_ok(), "{panel:?} 视图校验");
             assert!(
-                workspace_adaptive(&state).validate().is_ok(),
+                Element::from(workspace_adaptive(&state)).validate().is_ok(),
                 "{panel:?} 自适应校验"
             );
         }
