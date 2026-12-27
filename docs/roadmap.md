@@ -18,7 +18,7 @@
 
 还缺的：
 
-- **M4 进行中（2026-12-27 恢复后，结果导向并行推进）**：已合入 main：元素树 `Element<M>`（f1e0757）、图像资源核心（2f9a4a6）与受限静态 SVG 子集（59cf4ef）、焦点/键盘/指针纯模型（d4dcfc2）、排版集成（c1fba28）、滚动与虚拟化纯模型（e16f4c6）、布局原语与 AccessibleName（75f5fe2）、视图宿主最小闭环 `ViewHost`/`MessageSender`（399502a）、交互原语与语义附着（40b80c6）、运行时布局接入（163cfa2）。进行中/待接：运行时 interaction 命中/命令/状态层/焦点环接入（`m4-runtime-interaction`）、`ScrollArea`/ScrollNode 与滚动接线、文本输入接线（模型合并中）与适配层 IME/光标绘制、浮层模型（合并中）与浮层接线、图像节点与适配层绘制、语义树运行时构建与 AccessKit/UIA 桥、测试扩展 `ViewSession`/`ViewGeometry`/`ViewCapture`、release 性能预算冻结与 M4 fixtures 验收；之后 M5/M6。
+- **M4 收尾中（2026-12-27 恢复后，结果导向并行推进）**：已合入 main：元素树 `Element<M>`、图像资源核心+受限 SVG、焦点/键盘/指针纯模型、排版集成、滚动模型+`ScrollArea`/ScrollNode、布局原语+`AccessibleName`、`ViewHost`/`MessageSender` 最小闭环+运行时布局接入、交互原语+语义附着、测试扩展 `ViewSession`/`ViewGeometry`/`ViewCapture`、语义树运行时构建+AccessKit/UIA 桥、文本输入模型+适配层辅助+叠加 helper、浮层模型+接线 A（纯逻辑与绘制模块）、图像节点+适配层绘制、M4 fixtures；快照 `1a17dd6` 的批量四项检查全绿（788 passed）。进行中：运行时 interaction 挂载/命中/命令/状态层/焦点环/SplitPane 交互（`m4-runtime-interaction`，分支 `28b113c` 待审）、滚动/浮层/文本输入/图像的运行时 B 接线、图标管线（M5 前置）。待做：`ViewGeometry` 扩展到布局/交互节点与语义快照、release 性能预算冻结、M4 最终验收（verifier 独立验收+人工门禁清单：Narrator/真实中文 IME 等）、之后 M5/M6。
 - **M5–M6 还没开始**：内核组件与陈列室、集成样例。
 - **开源协议与版权声明还没定**（需要项目作者拍板）。
 - **rust-analyzer 人工核对还没做**（tokens.md §9 第 8 条）。
