@@ -599,7 +599,7 @@ pub struct States {
     pub invalid: bool,
     /// 模态（只有 Dialog 可以；决定可访问范围，见模块文档）。
     pub modal: bool,
-    /// 只读（文本输入框；SetValue 被拒绝）。
+    /// 只读（文本输入框与组合框；SetValue 被拒绝；组合框的只读由组件保证不打开/不改变）。
     pub read_only: bool,
     /// 忙碌（加载中；名称不因 spinner 隐藏）。
     pub busy: bool,
@@ -1797,7 +1797,12 @@ fn unsupported_state(role: Role, states: &States) -> Option<&'static str> {
     {
         return Some("expanded");
     }
-    if states.read_only && !matches!(role, Role::TextInput | Role::MultilineTextInput) {
+    if states.read_only
+        && !matches!(
+            role,
+            Role::TextInput | Role::MultilineTextInput | Role::ComboBox
+        )
+    {
         return Some("read-only");
     }
     if states.multiselectable && !matches!(role, Role::List | Role::ListBox) {

@@ -38,7 +38,11 @@
 //! （m4-overlays-content）、Spinner/Progress 动画与进度语义、Toast 空消息静态校验等接点见
 //! `docs/notes/2026-12-27-components-batch4.md` 与 README 限制。
 //!
-//! 不在本批：`Select`/`SelectOption`（批 4b，依赖 VirtualList 与浮层内容接线）。
+//! 批 4b 输入（本批）：`Select<V, M>`/`SelectOption<V>`（字段框架 + ComboBox 触发控件 + Popup 内 Listbox 契约：活动项/选中项、
+//! roving 方向键/Home/End/Enter/Space/typeahead、禁用跳过、同值不重复发 on_change；真实窗口展开行为待 m4-overlays-content 的
+//! 浮层内容交互挂载，见 `docs/notes/2026-12-27-components-select.md`）。
+//!
+//! 不在本批：`VirtualList` 组件壳（批 3b）与浮层内容交互 hook（m4-overlays-content）。
 
 #![warn(missing_docs)]
 #![allow(clippy::doc_markdown)]
@@ -59,6 +63,7 @@ mod palette;
 mod popover;
 mod progress;
 mod radio_group;
+mod select;
 mod spinner;
 mod surface;
 mod switch;
@@ -94,6 +99,7 @@ pub use crate::menu::{Menu, MenuEntry, MenuItem};
 pub use crate::popover::Popover;
 pub use crate::progress::Progress;
 pub use crate::radio_group::{RadioGroup, RadioGroupDirection, RadioOption};
+pub use crate::select::{Select, SelectOption};
 pub use crate::spinner::{Spinner, StatusTone};
 pub use crate::surface::Surface;
 pub use crate::switch::Switch;

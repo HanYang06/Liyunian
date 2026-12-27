@@ -1962,6 +1962,28 @@ fn locate_element<'a, M: Clone + 'static>(
     if let Some(wrapper) = any.downcast_ref::<SemanticWrapperNode<M>>() {
         return locate_element(wrapper.inner(), rest, prefix, key_prefix, targets);
     }
+    // 浮层触发者：lowering 把 Popup/Tooltip 的触发者放在同一 Box 槽位并追加 `Content` 步（见
+    // RuntimeHook::lower_overlay_trigger）；定位/激活触发者按键时按同一访问步下降到触发者元素。
+    if let Some(popup) = any.downcast_ref::<PopupNode<M>>() {
+        let (step, tail) = rest.split_first()?;
+        if !matches!(step, LowerStep::Content) {
+            return None;
+        }
+        prefix.push(LowerStep::Content);
+        let found = locate_element(popup.trigger(), tail, prefix, targets);
+        prefix.pop();
+        return found;
+    }
+    if let Some(tooltip) = any.downcast_ref::<TooltipNode<M>>() {
+        let (step, tail) = rest.split_first()?;
+        if !matches!(step, LowerStep::Content) {
+            return None;
+        }
+        prefix.push(LowerStep::Content);
+        let found = locate_element(tooltip.trigger(), tail, prefix, targets);
+        prefix.pop();
+        return found;
+    }
     let (step, tail) = rest.split_first()?;
     if let LowerStep::Child(index) = step {
         let child = node.children().get(*index)?;
