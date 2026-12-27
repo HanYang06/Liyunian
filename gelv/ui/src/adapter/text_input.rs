@@ -324,6 +324,53 @@ pub(crate) fn byte_to_utf16_offset(text: &str, byte: usize) -> usize {
     units
 }
 
+/// 文本输入叠加绘制帧（物理像素）：文本本身由 `TextLayout` 绘制，本结构给出光标/选区/组字下划线与候选框锚定的矩形与语义颜色。
+///
+/// 由运行时/view 的挂接层在每帧把 `text_input_wiring::{CaretGeometry, SelectionRect, composition_geometry}` 的 dp 几何与显示状态
+/// 转成 `CaretVisual`/`LineBandVisual` 后调用；隐藏光标（失焦/闪烁熄灭）、空选区、未组字时对应字段为 `None`/空；
+/// 候选框只在活动组字（`composition_bands` 非空且光标可见）时给出。颜色全部来自主题 token（`text_input_colors`）。
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct TextInputOverlay {
+    /// 语义颜色集合（文本/光标/选区/占位/禁用/invalid/组字下划线）。
+    pub(crate) colors: TextInputColors,
+    /// 光标矩形（1 物理像素竖线）；光标不可见或未聚焦时为 `None`。
+    pub(crate) caret: Option<PaintRect>,
+    /// 选区逐行高亮矩形（物理像素）；无选区时为空。
+    pub(crate) selection: Vec<PaintRect>,
+    /// 活动 preedit 的逐行下划线矩形（物理像素）；未组字时为空。
+    pub(crate) composition_underline: Vec<PaintRect>,
+    /// IME 候选框锚定矩形（物理像素）；仅在组字且光标可见时给出。
+    pub(crate) candidate: Option<PaintRect>,
+}
+
+/// 由光标/选区/组字行带与语义颜色生成一帧叠加绘制几何（纯 CPU；GPUI 绘制在 view 挂接层按本结构叠画）。
+#[must_use]
+pub(crate) fn text_input_overlay(
+    theme: &Theme,
+    caret: Option<&CaretVisual>,
+    selection_bands: &[LineBandVisual],
+    composition_bands: &[LineBandVisual],
+    origin: (f64, f64),
+    ui_scale: UiScale,
+) -> TextInputOverlay {
+    let colors = text_input_colors(theme);
+    let caret_rect = caret.and_then(|caret| caret_rect(caret, origin, ui_scale));
+    let selection = selection_rects(selection_bands, origin, ui_scale);
+    let composition_underline = underline_rects(composition_bands, origin, ui_scale, 1.0);
+    let candidate = if composition_bands.is_empty() {
+        None
+    } else {
+        caret_rect.as_ref().map(candidate_box)
+    };
+    TextInputOverlay {
+        colors,
+        caret: caret_rect,
+        selection,
+        composition_underline,
+        candidate,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::assert_is_empty)]
@@ -452,6 +499,111 @@ mod tests {
         assert_eq!(utf16_offset_to_byte(empty, 0), 0);
         assert_eq!(utf16_offset_to_byte(empty, 5), 0);
         assert_eq!(byte_to_utf16_offset(empty, 0), 0);
+    }
+
+    #[test]
+    fn overlay_combines_caret_selection_composition_and_candidate_with_tokens() {
+        use gelv_theme::{ThemeBundle, ThemeProfile};
+        use gelv_token::{CssAdapter, KvAdapter};
+
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes");
+        let adapter: std::sync::Arc<dyn KvAdapter> = std::sync::Arc::new(CssAdapter);
+        let bundle = ThemeBundle::from_theme_dir(dir, &adapter);
+        let theme = Theme::prepare(&bundle, ThemeProfile::Light).expect("主题");
+        let caret = CaretVisual {
+            x: 10.0,
+            top: 0.0,
+            height: 20.0,
+            visible: true,
+        };
+        let selection = [LineBandVisual {
+            line: 0,
+            x: 0.0,
+            top: 0.0,
+            width: 30.0,
+            height: 20.0,
+        }];
+        let composition = [LineBandVisual {
+            line: 0,
+            x: 0.0,
+            top: 0.0,
+            width: 16.0,
+            height: 20.0,
+        }];
+        let overlay = text_input_overlay(
+            &theme,
+            Some(&caret),
+            &selection,
+            &composition,
+            (100.0, 50.0),
+            scale(2.0),
+        );
+        assert_eq!(
+            overlay.caret,
+            Some(PaintRect {
+                x: 220.0,
+                y: 100.0,
+                width: 1.0,
+                height: 40.0
+            })
+        );
+        assert_eq!(
+            overlay.selection,
+            vec![PaintRect {
+                x: 200.0,
+                y: 100.0,
+                width: 60.0,
+                height: 40.0
+            }]
+        );
+        assert_eq!(overlay.composition_underline.len(), 1);
+        assert_eq!(overlay.composition_underline[0].height, 1.0);
+        assert_eq!(overlay.composition_underline[0].y, 139.0, "下划线贴行底");
+        let candidate = overlay.candidate.expect("组字时有候选框锚点");
+        assert_eq!(
+            candidate,
+            PaintRect {
+                x: 220.0,
+                y: 142.0,
+                width: 2.0,
+                height: 40.0
+            }
+        );
+        // 颜色来自语义 token：文本与光标同色、占位/禁用同色、invalid 用 danger。
+        let colors = &overlay.colors;
+        assert_eq!(colors.caret, colors.text);
+        assert_eq!(colors.placeholder, colors.disabled);
+        assert_eq!(
+            colors.selection_background,
+            color::resolve(theme.snapshot(), tokens::SELECTION_BACKGROUND)
+        );
+        assert_eq!(
+            colors.invalid,
+            color::resolve(theme.snapshot(), tokens::DANGER_DEFAULT)
+        );
+        // 无组字：无候选框、无下划线；不可见光标：caret/candidate 均 None。
+        let idle = text_input_overlay(
+            &theme,
+            Some(&CaretVisual {
+                visible: false,
+                ..caret
+            }),
+            &[],
+            &[],
+            (0.0, 0.0),
+            scale(1.0),
+        );
+        assert!(idle.caret.is_none());
+        assert!(idle.selection.is_empty());
+        assert!(idle.composition_underline.is_empty());
+        assert!(idle.candidate.is_none());
+        let composing_hidden =
+            text_input_overlay(&theme, None, &[], &composition, (0.0, 0.0), scale(1.0));
+        assert!(
+            composing_hidden.candidate.is_none(),
+            "光标不可见不锚定候选框"
+        );
+        assert_eq!(composing_hidden.composition_underline.len(), 1);
     }
 
     #[test]
