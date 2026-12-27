@@ -239,7 +239,7 @@ default / hover / pressed / focus-visible / disabled / selected / loading / inva
 - 解剖：面板是 `FocusScope`（`Role::Menu`、`semantic_id("menu")`、`roving(RovingFocus::new(Vertical, OnConfirm).wrap(true).home_end(true).typeahead(true))`、`trap(false)`）；项是 `Pressable`（`Role::MenuItem`、名称=标签、`disabled`、`focusable(!disabled)`、`on_press_with` 仅在启用且设 `on_select` 时发一次 `on_select(key.clone())`）；`Separator` 是 1dp 装饰线（宽 `space.8`、色 `border.subtle`、不聚焦）；项行 min-height `size.control.*`、gap `space.3`、`padding_x space.2`、`radius.3`，悬停/按下用状态层语义色，可选装饰 `IconGlyph`（Sm、Secondary/Disabled）、`Text::body` 标签、可选 `Text::caption` 快捷键（Muted）。
 - 键盘：打开后焦点进入菜单项（`focus_content(true)`），上下移动（wrap）、Home/End、Enter/Space 激活、Esc 关闭并归还；首字符 typeahead；跳过禁用项；Tab 离开菜单视为关闭并继续到下一个焦点。v0 只有单层菜单。
 - 诊断：`Menu 缺少菜单项`、`MenuItem 缺少标签（可访问名称来源）`、`Menu 菜单项 key 不能为空`（仅 `&'static str`/`String` 可静态判定）、`Menu 菜单项 key 重复：第 i 项与第 j 项`（按 Item 声明序号）。
-- 打开/关闭：打开由页面在触发者激活时发 `on_open_change(true)` 并写回 `open`；原语只报告关闭请求（`on_dismiss` 优先，否则 `on_open_change(false)`）。触发者的 `expanded`/`controls` 语义关系当前未自动注入。
+- 打开/关闭：打开由页面在触发者激活时发 `on_open_change(true)` 并写回 `open`；原语只报告关闭请求（`on_dismiss` 优先，否则 `on_open_change(false)`）。触发者的 `expanded`（按 `open`）与 `controls`（指向内容根 Menu 语义节点 `menu`）关系由运行时语义构建注入，打开/关闭同步；内容隐藏时 `controls` 省略。
 - 约束：仅动作，不放任意表单/大段内容（用 Popover）；不嵌套子菜单。
 
 ### Popover
@@ -247,7 +247,7 @@ default / hover / pressed / focus-visible / disabled / selected / loading / inva
 - 作用：锚定在触发元素旁的非模态浮层容器，承载任意内容。
 - 构造：`Popover<M>::new(trigger)` + `.open(bool)`（默认 false）、`.content(impl Into<Element<M>>)`（必填；缺 content 静态诊断「Popover 缺少内容」）、`.placement(OverlayPlacement)`、`.dismiss_on_outside_press(bool)`（默认 true）、`.focus_content(bool)`（默认 false）、`.on_open_change(...)`、`.on_dismiss(...)`。映射到 `Popup` 原语，无独立表面/阴影（运行时按 `elevation.overlay` 绘制）。
 - 行为：`focus_content(false)` 不移动焦点；`true` 时打开焦点进入内容首个可聚焦项（`Menu`/`Select` 语义用）；Esc/外部点击按策略关闭（唯一关闭消息）；非模态、无遮罩、无焦点陷阱；关闭后焦点归还触发者（若此前在浮层内）。
-- 无障碍：触发者应暴露 `expanded`/`controls`（由页面/组件接线）；内容有语义；不以 Popover 代替必须模态的操作。
+- 无障碍：触发者由运行时语义构建注入 `expanded`（按 `open`）与 `controls`（内容根产生非静态文本语义节点时指向它；纯静态文本内容省略）；内容有语义；不以 Popover 代替必须模态的操作。
 
 ### Dialog
 
@@ -259,6 +259,7 @@ default / hover / pressed / focus-visible / disabled / selected / loading / inva
 - 行为：模态（遮罩、焦点陷阱、背景 inert、Esc 按策略关闭），初始焦点取内容里 lowering 顺序最靠前的启用可聚焦目标——`show_close_button(true)` 时标题行关闭按钮在内容中先于 body/actions，因此它是初始焦点，否则是 body/actions 中的首个可交互项（actions 顺序决定、破坏性动作放最后）；关闭后焦点归还打开者（触发者或打开瞬间的焦点目标）。打开期间修改 `dismiss_on_escape`/`dismiss_on_outside_press` 不热更新宿主策略，需关闭重开后生效。
 - 事件：`on_open_change`/`on_dismiss`（关闭请求协议）；actions 中的按钮各自发消息，Dialog 不拦截/不重复发。加载中禁止重复提交但不要销毁焦点。
 - 无障碍：`Modal` 合成 `Role::Dialog` 节点，名称=标题、描述=description、`states.modal=true`、动作 `Dismiss`、bounds=宿主表面矩形；焦点循环正确。
+- 触发者关系：Dialog 不持有触发者槽位，打开由页面/组件在自身触发控件激活时发 `on_open_change(true)`；`opener` 由运行时取打开瞬间的当前焦点目标，因此无需在 Dialog 内注入 `expanded`/`controls`（页面可在自己的触发控件上声明所需语义状态）。
 - 约束：不用于简单轻量提示；不在 Dialog 里塞完整页面；嵌套模态谨慎并遵守栈规则。
 
 ### Toast
@@ -311,4 +312,3 @@ default / hover / pressed / focus-visible / disabled / selected / loading / inva
 - 事件无泄漏/重复，焦点与浮层关闭可预测；禁用/加载时不产生激活，业务反馈只来自下一次渲染的属性。
 - 基础表单可由 TextField/TextArea/Checkbox/Radio/Switch/Select + Button + Dialog 完整键盘操作完成。
 - 长列表/虚拟列表配合下，焦点、选中、滚动锚点与浮层关闭后的光标归还正确。
-

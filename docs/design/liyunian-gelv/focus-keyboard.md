@@ -107,7 +107,7 @@
 - 浮层打开时，焦点按组件规则进入其内；关闭时回到打开者。触发者已被移除时，按 2.2 的规则回退。
 - 异步操作不得偷偷改变焦点；状态更新（loading/error）不改变键盘焦点与选区。
 - 指针点击非焦点容器的空白处可按平台惯例清除焦点，但不能误清模态层内必要的焦点。
-- 实现边界：焦点身份按元素身份路径（`/0/c` 等）或句柄/稳定 key 推导，虚拟列表项路径带 `/@<id>`；Adaptive 只切换选中方案时同一句柄的控件保持身份，未选方案不绑定句柄；浮层内容目标的身份带 `overlay:<key>` 前缀，模态打开时背景目标在 `FocusModel` 中 inert。`SplitPane` 分隔条有焦点目标与键盘调整，但 `Role::Separator` 没有 `Focus` 动作（语义快照焦点为 `None`）；浮层内容内 `ScrollArea` 的 `scroll:<handle>` 焦点目标不带模态作用域父级，不进入模态陷阱的 Tab 循环；`TextInput` 光标/选区滚入与基础树内 `Pressable` 焦点最小滚入走 `ScrollRuntime::reveal_rect`，浮层内容内目标不在此列。焦点环在窗口级焦点层绘制（`color.focus.ring`/`color.focus.ringoffset`，`border.2` 宽，`space.1` 间隔，圆角取 `focus_radius` 或内容圆角），指针聚焦不显示环（文本输入保持光标），Toast 动作/关闭按钮同样绘制焦点环。
+- 实现边界：焦点身份按元素身份路径（`/0/c` 等）或句柄/稳定 key 推导，虚拟列表项路径带 `/@<id>`；Adaptive 只切换选中方案时同一句柄的控件保持身份，未选方案不绑定句柄；浮层内容目标的身份带 `overlay:<key>` 前缀，模态打开时背景目标在 `FocusModel` 中 inert。`SplitPane` 分隔条有焦点目标与键盘调整（浮层内容内同样如此），但 `Role::Separator` 没有 `Focus` 动作（语义快照焦点为 `None`）；浮层内容内 `ScrollArea` 的 `scroll:<handle>` 焦点目标带所在浮层/非 roving 组作用域，进入模态陷阱的 Tab 循环（注册顺序在内容 `Pressable` 与文本输入之后）；`TextInput` 光标/选区滚入与基础树/浮层内容内 `Pressable` 焦点最小滚入走 `ScrollRuntime::reveal_rect`（浮层内容按所属内容 laid 树与滚动链）。焦点环在窗口级焦点层绘制（`color.focus.ring`/`color.focus.ringoffset`，`border.2` 宽，`space.1` 间隔，圆角取 `focus_radius` 或内容圆角），指针聚焦不显示环（文本输入保持光标），Toast 动作/关闭按钮同样绘制焦点环。
 
 ## 7. 不变量
 
@@ -134,4 +134,3 @@
 - 浮层的焦点陷阱与归还：[overlays.md](overlays.md)
 - 文本输入键位与输入法：[text-input.md](text-input.md)
 - 控件逐项键盘行为：[kernel-components.md](kernel-components.md)
-

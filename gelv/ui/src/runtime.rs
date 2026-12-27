@@ -541,10 +541,14 @@ struct AdaptiveRecord {
 struct SplitCandidate {
     access: Vec<LowerStep>,
     box_path: Vec<usize>,
+    /// 元素身份键（基础树 = 访问路径；浮层内容 = `overlay:<key>/` 前缀 + 内容内访问路径）。
+    split_key: String,
     divider_name: String,
     draggable: bool,
     parent_scope: Option<ScopeId>,
     parent_focus: Option<FocusId>,
+    /// 所属 laid 树（None 基础树；Some(key) 浮层内容树）。
+    tree: Option<OverlayKey>,
 }
 
 /// 已布局的活动 `SplitPane` 运行记录（分隔条命中优先于窗格内容；拖拽/键盘/复位都基于这份几何）。
@@ -554,8 +558,13 @@ struct SplitRuntime {
     target_key: String,
     access: Vec<LowerStep>,
     geometry: SplitGeometry,
+    /// 分隔条命中矩形（窗口坐标；浮层内容内由内容局部裁剪矩形按宿主矩形 + 内边距平移）。
     divider_hit: Rect,
+    /// 分隔条命中矩形的内容 laid 树局部坐标（浮层内容焦点环绘制用；基础树与 `divider_hit` 相同）。
+    local_divider_hit: Rect,
     draggable: bool,
+    /// 所属 laid 树（None 基础树；Some(key) 浮层内容树）。
+    tree: Option<OverlayKey>,
 }
 
 /// 进行中的分隔条拖拽：捕获由 `PointerModel` 持有，这里记录抓取偏移与目标身份。
@@ -565,6 +574,8 @@ struct SplitDrag {
     pointer_id: PointerTargetId,
     access: Vec<LowerStep>,
     grab_offset: f64,
+    /// 所属 laid 树（`with_split_in` 按它选内容根；基础树为 None）。
+    tree: Option<OverlayKey>,
 }
 
 /// 焦点作用域条目（`FocusScopeNode` 的挂载描述与模型同步状态）。
@@ -857,6 +868,9 @@ struct OverlayContentBuild<M: Clone + 'static> {
     scroll_frames: Vec<ScrollAreaFrame>,
     scroll_bars_local: Vec<ScrollBarLayer>,
     scroll_mounts: Vec<ScrollMount<M>>,
+    /// 内容内 SplitPane 的运行记录（几何已按宿主矩形 + 内边距平移为窗口坐标；`local_divider_hit` 为内容
+    /// 局部命中矩形供焦点环绘制）。
+    splits: Vec<SplitRuntime>,
 }
 
 /// 单个浮层内容（Popup/Modal）的 laid 场景：内容树原点为内容原点 (0,0)，绘制时按浮层内矩形平移。
@@ -1695,6 +1709,23 @@ struct RuntimeHook<'a, M: Clone + 'static> {
 }
 
 impl<M: Clone + 'static> RuntimeHook<'_, M> {
+    /// 滚动区域焦点目标归属的焦点作用域：浮层内容 lowering 传最近的浮层/非 roving 组作用域。
+    ///
+    /// roving 组（`Menu`/`ListBox` 等）只贡献一个 Tab 停靠点，滚动区域不应成为 roving 成员，因此遇到
+    /// roving 作用域时继续向上找；浮层根作用域 id 为 `overlay:<key>`（不带 `scope:` 前缀）直接返回。
+    fn scroll_target_scope(&self) -> Option<ScopeId> {
+        for id in self.scope_stack.iter().rev() {
+            let Some(key) = id.as_str().strip_prefix("scope:") else {
+                return Some(id.clone());
+            };
+            match self.mount.scopes.get(key) {
+                Some(entry) if entry.roving.is_some() => {}
+                _ => return Some(id.clone()),
+            }
+        }
+        None
+    }
+
     /// 进入浮层触发者子树：PopUp/Tooltip 的触发者占用浮层节点同一 Box 槽位，身份路径追加 `Content`。
     fn lower_overlay_trigger(
         &mut self,
@@ -2055,9 +2086,25 @@ impl<M: Clone + 'static> LowerHook<M> for RuntimeHook<'_, M> {
             // 的 `ScrollViewportLayout` 在布局时按滚动约束排布、按偏移平移并裁到视口。
             // 先登记本挂载点（预序：外层在前、内层在后），再 lowering 内容——内容里的嵌套滚动区域
             // 因此排在外层之后（滚轮/键盘链与 `on_scroll` 通知下标都按本次序）。
-            self.mount
-                .scroll_mounts
-                .push(ScrollMount::new(node, box_path).with_key(&key));
+            // 浮层内容内的 ScrollArea 焦点目标归属所在浮层作用域（最近的非 roving 组作用域）并记录可聚焦
+            // 祖先；基础树滚动目标保持既有注册（无 scope/parent），不改变基础 Tab 顺序与回归行为。
+            let focus_scope = if self.overlay_key.is_some() {
+                self.scroll_target_scope()
+            } else {
+                None
+            };
+            let parent_focus = if self.overlay_key.is_some() {
+                self.pressable_stack.last().cloned()
+            } else {
+                None
+            };
+            self.mount.scroll_mounts.push(
+                ScrollMount::new(node, box_path)
+                    .with_key(&key)
+                    .with_tree(self.overlay_key.clone())
+                    .with_scope(focus_scope)
+                    .with_parent_focus(parent_focus),
+            );
             let content = match node.content() {
                 Some(content) => {
                     let mut child_box_path = box_path.to_vec();
@@ -2077,11 +2124,6 @@ impl<M: Clone + 'static> LowerHook<M> for RuntimeHook<'_, M> {
                 None => None,
             };
             return Ok(Some(scroll_placeholder(node, content)));
-        }
-        if self.overlay_key.is_some() && any.downcast_ref::<SplitNode<M>>().is_some() {
-            return Err(UiError::new(format!(
-                "浮层内容内暂不支持 SplitPane（身份路径 {key}）；分栏先放在基础树，后续再接内容内交互"
-            )));
         }
         // 浮层节点：Popup/Tooltip 降为其触发者（AnchorProbe 包装记录触发者窗口矩形）；Modal/ToastHost 降为
         // 零尺寸出流占位（浮层内容由窗口级浮层宿主层单独测量/绘制，不参与基础布局）。
@@ -2142,15 +2184,25 @@ impl<M: Clone + 'static> LowerHook<M> for RuntimeHook<'_, M> {
             }
             LayoutNodeKind::Split => {
                 if let Some(node) = any.downcast_ref::<SplitNode<M>>() {
-                    let split_key = access_key(access);
+                    // 身份键随 lowering 树前缀（浮层内容为 overlay:<key>/…，与内容内 Pressable/Scroll 目标一致）。
+                    let split_key = format!("{}{}", self.target_prefix, access_key(access));
                     let draggable = node.draggable();
+                    let parent_scope = if self.overlay_key.is_some() {
+                        self.scroll_target_scope()
+                    } else {
+                        self.scope_stack.last().cloned()
+                    };
+                    let parent_focus = self.pressable_stack.last().cloned();
+                    let tree = self.overlay_key.clone();
                     self.mount.split_candidates.push(SplitCandidate {
                         access: access.to_vec(),
                         box_path: box_path.to_vec(),
+                        split_key: split_key.clone(),
                         divider_name: node.divider_name().as_str().to_owned(),
                         draggable,
-                        parent_scope: self.scope_stack.last().cloned(),
-                        parent_focus: self.pressable_stack.last().cloned(),
+                        parent_scope: parent_scope.clone(),
+                        parent_focus: parent_focus.clone(),
+                        tree: tree.clone(),
                     });
                     if draggable {
                         let key = divider_key(&split_key);
@@ -2176,6 +2228,9 @@ impl<M: Clone + 'static> LowerHook<M> for RuntimeHook<'_, M> {
                         entry.box_path = box_path.to_vec();
                         entry.kind = TargetKind::SplitDivider;
                         entry.split_key = Some(split_key);
+                        entry.tree = tree;
+                        entry.scope = parent_scope;
+                        entry.parent_focus = parent_focus;
                         if !self.mount.seen_targets.iter().any(|seen| seen == &key) {
                             self.mount.seen_targets.push(key);
                         }
@@ -2704,7 +2759,7 @@ fn geometry_element<M: Clone + 'static>(
             }
             if splits
                 .iter()
-                .any(|split| split.access.as_slice() == access.as_slice())
+                .any(|split| split.tree.is_none() && split.access.as_slice() == access.as_slice())
                 && let Some(mut divider_path) = translate_path(box_path, adaptives)
             {
                 divider_path.push(2);
@@ -3721,6 +3776,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     /// 无塑形环境（CPU 测试不注入 `TextInputEnv`）、焦点不在文本输入、目标不在滚动区域内或光标被输入自身
     /// 裁剪（超出 `max_rows` 的内容）时不滚动并返回 false。输入内部滚动（`TextAreaHeight` 超最大行数）的
     /// 缺口见过程记录；这里只处理外层 `ScrollArea` 的焦点/光标滚入。
+    #[allow(clippy::too_many_lines)]
     fn reveal_focused_text_input(
         &mut self,
         now: Duration,
@@ -3738,10 +3794,21 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         }) else {
             return false;
         };
-        // 浮层内容里的文本输入：不参与基础树滚动区域的焦点滚入（内容内滚动链的滚入见记录遗留）。
-        if place.tree.is_some() {
-            return false;
-        }
+        // 坐标空间：基础树文本输入的 origin/clip 已是窗口坐标；浮层内容输入是内容 laid 树局部坐标，按宿主
+        // 表面矩形 + 内边距换算为窗口坐标（宿主未定位/已退场不滚入）。
+        let padding = self.theme.snapshot().get(tokens::SPACE_4).dp();
+        let shift = match &place.tree {
+            None => Point::new(0.0, 0.0),
+            Some(key) => {
+                let Some(host_rect) = self.overlays.host().info(key).and_then(|info| {
+                    matches!(info.state, OverlayState::Opening | OverlayState::Open)
+                        .then_some(info.position.rect)
+                }) else {
+                    return false;
+                };
+                Point::new(host_rect.origin.x + padding, host_rect.origin.y + padding)
+            }
+        };
         let Some(env) = env else {
             return false;
         };
@@ -3771,16 +3838,16 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         let caret = geometry.caret(display.caret).rect();
         // 光标矩形（窗口坐标）与输入自身可见区域（内容区 ∩ 有效裁剪）相交；被输入自身裁剪时不可见，不滚。
         let window_caret = Rect::new(
-            place.origin.x + caret.origin.x,
-            place.origin.y + caret.origin.y,
+            shift.x + place.origin.x + caret.origin.x,
+            shift.y + place.origin.y + caret.origin.y,
             caret.size.width.max(1.0),
             caret.size.height.max(1.0),
         );
         // 只按输入自身内容盒裁剪（判断光标是否被 `max_rows` 上限裁掉）；祖先滚动视口的裁剪不参与——
         // 滚出视口的输入正是要通过滚入重新可见的。
         let own_content = Rect::new(
-            place.origin.x,
-            place.origin.y,
+            shift.x + place.origin.x,
+            shift.y + place.origin.y,
             place.content_width.max(1.0),
             place.content.size.height.max(0.0),
         );
@@ -3788,16 +3855,25 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         if visible.size.width <= 0.0 || visible.size.height <= 0.0 {
             return false;
         }
-        // 祖先滚动链：滚动区域内容（`box_path + [0]`）是文本输入盒路径的前缀；最内层（路径最长）在前。
+        // 祖先滚动链：同一 laid 树（挂载点 `tree`）下滚动区域内容（`box_path + [0]`）是文本输入盒路径的
+        // 前缀；最内层（路径最长）在前。浮层内容输入的 `box_path` 相对内容 laid 树，只匹配该浮层的滚动帧。
         let mut chain: Vec<usize> = self
             .scroll_frames
             .iter()
             .enumerate()
             .filter(|(_, frame)| {
-                if frame.overlay {
+                let handle = frame.state.handle_id();
+                let Some(mount) = self
+                    .scroll_mounts
+                    .iter()
+                    .find(|mount| mount.state.handle_id() == handle)
+                else {
+                    return false;
+                };
+                if mount.tree != place.tree {
                     return false;
                 }
-                let mut content = frame.box_path.clone();
+                let mut content = mount.box_path.clone();
                 content.push(0);
                 place.box_path.len() >= content.len() && place.box_path.starts_with(&content)
             })
@@ -4116,11 +4192,24 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         changed
     }
 
-    /// 把本帧沿身份路径与 lowered 路径定位 `SplitNode` 求几何的闭包（不修改状态）。
-    fn with_split<R>(&self, access: &[LowerStep], f: impl FnOnce(&SplitNode<M>) -> R) -> Option<R> {
+    /// 把本帧沿身份路径与 lowered 路径定位 `SplitNode` 求几何的闭包（不修改状态）。`tree` 为 None 时从
+    /// 当前根定位；Some(key) 时从该浮层声明的内容元素定位（访问路径相对内容树）。
+    fn with_split_in<R>(
+        &self,
+        tree: Option<&OverlayKey>,
+        access: &[LowerStep],
+        f: impl FnOnce(&SplitNode<M>) -> R,
+    ) -> Option<R> {
         let current = self.current.as_ref()?;
+        let (root, key_prefix) = match tree {
+            Some(key) => (
+                overlay_content(current, key)?,
+                format!("overlay:{}", key.as_str()),
+            ),
+            None => (current, String::new()),
+        };
         let mut prefix = Vec::new();
-        let element = locate_element(current, access, &mut prefix, "", &self.mount.targets)?;
+        let element = locate_element(root, access, &mut prefix, &key_prefix, &self.mount.targets)?;
         let node = element.node().as_any().downcast_ref::<SplitNode<M>>()?;
         Some(f(node))
     }
@@ -4434,6 +4523,10 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         let candidates = std::mem::take(&mut self.mount.split_candidates);
         let mut splits = Vec::new();
         for candidate in candidates {
+            if candidate.tree.is_some() {
+                // 浮层内容内的 SplitPane 候选由内容布局（`layout_overlay_contents`）按内容 laid 树处理。
+                continue;
+            }
             let Some(laid_path) = translate_path(&candidate.box_path, &self.mount.adaptives) else {
                 continue;
             };
@@ -4441,10 +4534,10 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 continue;
             };
             let content_box = laid_node.geometry.content_box;
-            let split_key = access_key(&candidate.access);
-            let Some(geometry) =
-                self.with_split(&candidate.access, |node| node.geometry(theme, content_box))
-            else {
+            let split_key = candidate.split_key.clone();
+            let Some(geometry) = self.with_split_in(None, &candidate.access, |node| {
+                node.geometry(theme, content_box)
+            }) else {
                 continue;
             };
             if let Some(diagnostic) = geometry.diagnostic {
@@ -4452,7 +4545,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 self.mount.diagnostics.push(message.clone());
                 return Err(UiError::new(message));
             }
-            let _ = self.with_split(&candidate.access, |node| node.anchor_layout(&geometry));
+            let _ = self.with_split_in(None, &candidate.access, |node| {
+                node.anchor_layout(&geometry)
+            });
             let target_key = divider_key(&split_key);
             // 分隔条命中矩形继承 SplitPane 的有效裁剪（被祖先裁剪的部分不命中）。
             let divider_hit = clip_rect(geometry.divider_hit, laid_node.geometry.effective_clip);
@@ -4473,7 +4568,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 access: candidate.access,
                 geometry,
                 divider_hit,
+                local_divider_hit: divider_hit,
                 draggable: candidate.draggable,
+                tree: None,
             });
         }
         // 4) 滚动区域帧与滚动条绘制数据：挂载点的 lowered 路径经 Adaptive 选择翻译成 laid 路径取占位盒
@@ -4504,6 +4601,13 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             nested_anchors: overlay_nested_anchors,
             icon_semantics,
         } = self.layout_overlay_contents(viewport_dp, text_leaf, base_text_count, now)?;
+        // 浮层内容内 SplitPane 的运行记录并入场景分隔条表（带 tree 标记：基础树命中/几何按 tree 过滤，
+        // 浮层内容分隔条由内容命中路径与场景统一查找）；基础树记录在前、内容记录按声明顺序在后。
+        splits.extend(
+            overlay_builds
+                .iter()
+                .flat_map(|build| build.splits.iter().cloned()),
+        );
         // 4.6) 虚拟列表：布局后按占位盒实测回填视口与每个实现项的实测高度（前缀偏移/锚定/待修正由
         //      `VirtualListState` 处理），总高度/偏移/视口变化或待修正请求完成时再跑一轮求值→布局。
         //      浮层内容里的虚拟列表不在本帧回填范围（lowering 已拒绝浮层内 VirtualList）。
@@ -4628,7 +4732,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         self.sync_focus(&all_targets, &all_scopes, &laid, &splits);
         let virtual_focus_changed = self.sync_virtual_focus();
         // 通用焦点最小滚入：焦点目标变化时按 reveal_rect 协议把目标滚入所在滚动链（需再跑一轮布局收敛偏移）。
-        let focus_revealed = self.reveal_focused_target(&laid, now);
+        let focus_revealed = self.reveal_focused_target(&laid, now, &overlay_builds);
         // 5.5) 文本输入焦点：按焦点模型实际状态发 on_focus/on_blur（各至多一次）并提交/取消失焦 preedit。
         let focus_changed = self.reconcile_text_input_focus(now, reborrow_env(&mut env));
         // 5.6) 聚焦文本输入的光标滚入外层滚动链（最小必要；偏移变化时请求再跑一轮布局，让内容按新偏移重排）。
@@ -4728,6 +4832,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             let icon_start = self.mount.icons.len();
             let input_start = self.mount.input_sightings.len();
             let scroll_start = self.mount.scroll_mounts.len();
+            let split_start = self.mount.split_candidates.len();
             let mut scroll_frames: Vec<ScrollAreaFrame> = Vec::new();
             let mut scroll_bars_local: Vec<ScrollBarLayer> = Vec::new();
             let mut scroll_mounts: Vec<ScrollMount<M>> = Vec::new();
@@ -4854,6 +4959,86 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 );
             // 内容内矩形（浮层表面内区）：内容内图像/图标/输入的裁剪先与它相交，避免越出表面内边距绘制。
             let inner_bounds = Rect::new(0.0, 0.0, inner_size.width, inner_size.height);
+            // 浮层内容内 SplitPane：本轮 lowering 收集的分隔条候选按内容 laid 树求几何、锚定第一窗格并登记
+            // 分隔条目标（窗口坐标供命中/拖拽；内容局部命中矩形留给内容场景焦点环）。
+            let split_candidates: Vec<SplitCandidate> =
+                self.mount.split_candidates.drain(split_start..).collect();
+            let host_shift = self.overlays.host().info(&key).and_then(|info| {
+                matches!(
+                    info.state,
+                    OverlayState::Opening | OverlayState::Open | OverlayState::Closing
+                )
+                .then(|| {
+                    Point::new(
+                        info.position.rect.origin.x + padding,
+                        info.position.rect.origin.y + padding,
+                    )
+                })
+            });
+            let mut splits: Vec<SplitRuntime> = Vec::new();
+            for candidate in split_candidates {
+                let Some(laid_path) =
+                    translate_path_overlay(&candidate.box_path, &self.mount.adaptives, &key)
+                else {
+                    continue;
+                };
+                let Some(laid_node) = laid_node_at(&laid, &laid_path) else {
+                    continue;
+                };
+                let content_box = laid_node.geometry.content_box;
+                let split_key = candidate.split_key.clone();
+                let Some(geometry) = self.with_split_in(Some(&key), &candidate.access, |node| {
+                    node.geometry(theme, content_box)
+                }) else {
+                    continue;
+                };
+                if let Some(diagnostic) = geometry.diagnostic {
+                    let message = format!("{diagnostic}（SplitPane 身份路径 {split_key}）");
+                    self.mount.diagnostics.push(message.clone());
+                    return Err(UiError::new(message));
+                }
+                let _ = self.with_split_in(Some(&key), &candidate.access, |node| {
+                    node.anchor_layout(&geometry);
+                });
+                let effective = clip_rect(
+                    clip_rect(
+                        laid_node.geometry.effective_clip.unwrap_or(inner_bounds),
+                        Some(inner_bounds),
+                    ),
+                    Some(inner_bounds),
+                );
+                let local_divider_hit = clip_rect(geometry.divider_hit, Some(effective));
+                let target_key = divider_key(&split_key);
+                if candidate.draggable
+                    && let Some(entry) = self.mount.targets.get_mut(&target_key)
+                {
+                    entry.active = live;
+                    entry.tree = Some(key.clone());
+                    entry.parent_focus.clone_from(&candidate.parent_focus);
+                    entry.scope.clone_from(&candidate.parent_scope);
+                    entry.focusable = true;
+                    entry.role = FocusRole::Other;
+                    entry.name.clone_from(&candidate.divider_name);
+                    entry.split_key = Some(split_key.clone());
+                }
+                let (window_geometry, window_hit) = match host_shift {
+                    Some(shift) => (
+                        shift_split_geometry(&geometry, shift),
+                        shift_rect(local_divider_hit, shift),
+                    ),
+                    None => (geometry, local_divider_hit),
+                };
+                splits.push(SplitRuntime {
+                    key: split_key,
+                    target_key,
+                    access: candidate.access,
+                    geometry: window_geometry,
+                    divider_hit: window_hit,
+                    local_divider_hit,
+                    draggable: candidate.draggable,
+                    tree: Some(key.clone()),
+                });
+            }
             // 内容内 ScrollArea：本轮 lowering 收集的滚动挂载点按内容 laid 树解析为局部滚动帧/滚动条
             // （布局已由占位盒的 ScrollViewportLayout 完成：内容按偏移排布并裁到视口）；窗口坐标在布局帧
             // 宿主已定位时换算并并入全局滚动帧（滚轮/滚动条/键盘/on_scroll 共用同一滚动运行时）。
@@ -5153,6 +5338,14 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 };
                 push_geometry(inner, image.rect);
             }
+            // 内容内 SplitPane 分隔条几何（<SplitPane 元素路径>#divider，与基础树分隔条路径同一编码；内容局部
+            // 命中矩形）。
+            for split in &splits {
+                let Some(inner) = inner_element_path(&split.key) else {
+                    continue;
+                };
+                push_geometry(format!("{inner}#divider"), split.local_divider_hit);
+            }
             for (mount, frame) in scroll_mounts.iter().zip(scroll_frames.iter()) {
                 let Some(inner) = inner_element_path(&mount.key) else {
                     continue;
@@ -5212,6 +5405,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 scroll_frames,
                 scroll_bars_local,
                 scroll_mounts,
+                splits,
             });
             sizes.insert(key, total);
         }
@@ -5242,6 +5436,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             scroll_frames: _scroll_frames,
             scroll_bars_local,
             scroll_mounts: _scroll_mounts,
+            splits,
         } = build;
         let ctx = LayoutContext::new(&self.theme, inner_size);
         let snapshot = self.theme.snapshot();
@@ -5298,6 +5493,34 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 focus_ring = Some(FocusRingPaint {
                     rect: node.geometry.border_box,
                     radius_dp,
+                    color,
+                    width_dp: ctx.length_dp(FOCUS_RING_WIDTH),
+                    gap_dp: ctx.length_dp(FOCUS_RING_GAP),
+                });
+            }
+        }
+        // 内容内 SplitPane 分隔条焦点环（内容局部命中矩形；半径 0 与基础树分隔条同一口径）。
+        for split in &splits {
+            let Some(entry) = self.mount.targets.get(&split.target_key) else {
+                continue;
+            };
+            if !entry.active {
+                continue;
+            }
+            let weights = entry.layer.weights();
+            if weights.focus_visible <= 0.0 {
+                continue;
+            }
+            let paint = state_layer::paint_state(
+                weights,
+                StateSurface::Neutral(tokens::BG_SURFACE),
+                tokens::TEXT_PRIMARY,
+                snapshot,
+            );
+            if let Some(color) = paint.focus_ring {
+                focus_ring = Some(FocusRingPaint {
+                    rect: split.local_divider_hit,
+                    radius_dp: 0.0,
                     color,
                     width_dp: ctx.length_dp(FOCUS_RING_WIDTH),
                     gap_dp: ctx.length_dp(FOCUS_RING_GAP),
@@ -5557,15 +5780,29 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         }
         // 滚动区域焦点目标（稳定 id `scroll:<handle>`，可滚动上下文：方向键/Home/End/PageUp/PageDown 由
         // `KeyDispatcher` 交为 `KeyCommand::Scroll`）：按布局帧预序注册（Tab 顺序 = 外层在前、内层在后），
-        // 回收已卸载的滚动目标（移除当前焦点目标时焦点按回退规则转移）。
+        // 回收已卸载的滚动目标（移除当前焦点目标时焦点按回退规则转移）。浮层内容内的滚动目标带所在
+        // 浮层/组作用域与可聚焦祖先：模态陷阱的 Tab 循环因此包含它，非模态浮层内随浮层作用域规则离开。
         let mut scroll_ids: Vec<FocusId> = Vec::with_capacity(self.scroll_frames.len());
         for index in 0..self.scroll_frames.len() {
-            let id = scroll_focus_id(self.scroll_frames[index].state.handle_id());
-            let _ = self.focus.register_target(
-                FocusTarget::new(id.clone())
-                    .label("滚动区域")
-                    .scrollable(true),
-            );
+            let handle = self.scroll_frames[index].state.handle_id();
+            let id = scroll_focus_id(handle);
+            let mut target = FocusTarget::new(id.clone())
+                .label("滚动区域")
+                .scrollable(true);
+            if let Some(mount) = self
+                .scroll_mounts
+                .iter()
+                .find(|mount| mount.state.handle_id() == handle)
+                && mount.tree.is_some()
+            {
+                if let Some(scope) = &mount.scope {
+                    target = target.scope(scope.clone());
+                }
+                if let Some(parent) = &mount.parent_focus {
+                    target = target.parent(parent.clone());
+                }
+            }
+            let _ = self.focus.register_target(target);
             scroll_ids.push(id);
         }
         let stale_scroll: Vec<FocusId> = self
@@ -5582,13 +5819,20 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     }
 
     /// 通用焦点最小必要滚入（`ScrollRuntime::reveal_rect` 协议）：焦点目标变化时，若它是某个滚动区域内容里的
-    /// 交互目标（`Pressable` 等，且不在浮层内容树里），沿包含它的滚动链（最内层在前）把目标当前 `border_box`
-    /// 滚入可见；已完全可见不滚、不居中。返回是否改变了任何滚动偏移（需要再跑一轮布局收敛）。
+    /// 交互目标（`Pressable` 等内容目标），沿包含它的滚动链（最内层在前）把目标当前 `border_box` 滚入可见；
+    /// 已完全可见不滚、不居中。返回是否改变了任何滚动偏移（需要再跑一轮布局收敛）。
     ///
     /// 覆盖键盘/roving 焦点目标（`Pressable`/`FocusScope` roving、Tabs、ListRow、VirtualList 行、SplitPane 分隔条）。
-    /// 文本输入焦点滚入由文本输入接线自行处理（焦点目标不在 `mount.targets` 里时这里跳过）；浮层内容树里的目标
-    /// 不在此列（其几何相对内容树，滚动区域在浮层内容内当前也尚不支持）。只在焦点目标变化的那一帧触发一次。
-    fn reveal_focused_target(&mut self, laid: &LaidOutBox, now: Duration) -> bool {
+    /// 浮层内容树里的目标按所属内容 laid 树取盒（内容局部矩形 + 宿主表面矩形 + 内边距换算为窗口坐标），滚动链
+    /// 只匹配同一 laid 树的滚动帧（按挂载点 `tree` 区分）。文本输入焦点滚入由文本输入接线自行处理（焦点目标
+    /// 不在 `mount.targets` 里时这里跳过）。只在焦点目标变化的那一帧触发一次。
+    #[allow(clippy::too_many_lines)]
+    fn reveal_focused_target(
+        &mut self,
+        laid: &LaidOutBox,
+        now: Duration,
+        overlay_builds: &[OverlayContentBuild<M>],
+    ) -> bool {
         let focused = self.focus.focused().cloned();
         if focused == self.last_focus_reveal {
             return false;
@@ -5601,20 +5845,53 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             .mount
             .targets
             .values()
-            .find(|entry| entry.active && entry.focus_id == focused && entry.tree.is_none())
+            .find(|entry| entry.active && entry.focus_id == focused)
         else {
             return false;
         };
         let Some(laid_path) = entry.laid_path.as_deref() else {
             return false;
         };
-        let Some(node) = laid_node_at(laid, laid_path) else {
-            return false;
-        };
-        let rect = node.geometry.border_box;
         let target_box_path = entry.box_path.clone();
+        let tree = entry.tree.clone();
+        let padding = self.theme.snapshot().get(tokens::SPACE_4).dp();
+        // 目标矩形（窗口坐标）：基础树直接取 laid 盒；浮层内容树取内容 laid 局部盒 + 宿主表面矩形 + 内边距
+        // （宿主须已定位且处于 Opening/Open——Closing 不再交互、不滚入）。
+        let rect = match &tree {
+            None => {
+                let Some(node) = laid_node_at(laid, laid_path) else {
+                    return false;
+                };
+                node.geometry.border_box
+            }
+            Some(key) => {
+                let Some(host_rect) = self.overlays.host().info(key).and_then(|info| {
+                    matches!(info.state, OverlayState::Opening | OverlayState::Open)
+                        .then_some(info.position.rect)
+                }) else {
+                    return false;
+                };
+                let Some(build) = overlay_builds.iter().find(|build| &build.key == key) else {
+                    return false;
+                };
+                let Some(node) = laid_node_at(&build.laid, laid_path) else {
+                    return false;
+                };
+                let local = node.geometry.border_box;
+                Rect::new(
+                    host_rect.origin.x + padding + local.origin.x,
+                    host_rect.origin.y + padding + local.origin.y,
+                    local.size.width,
+                    local.size.height,
+                )
+            }
+        };
+        if rect.size.width <= 0.0 || rect.size.height <= 0.0 {
+            return false;
+        }
         // 包含目标的滚动区域：按共享句柄把滚动帧对回挂载点（拿到占位盒 box_path），占位盒路径是目标路径前缀的
-        // 才是包含它的滚动区域；链按最内层在前（box_path 更长优先）。
+        // 才是包含它的滚动区域；同时按挂载点所属 laid 树过滤（浮层内容帧与基础树帧路径空间独立）；
+        // 链按最内层在前（box_path 更长优先）。
         let mut chain: Vec<(usize, usize)> = self
             .scroll_frames
             .iter()
@@ -5625,6 +5902,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                     .scroll_mounts
                     .iter()
                     .find(|mount| mount.state.handle_id() == handle)?;
+                if mount.tree != tree {
+                    return None;
+                }
                 target_box_path
                     .starts_with(&mount.box_path)
                     .then_some((index, mount.box_path.len()))
@@ -5910,6 +6190,8 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                             viewport,
                         )
                     }),
+                // 浮层内容分隔条：记录不按基础 laid 树误配（几何由内容场景/语义树侧按 overlay 前缀合成）。
+                TargetKind::SplitDivider if overlay_target => None,
                 TargetKind::SplitDivider => splits
                     .iter()
                     .find(|split| split.target_key == *key)
@@ -6332,6 +6614,29 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 info.position.rect.origin.y + padding,
             );
             let local = Point::new(point.x - inner_origin.x, point.y - inner_origin.y);
+            // 内容内 SplitPane 分隔条命中优先于窗格内容（divider_hit 已换算为窗口坐标；只命中活动可拖拽项）。
+            for split in scene.splits.iter().rev() {
+                if split.tree.as_ref() != Some(&key)
+                    || !split.draggable
+                    || !split.divider_hit.contains(point)
+                {
+                    continue;
+                }
+                let Some(entry) = self.mount.targets.get(&split.target_key) else {
+                    continue;
+                };
+                if !entry.active {
+                    continue;
+                }
+                return Some(PointerHit {
+                    target: entry.pointer_id.clone(),
+                    accepts_pointer: true,
+                    focusable: entry.focusable,
+                    style: PointerStyle::Clickable,
+                    draggable: true,
+                    activation: false,
+                });
+            }
             let Some(path) = hit_path(&content.laid, local) else {
                 continue;
             };
@@ -6386,7 +6691,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             return None;
         }
         for split in scene.splits.iter().rev() {
-            if !split.draggable || !split.divider_hit.contains(point) {
+            if split.tree.is_some() || !split.draggable || !split.divider_hit.contains(point) {
                 continue;
             }
             let Some(entry) = self.mount.targets.get(&split.target_key) else {
@@ -6596,9 +6901,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         if double_click {
             self.mount.last_divider_press = None;
             self.mount.split_drag = None;
-            let Some(update) =
-                self.with_split(&split.access, |node| node.apply_reset(&split.geometry))
-            else {
+            let Some(update) = self.with_split_in(split.tree.as_ref(), &split.access, |node| {
+                node.apply_reset(&split.geometry)
+            }) else {
                 return false;
             };
             if let Some(message) = update.reset_message {
@@ -6614,6 +6919,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             pointer_id: target.clone(),
             access: split.access.clone(),
             grab_offset,
+            tree: split.tree.clone(),
         });
         false
     }
@@ -6641,6 +6947,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             pointer_id: target.clone(),
             access: split.access.clone(),
             grab_offset,
+            tree: split.tree.clone(),
         });
         true
     }
@@ -6678,7 +6985,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             return false;
         };
         let pointer_inline = inline_coord(split.geometry.direction, position);
-        let Some(update) = self.with_split(&drag.access, |node| {
+        let Some(update) = self.with_split_in(drag.tree.as_ref(), &drag.access, |node| {
             node.apply_drag(&split.geometry, pointer_inline, drag.grab_offset)
         }) else {
             return false;
@@ -6729,9 +7036,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             (_, Key::End) => SplitKey::End,
             _ => return false,
         };
-        let Some(update) =
-            self.with_split(&split.access, |node| node.apply_key(&split.geometry, key))
-        else {
+        let Some(update) = self.with_split_in(split.tree.as_ref(), &split.access, |node| {
+            node.apply_key(&split.geometry, key)
+        }) else {
             return false;
         };
         if let Some(message) = update.resize_message {
@@ -7874,6 +8181,29 @@ fn shift_scroll_rect(rect: Rect, shift: Point) -> Rect {
     )
 }
 
+/// 平移矩形到窗口坐标（内容 laid 局部坐标 + 宿主浮层矩形 + 表面内边距）。
+fn shift_rect(rect: Rect, shift: Point) -> Rect {
+    shift_scroll_rect(rect, shift)
+}
+
+/// 平移浮层内容内 SplitPane 几何到窗口坐标（窗格/分隔条/命中矩形与内联原点都平移；尺寸与约束不变，
+/// 因此拖动/键盘调整用同一份 `SplitNode` 纯模型，指针窗口坐标与 `inline_origin` 同口径）。
+fn shift_split_geometry(geometry: &SplitGeometry, shift: Point) -> SplitGeometry {
+    SplitGeometry {
+        first: shift_rect(geometry.first, shift),
+        second: shift_rect(geometry.second, shift),
+        divider: shift_rect(geometry.divider, shift),
+        divider_hit: shift_rect(geometry.divider_hit, shift),
+        inline_origin: geometry.inline_origin
+            + if geometry.direction == SplitDirection::Horizontal {
+                shift.x
+            } else {
+                shift.y
+            },
+        ..geometry.clone()
+    }
+}
+
 /// 平移滚动几何（视口/边框/滚动条轨道与 thumb；内容尺寸与偏移不变）。
 fn shift_scroll_geometry(geometry: &ScrollGeometry, shift: Point) -> ScrollGeometry {
     let shift_bar = |bar: Option<ScrollBarGeometry>| {
@@ -8004,6 +8334,7 @@ mod tests {
     use crate::focus::{FocusTarget, Key, KeyEvent, PointerHit};
     use crate::geometry::Point;
     use crate::geometry::Size as GeometrySize;
+    use crate::interaction::Pressable;
     use crate::motion::ReducedMotion;
     use crate::time::SystemClock;
     use crate::typography::Text;
@@ -12006,5 +12337,564 @@ mod tests {
             "记录布局后的相对 laid 路径"
         );
         assert!(icon_record.rect.size.width > 0.0);
+    }
+
+    /// 浮层内容内 ScrollArea 焦点目标：带浮层作用域、参与 Modal 陷阱 Tab 循环与顺序；内容内 Pressable 焦点变化
+    /// 按 reveal_rect 最小滚入；宿主首帧定位后的单次布局即挂载内容图像窗口项与内容滚动帧/目标。
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn overlay_content_scroll_target_scope_trap_reveal_and_first_layout_mount() {
+        use crate::image::ImageView;
+        use crate::layout::{Frame, VStack};
+        use crate::overlays::{Modal, OpenTrigger};
+        use crate::scroll::{ScrollArea, ScrollAxis, ScrollState};
+
+        #[derive(Clone)]
+        struct App {
+            scroll: ScrollState,
+        }
+        fn view(app: &App) -> Element<&'static str> {
+            let mut column = VStack::<&'static str>::new();
+            for index in 0..4 {
+                column = column.child(
+                    Pressable::new(move |_state: InteractionState| -> Element<&'static str> {
+                        Element::from(
+                            GelvBox::new()
+                                .width(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_9))
+                                .height(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_6))
+                                .background(crate::tokens::BG_RAISED),
+                        )
+                    })
+                    .name(format!("按钮 {index}"))
+                    .role(Role::Button)
+                    .on_press("press"),
+                );
+            }
+            let scroll: Element<&'static str> = ScrollArea::new(app.scroll.clone())
+                .axis(ScrollAxis::Vertical)
+                .width(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_10))
+                .height(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_8))
+                .child(column)
+                .into();
+            let image: Element<&'static str> = Element::from(
+                ImageView::new(
+                    image_source_for_tests("overlay-scroll-cpu-image", 8, 8, Some((20.0, 20.0))),
+                    "示例图",
+                )
+                .width(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_6))
+                .height(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_6)),
+            );
+            let content = VStack::<&'static str>::new().child(scroll).child(image);
+            let modal = Modal::<&'static str>::new("标题", content)
+                .open(true)
+                .dismiss_on_escape(true)
+                .dismiss_on_outside_press(false)
+                .on_open_change(|_| "open")
+                .on_dismiss(|_| "dismiss");
+            Element::from(
+                Frame::<&'static str>::column()
+                    .width(crate::box_model::SizeRule::fill(
+                        crate::box_model::FillWeight::ONE,
+                    ))
+                    .height(crate::box_model::SizeRule::fill(
+                        crate::box_model::FillWeight::ONE,
+                    ))
+                    .background(crate::tokens::BG_CANVAS)
+                    .child(modal),
+            )
+        }
+        fn update(_app: &mut App, _message: &'static str, _sender: &MessageSender<&'static str>) {}
+        let scroll = ScrollState::new();
+        let scroll_id = scroll.handle_id();
+        let state = App {
+            scroll: scroll.clone(),
+        };
+        let (mut core, _sender) = core_with(state, view, update);
+        let now = Duration::ZERO;
+        let viewport = GeometrySize::new(400.0, 300.0);
+        let drive = |core: &mut RuntimeCore<App, &'static str>| {
+            for _ in 0..MAX_MOUNT_PASSES {
+                core.evaluate_live(now);
+                let needs = core.layout_frame(viewport, None, now).expect("布局帧成功");
+                if !needs {
+                    break;
+                }
+            }
+        };
+        drive(&mut core);
+        assert!(
+            core.image_items()
+                .iter()
+                .all(|item| !item.key.starts_with("overlay:")),
+            "宿主未定位时首轮布局不挂载内容图像"
+        );
+        // 打开 Modal（与适配层同一顺序：声明同步 → 打开请求测量/定位/焦点提示/complete_open → 对账）。
+        let declarations = {
+            let current = core.current().expect("当前根");
+            crate::overlays_wiring::collect_overlay_declarations(current)
+        };
+        let anchors = core.overlay_anchors.clone();
+        let messages = {
+            let (wiring, focus) = (&mut core.overlays, &mut core.focus);
+            wiring.sync_declarations(declarations, &anchors, focus)
+        };
+        for message in messages {
+            core.sender.send(message);
+        }
+        let open_requests = core.overlays.open_requests();
+        assert_eq!(open_requests.len(), 1, "未打开的 Modal 发出打开请求");
+        let key = open_requests[0].clone();
+        let size = core
+            .frame()
+            .and_then(|frame| frame.overlay_content_sizes.get(&key).copied())
+            .expect("内容尺寸已测");
+        let position = core
+            .overlays
+            .position_for(&key, size, viewport)
+            .expect("Modal 安全区居中可定位");
+        let hint = core.overlay_focus_hint(&key);
+        assert!(hint.initial.is_some(), "内容首个可聚焦目标作为初始焦点");
+        core.overlays.set_focus_hint(&key, hint);
+        {
+            let (wiring, focus) = (&mut core.overlays, &mut core.focus);
+            assert!(wiring.complete_open(&key, position, OpenTrigger::Programmatic, focus, now));
+        }
+        core.reconcile_after_overlay();
+        // 首帧路径：宿主定位后只补跑一次布局（适配层 render 的补跑轮），内容图像/滚动帧/滚动目标即挂载。
+        core.evaluate_live(now);
+        core.layout_frame(viewport, None, now)
+            .expect("首帧补跑布局成功");
+        let content_prefix = format!("overlay:{}", key.as_str());
+        assert!(
+            core.image_items()
+                .iter()
+                .any(|item| item.key.starts_with(&content_prefix)),
+            "首帧补跑布局后内容图像项已以窗口坐标挂载"
+        );
+        assert!(
+            core.scroll_frames
+                .iter()
+                .any(|frame| frame.state.handle_id() == scroll_id && frame.overlay),
+            "首帧补跑布局后内容滚动帧并入全局"
+        );
+        let scope = overlay_scope_id(&key);
+        let scroll_target = core
+            .focus_model()
+            .target(&scroll_focus_id(scroll_id))
+            .expect("滚动目标已注册");
+        assert_eq!(
+            scroll_target.scope_id(),
+            Some(&scope),
+            "滚动目标带浮层作用域"
+        );
+        assert!(scroll_target.is_tab_stop(), "滚动目标是 Tab 停靠点");
+        drive(&mut core);
+        // 陷阱 Tab 顺序：内容 Pressable（声明顺序）→ 滚动目标；从首个按钮出发逐次 Tab 观察最小滚入。
+        let pressables: Vec<String> = core
+            .mount
+            .seen_targets
+            .iter()
+            .filter(|target| {
+                target.starts_with(&format!("{content_prefix}/"))
+                    && core
+                        .mount
+                        .targets
+                        .get(*target)
+                        .is_some_and(|entry| entry.kind == TargetKind::Pressable)
+            })
+            .cloned()
+            .collect();
+        assert_eq!(pressables.len(), 4, "内容内四个按钮目标：{pressables:?}");
+        let focus_id_of = |core: &RuntimeCore<App, &'static str>, target: &str| {
+            core.mount
+                .targets
+                .get(target)
+                .expect("目标存在")
+                .focus_id
+                .clone()
+        };
+        assert_eq!(
+            core.focus_model().focused(),
+            Some(&focus_id_of(&core, &pressables[0])),
+            "初始焦点=内容首个按钮"
+        );
+        let tab = |core: &mut RuntimeCore<App, &'static str>| {
+            let _ = core.handle_key(KeyEvent::press(Key::Tab), now);
+            drive(core);
+        };
+        tab(&mut core);
+        assert_eq!(
+            core.focus_model().focused(),
+            Some(&focus_id_of(&core, &pressables[1])),
+            "Tab 1 → 按钮 1"
+        );
+        assert!(
+            scroll.offset().y.abs() < 0.01,
+            "按钮 1 已可见不滚动：{}",
+            scroll.offset().y
+        );
+        tab(&mut core);
+        assert_eq!(
+            core.focus_model().focused(),
+            Some(&focus_id_of(&core, &pressables[2]))
+        );
+        assert!(
+            (scroll.offset().y - 24.0).abs() < 0.01,
+            "按钮 2 最小滚入 offset=24：{}",
+            scroll.offset().y
+        );
+        tab(&mut core);
+        assert_eq!(
+            core.focus_model().focused(),
+            Some(&focus_id_of(&core, &pressables[3]))
+        );
+        assert!(
+            (scroll.offset().y - 48.0).abs() < 0.01,
+            "按钮 3 最小滚入 offset=48：{}",
+            scroll.offset().y
+        );
+        tab(&mut core);
+        assert_eq!(
+            core.focus_model().focused(),
+            Some(&scroll_focus_id(scroll_id)),
+            "Tab 进入内容滚动区域目标"
+        );
+        assert!(
+            (scroll.offset().y - 48.0).abs() < 0.01,
+            "滚动目标获得焦点不改变偏移"
+        );
+        // 焦点在滚动目标上：方向键交给滚动运行时（ArrowUp 上滚）。
+        let _ = core.handle_key(KeyEvent::press(Key::ArrowUp), now);
+        assert!(
+            scroll.offset().y < 48.0 - 0.01,
+            "滚动目标上的方向键滚动内容：{}",
+            scroll.offset().y
+        );
+        drive(&mut core);
+        // 陷阱内从滚动目标 Tab 回到首个按钮，且滚入把按钮 0 带回视口（offset → 0）。
+        tab(&mut core);
+        assert_eq!(
+            core.focus_model().focused(),
+            Some(&focus_id_of(&core, &pressables[0])),
+            "Tab 在模态陷阱内回到首个按钮"
+        );
+        assert!(
+            scroll.offset().y.abs() < 0.01,
+            "回到按钮 0 时最小滚入回到顶部：{}",
+            scroll.offset().y
+        );
+        // 陷阱内从首个按钮 Shift+Tab 逆序到最后一个停靠点（滚动目标）。
+        let _ = core.handle_key(
+            KeyEvent::press(Key::Tab).with_modifiers(crate::focus::Modifiers::SHIFT),
+            now,
+        );
+        drive(&mut core);
+        assert_eq!(
+            core.focus_model().focused(),
+            Some(&scroll_focus_id(scroll_id)),
+            "Shift+Tab 逆序回到滚动目标"
+        );
+    }
+
+    /// 浮层内容内 SplitPane：几何/锚定/焦点目标（带浮层作用域）/键盘调整与指针命中拖拽都按内容 laid 树工作；
+    /// 分隔条几何读回 <SplitPane 路径>#divider（内容局部），键盘/拖拽调整改变共享比例并产生 on_resize。
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn overlay_content_split_pane_keyboard_and_pointer_drag() {
+        use crate::layout::{Frame, SplitDirection, SplitPane, SplitRatio, SplitState};
+        use crate::overlays::{Modal, OpenTrigger};
+
+        #[derive(Clone)]
+        struct App {
+            split: SplitState,
+            log: Vec<&'static str>,
+        }
+        fn pane_button(label: &str) -> Element<&'static str> {
+            Element::from(
+                Pressable::new(|_state: InteractionState| -> Element<&'static str> {
+                    Element::from(
+                        GelvBox::new()
+                            .width(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_5))
+                            .height(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_5))
+                            .background(crate::tokens::BG_RAISED),
+                    )
+                })
+                .name(label.to_owned())
+                .role(Role::Button)
+                .on_press("press"),
+            )
+        }
+        fn view(app: &App) -> Element<&'static str> {
+            let split: Element<&'static str> = Element::from(
+                SplitPane::new(SplitDirection::Horizontal, app.split.clone())
+                    .first(pane_button("甲"))
+                    .second(pane_button("乙"))
+                    .on_resize("resize")
+                    .on_reset("reset")
+                    .divider_name("调整分栏"),
+            );
+            let content: Element<&'static str> = Element::from(
+                Frame::<&'static str>::column()
+                    .width(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_10))
+                    .height(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_8))
+                    .child(split),
+            );
+            let modal = Modal::<&'static str>::new("分栏", content)
+                .open(true)
+                .dismiss_on_escape(true)
+                .dismiss_on_outside_press(false)
+                .on_open_change(|_| "open")
+                .on_dismiss(|_| "dismiss");
+            Element::from(
+                Frame::<&'static str>::column()
+                    .width(crate::box_model::SizeRule::fill(
+                        crate::box_model::FillWeight::ONE,
+                    ))
+                    .height(crate::box_model::SizeRule::fill(
+                        crate::box_model::FillWeight::ONE,
+                    ))
+                    .background(crate::tokens::BG_CANVAS)
+                    .child(modal),
+            )
+        }
+        fn update(app: &mut App, message: &'static str, _sender: &MessageSender<&'static str>) {
+            app.log.push(message);
+        }
+        let split = SplitState::new(SplitRatio::HALF);
+        let state = App {
+            split: split.clone(),
+            log: Vec::new(),
+        };
+        let (mut core, _sender) = core_with(state, view, update);
+        let now = Duration::ZERO;
+        let viewport = GeometrySize::new(400.0, 300.0);
+        let drive = |core: &mut RuntimeCore<App, &'static str>| {
+            for _ in 0..MAX_MOUNT_PASSES {
+                core.evaluate_live(now);
+                let needs = core.layout_frame(viewport, None, now).expect("布局帧成功");
+                if !needs {
+                    break;
+                }
+            }
+        };
+        drive(&mut core);
+        let declarations = {
+            let current = core.current().expect("当前根");
+            crate::overlays_wiring::collect_overlay_declarations(current)
+        };
+        let anchors = core.overlay_anchors.clone();
+        let messages = {
+            let (wiring, focus) = (&mut core.overlays, &mut core.focus);
+            wiring.sync_declarations(declarations, &anchors, focus)
+        };
+        for message in messages {
+            core.sender.send(message);
+        }
+        let open_requests = core.overlays.open_requests();
+        assert_eq!(open_requests.len(), 1);
+        let key = open_requests[0].clone();
+        let size = core
+            .frame()
+            .and_then(|frame| frame.overlay_content_sizes.get(&key).copied())
+            .expect("内容尺寸已测");
+        let position = core
+            .overlays
+            .position_for(&key, size, viewport)
+            .expect("Modal 定位");
+        let hint = core.overlay_focus_hint(&key);
+        core.overlays.set_focus_hint(&key, hint);
+        {
+            let (wiring, focus) = (&mut core.overlays, &mut core.focus);
+            assert!(wiring.complete_open(&key, position, OpenTrigger::Programmatic, focus, now));
+        }
+        core.reconcile_after_overlay();
+        drive(&mut core);
+        let content_prefix = format!("overlay:{}", key.as_str());
+        let host_rect = core
+            .overlays
+            .host()
+            .info(&key)
+            .expect("Modal 条目已登记")
+            .position
+            .rect;
+        let padding = core.theme.snapshot().get(tokens::SPACE_4).dp();
+        let scene = core.frame().expect("场景");
+        let content = scene.overlay_contents.get(&key).expect("内容场景已构建");
+        let divider_geometry = content
+            .geometry
+            .iter()
+            .find(|(path, _)| path == "/0/0/0#divider")
+            .map(|(_, rect)| *rect)
+            .expect("内容内分隔条几何读回 /0/0/0#divider");
+        assert!(
+            divider_geometry.size.height > 0.0,
+            "分隔条几何有效：{divider_geometry:?}"
+        );
+        // 分隔条目标：活动、带浮层作用域与所属内容树，注册到焦点模型（陷阱内的分隔条 Tab 停靠点）。
+        let (divider_focus_id, divider_pointer_id, divider_active, divider_tree, divider_scope) =
+            core.mount
+                .targets
+                .values()
+                .find(|entry| {
+                    entry.kind == TargetKind::SplitDivider && entry.key.starts_with(&content_prefix)
+                })
+                .map(|entry| {
+                    (
+                        entry.focus_id.clone(),
+                        entry.pointer_id.clone(),
+                        entry.active,
+                        entry.tree.clone(),
+                        entry.scope.clone(),
+                    )
+                })
+                .expect("内容内分隔条目标已登记");
+        assert!(divider_active, "内容内分隔条目标活动");
+        assert_eq!(divider_tree.as_ref(), Some(&key), "分隔条目标带所属内容树");
+        assert_eq!(
+            divider_scope.as_ref(),
+            Some(&overlay_scope_id(&key)),
+            "分隔条目标带浮层作用域"
+        );
+        let pressables: Vec<String> = core
+            .mount
+            .seen_targets
+            .iter()
+            .filter(|target| {
+                target.starts_with(&format!("{content_prefix}/"))
+                    && core
+                        .mount
+                        .targets
+                        .get(*target)
+                        .is_some_and(|entry| entry.kind == TargetKind::Pressable)
+            })
+            .cloned()
+            .collect();
+        assert_eq!(
+            pressables.len(),
+            2,
+            "两个窗格各一个按钮目标：{pressables:?}"
+        );
+        let focus_id_of = |core: &RuntimeCore<App, &'static str>, target: &str| {
+            core.mount
+                .targets
+                .get(target)
+                .expect("目标存在")
+                .focus_id
+                .clone()
+        };
+        assert_eq!(
+            core.focus_model().focused(),
+            Some(&focus_id_of(&core, &pressables[0])),
+            "初始焦点 = 内容里 lowering 顺序最靠前的可聚焦 Pressable（甲）"
+        );
+        // Tab：甲 → 乙 → 陷阱回绕到分隔条（分隔条在 lowering 中先于窗格子项登记）。
+        let _ = core.handle_key(KeyEvent::press(Key::Tab), now);
+        drive(&mut core);
+        assert_eq!(
+            core.focus_model().focused(),
+            Some(&focus_id_of(&core, &pressables[1])),
+            "Tab → 乙"
+        );
+        let _ = core.handle_key(KeyEvent::press(Key::Tab), now);
+        drive(&mut core);
+        assert_eq!(
+            core.focus_model().focused(),
+            Some(&divider_focus_id),
+            "Tab 在陷阱内回绕到内容分隔条"
+        );
+        // 键盘调整：ArrowRight 步进 +16dp（内容区 96dp、usable 95dp；50% → 63.5/95）。
+        let before = split.first_fraction();
+        let _ = core.handle_key(KeyEvent::press(Key::ArrowRight), now);
+        core.step(now).expect("on_resize 消息批次");
+        drive(&mut core);
+        assert!(
+            (split.first_fraction() - (47.5 + 16.0) / 95.0).abs() < 0.01,
+            "ArrowRight 调整内容内 SplitPane：{}",
+            split.first_fraction()
+        );
+        assert!(
+            core.state().expect("状态").log.contains(&"resize"),
+            "on_resize 消息经 update"
+        );
+        let after_key = split.first_fraction();
+        assert!(after_key > before);
+        // 重建后场景的分隔条几何随比例移动（内容局部坐标）。
+        let scene = core.frame().expect("场景");
+        let moved_geometry = scene
+            .overlay_contents
+            .get(&key)
+            .expect("内容场景")
+            .geometry
+            .iter()
+            .find(|(path, _)| path == "/0/0/0#divider")
+            .map(|(_, rect)| *rect)
+            .expect("分隔条几何");
+        assert!(
+            moved_geometry.origin.x > divider_geometry.origin.x + 1.0,
+            "分隔条几何随键盘调整右移：{divider_geometry:?} → {moved_geometry:?}"
+        );
+        // 指针命中：窗口坐标 = 宿主矩形 + 表面内边距 + 内容局部命中矩形；命中给出可拖拽分隔条目标。
+        let divider_point = Point::new(
+            host_rect.origin.x
+                + padding
+                + moved_geometry.origin.x
+                + moved_geometry.size.width / 2.0,
+            host_rect.origin.y
+                + padding
+                + moved_geometry.origin.y
+                + moved_geometry.size.height / 2.0,
+        );
+        let hit = core
+            .pointer_hit_at(divider_point)
+            .expect("内容内分隔条命中");
+        assert!(hit.draggable && !hit.activation, "分隔条命中可拖拽不计激活");
+        assert_eq!(
+            hit.target, divider_pointer_id,
+            "命中目标 = 内容分隔条指针 ID"
+        );
+        // 拖拽：按下捕获 → 右移 8dp → 比例增加 → 帧末 flush 后入队 on_resize。
+        core.handle_pointer(
+            PointerEvent::Down {
+                position: divider_point,
+                button: PointerButton::Primary,
+                hit: Some(hit),
+            },
+            now,
+        );
+        let moved = Point::new(divider_point.x + 8.0, divider_point.y);
+        core.handle_pointer(
+            PointerEvent::Move {
+                position: moved,
+                hit: core.pointer_hit_at(moved),
+            },
+            now,
+        );
+        assert!(
+            split.first_fraction() > after_key + 0.05,
+            "拖动内容内分隔条改变比例：{}",
+            split.first_fraction()
+        );
+        core.flush_outgoing();
+        core.step(now).expect("on_resize 消息批次");
+        core.handle_pointer(
+            PointerEvent::Up {
+                position: moved,
+                button: PointerButton::Primary,
+                hit: None,
+            },
+            now,
+        );
+        drive(&mut core);
+        assert!(
+            core.state()
+                .expect("状态")
+                .log
+                .iter()
+                .filter(|line| **line == "resize")
+                .count()
+                >= 2,
+            "键盘与拖拽各产生 on_resize：{:?}",
+            core.state().expect("状态").log
+        );
     }
 }

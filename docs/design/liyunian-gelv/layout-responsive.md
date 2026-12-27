@@ -102,7 +102,7 @@ SplitPane 把一个矩形沿水平或垂直方向切成两个窗格，中间是�
 - 容器 resize 时：先尽量保持窗格尺寸；空间不足时按 min 约束压缩可收缩的一侧，仍不足则报告溢出。是否折叠成单栏由上层 Adaptive 决定，SplitPane 不擅自让窗格消失。
 - 双击分隔条回到初始比例；键盘左/右或上/下按步长调整；Home/End 走到的位置仍受 min 约束；这些快捷键在焦点位于分隔条时生效。
 - 尺寸调整通过事件通知上层；拖动期间事件有节流，但最终值必须准确。上层可选择持久化这个状态。不要在拖拽中反复触发整窗重建。
-- 实现：`SplitNode` 计算窗格与分隔条几何（命中优先于窗格内容）、`apply_drag`/`apply_key`/`apply_reset`/`anchor_layout`；指针按下/拖动/释放经 `PointerModel` 捕获并写入共享 `SplitState`，`on_resize` 只在比例实际变化时入队，`on_reset` 在双击复位时入队；两窗格 `min_first + min_second` 超过可用内联尺寸时保留最小尺寸并报告可读诊断 `SplitPane 溢出：min_first + min_second > 可用宽度`（不产生负尺寸），运行时将其作为布局/挂载诊断；分隔条有独立焦点目标（`Role::Separator`、名称来自 `divider_name`、`tab_stop`），方向键/Home/End 调整受 min 约束。`SplitPane` 不能放在浮层内容中（内容 lowering 返回 `UiError`「浮层内容内暂不支持 SplitPane（身份路径 …）；分栏先放在基础树，后续再接内容内交互」）。
+- 实现：`SplitNode` 计算窗格与分隔条几何（命中优先于窗格内容）、`apply_drag`/`apply_key`/`apply_reset`/`anchor_layout`；指针按下/拖动/释放经 `PointerModel` 捕获并写入共享 `SplitState`，`on_resize` 只在比例实际变化时入队，`on_reset` 在双击复位时入队；两窗格 `min_first + min_second` 超过可用内联尺寸时保留最小尺寸并报告可读诊断 `SplitPane 溢出：min_first + min_second > 可用宽度`（不产生负尺寸），运行时将其作为布局/挂载诊断；分隔条有独立焦点目标（`Role::Separator`、名称来自 `divider_name`、`tab_stop`），方向键/Home/End 调整受 min 约束。`SplitPane` 也可放在浮层内容中：窗格/分隔条/命中矩形按内容 laid 树求解，命中与拖拽用宿主表面矩形 + `space.4` 内边距换算为窗口坐标，分隔条目标以 `overlay:<key>/…` 身份键带浮层作用域登记（参与模态陷阱 Tab 循环），内容内分隔条几何读回 `<SplitPane 元素路径>#divider`。
 
 ### 7.2 与滚动的关系
 
@@ -167,4 +167,3 @@ Adaptive 原语持有当前可用内联尺寸，选出该尺寸类对应的完�
 - SplitPane 拖到极限、窗口缩小、双击复位、键盘调整、焦点与滚动保持都正确。
 - 改用 Adaptive 的 Compact/Medium/Expanded 方案后，滚动位置与输入状态保留。
 - 可用宽度连续的缩小过程中不会因布局重排产生抖动或循环。
-

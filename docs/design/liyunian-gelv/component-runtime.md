@@ -226,12 +226,12 @@ impl<M: Clone + 'static> TextInput<M> {
 - 触发者与浮层内容成对出现：浮层节点携带触发者、内容子树、首选位置与避让要求；运行时把浮层登记到每窗口唯一的浮层宿主，按层 token、打开顺序与父链决定绘制/命中顺序。浮层声明键按整棵元素树路径派生（如 `root/3`；嵌套浮层如 `root/3/0/0`）。
 - 打开状态是父层 `bool` 属性；原语只报告关闭请求：关闭请求生成 `DismissReason`，设有 `on_dismiss` 时只发 `on_dismiss(reason)`，否则发 `on_open_change(false)`，同一次关闭请求只调用一次回调；打开请求 `on_open_change(true)` 由页面/组件在用户激活触发者时发出，原语不改业务 `open`。父层仍是 `open` 的所有者并把它传回组件。
 - 浮层内容内的身份带 `overlay:<key>` 前缀：交互目标/焦点键为 `focus:`/`pointer:` + `overlay:<key>/<元素路径>`，内容内 `FocusScope` 作用域为 `scope:` + 同上，内容根的作用域 id 为 `overlay:<key>`（与 `OverlayFocusPolicy::scope_for` 一致）；内容语义记录的 origin 映射回元素树路径（`Popup` 内容子项下标 1、`Modal` 为 0；`Tooltip` 不建独立节点，文本并入触发者 description）。
-- 模态（`Dialog`/`Modal`）设置遮罩、焦点陷阱与背景 inert；`initial` 取内容里 lowering 顺序最靠前的启用可聚焦目标（可以是 `Pressable`、焦点作用域成员或 `TextInput`），有触发者时 `opener` 取触发者子树首个焦点目标，否则回退打开瞬间的当前焦点目标；关闭后经 `FocusModel::close_scope` 把焦点归还 `opener`（仍存在时），否则按焦点回退规则。`Popup` 的 `focus_content(true)`（`Menu`/`Select`）同样在打开时把初始焦点移入内容；`focus_content(false)` 只登记焦点作用域、不移动焦点。
+- 模态（`Dialog`/`Modal`）设置遮罩、焦点陷阱与背景 inert；`initial` 取内容里 lowering 顺序最靠前的启用可聚焦目标（可以是 `Pressable`、焦点作用域成员或 `TextInput`），有触发者时 `opener` 取触发者子树首个焦点目标，否则回退打开瞬间的当前焦点目标；关闭后经 `FocusModel::close_scope` 把焦点归还 `opener`（仍存在时），否则按焦点回退规则。内容内 `ScrollArea` 的 `scroll:<handle>` 与可拖拽 `SplitPane` 分隔条目标带浮层作用域并参与陷阱的 Tab 循环。`Popup` 的 `focus_content(true)`（`Menu`/`Select`）同样在打开时把初始焦点移入内容；`focus_content(false)` 只登记焦点作用域、不移动焦点。
 - 嵌套浮层：子浮层锚点取父浮层内容里的局部矩形，再按父宿主窗口矩形 + 表面内边距（`space.4` = 12dp）换算到窗口坐标；父浮层已处于 Opening/Open/Closing 时子浮层才打开。父链使子浮层的有效层级不低于父链最大层值并总排在祖先之上；关闭父浮层时先以 `Programmatic` 关闭全部后代（各自唯一关闭消息）再关父浮层；外部点击只关闭最上层相关浮层并把焦点归还其触发者。
 - `ToastHost` 以节点形式出现在视图树中，运行时把它提升到 `layer.toast` 区域；`ToastHostState<M>` 是父层克隆共享的投递句柄（`push`/`clear` 只入队，宿主在下一次 `tick` 按顺序处理），`ToastHostModel<M>` 拥有可见堆叠（≤3）、等待队列（FIFO ≤16）、模态暂缓区（≤3）、计时/暂停、关闭与事件；计时与暂停使用注入的 `Clock`，`next_deadline` 参与帧调度。`ToastHost` 的 `on_remove` 按 `Removed(id, reason)` 映射消息，`Action` 事件直接发动作消息，`Announce` 事件按 `Role::Text` + `states.live` 进入语义树。
 - Toast 的运行时接线：每条可见且可交互的 Toast 把动作按钮与关闭按钮登记为窗口焦点目标（焦点 id 为 `toast-action:<id>`、`toast-close:<id>`，顺序先动作后「关闭通知」，追加在普通焦点顺序末尾）；焦点进入、指针悬停在该条或窗口失活都暂停其计时；指针在 Toast 表面按命中区域激活动作/关闭（按下即生效一次），键盘 Enter/Space 走同一激活入口，焦点在 Toast 按钮上按 Esc 关闭该条（`Dismissed`）；模态存在时可见可交互 Toast 退回暂缓区，不可交互信息型仍显示并播报。
-- 浮层内容支持的节点：`Box`、`Text`、布局原语（含 `Adaptive`、`Frame`）、`Pressable`、`FocusScope`、语义包装、`TextInput`、`ImageView`/`Image`、`IconGlyph`、`ScrollArea` 与嵌套浮层节点（`Popup`/`Tooltip` 触发者内联降低并作为嵌套锚点；`Modal`/`ToastHost` 占位）。内容内的 `TextInput`/`Image`/`IconGlyph`/`ScrollArea` 只在浮层内容 live（声明 `open` 或宿主 Opening/Open）时解析/命中/绘制，`ScrollArea` 的内容滚动帧与 `on_scroll` 并入全局滚动运行时。**`SplitPane` 不能放在浮层内容里**：内容 lowering 返回可读 `UiError`「浮层内容内暂不支持 SplitPane（身份路径 …）；分栏先放在基础树，后续再接内容内交互」。内容滚动区域的焦点目标 `scroll:<handle>` 目前不带所在浮层作用域的父级，不进入模态陷阱的 Tab 循环（滚轮、滚动条拖动与程序化滚动可用）。
-- 首帧限制：宿主尚未定位时内容图像与内容滚动帧不挂载，下一帧宿主定位后加入；退场（Closing）内容不再交互，但内容图像随宿主矩形继续绘制直到宿主移除。
+- 浮层内容支持的节点：`Box`、`Text`、布局原语（含 `Adaptive`、`Frame`、`SplitPane`）、`Pressable`、`FocusScope`、语义包装、`TextInput`、`ImageView`/`Image`、`IconGlyph`、`ScrollArea` 与嵌套浮层节点（`Popup`/`Tooltip` 触发者内联降低并作为嵌套锚点；`Modal`/`ToastHost` 占位）；`VirtualList` 在内容内返回可读 `UiError`。内容内的 `TextInput`/`Image`/`IconGlyph`/`ScrollArea`/`SplitPane` 只在浮层内容 live（声明 `open` 或宿主 Opening/Open）时解析/命中/绘制，`ScrollArea` 的内容滚动帧与 `on_scroll` 并入全局滚动运行时，内容内 `SplitPane` 的分隔条以 `overlay:<key>/…` 身份键登记焦点/指针目标并按内容 laid 树求几何（窗口坐标用于命中/拖拽/键盘调整；`on_resize`/`on_reset` 走同一 `SplitNode` 纯模型）。内容滚动区域的焦点目标 `scroll:<handle>` 带所在浮层/非 roving 组作用域，进入模态陷阱的 Tab 循环（注册顺序在内容 `Pressable` 与文本输入之后），非模态浮层的滚动目标随浮层作用域在 Tab 离开时关闭并继续。`Popup` 触发者的 `expanded`/`controls` 关系由运行时语义构建注入（`controls` 仅在内容根产生非静态文本语义节点时设置）。
+- 首帧与退场：浮层宿主定位与内容图像/滚动帧挂载在同一渲染帧内完成——适配层在宿主同步/打开后补跑一轮运行时布局并再对账图像阶段，打开首帧定位时内容图像（窗口坐标 Stage 项）与内容滚动帧/滚动条/焦点状态已经挂载并绘制，图像像素在异步解码完成后出现；退场（Closing）内容不再交互，但内容图像随宿主矩形继续绘制直到宿主移除。
 
 ### 3.5 组件的展开示例
 
@@ -461,7 +461,7 @@ impl ViewGeometry {
 - 焦点由窗口级 `FocusModel` 持有：稳定 `FocusId` 由元素身份路径/句柄身份派生（`Pressable`、`FocusScope`、`SplitPane` 分隔条、`TextInput`、滚动区域 `scroll:<handle>`）；`KeyDispatcher` 按焦点作用域（模态陷阱、roving、typeahead）把按键映射为命令（Activate、FocusRequest、DismissOverlay、Scroll、文本输入等）。`Button`/`Link` 的 Enter 立即激活，`CheckBox`/`Switch`/`RadioButton` 的 Space 在释放时激活（由 `FocusRole` 决定激活键）；输入法组字优先于编辑键与快捷键。
 - 指针点击与键盘/辅助技术动作走同一命令路径：`PointerOutcome` 的激活、焦点请求与 `KeyCommand::Activate` 最终调用同一个 `PressableNode::activate`（disabled/loading 拒绝，`on_press`/`on_press_with` 各至多一次）；语义动作经 `ActionHandler` 派发到同一入口。
 - 焦点环由运行时在窗口级焦点层绘制：`focus-visible` 才显示，用 `color.focus.ring`/`color.focus.ringoffset`，形状取 `Pressable::focus_radius` 或内容 Box 圆角（缺省回退），宽度 `border.2`、间隔 `space.1`；不被滚动容器、圆角容器或相邻表面裁剪。
-- 焦点变化时，若焦点目标位于 `ScrollArea` 内容内，运行时按最内层在前的滚动链调用 `ScrollRuntime::reveal_rect` 做最小必要滚入（已完全可见不滚、不居中），只在焦点目标变化的那一帧触发一次；文本输入的光标/选区滚入由文本输入运行时按同一 `reveal_rect` 协议处理。浮层内容内目标与内容内 `ScrollArea` 的焦点滚入目前不接（见 §6.4 限制）。
+- 焦点变化时，若焦点目标位于 `ScrollArea` 内容内，运行时按最内层在前的滚动链调用 `ScrollRuntime::reveal_rect` 做最小必要滚入（已完全可见不滚、不居中），只在焦点目标变化的那一帧触发一次；文本输入的光标/选区滚入由文本输入运行时按同一 `reveal_rect` 协议处理。浮层内容 laid 树内的目标按所属内容树取盒（宿主表面矩形 + 内边距换算为窗口坐标）并只匹配同一 laid 树的滚动链，内容内 `TextInput` 的光标/选区滚入同理（见 §6.4）。
 
 ### 6.3 滚动与虚拟化
 
@@ -477,13 +477,13 @@ impl ViewGeometry {
 - 层级由层 token、打开顺序与父链决定；只有最上层相关链接收指针/键盘/辅助技术；模态（`Dialog`/`Modal`）带遮罩、背景 inert 与焦点陷阱，初始焦点进入内容里 lowering 顺序最靠前的启用可聚焦目标，关闭后焦点归还 `opener`；关闭请求产生 `DismissReason`，组件的唯一关闭回调发一次消息；`open=false` 进入 Closing（退场动画后由 `finish_close` 卸载），退场期间不可交互。关闭父浮层先以 `Programmatic` 关闭所有后代。打开只由页面/组件在触发者激活时发 `on_open_change(true)`，原语只报告关闭请求。
 - `ToastHost` 节点提升到 `layer.toast` 区域；可见堆叠、等待队列、模态暂缓、计时与暂停、live 公告由 `ToastHostModel<M>`/`ToastHostState<M>` 持有；Toast 不在普通布局里，不抢焦点；每条可见可交互 Toast 的动作/关闭按钮注册为窗口级焦点目标（先动作后关闭通知，追加在普通焦点顺序末尾），焦点/悬停/窗口失活暂停计时，指针命中在按下时激活一次，焦点在按钮上按 Esc 关闭该条；动作与移除通知按 toast.md 产生消息；计时使用注入 `Clock` 并参与帧调度；`Announce` 事件进入语义树（`Role::Text` + `states.live`）。
 - 浮层宿主、定位、模态、关闭动画与 Toast 区域的实现属于浮层子系统；运行时负责收集节点、内容布局、挂载/卸载、层级与输入路由；组件负责把属性与消息映射到浮层原语。
-- 限制：浮层内容内不支持 `SplitPane`（返回可读 `UiError`）；内容内 `ScrollArea` 的焦点目标不带浮层作用域父级，不进入模态陷阱的 Tab 循环；宿主未定位的首帧内容图像/滚动帧不挂载；`ViewGeometry::nodes` 不报告内容内通用 Box/布局节点（内容元素几何在 `overlays()`）。
+- 限制：浮层内容内不支持 `VirtualList`（返回可读 `UiError`）；`ViewGeometry::nodes` 不报告内容内通用 Box/布局节点（内容元素几何在 `overlays()`，含内容内分隔条 `<路径>#divider`）；浮层内容图像解码完成前只按 Stage 项挂载、像素在异步解码后出现；`Popup` 触发者 `controls` 仅在内容根产生非静态文本语义节点时设置。
 
 ### 6.5 语义树与 UIA
 
 - 语义模型是 `gelv_ui::semantics` 的平台无关闭集：28 个角色（Window、Dialog、Pane、Group、Button、CheckBox、RadioButton、RadioGroup、Switch、ComboBox、TextInput、MultilineTextInput、List、ListItem、ListBox、ListBoxOption、Menu、MenuItem、TabList、Tab、TabPanel、Tooltip、Progress、Slider、Separator、Image、Text、Heading）、10 个动作（Invoke、Toggle、Select、Expand、Collapse、SetValue、Increment、Decrement、Focus、Dismiss）与节点状态集合（focused、disabled、selected、checked、pressed、expanded、required、invalid、modal、read_only、busy、multiselectable、live）。`TreeBuilder` 校验名称/动作/关系/模态/焦点后得到不可变 `SemanticTree`，`Snapshot` 是确定性导出（`SNAPSHOT_SCHEMA = "gelv-ui.semantics.v1"`）。角色允许的动作表、必须有名称的角色集与关系校验在构建期检查；`error_message` 要求目标 invalid。
 - 运行时从已挂载元素上的语义属性（角色、名称、描述、状态、动作、关系、bounds、集合、范围、live、inert）与最终布局几何构建语义帧：静态 `Text`/`Heading` 显式建节点；`TextInput`/`MultilineTextInput` 带名称、当前值（已提交文本，不含 preedit）、只读/无效/必填/禁用状态与 `SetValue`/`Focus` 动作；`ImageView` 信息性图像建 `Role::Image` + alt 名称（装饰性隐藏）；信息性 `IconGlyph` 建独立 `Role::Image` 节点（无动作、不可聚焦，bounds 为最终 border box）；`VirtualList` 的列表容器与实现项带 `Collection`（总数为逻辑项数，未实现项不建节点但计数不丢）；字段的 label/description/error 以相对关系指向节点。语义动作由 `RuntimeCommandSink` 派发到与指针/键盘完全相同的挂载节点命令（Activate→`activate_target_key`、Focus→`FocusModel`、SetValue→文本输入 `apply_set_value`、Dismiss→浮层关闭、Toast 按钮→Toast 模型）；模态作用域与 inert 内节点不可动作。
-- 浮层语义：浮层可见性由 `OverlayVisibility { key, parent, modal, semantic_visible, can_receive_input, state }`（按宿主有效顺序）决定；未可见 `Modal` 隐藏整个 Dialog 节点、未可见 `Popup` 只隐藏内容子树而保留触发者；`Modal` 合成 `Role::Dialog` 节点（名称=可见标题、描述=可选 description、`states.modal=true`、动作 `Dismiss`、bounds=宿主表面矩形）并把宿主焦点作用域映射到该节点；`Popup` 内容内 `Menu`/`MenuItem`/`ListBox`/`ListBoxOption` 等由内容内 `FocusScope`/`Pressable` 的语义角色产生，bounds = 宿主表面矩形 + 表面内边距 + 内容 laid 盒；`Tooltip` 不建可聚焦节点，文本并入触发者 description（已有描述以 `；` 合并）；`Toast` 的公告作为 Window 根下的 `Role::Text` 节点（稳定 id `window/live-announcement-{id}`，`states.live` 由 tone 决定：info/success/warning Polite、danger Assertive），保留最近一批公告直到新公告到达；可交互 Toast 的按钮合成 `Role::Button` 节点（`window/toast-action-{id}` / `window/toast-close-{id}`，动作 `Invoke`/`Focus`，bounds 取 Toast 条目内的动作/关闭命中矩形）。
+- 浮层语义：浮层可见性由 `OverlayVisibility { key, parent, modal, semantic_visible, can_receive_input, state }`（按宿主有效顺序）决定；未可见 `Modal` 隐藏整个 Dialog 节点、未可见 `Popup` 只隐藏内容子树而保留触发者；`Modal` 合成 `Role::Dialog` 节点（名称=可见标题、描述=可选 description、`states.modal=true`、动作 `Dismiss`、bounds=宿主表面矩形）并把宿主焦点作用域映射到该节点；`Popup` 内容内 `Menu`/`MenuItem`/`ListBox`/`ListBoxOption` 等由内容内 `FocusScope`/`Pressable` 的语义角色产生，bounds = 宿主表面矩形 + 表面内边距 + 内容 laid 盒；`Popup` 触发者注入 `expanded`（按 `open`）与 `controls`（指向内容根自身的非静态文本语义节点；内容隐藏/仅静态文本时省略）；`Tooltip` 不建可聚焦节点，文本并入触发者 description（已有描述以 `；` 合并）；`Toast` 的公告作为 Window 根下的 `Role::Text` 节点（稳定 id `window/live-announcement-{id}`，`states.live` 由 tone 决定：info/success/warning Polite、danger Assertive），保留最近一批公告直到新公告到达；可交互 Toast 的按钮合成 `Role::Button` 节点（`window/toast-action-{id}` / `window/toast-close-{id}`，动作 `Invoke`/`Focus`，bounds 取 Toast 条目内的动作/关闭命中矩形）。
 - 平台桥：适配层把语义树映射到 GPUI 的 AccessKit/UI Automation（角色、名称、描述、值、状态、动作、bounds、焦点），`Dialog` 以带名称的顶层窗口语义暴露。GPUI 0.3.0 只在 `window.is_a11y_active()`（有 UIA 客户端/读屏连接）时构建并发送 AccessKit 树；`TreeUpdate.focus` 只跟随 GPUI 根节点，合成语义节点不能成为 GPUI 的 `FocusedElement`（UIA Focus/Invoke 动作会回调格律焦点模型并更新快照）；UIA 侧没有独立 `Dismiss`/`Increment`/`Decrement` 动作（由键盘/关闭按钮走同一处理器）。真实 UIA 读回由 `scripts/uia/uia_readback.ps1` 与 `#[ignore]` 的 `gelv/ui/tests/uia_gate.rs` 执行；Narrator 与中文输入法人工门禁见 accessibility.md，当前未完成。
 
 ### 6.6 语义 id、作用域与关系
@@ -515,7 +515,7 @@ impl ViewGeometry {
 ### 6.8 诊断、错误与验收
 
 - `Element::validate()` 静态诊断、挂载期诊断与运行失败都用可读的 `UiError`；`Element::validate` 对空/纯空白诊断消息兜底为「元素校验失败：诊断消息为空」。`check_mountable` 在开窗或替换旧树前拒绝未知/不可挂载节点类别；初始视图失败不让窗口进入运行循环；后续重建失败结束宿主并返回错误；测试可直接断言错误文本的关键词（组件名/字段/目标）。
-- 典型挂载期诊断包括：同一 `TextInputState` 被两个已挂载输入控件绑定、虚拟列表在实现窗口内出现重复 key（`VirtualList key 重复：index i 与 index j`）、`Image` 无法确定布局盒子、`SplitPane` 最小尺寸之和超过可用宽度（`SplitPane 溢出：min_first + min_second > 可用宽度`）、浮层内容内出现 `SplitPane`（「浮层内容内暂不支持 SplitPane（身份路径 …）；分栏先放在基础树，后续再接内容内交互」）、语义关系目标缺失/自指或 `error_message` 目标未 invalid。它们都属于作者/数据错误，以 `UiError` 报告。
+- 典型挂载期诊断包括：同一 `TextInputState` 被两个已挂载输入控件绑定、虚拟列表在实现窗口内出现重复 key（`VirtualList key 重复：index i 与 index j`）、`Image` 无法确定布局盒子、`SplitPane` 最小尺寸之和超过可用宽度（`SplitPane 溢出：min_first + min_second > 可用宽度`，浮层内容内同样适用）、浮层内容内出现 `VirtualList`（可读 `UiError`）、语义关系目标缺失/自指或 `error_message` 目标未 invalid。它们都属于作者/数据错误，以 `UiError` 报告。
 - 运行时不吞掉诊断、不把作者错误渲染成空白界面；业务错误（校验失败、网络失败等）是应用状态，经属性回到组件，不进入 `UiError` 通道。
 
 
@@ -532,5 +532,4 @@ impl ViewGeometry {
 - 校验是挂载的事务边界；disabled/loading 不激活、不发消息；同一动作只产生协议规定的一条消息。
 - 空闲不请求帧；只有输入、消息、活动过渡/计时器、尺寸/DPI 变化、解码完成或异步唤醒才请求帧；过渡轨道与计时器都使用注入时钟；减少动态效果不改变语义与计时。
 - 焦点、键盘、指针与语义（UIA）动作走同一份命令逻辑；语义树、几何、截图与事件日志可由确定性测试环境导出并回归。
-
 
