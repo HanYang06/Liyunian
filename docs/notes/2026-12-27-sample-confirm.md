@@ -39,3 +39,8 @@
 3. Popover 内容按钮「关闭详情」走 `PopoverDismiss(CloseButton)` 的指针/键盘激活未在样例测试中单独断言（样例测试走 Esc / 外部点击两条关闭路径；内容焦点由 Esc 关闭路径间接证明）。
 4. Toast 计时在 `ManualClock` + `ReducedMotion::Reduced` 下不自动过期；样例测试用时钟推进 20ms 观察栈，不覆盖超时自动移除（由 toast 接线既有测试覆盖）。
 5. 对话框取消/确认按钮直接改页面 `dialog_open`（非 `on_open_change(false)` 关闭协议）；运行时按声明 `open=false` 关闭并归还焦点。Dialog 关闭按钮未启用（`show_close_button(false)`，保证初始焦点在「取消」）。
+
+## 5. M6 验收期补齐（task-91 / m6-accept）
+
+- 审计发现 confirm 只有真实窗口测试、缺独立的状态机 CPU 测试。为让 CPU 测试不构造 `MessageSender`（`MessageSender::new()` 是 `pub(crate)`），将 `confirm::update` 从 `(&mut ConfirmState, ConfirmMsg, &MessageSender<ConfirmMsg>)` 收敛为两参 `update(&mut ConfirmState, ConfirmMsg)`（函数体本就不使用 sender；与 form/workspace 样例一致）；`tests/confirm.rs` 的 `ViewSession::new` 回调改为闭包适配三参签名。
+- 新增 `src/samples/confirm.rs` `#[cfg(test)] mod tests` 的 `confirm_state_machine_and_views_validate_cpu`：初始状态、Popover/Menu/Dialog 开关与关闭协议日志、取消/确认/撤销/ToastRemoved 日志、`view(&state).validate()` 各状态静态校验（不启动 GPUI）。`gelv/samples/README.md` 的签名同步更新；五样例统一验收见 `docs/notes/2026-12-27-m6-accept.md`。

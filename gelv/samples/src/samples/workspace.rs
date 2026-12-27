@@ -686,3 +686,76 @@ fn detail_pane(state: &WorkspaceState) -> Element<WorkspaceMsg> {
         .child(card)
         .into()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// CPU 状态机：面板/邮件选择/完成标记/越界忽略/事件日志/复位与各状态视图静态校验（不启动 GPUI）。
+    #[test]
+    fn workspace_state_machine_and_views_validate_cpu() {
+        let mut state = WorkspaceState::default();
+        assert_eq!(state.panel, WorkspacePanel::Inbox);
+        assert_eq!(state.selected_mail, 0);
+        assert!(!state.done);
+        assert!(state.log.is_empty());
+        assert!(view(&state).validate().is_ok(), "默认视图静态校验");
+        assert!(
+            workspace_adaptive(&state).validate().is_ok(),
+            "自适应节点三方案静态校验"
+        );
+
+        update(&mut state, WorkspaceMsg::Panel(WorkspacePanel::Reminders));
+        assert_eq!(state.panel, WorkspacePanel::Reminders);
+        assert_eq!(
+            state.log.last(),
+            Some(&WorkspaceEvent::Panel(WorkspacePanel::Reminders))
+        );
+        update(&mut state, WorkspaceMsg::Panel(WorkspacePanel::Todos));
+        assert_eq!(state.panel, WorkspacePanel::Todos);
+        update(&mut state, WorkspaceMsg::Panel(WorkspacePanel::Inbox));
+
+        // 邮件选择：有效索引选中并复位完成标记；越界忽略且不记日志。
+        update(&mut state, WorkspaceMsg::SelectMail(2));
+        assert_eq!(state.selected_mail, 2);
+        assert_eq!(state.log.last(), Some(&WorkspaceEvent::SelectMail(2)));
+        update(&mut state, WorkspaceMsg::ToggleDone);
+        assert!(state.done);
+        assert_eq!(state.log.last(), Some(&WorkspaceEvent::ToggleDone));
+        let selected_before = state.selected_mail;
+        let log_len = state.log.len();
+        update(&mut state, WorkspaceMsg::SelectMail(MAILS.len()));
+        assert_eq!(state.selected_mail, selected_before, "越界选择忽略");
+        assert_eq!(state.log.len(), log_len, "越界选择不记日志");
+        update(&mut state, WorkspaceMsg::SelectMail(0));
+        assert!(!state.done, "重新选择邮件复位完成标记");
+
+        for message in [
+            WorkspaceMsg::Reply,
+            WorkspaceMsg::Forward,
+            WorkspaceMsg::Refresh,
+            WorkspaceMsg::NewTodo,
+            WorkspaceMsg::Resize,
+            WorkspaceMsg::Reset,
+        ] {
+            let before = state.log.len();
+            update(&mut state, message.clone());
+            assert_eq!(state.log.len(), before + 1, "{message:?} 记入日志");
+        }
+        assert_eq!(state.log.last(), Some(&WorkspaceEvent::Reset));
+        assert!(view(&state).validate().is_ok(), "状态变化后视图静态校验");
+        // 切到各面板后视图/自适应节点保持静态合法。
+        for panel in [
+            WorkspacePanel::Inbox,
+            WorkspacePanel::Reminders,
+            WorkspacePanel::Todos,
+        ] {
+            update(&mut state, WorkspaceMsg::Panel(panel));
+            assert!(view(&state).validate().is_ok(), "{panel:?} 视图校验");
+            assert!(
+                workspace_adaptive(&state).validate().is_ok(),
+                "{panel:?} 自适应校验"
+            );
+        }
+    }
+}
