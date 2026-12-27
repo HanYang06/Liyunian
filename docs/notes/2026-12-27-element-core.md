@@ -78,9 +78,9 @@
 - `cargo test -p gelv-ui --test element`：6/6 通过（`box_and_text_convert_for_any_message_type_and_validate`、`element_accepts_non_copy_non_send_message_types`、`diagnostic_returns_readable_ui_error`、`empty_or_whitespace_diagnostic_message_still_fails_with_readable_fallback`、`ui_error_new_is_public_and_keeps_message_display_and_error_behavior`、`newly_constructed_elements_do_not_share_or_retain_window_state`），纯 CPU、毫秒级、不依赖 GPUI/test-support/窗口。
 - `cargo test -p gelv-ui --test api_surface`：合并后 11/11 通过（含新增 `element_is_exempt_from_backend_identifier_ban_but_gpui_types_stay_forbidden` 与 `element_module_exports_only_element_and_keeps_node_protocol_crate_private`，以及 elevation/state 等既有守卫）。
 - `cargo test -p gelv-ui --test compile_fail`：全部样例通过（18 个 compile-fail + 3 个 pass，含 3 个新 fail 与 1 个新 pass；`.stderr` 已审阅）。
-- `cargo fmt --all -- --check`：通过（本文件写作后按最终结果复核）。
-- 全量标准检查（rebase 到最新 main 后复跑）：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`、`cargo test --workspace --locked`、`cargo deny check` —— 见合并/检查收尾记录（本记录随后续提交补充结果）。
-- 合并同步：main 从 `e36a1df` 前进到 `c50b3b4`（elevation/state 合入）再前进到 `3ba563d`（rebase 规则文档）。按新规用 `git rebase main` 同步：分支历史清理为线性（丢弃中途 `Merge branch 'main' ...` 提交），保留 `task/m4-element` 的任务提交；冲突按最新 main 解决（保留 elevation/state 与 element 全部模块/守卫/文档；`PUBLIC_FILES` 合并后为 15 项并修正数组长度）。未动任何基线（16 Box + 5 文本 + 16 抬升全部未变）。
+- `cargo fmt --all -- --check`：在最终树（rebase 后）复跑通过。
+- 全量标准检查（rebase 清理历史后的最终树上复跑，worktree 根目录）：`cargo fmt --all -- --check` 通过；`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` 通过（把 `tests/element.rs` 里两处 `assert!(!…is_empty())` 改为 `assert_ne!(…, "")` 以通过 `clippy::assert_is_empty`，只改断言风格、行为不变）；`cargo test --workspace --locked` 全部通过（exit 0，无 FAILED；gelv-ui：element 6、semantics 19、semantics_snapshot 5、api_surface 11、compile_fail 驱动 21 个样例、elevation/state/text_input/motion/typography 等既有测试全过；全 workspace 共 30+ 组 test result: ok）；`cargo deny check` 通过（advisories/bans/licenses/sources ok）。
+- 合并同步与历史：main 从 `e36a1df` 前进到 `c50b3b4`（elevation/state 合入）再前进到 `3ba563d`（rebase 规则文档）。按新规用 `git rebase main` 同步，自动无冲突（git 自动合并了共享编辑点）；分支历史线性：`3ba563d`（main）→ `8472a98`（重放的 WIP 检查点）→ `af93af7`（README/记录/PUBLIC_FILES 修正）→ 记录检查结果的 docs 提交；`git log --merges main..HEAD` 为空，无中途 merge 提交。保留 elevation/state 与 element 全部模块/守卫/文档；`PUBLIC_FILES` 合并后为 15 项并修正数组长度。未动任何基线（16 Box + 5 文本 + 16 抬升全部未变）。
 
 ## 6. 未验证项、遗留与观察
 

@@ -78,7 +78,7 @@ fn diagnostic_returns_readable_ui_error() {
     assert_eq!(error.to_string(), message);
     assert_eq!(format!("{error}"), message);
     assert!(std::error::Error::source(&error).is_none());
-    assert!(!error.message().trim().is_empty());
+    assert_ne!(error.message().trim(), "");
 
     // 同一诊断元素重复校验得到同一可读消息（纯函数、不消耗状态）。
     let again = element.validate().expect_err("重复校验仍失败");
@@ -106,7 +106,7 @@ fn empty_or_whitespace_diagnostic_message_still_fails_with_readable_fallback() {
             "元素校验失败：诊断消息为空",
             "输入 {message:?}"
         );
-        assert!(!error.message().is_empty());
+        assert_ne!(error.message(), "");
         assert!(error.message().contains("诊断消息为空"));
         assert_eq!(error.to_string(), error.message());
     }
