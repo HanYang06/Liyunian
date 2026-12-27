@@ -17,6 +17,7 @@
 //! - [`box_model`]：公开绘制原语 [`Box`] 与测量/排布协议（背景、边框、圆角、矩形裁剪、Hug/Fill/Fixed、
 //!   min/max、margin、裁剪与命中、基线、出流，以及 [`LeafMeasure`](box_model::LeafMeasure) 叶测量扩展点）；
 //! - [`typography`]：平台无关的排版核心——字体目录与覆盖、字体选择与 emoji 呈现路由、断行/测量/省略算法与 [`Text`] 原语；
+//! - [`element`]：页面元素树 [`Element`]（不透明拥有型元素、`validate`/`diagnostic`、`From<Box>`/`From<Text>` 与 crate 内可扩展节点协议）；
 //! - [`semantics`]：平台无关的无障碍语义树模型（稳定节点 ID、闭集角色/状态/动作、关系、模态与 inert、动作分发与确定性快照）；
 //! - [`text_input`]：纯逻辑的文本输入编辑内核 [`TextInputModel`](text_input::TextInputModel)（grapheme 边界、选区、编辑命令、撤销重做、事务与输入法组字会话；接线由后续任务补）；
 //! - `testing`（仅 `test-support` 特性；条件公开模块，故不作 intra-doc 链接）：真实窗口截图与几何读取、统一输入脚本、驻留测量；
@@ -90,6 +91,7 @@ mod host;
 mod state;
 
 pub mod box_model;
+pub mod element;
 pub mod geometry;
 pub mod metrics;
 pub mod motion;
@@ -103,6 +105,7 @@ pub mod tokens;
 pub mod typography;
 
 pub use box_model::{Box, SizeRule};
+pub use element::Element;
 pub use error::UiError;
 pub use host::Host;
 pub use metrics::UiScale;

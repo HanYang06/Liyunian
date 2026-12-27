@@ -1,0 +1,23 @@
+error[E0603]: trait `ElementNode` is private
+ --> tests/ui/fail_element_private_protocol.rs:2:24
+  |
+2 | use gelv_ui::element::{ElementNode, TextNode};
+  |                        ^^^^^^^^^^^ private trait
+  |
+note: the trait `ElementNode` is defined here
+ --> src/element.rs
+  |
+  | pub(crate) trait ElementNode<M: Clone + 'static>: 'static {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0603]: struct `TextNode` is private
+ --> tests/ui/fail_element_private_protocol.rs:2:37
+  |
+2 | use gelv_ui::element::{ElementNode, TextNode};
+  |                                     ^^^^^^^^ private struct
+  |
+note: the struct `TextNode` is defined here
+ --> src/element.rs
+  |
+  | struct TextNode {
+  | ^^^^^^^^^^^^^^^
