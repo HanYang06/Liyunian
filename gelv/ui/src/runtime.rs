@@ -46,6 +46,7 @@ use crate::layout::{
     self, AdaptiveNode, LayoutNodeKind, LowerHook, LowerStep, SplitDirection, SplitGeometry,
     SplitKey, SplitNode, TextLeafFactory,
 };
+use crate::metrics::UiScale;
 use crate::motion::{ReducedMotion, TransitionTokens};
 use crate::overlays::{
     DismissReason, ModalNode, OverlayKey, PopupNode, ToastHostNode, TooltipNode,
@@ -57,9 +58,11 @@ use crate::runtime_scroll::{
     ScrollAreaFrame, ScrollBarLayer, ScrollMount, ScrollRuntime, sanitize_viewport,
     scroll_chain_for_area, scroll_placeholder,
 };
+use crate::runtime_semantics::{self, BuiltSemantics, SemanticFrame};
 use crate::scroll::{ScrollBarPressOutcome, ScrollState};
 use crate::scroll_wiring::{ScrollBarOverlaySpec, geometry_for_state, scroll_line_step_dp};
-use crate::semantics::{Role, ToggleState};
+use crate::semantics::{ActionOutcome, ActionRequest, NodeId, Role, Snapshot, ToggleState};
+use crate::semantics_runtime::{SemanticCommand, SemanticCommandSink};
 use crate::state as state_layer;
 use crate::state::{FocusSource, InteractionEvent, StateLayer, StateSurface};
 use crate::theme::Theme;
@@ -502,6 +505,8 @@ struct TargetEntry<M: Clone + 'static> {
 #[derive(Clone, Debug)]
 struct AdaptiveRecord {
     box_path: Vec<usize>,
+    /// 元素身份路径（未选方案按其子路径 `origin/{position}` 隐藏语义子树）。
+    origin: String,
     present: [bool; 3],
     selected_position: Option<usize>,
     laid_path: Option<Vec<usize>>,
@@ -555,8 +560,9 @@ struct ScopeEntry {
     trap_open: bool,
 }
 
-/// 供后续 `m4-uia` 构建语义树的挂载记录（相对 id 与关系原样保存，不在此拼作用域前缀）。
-#[allow(dead_code)] // 语义树构建（m4-uia）随后续任务消费这些字段。
+/// 语义挂载记录类别：构建语义树（与后续文本输入/图像/浮层接线）所需的全部语义来源描述。
+#[allow(dead_code)]
+// 语义记录字段供测试与后续图像/浮层/文本输入接线读回；当前由几何映射消费 rect/key。
 #[derive(Clone, Debug)]
 pub(crate) enum SemanticRecordKind {
     /// `Pressable` 节点的语义描述（动作/状态/焦点角色）。
@@ -567,10 +573,24 @@ pub(crate) enum SemanticRecordKind {
     Attrs,
     /// 分隔条（名称来自 `AccessibleName`）。
     Divider(String),
+    /// `Text` 静态节点：`Heading` 或 `Text`，名称是文本内容（空/仅空白文本不记录）。
+    Text {
+        /// 语义角色（`Role::Heading` 或 `Role::Text`）。
+        role: Role,
+        /// 文本内容（可访问名称）。
+        name: String,
+    },
+    /// `Image` 节点（根或布局叶）：`alt` 与装饰性声明（语义树据此决定是否建 `Role::Image` 节点）。
+    Image {
+        /// 信息性 alt（非空）；装饰性或无 alt 时为 `None`。
+        name: Option<String>,
+        /// 是否声明为装饰性（对辅助技术隐藏）。
+        decorative: bool,
+    },
 }
 
 /// 语义挂载记录（身份路径、类别与合并后的附着属性）。
-#[allow(dead_code)] // 语义树构建（m4-uia）随后续任务消费。
+#[allow(dead_code)] // 见 `SemanticRecordKind`。
 #[derive(Clone, Debug)]
 pub(crate) struct SemanticRecord {
     pub(crate) key: String,
@@ -578,6 +598,8 @@ pub(crate) struct SemanticRecord {
     pub(crate) attrs: SemanticAttrs,
     pub(crate) box_path: Vec<usize>,
     pub(crate) laid_path: Option<Vec<usize>>,
+    /// 最终布局几何（dp，border box 已按有效裁剪与视口裁掉；被裁光/未布局为 `None`）。供 bounds 物理像素映射。
+    pub(crate) rect: Option<Rect>,
 }
 
 /// 状态层叠画的颜色与几何（dp）：只画在目标内容根表面之后、文本之前。
@@ -672,6 +694,8 @@ struct MountState<M: Clone + 'static> {
     seen_scopes: Vec<String>,
     /// 每帧 lowering 重新收集的「身份路径 → 合并语义属性」。
     semantics: BTreeMap<String, SemanticAttrs>,
+    /// 每帧 lowering 重新收集的「身份路径 → lowered Box 路径」（语义附着容器几何）。
+    semantic_paths: BTreeMap<String, Vec<usize>>,
     /// 上帧挂载后导出的语义记录（供 m4-uia 与单元测试读回）。
     semantic_records: Vec<SemanticRecord>,
     /// 布局/挂载诊断（例如 SplitPane 最小和溢出）；出现时同样以 `UiError` 结束宿主，不静默。
@@ -694,6 +718,7 @@ impl<M: Clone + 'static> MountState<M> {
             seen_targets: Vec::new(),
             seen_scopes: Vec::new(),
             semantics: BTreeMap::new(),
+            semantic_paths: BTreeMap::new(),
             semantic_records: Vec::new(),
             diagnostics: Vec::new(),
             split_drag: None,
@@ -718,6 +743,7 @@ impl<M: Clone + 'static> MountState<M> {
         self.seen_scopes.clear();
         self.semantics.clear();
         self.scroll_mounts.clear();
+        self.semantic_paths.clear();
     }
 }
 
@@ -915,6 +941,15 @@ fn clip_rect(rect: Rect, clip: Option<Rect>) -> Rect {
     Rect::new(left, top, (right - left).max(0.0), (bottom - top).max(0.0))
 }
 
+/// 语义节点可见矩形：`raw` 先按节点有效裁剪、再按视口裁剪；被裁光或非正面积返回 `None`
+/// （语义运行时对不写 bounds 的节点仍保留语义节点，只有 hidden/inert 才从语义树排除）。
+fn semantic_visible_rect(raw: Rect, clip: Option<Rect>, viewport: Size) -> Option<Rect> {
+    let clipped = clip_rect(raw, clip);
+    let viewport_rect = Rect::new(0.0, 0.0, viewport.width, viewport.height);
+    let visible = clip_rect(clipped, Some(viewport_rect));
+    (visible.size.width > 0.0 && visible.size.height > 0.0).then_some(visible)
+}
+
 /// 指针在分割轴上的绝对内联坐标（水平取 x、垂直取 y）。
 fn inline_coord(direction: crate::layout::SplitDirection, point: Point) -> f64 {
     match direction {
@@ -1012,6 +1047,9 @@ impl<M: Clone + 'static> LowerHook<M> for RuntimeHook<'_, M> {
                 self.mount
                     .semantics
                     .insert(key.clone(), semantic_attrs_of(element));
+                self.mount
+                    .semantic_paths
+                    .insert(key.clone(), box_path.to_vec());
             }
             let text_leaf = self.text_leaf.clone();
             let block = layout::lower_element_at(
@@ -1201,6 +1239,7 @@ impl<M: Clone + 'static> LowerHook<M> for RuntimeHook<'_, M> {
                 if let Some(node) = any.downcast_ref::<AdaptiveNode<M>>() {
                     self.mount.adaptives.push(AdaptiveRecord {
                         box_path: box_path.to_vec(),
+                        origin: access_key(access),
                         present: adaptive_present(node),
                         selected_position: None,
                         laid_path: None,
@@ -1267,9 +1306,12 @@ fn eval_walk<M: Clone + 'static>(
     reduced_motion: ReducedMotion,
     generation: u64,
     texts: &mut Vec<Text>,
+    text_keys: &mut Vec<String>,
 ) {
     if let Some(text) = element.as_text() {
         texts.push(text.clone());
+        // 与 `live_texts` 平行的元素身份路径（语义节点 Text 的 bounds 与 SemanticRecord 按它查几何）。
+        text_keys.push(access_key(access));
         return;
     }
     if element.as_box().is_some() {
@@ -1311,6 +1353,7 @@ fn eval_walk<M: Clone + 'static>(
                 reduced_motion,
                 generation,
                 texts,
+                text_keys,
             );
             access.pop();
             if let Some(entry) = mount.targets.get_mut(&key) {
@@ -1330,6 +1373,7 @@ fn eval_walk<M: Clone + 'static>(
             reduced_motion,
             generation,
             texts,
+            text_keys,
         );
         access.pop();
         return;
@@ -1344,6 +1388,7 @@ fn eval_walk<M: Clone + 'static>(
             reduced_motion,
             generation,
             texts,
+            text_keys,
         );
         return;
     }
@@ -1358,6 +1403,7 @@ fn eval_walk<M: Clone + 'static>(
             reduced_motion,
             generation,
             texts,
+            text_keys,
         );
         access.pop();
     }
@@ -1452,6 +1498,16 @@ pub(crate) struct RuntimeCore<S: 'static, M: Clone + 'static> {
     image_intrinsics: HashMap<ImageIntrinsicKey, Size>,
     /// 最近一次布局帧收集的布局内图像叶（按 lowering 顺序；Adaptive 只含选中方案内的叶）。
     image_items: Vec<FrameImageItem<M>>,
+    /// 与 `live_texts` 平行的元素身份路径（`eval_walk` 收集）。
+    live_text_keys: Vec<String>,
+    /// 有效 UI 缩放（语义 bounds 的 dp → 物理像素换算；`ViewRoot` 开窗口时设置，CPU 测试默认 1.0）。
+    ui_scale: UiScale,
+    /// 最近一帧的视口尺寸（dp；语义根 Window bounds 与视口裁剪）。
+    viewport_dp: Size,
+    /// 缓存的语义树与快照（`semantics_dirty` 时由 [`refresh_semantics`](Self::refresh_semantics) 重建）。
+    semantics: Option<BuiltSemantics>,
+    /// 语义树缓存是否失效（重建/布局/焦点/指针/窗口失焦后置真）。
+    semantics_dirty: bool,
     /// 页面代次：每次重建 +1，`Pressable` 内容据此强制重新求值。
     page_generation: u64,
     /// 窗口当前是否失去激活（失焦期间状态层不再接收 hover/焦点事件，直到下一次输入）。
@@ -1666,6 +1722,11 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             live_texts: Vec::new(),
             image_intrinsics: HashMap::new(),
             image_items: Vec::new(),
+            live_text_keys: Vec::new(),
+            ui_scale: UiScale::ONE,
+            viewport_dp: Size::default(),
+            semantics: None,
+            semantics_dirty: true,
             page_generation: 1,
             window_blurred: false,
             pending_resize: BTreeMap::new(),
@@ -1739,6 +1800,22 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         &self.overlay_anchors
     }
 
+    /// 设置有效 UI 缩放（`ViewRoot` 开窗时按系统 DPI 与应用缩放传入；变更会让语义 bounds 失效）。
+    pub(crate) fn set_ui_scale(&mut self, ui_scale: UiScale) {
+        if self.ui_scale != ui_scale {
+            self.ui_scale = ui_scale;
+            self.semantics_dirty = true;
+        }
+    }
+
+    /// 设置当前视口尺寸（dp；文本根没有布局帧，由适配层提供语义根 Window 的 bounds 来源）。
+    pub(crate) fn set_viewport_dp(&mut self, viewport_dp: Size) {
+        if self.viewport_dp != viewport_dp {
+            self.viewport_dp = viewport_dp;
+            self.semantics_dirty = true;
+        }
+    }
+
     /// 焦点模型只读访问（测试与后续焦点环绘制）。
     #[allow(dead_code)] // 运行时接口：测试读回/后续子系统消费。
     pub(crate) fn focus_model(&self) -> &FocusModel {
@@ -1809,7 +1886,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         self.scene = None;
         self.live_texts.clear();
         self.image_items.clear();
+        self.live_text_keys.clear();
         self.mount.semantic_records.clear();
+        self.semantics_dirty = true;
     }
 
     /// 当前帧的布局树与元素几何索引克隆（测试扩展 `ViewGeometry` 读回用；同一帧原子快照）。
@@ -1830,9 +1909,145 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     }
 
     /// 最近一帧挂载导出的语义记录（供 `m4-uia` 与单元测试读回）。
-    #[allow(dead_code)] // 语义树构建随后续任务消费。
+    #[allow(dead_code)] // 语义树集成与单元测试读回；运行时内部用 `semantic_frame` 按身份路径取 rect。
     pub(crate) fn semantic_records(&self) -> &[SemanticRecord] {
         &self.mount.semantic_records
+    }
+
+    /// 重建语义树缓存（仅在 `semantics_dirty` 或尚无缓存时）：从当前根元素与挂载/布局/焦点状态
+    /// 组装 `SemanticFrame`，调用 `runtime_semantics::build_frame`。语义作者错误（重复 id、关系目标缺失、
+    /// 焦点/模态映射错误、角色/状态/动作不兼容等）返回可读 `UiError`，由宿主结束并返回（不吞诊断）。
+    ///
+    /// # Errors
+    ///
+    /// 语义树构建/校验失败时返回 `UiError`；调用方（`ViewRoot`）应结束宿主并返回该错误。
+    pub(crate) fn refresh_semantics(&mut self) -> Result<(), UiError> {
+        if !self.semantics_dirty && self.semantics.is_some() {
+            return Ok(());
+        }
+        let Some(current) = self.current.as_ref() else {
+            self.semantics = None;
+            self.semantics_dirty = false;
+            return Ok(());
+        };
+        let frame = self.semantic_frame();
+        let built = runtime_semantics::build_frame(current, &frame)?;
+        self.semantics = Some(built);
+        self.semantics_dirty = false;
+        Ok(())
+    }
+
+    /// 语义树缓存失效：下一次 `refresh_semantics` 重建（重建/布局/焦点/指针/窗口失焦变化后调用）。
+    fn mark_semantics_dirty(&mut self) {
+        self.semantics_dirty = true;
+    }
+
+    /// 当前语义快照（`refresh_semantics` 之后有效；读回、AccessKit 桥与测试用）。
+    pub(crate) fn semantics_snapshot(&self) -> Option<&Snapshot> {
+        self.semantics.as_ref().map(BuiltSemantics::snapshot)
+    }
+
+    /// 从运行时的挂载/布局/焦点状态抽取语义构建输入（元素身份路径为键）。
+    fn semantic_frame(&self) -> SemanticFrame {
+        let mut frame = SemanticFrame {
+            ui_scale: self.ui_scale,
+            ..SemanticFrame::default()
+        };
+        frame.focus_snapshot = self.focus.snapshot();
+        for entry in self.mount.targets.values() {
+            if !entry.active {
+                continue;
+            }
+            match entry.kind {
+                TargetKind::Pressable => {
+                    // 焦点目标只映射 Pressable：分隔条的 Separator 在闭集动作表里没有 Focus 动作，
+                    // 映射它会触发焦点语义错误；它仍由模态可达性规则排除在可访问树之外。
+                    frame
+                        .focus_origins
+                        .insert(entry.focus_id.clone(), entry.key.clone());
+                    frame
+                        .pressable_states
+                        .insert(entry.key.clone(), *entry.layer.state());
+                }
+                TargetKind::SplitDivider => {}
+            }
+        }
+        for scope in self.mount.scopes.values() {
+            if scope.active {
+                frame
+                    .scope_origins
+                    .insert(scope.id.clone(), scope.key.clone());
+            }
+        }
+        for record in &self.mount.semantic_records {
+            if let Some(rect) = record.rect {
+                frame.node_rects.insert(record.key.clone(), rect);
+            }
+        }
+        if self.viewport_dp.width > 0.0 && self.viewport_dp.height > 0.0 {
+            let viewport = Rect::new(0.0, 0.0, self.viewport_dp.width, self.viewport_dp.height);
+            frame.root_rect = Some(viewport);
+            // Image 根不参与布局帧（`clear_frame` 清掉语义记录）：信息性图像节点占根身份路径 `/`，
+            // bounds 取整个视口（图像根按视口绘制）。
+            if self.current.as_ref().is_some_and(|element| {
+                element.as_image().is_some_and(|image| {
+                    !image.decorative
+                        && image
+                            .alt
+                            .as_deref()
+                            .is_some_and(|alt| !alt.trim().is_empty())
+                })
+            }) {
+                frame.node_rects.insert("/".to_owned(), viewport);
+            }
+        }
+        // 未选 Adaptive 方案：按其元素身份子路径 `origin/{position}` 隐藏整棵语义子树。
+        for adaptive in &self.mount.adaptives {
+            let present = adaptive.present.iter().filter(|present| **present).count();
+            for position in 0..present {
+                if Some(position) != adaptive.selected_position {
+                    let origin = if adaptive.origin == "/" {
+                        format!("/{position}")
+                    } else {
+                        format!("{}/{position}", adaptive.origin)
+                    };
+                    frame.hidden_origins.insert(origin);
+                }
+            }
+        }
+        frame
+    }
+
+    /// 语义动作入口（AccessKit/UIA 动作与测试）：经 `SemanticsRuntime::dispatch_action` 校验可达/禁用/
+    /// 动作/只读后，由命令 sink 走与指针/键盘相同的挂载目标入口（`activate_target_key` / `FocusModel::focus`）。
+    /// 返回 `Handled` 表示已接受（激活消息已入队或焦点已变化）；`Rejected` 表示拒绝且无副作用。
+    pub(crate) fn dispatch_semantic_action(
+        &mut self,
+        request: &ActionRequest,
+        now: Duration,
+    ) -> ActionOutcome {
+        let Some(built) = self.semantics.take() else {
+            return ActionOutcome::Rejected;
+        };
+        let node_origins: BTreeMap<NodeId, String> = built
+            .runtime()
+            .origins()
+            .iter()
+            .map(|(origin, node)| (node.clone(), origin.clone()))
+            .collect();
+        let mut sink = RuntimeCommandSink {
+            core: self,
+            node_origins,
+            changed: false,
+            now,
+        };
+        let outcome = built.runtime().dispatch_action(request, &mut sink);
+        let changed = sink.changed;
+        self.semantics = Some(built);
+        if changed {
+            self.semantics_dirty = true;
+        }
+        outcome
     }
 
     /// 当前挂载的布局/挂载诊断（例如 SplitPane 最小和溢出）。
@@ -1884,6 +2099,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         self.tick_layers(now);
         self.reconcile_layers();
         self.live_texts.clear();
+        self.live_text_keys.clear();
         let Self {
             current,
             mount,
@@ -1892,6 +2108,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             reduced_motion,
             page_generation,
             live_texts,
+            live_text_keys,
             ..
         } = self;
         if let Some(current) = current.as_ref() {
@@ -1905,6 +2122,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 *reduced_motion,
                 *page_generation,
                 live_texts,
+                live_text_keys,
             );
         }
     }
@@ -2025,6 +2243,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         text_leaf: Option<&TextLeafFactory>,
         now: Duration,
     ) -> Result<bool, UiError> {
+        self.viewport_dp = viewport_dp;
         self.mount.begin_pass();
         let (root_box, content_paths, overlay_probes) = {
             let current = self
@@ -2205,7 +2424,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         self.scroll_mounts = scroll_mounts;
         self.scroll.sync_areas(&self.scroll_frames);
         // 5) 焦点/作用域同步、清理失效目标、语义记录。
-        self.sync_focus(&seen_targets, &seen_scopes);
+        self.sync_focus(&seen_targets, &seen_scopes, &laid, &splits);
         // 6) 状态层对账（父层属性/悬停/按下/焦点/焦点可见性）；有变化时请求再跑一轮求值。
         let needs_reeval = self.reconcile_layers();
         // 7) 场景（状态层叠画、焦点环、文本项、命中映射、分隔条运行记录与滚动条绘制数据）。
@@ -2215,12 +2434,20 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         if let Some(scene) = self.scene.as_mut() {
             scene.scroll_bars = scroll_bars;
         }
+        // 布局/焦点/状态快照变化：语义树缓存失效，由适配层在本帧末尾（或 CPU 测试显式）重建。
+        self.semantics_dirty = true;
         Ok(needs_reeval)
     }
 
     /// 同步焦点模型（作用域注册/打开/关闭、目标注册/移除）与语义记录。
     #[allow(clippy::too_many_lines)] // 关闭/移除/注册/打开作用域与目标按固定顺序展开，显式顺序是正确性的一部分。
-    fn sync_focus(&mut self, seen_targets: &[String], seen_scopes: &[String]) {
+    fn sync_focus(
+        &mut self,
+        seen_targets: &[String],
+        seen_scopes: &[String],
+        laid: &LaidOutBox,
+        splits: &[SplitRuntime],
+    ) {
         // 关闭不再活动的 trap 作用域（归还打开者；随后移除）。
         let closing: Vec<String> = self
             .mount
@@ -2398,12 +2625,54 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             let _ = self.focus.remove_target(&id);
         }
         self.scroll_targets = scroll_ids;
-        self.rebuild_semantic_records();
+        self.rebuild_semantic_records(laid, splits);
     }
 
-    /// 从当前活动目标/作用域与语义附着重新导出语义记录（供后续 `m4-uia` 构建语义树）。
-    fn rebuild_semantic_records(&mut self) {
+    /// 从当前活动目标/作用域、`Text` 叶与语义附着重新导出语义记录；每条记录带最终布局几何（dp，
+    /// 已按有效裁剪与视口裁掉）。供语义树集成与单元测试读回。
+    #[allow(clippy::too_many_lines)] // 文本/目标/作用域/附着四类记录按固定顺序展开，几何规则一致便于核对。
+    fn rebuild_semantic_records(&mut self, laid: &LaidOutBox, splits: &[SplitRuntime]) {
         let mut records = Vec::new();
+        let viewport = self.viewport_dp;
+        // 1) Text 静态节点（按 lowering 顺序；空/仅空白文本不建语义节点，不记录）。
+        for (index, key) in self.live_text_keys.iter().enumerate() {
+            let Some(text) = self.live_texts.get(index) else {
+                continue;
+            };
+            let content = text.content();
+            if content.trim().is_empty() {
+                continue;
+            }
+            let role = if text.role() == crate::typography::TextRole::Heading {
+                Role::Heading
+            } else {
+                Role::Text
+            };
+            let box_path = runtime_semantics::origin_box_path(key);
+            let laid_path = translate_path(&box_path, &self.mount.adaptives);
+            let rect = laid_path
+                .as_deref()
+                .and_then(|path| laid_node_at(laid, path))
+                .and_then(|node| {
+                    semantic_visible_rect(
+                        node.geometry.content_box,
+                        node.geometry.effective_clip,
+                        viewport,
+                    )
+                });
+            records.push(SemanticRecord {
+                key: key.clone(),
+                kind: SemanticRecordKind::Text {
+                    role,
+                    name: content.to_owned(),
+                },
+                attrs: self.mount.semantics.get(key).cloned().unwrap_or_default(),
+                box_path,
+                laid_path,
+                rect,
+            });
+        }
+        // 2) 交互目标：Pressable 语义节点与分隔条。
         for key in &self.mount.seen_targets {
             let Some(entry) = self.mount.targets.get(key) else {
                 continue;
@@ -2418,14 +2687,33 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 },
                 TargetKind::SplitDivider => SemanticRecordKind::Divider(entry.name.clone()),
             };
+            let rect = match entry.kind {
+                TargetKind::Pressable => entry
+                    .laid_path
+                    .as_deref()
+                    .and_then(|path| laid_node_at(laid, path))
+                    .and_then(|node| {
+                        semantic_visible_rect(
+                            node.geometry.border_box,
+                            node.geometry.effective_clip,
+                            viewport,
+                        )
+                    }),
+                TargetKind::SplitDivider => splits
+                    .iter()
+                    .find(|split| split.target_key == *key)
+                    .and_then(|split| semantic_visible_rect(split.divider_hit, None, viewport)),
+            };
             records.push(SemanticRecord {
                 key: entry.key.clone(),
                 kind,
                 attrs: entry.attrs.clone(),
                 box_path: entry.box_path.clone(),
                 laid_path: entry.laid_path.clone(),
+                rect,
             });
         }
+        // 3) 焦点作用域组节点。
         for key in &self.mount.seen_scopes {
             let Some(scope) = self.mount.scopes.get(key) else {
                 continue;
@@ -2433,24 +2721,78 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             if !scope.active {
                 continue;
             }
+            let box_path = scope.box_path.clone();
+            let laid_path = translate_path(&box_path, &self.mount.adaptives);
+            let rect = laid_path
+                .as_deref()
+                .and_then(|path| laid_node_at(laid, path))
+                .and_then(|node| {
+                    semantic_visible_rect(
+                        node.geometry.border_box,
+                        node.geometry.effective_clip,
+                        viewport,
+                    )
+                });
             records.push(SemanticRecord {
                 key: scope.key.clone(),
                 kind: SemanticRecordKind::Scope(scope.semantics.clone()),
                 attrs: scope.attrs.clone(),
-                box_path: scope.box_path.clone(),
-                laid_path: None,
+                box_path,
+                laid_path,
+                rect,
             });
         }
+        // 3.5) 布局内 Image 叶：alt/装饰性与最终布局几何（border box 按有效裁剪与视口裁掉）。
+        for item in &self.image_items {
+            let box_path = runtime_semantics::origin_box_path(&item.key);
+            let laid_path = translate_path(&box_path, &self.mount.adaptives);
+            let rect = semantic_visible_rect(item.border_box, item.clip, viewport);
+            records.push(SemanticRecord {
+                key: item.key.clone(),
+                kind: SemanticRecordKind::Image {
+                    name: item.node.alt.clone().filter(|alt| !alt.trim().is_empty()),
+                    decorative: item.node.decorative,
+                },
+                attrs: self
+                    .mount
+                    .semantics
+                    .get(&item.key)
+                    .cloned()
+                    .unwrap_or_default(),
+                box_path,
+                laid_path,
+                rect,
+            });
+        }
+        // 4) 只带语义附着的元素（无交互角色）：几何取 lowered Box 路径的最终布局。
         for (key, attrs) in &self.mount.semantics {
             if records.iter().any(|record| &record.key == key) {
                 continue;
             }
+            let box_path = self
+                .mount
+                .semantic_paths
+                .get(key)
+                .cloned()
+                .unwrap_or_default();
+            let laid_path = translate_path(&box_path, &self.mount.adaptives);
+            let rect = laid_path
+                .as_deref()
+                .and_then(|path| laid_node_at(laid, path))
+                .and_then(|node| {
+                    semantic_visible_rect(
+                        node.geometry.border_box,
+                        node.geometry.effective_clip,
+                        viewport,
+                    )
+                });
             records.push(SemanticRecord {
                 key: key.clone(),
                 kind: SemanticRecordKind::Attrs,
                 attrs: attrs.clone(),
-                box_path: Vec::new(),
-                laid_path: None,
+                box_path,
+                laid_path,
+                rect,
             });
         }
         self.mount.semantic_records = records;
@@ -2965,6 +3307,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         check_mountable(&element)?;
         self.current = Some(element);
         self.page_generation = self.page_generation.wrapping_add(1);
+        self.semantics_dirty = true;
         Ok(())
     }
 
@@ -2974,6 +3317,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     ///
     /// 焦点在分隔条上时，方向键/Home/End 由运行时映射为 `SplitNode::apply_key` 并发送 `on_resize`。
     /// 返回是否需要新的一帧（焦点变化、命令消费、分隔条调整或状态层变化）。
+    #[allow(clippy::too_many_lines)] // 命令消费（含滚动/浮层/键盘与语义 dirty）逐项展开，显式顺序是正确性的一部分。
     pub(crate) fn handle_key(&mut self, event: KeyEvent, now: Duration) -> bool {
         self.window_blurred = false;
         let space_press = event.phase == KeyPhase::Press
@@ -3081,6 +3425,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         if self.reconcile_layers() {
             changed = true;
         }
+        if changed {
+            self.mark_semantics_dirty();
+        }
         changed
     }
 
@@ -3177,6 +3524,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         if self.reconcile_layers() {
             changed = true;
         }
+        if changed {
+            self.mark_semantics_dirty();
+        }
         changed
     }
 
@@ -3261,7 +3611,11 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         let scroll_changed = self.scroll_blur(now);
         let outcome = self.pointer.handle(PointerEvent::WindowBlur);
         let layer_changed = self.reconcile_layers();
-        !outcome.events.is_empty() || layer_changed || scroll_changed
+        let changed = !outcome.events.is_empty() || layer_changed || scroll_changed;
+        if changed {
+            self.mark_semantics_dirty();
+        }
+        changed
     }
 
     /// 指针离开窗口：清 hover（`PointerEvent::Leave`）。
@@ -3271,7 +3625,11 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         let scroll_changed = self.scroll_blur(now);
         let outcome = self.pointer.handle(PointerEvent::Leave);
         let layer_changed = self.reconcile_layers();
-        !outcome.events.is_empty() || layer_changed || scroll_changed
+        let changed = !outcome.events.is_empty() || layer_changed || scroll_changed;
+        if changed {
+            self.mark_semantics_dirty();
+        }
+        changed
     }
 
     // ==== 滚动接线（scroll wiring，B 部分）：最小调用块；协议实现全部在 runtime_scroll ====
@@ -3409,6 +3767,130 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         cause: crate::focus::FocusCause,
     ) -> bool {
         self.focus.focus(id, cause).ok().flatten().is_some()
+    }
+}
+
+/// 语义命令 sink：把 `SemanticCommand` 接到运行时已有的挂载目标入口（不另写业务逻辑）。
+///
+/// - `Activate`（Invoke/Toggle/Select/Expand/Collapse 共用）→ `activate_target_key`（`PressableNode::activate`
+///   → 消息入队；语义层已校验可达/禁用/动作）；
+/// - `Focus` → `FocusModel::focus(FocusId, FocusCause::AssistiveTech)` 并同步状态层；
+/// - `Dismiss` → 语义节点所在的浮层声明（沿元素身份路径的祖先匹配 `OverlayKey::new("root…")`）→
+///   `OverlayWiring::dismiss_scope(scope, DismissReason::Escape, &mut focus, now)`（与键盘 Esc 同一路径）；
+///   独立 `FocusScope` trap 对话框（不经浮层宿主）或关闭无消息时返回 `Rejected`；
+/// - `SetValueText` / `SetValueNumber` / `Increment` / `Decrement`：文本输入与滑块接线尚未合入本运行时，
+///   返回 `Rejected` 且无副作用。
+struct RuntimeCommandSink<'a, S: 'static, M: Clone + 'static> {
+    core: &'a mut RuntimeCore<S, M>,
+    /// 语义节点 → 元素身份路径（与挂载目标键同一编码）。
+    node_origins: BTreeMap<NodeId, String>,
+    /// 本次派发是否产生了需要重建语义树/请求帧的状态变化。
+    changed: bool,
+    /// 派发时刻（注入时钟口径；浮层退场过渡/关闭路径用）。
+    now: Duration,
+}
+
+impl<S: 'static, M: Clone + 'static> SemanticCommandSink for RuntimeCommandSink<'_, S, M> {
+    #[allow(clippy::too_many_lines)] // 闭集命令逐项显式列出，未接线项统一拒绝并注明接线归属。
+    fn dispatch(&mut self, command: SemanticCommand) -> ActionOutcome {
+        match command {
+            SemanticCommand::Activate { node } => {
+                let Some(origin) = self.node_origins.get(&node).cloned() else {
+                    return ActionOutcome::Rejected;
+                };
+                // 语义节点只来自有角色的 Pressable（或分隔条）；目标键即元素身份路径。
+                let is_pressable = self
+                    .core
+                    .mount
+                    .targets
+                    .get(&origin)
+                    .is_some_and(|entry| entry.active && entry.kind == TargetKind::Pressable);
+                if !is_pressable {
+                    return ActionOutcome::Rejected;
+                }
+                // 与指针释放/键盘激活同一入口：PressableNode::activate → 消息入队（disabled/loading 拒绝）。
+                if self.core.activate_target_key(&origin) {
+                    self.changed = true;
+                    ActionOutcome::Handled
+                } else {
+                    ActionOutcome::Rejected
+                }
+            }
+            SemanticCommand::Focus { node } => {
+                let Some(origin) = self.node_origins.get(&node).cloned() else {
+                    return ActionOutcome::Rejected;
+                };
+                let Some(focus_id) = self
+                    .core
+                    .mount
+                    .targets
+                    .values()
+                    .find(|entry| {
+                        entry.active && entry.kind == TargetKind::Pressable && entry.key == origin
+                    })
+                    .map(|entry| entry.focus_id.clone())
+                else {
+                    return ActionOutcome::Rejected;
+                };
+                match self.core.focus.focus(&focus_id, FocusCause::AssistiveTech) {
+                    Ok(change) => {
+                        if change.is_some() {
+                            // 焦点变化要同步状态层（焦点环/焦点可见性），并在下一帧重建语义树。
+                            let _ = self.core.reconcile_layers();
+                            self.changed = true;
+                        }
+                        ActionOutcome::Handled
+                    }
+                    Err(_) => ActionOutcome::Rejected,
+                }
+            }
+            SemanticCommand::Dismiss { node } => {
+                let Some(origin) = self.node_origins.get(&node).cloned() else {
+                    return ActionOutcome::Rejected;
+                };
+                // 浮层声明的键是元素身份路径加 `root` 前缀（`overlay_key = "root" + origin`）。
+                // 语义 Dialog/Menu/ListBox 节点通常位于浮层内容内部，因此沿身份路径逐级向上找拥有
+                // 打开浮层的那个祖先（含根 `root`）。
+                let path = origin.strip_suffix("#divider").unwrap_or(&origin);
+                let segments: Vec<&str> = path
+                    .split('/')
+                    .filter(|segment| !segment.is_empty() && *segment != "c")
+                    .collect();
+                for len in (0..=segments.len()).rev() {
+                    let key_text = if len == 0 {
+                        "root".to_owned()
+                    } else {
+                        format!("root/{}", segments[..len].join("/"))
+                    };
+                    let key = OverlayKey::new(key_text);
+                    let Some(scope) = self.core.overlays.host().scope_for(&key) else {
+                        continue;
+                    };
+                    let messages = self.core.overlays.dismiss_scope(
+                        &scope,
+                        DismissReason::Escape,
+                        &mut self.core.focus,
+                        self.now,
+                    );
+                    if messages.is_empty() {
+                        continue;
+                    }
+                    for message in messages {
+                        self.core.sender.send(message);
+                    }
+                    let _ = self.core.reconcile_layers();
+                    self.changed = true;
+                    return ActionOutcome::Handled;
+                }
+                // 独立 FocusScope trap（未挂到浮层宿主）或浮层不可关闭：语义动作拒绝且无副作用。
+                ActionOutcome::Rejected
+            }
+            // 文本输入与滑块命令：对应节点/接线尚未合入运行时，按待接线拒绝。
+            SemanticCommand::SetValueText { .. }
+            | SemanticCommand::SetValueNumber { .. }
+            | SemanticCommand::Increment { .. }
+            | SemanticCommand::Decrement { .. } => ActionOutcome::Rejected,
+        }
     }
 }
 
@@ -5038,5 +5520,498 @@ mod tests {
             size.width,
             size.height
         );
+    }
+
+    /// 固定 20×10dp 的测试文本叶（CPU 语义测试用；真实排版走 `TextMeasure`）。
+    struct FixedLeaf;
+
+    impl crate::box_model::LeafMeasure for FixedLeaf {
+        fn measure(
+            &self,
+            _constraints: crate::box_model::Constraints,
+        ) -> crate::box_model::MeasureResult {
+            crate::box_model::MeasureResult {
+                size: GeometrySize::new(20.0, 10.0),
+                baseline: 8.0,
+                has_baseline: true,
+                intrinsic: crate::box_model::IntrinsicSize::default(),
+                overflow: crate::box_model::Overflow::default(),
+            }
+        }
+    }
+
+    /// 测试文本工厂：所有 `Text` 都量成 20×10dp。
+    fn fixed_text_factory() -> TextLeafFactory {
+        Arc::new(
+            |_text: Text| -> Result<Arc<dyn crate::box_model::LeafMeasure>, UiError> {
+                Ok(Arc::new(FixedLeaf))
+            },
+        )
+    }
+
+    /// 驱动一帧（带文本工厂）并重建语义树；返回语义快照。
+    fn drive_semantics<S: 'static, M: Clone + 'static>(
+        core: &mut RuntimeCore<S, M>,
+        viewport: GeometrySize,
+        now: Duration,
+    ) -> Snapshot {
+        let factory = fixed_text_factory();
+        for _ in 0..MAX_MOUNT_PASSES {
+            core.evaluate_live(now);
+            let needs = core
+                .layout_frame(viewport, Some(&factory), now)
+                .expect("布局帧成功");
+            if !needs {
+                break;
+            }
+        }
+        core.refresh_semantics().expect("语义树构建成功");
+        core.semantics_snapshot().expect("语义快照已构建").clone()
+    }
+
+    /// 语义动作请求：`ActionRequest::new(node, action)`。
+    fn action(node: &str, kind: crate::semantics::Action) -> ActionRequest {
+        ActionRequest::new(NodeId::new(node), kind)
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // 语义树读回、动作回写与拒绝三类断言在同一挂载场景里顺序展开。
+    fn semantics_build_snapshot_actions_focus_and_rejections_use_shared_entries() {
+        let (mut core, sender) = core_with(
+            0_u32,
+            |_state: &u32| -> Element<usize> {
+                let stack = crate::layout::VStack::new()
+                    .width(crate::box_model::SizeRule::fill(
+                        crate::box_model::FillWeight::ONE,
+                    ))
+                    .height(crate::box_model::SizeRule::fill(
+                        crate::box_model::FillWeight::ONE,
+                    ))
+                    .child(Element::<usize>::from(Text::heading("设置")))
+                    .child(Element::<usize>::from(Text::body("说明文本")))
+                    .child(Element::<usize>::from(
+                        crate::interaction::Pressable::new(|_| Element::from(small_box()))
+                            .role(Role::Button)
+                            .name("增加")
+                            .semantic_id("inc")
+                            .on_press(1_usize),
+                    ))
+                    .child(Element::<usize>::from(
+                        crate::interaction::Pressable::new(|_| Element::from(small_box()))
+                            .role(Role::CheckBox)
+                            .name("启用")
+                            .semantic_id("toggle")
+                            .on_press(2_usize),
+                    ))
+                    .child(Element::<usize>::from(
+                        crate::interaction::Pressable::new(|_| Element::from(small_box()))
+                            .role(Role::Button)
+                            .name("禁用")
+                            .semantic_id("disabled")
+                            .disabled(true)
+                            .on_press(3_usize),
+                    ));
+                Element::from(stack)
+            },
+            |state, message, _| *state += message as u32,
+        );
+        let snapshot = drive_semantics(&mut core, GeometrySize::new(400.0, 300.0), Duration::ZERO);
+        assert_eq!(snapshot.root().map(NodeId::as_str), Some("window"));
+        let window = snapshot.node("window").expect("Window 根");
+        assert_eq!(window.role, Role::Window);
+        assert_eq!(
+            window.name.as_deref(),
+            Some(crate::runtime_semantics::ROOT_ACCESSIBLE_NAME)
+        );
+        assert_eq!(
+            window.bounds,
+            Some(crate::semantics::PixelBounds::new(0.0, 0.0, 400.0, 300.0)),
+            "Window 根 bounds 取视口物理像素"
+        );
+        let heading = snapshot.node("window/heading-1").expect("Heading 节点");
+        assert_eq!(heading.role, Role::Heading);
+        assert_eq!(heading.name.as_deref(), Some("设置"));
+        let body = snapshot.node("window/text-1").expect("Text 节点");
+        assert_eq!(body.role, Role::Text);
+        assert_eq!(body.name.as_deref(), Some("说明文本"));
+        let inc = snapshot.node("window/inc").expect("按钮节点");
+        assert_eq!(inc.role, Role::Button);
+        assert_eq!(inc.name.as_deref(), Some("增加"));
+        assert_eq!(
+            inc.actions,
+            vec![
+                crate::semantics::Action::Invoke,
+                crate::semantics::Action::Focus
+            ]
+        );
+        let bounds = inc.bounds.expect("按钮有最终布局 bounds");
+        assert!((bounds.width - 48.0).abs() < f64::EPSILON);
+        assert!((bounds.height - 32.0).abs() < f64::EPSILON);
+        let toggle = snapshot.node("window/toggle").expect("复选框节点");
+        assert_eq!(toggle.role, Role::CheckBox);
+        assert_eq!(toggle.states.checked, Some(ToggleState::Off));
+        assert_eq!(
+            toggle.actions,
+            vec![
+                crate::semantics::Action::Toggle,
+                crate::semantics::Action::Focus
+            ]
+        );
+        let disabled = snapshot.node("window/disabled").expect("禁用按钮节点");
+        assert!(disabled.states.disabled);
+        assert_eq!(snapshot.focus(), None);
+
+        // 语义 Invoke：与指针/键盘同一激活入口 → PressableNode::activate → 消息入队 → update/重建。
+        assert_eq!(
+            core.dispatch_semantic_action(
+                &action("window/inc", crate::semantics::Action::Invoke),
+                Duration::ZERO
+            ),
+            ActionOutcome::Handled
+        );
+        assert_eq!(sender.pending(), 1, "语义激活产生一条消息");
+        core.step(Duration::ZERO).expect("消息批次");
+        assert_eq!(core.state(), Some(&1_u32));
+        // 语义 Focus：FocusCause::AssistiveTech（显示焦点环），快照 states.focused 由树级焦点派生。
+        assert_eq!(
+            core.dispatch_semantic_action(
+                &action("window/toggle", crate::semantics::Action::Focus),
+                Duration::ZERO
+            ),
+            ActionOutcome::Handled
+        );
+        assert_eq!(
+            core.focus_model()
+                .focused()
+                .map(|id| id.as_str().to_owned()),
+            Some("focus:/3".to_owned())
+        );
+        let snapshot = drive_semantics(&mut core, GeometrySize::new(400.0, 300.0), Duration::ZERO);
+        assert_eq!(snapshot.focus().map(NodeId::as_str), Some("window/toggle"));
+        assert!(
+            snapshot
+                .node("window/toggle")
+                .expect("焦点节点")
+                .states
+                .focused
+        );
+        // 禁用/缺失/未声明动作：Rejected 且不产生消息。
+        let pending_before = sender.pending();
+        assert_eq!(
+            core.dispatch_semantic_action(
+                &action("window/disabled", crate::semantics::Action::Invoke),
+                Duration::ZERO
+            ),
+            ActionOutcome::Rejected
+        );
+        assert_eq!(
+            core.dispatch_semantic_action(
+                &action("window/missing", crate::semantics::Action::Invoke),
+                Duration::ZERO
+            ),
+            ActionOutcome::Rejected
+        );
+        assert_eq!(
+            core.dispatch_semantic_action(
+                &action("window/inc", crate::semantics::Action::Toggle),
+                Duration::ZERO
+            ),
+            ActionOutcome::Rejected,
+            "Button 未声明 Toggle"
+        );
+        assert_eq!(sender.pending(), pending_before, "拒绝不产生消息");
+    }
+
+    #[test]
+    fn semantic_modal_marks_dialog_inert_background_and_rejects_background_actions() {
+        #[derive(Clone)]
+        struct ModalState {
+            modal: bool,
+            background_presses: u32,
+        }
+        let (mut core, sender) = core_with(
+            ModalState {
+                modal: true,
+                background_presses: 0,
+            },
+            |state: &ModalState| -> Element<usize> {
+                let background = crate::interaction::Pressable::new(|_| Element::from(small_box()))
+                    .role(Role::Button)
+                    .name("后台")
+                    .semantic_id("bg")
+                    .on_press(10_usize);
+                let mut stack = crate::layout::VStack::new()
+                    .width(crate::box_model::SizeRule::fill(
+                        crate::box_model::FillWeight::ONE,
+                    ))
+                    .height(crate::box_model::SizeRule::fill(
+                        crate::box_model::FillWeight::ONE,
+                    ))
+                    .child(Element::<usize>::from(background));
+                if state.modal {
+                    let close = crate::interaction::Pressable::new(|_| Element::from(small_box()))
+                        .role(Role::Button)
+                        .name("关闭")
+                        .semantic_id("close")
+                        .on_press(1_usize);
+                    let dialog = crate::interaction::FocusScope::new(
+                        crate::layout::VStack::new().child(Element::<usize>::from(close)),
+                    )
+                    .trap(true)
+                    .role(Role::Dialog)
+                    .name("对话框")
+                    .semantic_id("dialog");
+                    stack = stack.child(Element::<usize>::from(dialog));
+                }
+                Element::from(stack)
+            },
+            |state, message, _| {
+                if message == 1 {
+                    state.modal = false;
+                } else {
+                    state.background_presses += 1;
+                }
+            },
+        );
+        let snapshot = drive_semantics(&mut core, GeometrySize::new(400.0, 300.0), Duration::ZERO);
+        let dialog = snapshot.node("window/dialog").expect("Dialog 节点");
+        assert_eq!(dialog.role, Role::Dialog);
+        assert!(dialog.states.modal);
+        assert_eq!(snapshot.modal().map(NodeId::as_str), Some("window/dialog"));
+        assert_eq!(snapshot.focus().map(NodeId::as_str), Some("window/close"));
+        let background = snapshot.node("window/bg").expect("后台按钮");
+        assert!(!background.accessible, "模态后台对辅助技术不可达");
+        // 后台语义动作在语义层拒绝（不可达），不产生消息。
+        assert_eq!(
+            core.dispatch_semantic_action(
+                &action("window/bg", crate::semantics::Action::Invoke),
+                Duration::ZERO
+            ),
+            ActionOutcome::Rejected
+        );
+        assert_eq!(sender.pending(), 0);
+        // Dismiss：Dialog 声明了 Dismiss；这里是独立 FocusScope trap（不经浮层宿主），没有可关闭的浮层声明，
+        // sink 拒绝且无副作用（overlay 托管的 Dialog 会经 OverlayWiring::dismiss_scope 关闭）。
+        assert_eq!(
+            core.dispatch_semantic_action(
+                &action("window/dialog", crate::semantics::Action::Dismiss),
+                Duration::ZERO
+            ),
+            ActionOutcome::Rejected
+        );
+        assert_eq!(sender.pending(), 0);
+        // 关闭按钮 Invoke → 消息 → 重建移除对话框 → 后台恢复可达。
+        assert_eq!(
+            core.dispatch_semantic_action(
+                &action("window/close", crate::semantics::Action::Invoke),
+                Duration::ZERO
+            ),
+            ActionOutcome::Handled
+        );
+        core.step(Duration::ZERO).expect("消息批次");
+        let snapshot = drive_semantics(&mut core, GeometrySize::new(400.0, 300.0), Duration::ZERO);
+        assert!(
+            snapshot.node("window/dialog").is_none(),
+            "关闭后对话框节点移除"
+        );
+        assert_eq!(snapshot.modal(), None);
+        assert!(snapshot.node("window/bg").expect("后台按钮").accessible);
+        assert_eq!(
+            core.dispatch_semantic_action(
+                &action("window/bg", crate::semantics::Action::Invoke),
+                Duration::ZERO
+            ),
+            ActionOutcome::Handled
+        );
+        core.step(Duration::ZERO).expect("消息批次");
+        assert_eq!(core.state().expect("状态").background_presses, 1);
+    }
+
+    #[test]
+    fn semantic_adaptive_hides_unselected_plans_by_origin() {
+        let make_button = |name: &str, id: &str| -> Element<usize> {
+            Element::from(
+                crate::interaction::Pressable::new(|_| Element::from(small_box()))
+                    .role(Role::Button)
+                    .name(name)
+                    .semantic_id(id)
+                    .on_press(1_usize),
+            )
+        };
+        let (mut core, _sender) = core_with(
+            0_usize,
+            move |_state: &usize| -> Element<usize> {
+                Element::from(
+                    crate::layout::Adaptive::new()
+                        .compact(make_button("紧凑", "compact"))
+                        .medium(make_button("中屏", "medium"))
+                        .expanded(make_button("宽屏", "wide")),
+                )
+            },
+            |_state, _message, _| {},
+        );
+        // 400dp 内容宽度 → Compact：只保留 Compact 方案的语义子树。
+        let compact = drive_semantics(&mut core, GeometrySize::new(400.0, 300.0), Duration::ZERO);
+        let ids: Vec<&str> = compact
+            .nodes()
+            .iter()
+            .map(|node| node.id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["window", "window/compact"]);
+        assert!(
+            compact
+                .node("window/compact")
+                .expect("紧凑节点")
+                .bounds
+                .is_some(),
+            "选中方案节点有 bounds"
+        );
+        // 1200dp → Expanded：隐藏 Compact/Medium 方案，只保留 Expanded。
+        let wide = drive_semantics(&mut core, GeometrySize::new(1200.0, 300.0), Duration::ZERO);
+        let ids: Vec<&str> = wide.nodes().iter().map(|node| node.id.as_str()).collect();
+        assert_eq!(ids, vec!["window", "window/wide"]);
+    }
+
+    #[test]
+    fn semantic_split_divider_exposes_separator_and_semantic_errors_reach_caller() {
+        let split_state = crate::layout::SplitState::new(crate::layout::SplitRatio::HALF);
+        let state_for_view = split_state.clone();
+        let (mut core, _sender) = core_with(
+            0_usize,
+            move |_state: &usize| -> Element<usize> {
+                Element::from(
+                    crate::layout::SplitPane::new(
+                        crate::layout::SplitDirection::Horizontal,
+                        state_for_view.clone(),
+                    )
+                    .divider_name("调整侧栏宽度")
+                    .first(Element::<usize>::from(small_box()))
+                    .second(Element::<usize>::from(small_box())),
+                )
+            },
+            |_state, _message, _| {},
+        );
+        let snapshot = drive_semantics(&mut core, GeometrySize::new(400.0, 300.0), Duration::ZERO);
+        let separator = snapshot
+            .nodes()
+            .iter()
+            .find(|node| node.role == Role::Separator)
+            .expect("分隔条 Separator 节点");
+        assert_eq!(separator.name.as_deref(), Some("调整侧栏宽度"));
+        assert_eq!(separator.id.as_str(), "window/separator-1");
+        let bounds = separator.bounds.expect("分隔条有最终布局 bounds");
+        assert!(
+            bounds.width >= 8.0,
+            "分隔条命中区至少 8dp（{}）",
+            bounds.width
+        );
+        assert!(
+            core.dispatch_semantic_action(
+                &action("window/separator-1", crate::semantics::Action::Focus),
+                Duration::ZERO
+            ) == ActionOutcome::Rejected,
+            "Separator 在闭集动作表里没有 Focus 动作"
+        );
+        // 语义作者错误不以日志吞掉：`refresh_semantics` 返回可读 UiError。
+        let (mut bad, _sender) = core_with(
+            0_usize,
+            |_state: &usize| -> Element<usize> {
+                let a = crate::interaction::Pressable::new(|_| Element::from(small_box()))
+                    .role(Role::Button)
+                    .name("一")
+                    .semantic_id("dup");
+                let b = crate::interaction::Pressable::new(|_| Element::from(small_box()))
+                    .role(Role::Button)
+                    .name("二")
+                    .semantic_id("dup");
+                Element::from(
+                    crate::layout::VStack::new()
+                        .child(Element::from(a))
+                        .child(Element::from(b)),
+                )
+            },
+            |_state, _message, _| {},
+        );
+        let factory = fixed_text_factory();
+        bad.evaluate_live(Duration::ZERO);
+        bad.layout_frame(
+            GeometrySize::new(400.0, 300.0),
+            Some(&factory),
+            Duration::ZERO,
+        )
+        .expect("布局成功");
+        let error = bad.refresh_semantics().expect_err("重复语义 id 是作者错误");
+        assert!(
+            error.message().contains("语义节点 id 重复"),
+            "{}",
+            error.message()
+        );
+    }
+
+    #[test]
+    fn semantic_image_root_alt_or_decorative_and_text_root_keep_window_bounds() {
+        // 信息性图像根：Role::Image + alt 名称 + 视口 bounds；Window 根仍持有视口 bounds。
+        let (mut core, _sender) = core_with(
+            0_usize,
+            |_state: &usize| -> Element<usize> {
+                Element::from(crate::image::ImageNode::<usize>::empty().alt("示意图"))
+            },
+            |_state, _message, _| {},
+        );
+        core.set_viewport_dp(GeometrySize::new(400.0, 300.0));
+        core.refresh_semantics().expect("图像根语义树");
+        let snapshot = core.semantics_snapshot().expect("语义快照").clone();
+        let ids: Vec<&str> = snapshot
+            .nodes()
+            .iter()
+            .map(|node| node.id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["window", "window/image-1"]);
+        assert_eq!(
+            snapshot.node("window").expect("Window 根").bounds,
+            Some(crate::semantics::PixelBounds::new(0.0, 0.0, 400.0, 300.0)),
+        );
+        let image = snapshot.node("window/image-1").expect("图像语义节点");
+        assert_eq!(image.role, Role::Image);
+        assert_eq!(image.name.as_deref(), Some("示意图"));
+        assert_eq!(
+            image.bounds,
+            Some(crate::semantics::PixelBounds::new(0.0, 0.0, 400.0, 300.0)),
+            "信息性图像根 bounds 取视口"
+        );
+        // 装饰性图像根不产生语义节点（只有 Window 根）。
+        let (mut core, _sender) = core_with(
+            0_usize,
+            |_state: &usize| -> Element<usize> {
+                Element::from(crate::image::ImageNode::<usize>::empty().decorative())
+            },
+            |_state, _message, _| {},
+        );
+        core.set_viewport_dp(GeometrySize::new(400.0, 300.0));
+        core.refresh_semantics().expect("装饰性图像根语义树");
+        let snapshot = core.semantics_snapshot().expect("语义快照").clone();
+        let ids: Vec<&str> = snapshot
+            .nodes()
+            .iter()
+            .map(|node| node.id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["window"]);
+        // Text 根：Window 根 bounds 取视口，文本节点占根元素身份路径 `/` 但不偷走 Window bounds。
+        let (mut core, _sender) = core_with(
+            0_usize,
+            |_state: &usize| -> Element<usize> { Element::from(Text::heading("标题")) },
+            |_state, _message, _| {},
+        );
+        core.set_viewport_dp(GeometrySize::new(400.0, 300.0));
+        core.refresh_semantics().expect("Text 根语义树");
+        let snapshot = core.semantics_snapshot().expect("语义快照").clone();
+        assert_eq!(
+            snapshot.node("window").expect("Window 根").bounds,
+            Some(crate::semantics::PixelBounds::new(0.0, 0.0, 400.0, 300.0)),
+            "Text 根不覆盖 Window 根 bounds"
+        );
+        let text = snapshot.node("window/heading-1").expect("Heading 节点");
+        assert_eq!(text.name.as_deref(), Some("标题"));
+        assert_eq!(text.bounds, None, "Text 根没有布局帧，不写文本 bounds");
     }
 }

@@ -177,6 +177,10 @@ pub(crate) struct SemanticBuildInput {
     pub(crate) extras: BTreeMap<NodeId, SemanticNodeExtras>,
     /// 不进入语义树的节点（连同子树；如不可见浮层、未选布局方案）；语义 NodeId 列表。
     pub(crate) hidden: BTreeSet<NodeId>,
+    /// 按运行时元素身份路径（`/`、`/0`、`/c`、…，与 `runtime::access_key` 同一编码）隐藏的子树根；
+    /// 命中自身及其所有后代（`/` 与 `#divider` 段按路径边界匹配）。运行时用它隐藏未选 `Adaptive` 方案等
+    /// 尚未分配 `NodeId` 的子树；与 `hidden` 同时生效。
+    pub(crate) hidden_origins: BTreeSet<String>,
 }
 
 /// 语义命令：与指针/键盘相同的挂载节点命令路径（运行时实现 `SemanticCommandSink` 消费）。
@@ -234,6 +238,10 @@ pub(crate) trait SemanticCommandSink {
 pub(crate) struct SemanticsRuntime {
     tree: SemanticTree,
     nodes: BTreeMap<NodeId, crate::semantics::NodeSnapshot>,
+    /// 元素身份路径 → 语义节点 id（运行时集成按它把焦点/几何/状态映射到语义节点）。
+    origins: BTreeMap<String, NodeId>,
+    /// 反向映射：语义节点 id → 元素身份路径。
+    node_origins: BTreeMap<NodeId, String>,
 }
 
 impl SemanticsRuntime {
@@ -253,6 +261,24 @@ impl SemanticsRuntime {
     #[must_use]
     pub(crate) fn node(&self, id: &str) -> Option<&crate::semantics::NodeSnapshot> {
         self.nodes.get(&NodeId::new(id))
+    }
+
+    /// 全部元素身份路径 → 语义节点 id 映射（不含空树）。
+    #[must_use]
+    pub(crate) fn origins(&self) -> &BTreeMap<String, NodeId> {
+        &self.origins
+    }
+
+    /// 按元素身份路径读取语义节点 id。
+    #[must_use]
+    pub(crate) fn node_for_origin(&self, origin: &str) -> Option<&NodeId> {
+        self.origins.get(origin)
+    }
+
+    /// 按语义节点 id 读取其元素身份路径（反向映射）。
+    #[must_use]
+    pub(crate) fn origin_of(&self, id: &NodeId) -> Option<&str> {
+        self.node_origins.get(id).map(String::as_str)
     }
 
     /// 动作派发入口：语义校验失败（不存在/不可达/禁用/未声明动作/非法值）→ `Rejected`；否则交给 sink。
@@ -346,6 +372,36 @@ fn has_semantic_marks(attrs: &SemanticAttrs) -> bool {
         || attrs.live.is_some()
 }
 
+/// 子元素的元素身份路径（与运行时 `access_key` 的 `LowerStep::Child` 编码一致）。
+fn child_origin(parent: &str, index: usize) -> String {
+    if parent == "/" {
+        format!("/{index}")
+    } else {
+        format!("{parent}/{index}")
+    }
+}
+
+/// `Pressable`/`FocusScope` 内容槽的身份路径（`LowerStep::Content`）。
+fn content_origin(parent: &str) -> String {
+    if parent == "/" {
+        "/c".to_owned()
+    } else {
+        format!("{parent}/c")
+    }
+}
+
+/// 元素身份路径是否等于或位于 `root` 子树内（按 `/` 与 `#` 段边界，避免 `/1` 误配 `/10`）。
+fn origin_within(path: &str, root: &str) -> bool {
+    if root == "/" {
+        return true;
+    }
+    if path == root {
+        return true;
+    }
+    path.strip_prefix(root)
+        .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('#'))
+}
+
 /// 应用合并后的 `live` 到状态集合。
 fn states_with_live(attrs: &SemanticAttrs, mut states: States) -> States {
     if let Some(live) = attrs.live {
@@ -376,6 +432,10 @@ struct Walker<'a, M: Clone + 'static> {
     raw: Vec<RawSemanticNode>,
     used: BTreeSet<NodeId>,
     auto: BTreeMap<String, usize>,
+    /// 元素身份路径 → 语义节点 id（与运行时 `access_key` 同一编码）。
+    origins: BTreeMap<String, NodeId>,
+    /// 反向映射：语义节点 id → 元素身份路径。
+    node_origins: BTreeMap<NodeId, String>,
     _marker: std::marker::PhantomData<M>,
 }
 
@@ -383,6 +443,20 @@ struct Walker<'a, M: Clone + 'static> {
 impl<M: Clone + 'static> Walker<'_, M> {
     fn push(&mut self, node: RawSemanticNode) {
         self.raw.push(node);
+    }
+
+    /// 记录一个已分配语义节点的元素身份路径。
+    fn record_origin(&mut self, path: &str, id: &NodeId) {
+        self.origins.insert(path.to_owned(), id.clone());
+        self.node_origins.insert(id.clone(), path.to_owned());
+    }
+
+    /// 元素身份路径是否落在 `hidden_origins` 的某个隐藏子树根之下（含自身）。
+    fn origin_hidden(&self, path: &str) -> bool {
+        self.input
+            .hidden_origins
+            .iter()
+            .any(|root| origin_within(path, root))
     }
 
     /// 分配全局语义 `NodeId`：显式 `semantic_id` 或按角色自动段；重复 id 是可读诊断。
@@ -488,9 +562,18 @@ impl<M: Clone + 'static> Walker<'_, M> {
     }
 
     /// 遍历一个元素：先合并其语义附着（含包装链），再按节点类别处理。
-    fn walk(&mut self, element: &Element<M>, parent: &NodeId, scope: &str) -> Result<(), UiError> {
+    fn walk(
+        &mut self,
+        element: &Element<M>,
+        parent: &NodeId,
+        scope: &str,
+        path: &str,
+    ) -> Result<(), UiError> {
+        if self.origin_hidden(path) {
+            return Ok(());
+        }
         let attrs = semantic_attrs_of(element);
-        self.walk_target(element, parent, scope, attrs)
+        self.walk_target(element, parent, scope, attrs, path)
     }
 
     fn walk_target(
@@ -499,25 +582,28 @@ impl<M: Clone + 'static> Walker<'_, M> {
         parent: &NodeId,
         scope: &str,
         attrs: SemanticAttrs,
+        path: &str,
     ) -> Result<(), UiError> {
         if element.node().kind() == "semantic" {
             if let Some(inner) = element.node().children().first() {
-                return self.walk_target(inner, parent, scope, attrs);
+                return self.walk_target(inner, parent, scope, attrs, path);
             }
             return Ok(());
         }
         if let Some(text) = element.as_text() {
-            return self.emit_text(text, &attrs, parent, scope);
+            return self.emit_text(text, &attrs, parent, scope, path);
         }
         match element.node().kind() {
-            "pressable" => self.emit_pressable(element, &attrs, parent, scope),
-            "focus_scope" => self.emit_focus_scope(element, &attrs, parent, scope),
+            "pressable" => self.emit_pressable(element, &attrs, parent, scope, path),
+            "focus_scope" => self.emit_focus_scope(element, &attrs, parent, scope, path),
+            "split" => self.emit_split(element, &attrs, parent, scope, path),
+            "image" => self.emit_image(element, &attrs, parent, scope, path),
             _ => {
                 if has_semantic_marks(&attrs) {
-                    self.emit_group(element, &attrs, parent, scope)
+                    self.emit_group(element, &attrs, parent, scope, path, false)
                 } else {
-                    for child in element.node().children() {
-                        self.walk(child, parent, scope)?;
+                    for (index, child) in element.node().children().iter().enumerate() {
+                        self.walk(child, parent, scope, &child_origin(path, index))?;
                     }
                     Ok(())
                 }
@@ -526,14 +612,19 @@ impl<M: Clone + 'static> Walker<'_, M> {
     }
 
     /// 无固有语义但有语义标记的容器：合成 `Group` 节点作为 id/作用域/关系宿主。
+    /// `content_slot` 为真表示子项来自 `Pressable`/`FocusScope` 的内容槽（身份段是 `/c` 而非 `/{index}`）。
+    #[allow(clippy::too_many_arguments)]
     fn emit_group(
         &mut self,
         element: &Element<M>,
         attrs: &SemanticAttrs,
         parent: &NodeId,
         scope: &str,
+        path: &str,
+        content_slot: bool,
     ) -> Result<(), UiError> {
         let id = self.alloc_id(attrs, scope, Role::Group)?;
+        self.record_origin(path, &id);
         if self.input.hidden.contains(&id) {
             return Ok(());
         }
@@ -555,8 +646,13 @@ impl<M: Clone + 'static> Walker<'_, M> {
             attrs: attrs.clone(),
             scope: scope.to_owned(),
         });
-        for child in element.node().children() {
-            self.walk(child, &id, &child_scope)?;
+        for (index, child) in element.node().children().iter().enumerate() {
+            let child_path = if content_slot {
+                content_origin(path)
+            } else {
+                child_origin(path, index)
+            };
+            self.walk(child, &id, &child_scope, &child_path)?;
         }
         Ok(())
     }
@@ -567,6 +663,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
         attrs: &SemanticAttrs,
         parent: &NodeId,
         scope: &str,
+        path: &str,
     ) -> Result<(), UiError> {
         let content = text.content();
         if content.trim().is_empty() {
@@ -578,6 +675,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             Role::Text
         };
         let id = self.alloc_id(attrs, scope, role)?;
+        self.record_origin(path, &id);
         if self.input.hidden.contains(&id) {
             return Ok(());
         }
@@ -603,20 +701,22 @@ impl<M: Clone + 'static> Walker<'_, M> {
         attrs: &SemanticAttrs,
         parent: &NodeId,
         scope: &str,
+        path: &str,
     ) -> Result<(), UiError> {
         let Some(node) = element.node().as_any().downcast_ref::<PressableNode<M>>() else {
             return Err(UiError::new("语义构建内部错误：pressable 节点无法读取"));
         };
         let Some(role) = node.role() else {
             if has_semantic_marks(attrs) {
-                return self.emit_group(element, attrs, parent, scope);
+                return self.emit_group(element, attrs, parent, scope, path, true);
             }
             for child in element.node().children() {
-                self.walk(child, parent, scope)?;
+                self.walk(child, parent, scope, &content_origin(path))?;
             }
             return Ok(());
         };
         let id = self.alloc_id(attrs, scope, role)?;
+        self.record_origin(path, &id);
         if self.input.hidden.contains(&id) {
             return Ok(());
         }
@@ -648,6 +748,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
         attrs: &SemanticAttrs,
         parent: &NodeId,
         scope: &str,
+        path: &str,
     ) -> Result<(), UiError> {
         let Some(node) = element.node().as_any().downcast_ref::<FocusScopeNode<M>>() else {
             return Err(UiError::new("语义构建内部错误：focus_scope 节点无法读取"));
@@ -655,14 +756,15 @@ impl<M: Clone + 'static> Walker<'_, M> {
         let semantics = node.semantics();
         let Some(role) = semantics.role else {
             if has_semantic_marks(attrs) {
-                return self.emit_group(element, attrs, parent, scope);
+                return self.emit_group(element, attrs, parent, scope, path, true);
             }
             for child in element.node().children() {
-                self.walk(child, parent, scope)?;
+                self.walk(child, parent, scope, &content_origin(path))?;
             }
             return Ok(());
         };
         let id = self.alloc_id(attrs, scope, role)?;
+        self.record_origin(path, &id);
         if self.input.hidden.contains(&id) {
             return Ok(());
         }
@@ -693,8 +795,148 @@ impl<M: Clone + 'static> Walker<'_, M> {
             scope: scope.to_owned(),
         });
         for child in element.node().children() {
-            self.walk(child, &id, &child_scope)?;
+            self.walk(child, &id, &child_scope, &content_origin(path))?;
         }
+        Ok(())
+    }
+
+    /// `SplitPane`：两个窗格按逻辑顺序遍历，并在两者之间暴露分隔条 `Separator` 语义节点（名称来自
+    /// `AccessibleName`）。分隔条身份段固定为 `#divider`（与运行时 `divider_key` 同一编码）。
+    fn emit_split(
+        &mut self,
+        element: &Element<M>,
+        attrs: &SemanticAttrs,
+        parent: &NodeId,
+        scope: &str,
+        path: &str,
+    ) -> Result<(), UiError> {
+        let Some(node) = element
+            .node()
+            .as_any()
+            .downcast_ref::<crate::layout::SplitNode<M>>()
+        else {
+            return Err(UiError::new("语义构建内部错误：split 节点无法读取"));
+        };
+        let divider_name = node.divider_name().as_str().to_owned();
+        let (node_parent, child_scope) = if has_semantic_marks(attrs) {
+            let id = self.alloc_id(attrs, scope, Role::Group)?;
+            self.record_origin(path, &id);
+            if self.input.hidden.contains(&id) {
+                return Ok(());
+            }
+            let states = states_with_live(attrs, States::default());
+            self.check_error_state(&id, attrs, &states)?;
+            let child_scope = if attrs.scope {
+                id.as_str().to_owned()
+            } else {
+                scope.to_owned()
+            };
+            self.push(RawSemanticNode {
+                id: id.clone(),
+                role: Role::Group,
+                parent: Some(parent.clone()),
+                name: None,
+                description: None,
+                states,
+                actions: Vec::new(),
+                attrs: attrs.clone(),
+                scope: scope.to_owned(),
+            });
+            (id, child_scope)
+        } else {
+            (parent.clone(), scope.to_owned())
+        };
+        let children = element.node().children();
+        for (index, child) in children.iter().enumerate() {
+            if index == 1 {
+                self.emit_split_divider(path, &divider_name, &node_parent, &child_scope)?;
+            }
+            self.walk(
+                child,
+                &node_parent,
+                &child_scope,
+                &child_origin(path, index),
+            )?;
+        }
+        if children.len() <= 1 {
+            self.emit_split_divider(path, &divider_name, &node_parent, &child_scope)?;
+        }
+        Ok(())
+    }
+
+    /// 分隔条 `Separator` 节点：名称为可访问名称，无动作（`Role::Separator` 在闭集动作表里不可聚焦；
+    /// 分隔条仍可由键盘/指针调整，焦点映射时跳过它）。
+    fn emit_split_divider(
+        &mut self,
+        split_path: &str,
+        name: &str,
+        parent: &NodeId,
+        scope: &str,
+    ) -> Result<(), UiError> {
+        let origin = format!("{split_path}#divider");
+        if self.origin_hidden(&origin) {
+            return Ok(());
+        }
+        let id = self.alloc_id(&SemanticAttrs::default(), scope, Role::Separator)?;
+        self.record_origin(&origin, &id);
+        if self.input.hidden.contains(&id) {
+            return Ok(());
+        }
+        self.push(RawSemanticNode {
+            id,
+            role: Role::Separator,
+            parent: Some(parent.clone()),
+            name: Some(name.to_owned()),
+            description: None,
+            states: States::default(),
+            actions: Vec::new(),
+            attrs: SemanticAttrs::default(),
+            scope: scope.to_owned(),
+        });
+        Ok(())
+    }
+
+    /// 信息性 `Image` 节点：有非空 `alt` 且未声明装饰性时暴露 `Role::Image`（名称取 alt）；装饰性或无 alt 的
+    /// 图像不产生语义节点（accessibility.md §3）。Image 节点当前只作为根挂载，身份路径是 `/`。
+    fn emit_image(
+        &mut self,
+        element: &Element<M>,
+        attrs: &SemanticAttrs,
+        parent: &NodeId,
+        scope: &str,
+        path: &str,
+    ) -> Result<(), UiError> {
+        let Some(node) = element
+            .node()
+            .as_any()
+            .downcast_ref::<crate::image::ImageNode<M>>()
+        else {
+            return Err(UiError::new("语义构建内部错误：image 节点无法读取"));
+        };
+        if node.decorative {
+            return Ok(());
+        }
+        let Some(alt) = node.alt.clone().filter(|alt| !alt.trim().is_empty()) else {
+            return Ok(());
+        };
+        let id = self.alloc_id(attrs, scope, Role::Image)?;
+        self.record_origin(path, &id);
+        if self.input.hidden.contains(&id) {
+            return Ok(());
+        }
+        let states = states_with_live(attrs, States::default());
+        self.check_error_state(&id, attrs, &states)?;
+        self.push(RawSemanticNode {
+            id,
+            role: Role::Image,
+            parent: Some(parent.clone()),
+            name: Some(alt),
+            description: None,
+            states,
+            actions: Vec::new(),
+            attrs: attrs.clone(),
+            scope: scope.to_owned(),
+        });
         Ok(())
     }
 }
@@ -715,6 +957,8 @@ pub(crate) fn build_semantics<M: Clone + 'static>(
         return Ok(SemanticsRuntime {
             tree,
             nodes: BTreeMap::new(),
+            origins: BTreeMap::new(),
+            node_origins: BTreeMap::new(),
         });
     }
     let mut walker = Walker::<M> {
@@ -722,6 +966,8 @@ pub(crate) fn build_semantics<M: Clone + 'static>(
         raw: Vec::new(),
         used: BTreeSet::new(),
         auto: BTreeMap::new(),
+        origins: BTreeMap::new(),
+        node_origins: BTreeMap::new(),
         _marker: std::marker::PhantomData,
     };
     walker.used.insert(root_id.clone());
@@ -744,7 +990,7 @@ pub(crate) fn build_semantics<M: Clone + 'static>(
         attrs: SemanticAttrs::default(),
         scope: ROOT_ID.to_owned(),
     });
-    walker.walk(root, &root_id, ROOT_ID)?;
+    walker.walk(root, &root_id, ROOT_ID, "/")?;
     let raw = std::mem::take(&mut walker.raw);
 
     // 1) 关系解析与诊断（目标存在、非自指、类型规则）。
@@ -903,7 +1149,12 @@ pub(crate) fn build_semantics<M: Clone + 'static>(
         .iter()
         .map(|node| (node.id.clone(), node.clone()))
         .collect();
-    Ok(SemanticsRuntime { tree, nodes })
+    Ok(SemanticsRuntime {
+        tree,
+        nodes,
+        origins: walker.origins,
+        node_origins: walker.node_origins,
+    })
 }
 
 #[cfg(test)]
@@ -1951,6 +2202,8 @@ mod tests {
                 .build()
                 .expect("语义树"),
             nodes,
+            origins: BTreeMap::new(),
+            node_origins: BTreeMap::new(),
         };
         let mut sink = FakeSink::default();
         assert_eq!(
@@ -2026,5 +2279,93 @@ mod tests {
             "作用域节点后代用作用域 id 前缀，作用域外仍用 window 前缀"
         );
         let _ = SemanticId::from("ok");
+    }
+
+    #[test]
+    fn origins_map_elements_and_hidden_origins_hide_subtrees_without_prefix_leaks() {
+        let root: Element<Msg> = VStack::<Msg>::new()
+            .child(button("一", "a"))
+            .child(button("二", "b"))
+            .into();
+        let runtime = build_ok(&root);
+        assert!(
+            runtime.node_for_origin("/").is_none(),
+            "合成 Window 根不属于元素身份路径（根元素自身才占 `/`）"
+        );
+        assert_eq!(
+            runtime.node_for_origin("/0").map(NodeId::as_str),
+            Some("window/a")
+        );
+        assert_eq!(
+            runtime.node_for_origin("/1").map(NodeId::as_str),
+            Some("window/b")
+        );
+        assert_eq!(runtime.origin_of(&NodeId::new("window/b")), Some("/1"));
+        // 按身份路径隐藏 `/0`（自身与后代）：保留 `/1`。
+        let mut input = SemanticBuildInput::default();
+        input.hidden_origins.insert("/0".to_owned());
+        let hidden = build(&root, &input).expect("按身份隐藏子树");
+        assert_eq!(ids(&hidden), vec!["window", "window/b"]);
+        assert!(hidden.node_for_origin("/0").is_none());
+        // 前缀按路径段边界匹配：`/1` 不隐藏 `/10`。
+        let many: Element<Msg> = VStack::<Msg>::new()
+            .children((0..11).map(|index| button("项", &format!("b{index}"))))
+            .into();
+        let mut input = SemanticBuildInput::default();
+        input.hidden_origins.insert("/1".to_owned());
+        let runtime = build(&many, &input).expect("前缀边界");
+        assert!(
+            runtime.origins().contains_key("/10"),
+            "`/10` 不应被 `/1` 隐藏"
+        );
+        assert!(!runtime.origins().contains_key("/1"));
+    }
+
+    #[test]
+    fn split_pane_exposes_separator_between_panes_with_accessible_name() {
+        use crate::layout::{SplitDirection, SplitPane, SplitRatio, SplitState};
+        let split: Element<Msg> = SplitPane::<Msg>::new(
+            SplitDirection::Horizontal,
+            SplitState::new(SplitRatio::HALF),
+        )
+        .divider_name("调整侧栏宽度")
+        .first(text_body("左"))
+        .second(button("右", "right"))
+        .into();
+        let runtime = build_ok(&split);
+        assert_eq!(
+            ids(&runtime),
+            vec![
+                "window",
+                "window/text-1",
+                "window/separator-1",
+                "window/right"
+            ],
+            "分隔条节点位于两个窗格之间"
+        );
+        let snapshot = runtime.snapshot();
+        let separator = snapshot.node("window/separator-1").expect("分隔条节点");
+        assert_eq!(separator.role, Role::Separator);
+        assert_eq!(separator.name.as_deref(), Some("调整侧栏宽度"));
+        assert!(
+            separator.actions.is_empty(),
+            "闭集动作表里 Separator 没有动作"
+        );
+        assert_eq!(
+            separator.parent.as_ref().map(NodeId::as_str),
+            Some("window")
+        );
+        assert_eq!(
+            runtime.node_for_origin("/#divider").map(NodeId::as_str),
+            Some("window/separator-1")
+        );
+        assert_eq!(
+            runtime.node_for_origin("/0").map(NodeId::as_str),
+            Some("window/text-1")
+        );
+        assert_eq!(
+            runtime.node_for_origin("/1").map(NodeId::as_str),
+            Some("window/right")
+        );
     }
 }

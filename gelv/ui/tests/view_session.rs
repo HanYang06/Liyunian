@@ -125,7 +125,16 @@ fn view_session_drives_runtime_window_scripts_capture_geometry_and_failures() {
     assert_eq!(initial.geometry.profile(), "light");
     assert!((initial.geometry.ui_scale() - 1.25).abs() < 1e-6);
     assert!(initial.geometry.system_scale() > 0.0);
-    assert!(initial.semantics.is_none(), "语义层未接入时语义快照为 None");
+    // Box 根的最小语义树：只有 Window 语义根。
+    let semantics = initial.semantics.as_ref().expect("Box 根应有最小语义树");
+    assert_eq!(
+        semantics
+            .nodes()
+            .iter()
+            .map(|node| node.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["window"]
+    );
     assert_eq!(
         initial.geometry.image_size(),
         (initial.image.width(), initial.image.height())
@@ -346,13 +355,14 @@ fn view_session_drives_runtime_window_scripts_capture_geometry_and_failures() {
     let geometry_json =
         std::fs::read_to_string(failure_dir.join("geometry.json")).expect("geometry.json");
     assert!(geometry_json.contains("\"/0/0\""));
-    assert_eq!(
-        std::fs::read_to_string(failure_dir.join("semantics.json")).expect("semantics.json"),
-        "null",
-        "语义暂不可得时写 null 并记录"
+    let semantics_json =
+        std::fs::read_to_string(failure_dir.join("semantics.json")).expect("semantics.json");
+    assert!(
+        semantics_json.contains("\"schema\": \"gelv-ui.semantics.v1\""),
+        "失败产物写入语义快照 JSON：{semantics_json}"
     );
     let report_text = std::fs::read_to_string(failure_dir.join("report.txt")).expect("report.txt");
     assert!(report_text.contains("diff_pixels:"));
-    assert!(report_text.contains("semantics: unavailable"));
+    assert!(report_text.contains("semantics: present"));
     assert!(report_text.contains("ime_commit:你"));
 }

@@ -35,11 +35,14 @@ use crate::overlays_wiring::{
     toast_region_key,
 };
 use crate::runtime::{OverlayPointerDown, RuntimeCore, ViewHostParts};
+use crate::runtime_semantics::ROOT_ACCESSIBLE_NAME;
 use crate::scroll_wiring::scroll_line_step_dp;
+use crate::semantics::ActionOutcome;
 use crate::theme::Theme;
 use crate::time::Clock;
 use crate::typography::FontCatalog;
 
+use super::a11y;
 use super::app::{logical_size, render_text_scene, window_options};
 use super::fonts::{self, register_packaged_fonts};
 use super::image::ImageStage;
@@ -89,6 +92,8 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
     ) -> Self {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        // 语义 bounds 的 dp → 物理像素换算与绘制同一 UiScale（窗口打开时确定）。
+        core.borrow_mut().set_ui_scale(ui_scale);
         // 窗口失焦：清指针 hover/pressed/capture（不产生消息；有状态变化才请求帧）。
         // 窗口激活/失焦：失活暂停浮层计时并清指针状态；恢复后从剩余时长继续（有变化才请求帧）。
         let activation = {
@@ -354,6 +359,8 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
             self.fail(error, cx);
             return root;
         }
+        // 文本根没有布局帧；把视口写入核心供语义根 Window bounds 使用（非文本根在 layout_frame 里更新）。
+        self.core.borrow_mut().set_viewport_dp(viewport_dp);
         // Text 根单独走文本项路径（不做交互 lowering）；其余（布局/交互根）走「求值 → lowering → 布局 → 对账」循环；
         // Image 根走独立的图像阶段（见 1.5）。
         let text_root: Option<crate::typography::Text> = {
@@ -412,6 +419,12 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
                 catalog = self.catalog.clone();
             }
         }
+        // 语义树：布局/焦点/状态确定后重建缓存；语义作者错误与其它挂载期诊断一样结束宿主并返回。
+        if failure.is_none()
+            && let Err(error) = self.core.borrow_mut().refresh_semantics()
+        {
+            failure = Some(error);
+        }
         if let Some(error) = failure {
             self.fail(error, cx);
             return root;
@@ -452,6 +465,7 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
             window.scale_factor(),
             logical_size(window.viewport_size()),
         );
+        let semantics = self.core.borrow().semantics_snapshot().cloned();
         let mut text_elements: Vec<AnyElement> = Vec::new();
         let mut image_elements: Vec<AnyElement> = Vec::new();
         let mut scroll_bar_elements: Vec<AnyElement> = Vec::new();
@@ -573,6 +587,39 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
                     }
                 }
             }
+        }
+        // 无障碍根：GPUI 根容器承担语义树根 Window（角色 + 名称），合成节点由 `a11y_synthetic_children`
+        // 在 GPUI 构建 a11y 树时推入；语义快照每帧从运行时缓存取（仅语义变化才重建）。
+        if let Some(snapshot) = semantics.as_ref() {
+            let root_name = snapshot
+                .root()
+                .and_then(|id| snapshot.node(id.as_str()))
+                .and_then(|node| node.name.clone())
+                .unwrap_or_else(|| ROOT_ACCESSIBLE_NAME.to_owned());
+            let snapshot_for_children = snapshot.clone();
+            root = root
+                .role(gpui::accesskit::Role::Window)
+                .aria_label(root_name)
+                .a11y_synthetic_children(move |builder| {
+                    a11y::push_synthetic_children(builder, &snapshot_for_children);
+                });
+        }
+        // 动作监听：GPUI 每帧 `a11y.begin_frame` 清空监听表，因此每帧（且仅在 a11y 激活时）重新注册；
+        // 回调在 UI 线程经 `dispatch_semantic_action` 走与指针/键盘相同的命令入口，然后请求下一帧。
+        if window.is_a11y_active()
+            && let Some(snapshot) = semantics.as_ref()
+        {
+            let action_core = Rc::clone(&self.core);
+            let action_clock = Arc::clone(&self.clock);
+            a11y::register_action_listeners(window, snapshot, move |request, window, _app| {
+                let now = action_clock.now();
+                let outcome = action_core
+                    .borrow_mut()
+                    .dispatch_semantic_action(&request, now);
+                if outcome == ActionOutcome::Handled {
+                    window.refresh();
+                }
+            });
         }
         // 活动过渡的早截止时间驱动的定时帧（注入时钟口径）；空闲不预约。
         // 只预约“未来”的截止时间：等于/早于当前注入时刻的截止时间由推进时钟的一侧（或本次已发出的

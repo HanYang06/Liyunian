@@ -197,9 +197,40 @@ fn fixtures_app_form_click_keyboard_focus_ring_and_geometry_smoke() {
         initial.geometry.image_size(),
         (initial.image.width(), initial.image.height())
     );
+    // 运行时语义树：布局/交互根有完整语义快照（Window 根 + 标题/计数/提示 Text + 保存/禁用 Button）。
+    let semantics = initial.semantics.as_ref().expect("布局根应有语义快照");
+    let ids: Vec<&str> = semantics
+        .nodes()
+        .iter()
+        .map(|node| node.id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        vec![
+            "window",
+            "window/text-1",
+            "window/text-2",
+            "window/button-1",
+            "window/button-2",
+            "window/text-3",
+        ]
+    );
+    assert_eq!(
+        semantics
+            .node("window")
+            .and_then(|node| node.name.as_deref()),
+        Some("格律应用")
+    );
+    let save_node = semantics.node("window/button-1").expect("保存按钮语义节点");
+    assert_eq!(save_node.role, Role::Button);
+    assert_eq!(save_node.name.as_deref(), Some("保存"));
+    assert!(save_node.bounds.is_some(), "保存按钮有最终布局 bounds");
     assert!(
-        initial.semantics.is_none(),
-        "语义快照接点待 runtime-uia；当前保持 None"
+        semantics
+            .node("window/button-2")
+            .expect("禁用按钮语义节点")
+            .states
+            .disabled
     );
     assert!(initial.geometry.overlays().is_empty());
     let geometry = &initial.geometry;
