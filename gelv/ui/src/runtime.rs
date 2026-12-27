@@ -2444,6 +2444,8 @@ pub(crate) struct RuntimeCore<S: 'static, M: Clone + 'static> {
     scroll_bars: Vec<ScrollBarLayer>,
     /// 活跃滚动区域的焦点目标（下标与 `scroll_frames` 相同；稳定 id `scroll:<handle>`）。
     scroll_targets: Vec<FocusId>,
+    /// 上次做过焦点最小滚入的焦点目标：只在焦点目标变化时调用 `reveal_rect`（避免每帧滚动/抖动）。
+    last_focus_reveal: Option<FocusId>,
     /// 过渡 token（滚动条淡出/动画时长的唯一来源）。
     scroll_tokens: TransitionTokens,
     /// 正在拖动的滚动区域下标（指针捕获由滚动运行时持有：窗口内离开轨道/视口继续追踪）。
@@ -2682,6 +2684,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             scroll_frames: Vec::new(),
             scroll_bars: Vec::new(),
             scroll_targets: Vec::new(),
+            last_focus_reveal: None,
             scroll_tokens,
             scroll_drag: None,
             overlays,
@@ -4336,6 +4339,8 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         let all_scopes = self.mount.seen_scopes.clone();
         self.sync_focus(&all_targets, &all_scopes, &laid, &splits);
         let virtual_focus_changed = self.sync_virtual_focus();
+        // 通用焦点最小滚入：焦点目标变化时按 reveal_rect 协议把目标滚入所在滚动链（需再跑一轮布局收敛偏移）。
+        let focus_revealed = self.reveal_focused_target(&laid, now);
         // 5.5) 文本输入焦点：按焦点模型实际状态发 on_focus/on_blur（各至多一次）并提交/取消失焦 preedit。
         let focus_changed = self.reconcile_text_input_focus(now, reborrow_env(&mut env));
         // 5.6) 聚焦文本输入的光标滚入外层滚动链（最小必要；偏移变化时请求再跑一轮布局，让内容按新偏移重排）。
@@ -4345,6 +4350,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             || focus_changed
             || reveal_changed
             || virtual_reeval
+            || focus_revealed
             || virtual_focus_changed;
         // 6.5) 浮层内容场景（状态层叠画/焦点环/命中映射）按对账后的最新权重构建。
         let overlay_contents: BTreeMap<OverlayKey, OverlayContentScene> = overlay_builds
@@ -4974,6 +4980,70 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         }
         self.scroll_targets = scroll_ids;
         self.rebuild_semantic_records(laid, splits);
+    }
+
+    /// 通用焦点最小必要滚入（`ScrollRuntime::reveal_rect` 协议）：焦点目标变化时，若它是某个滚动区域内容里的
+    /// 交互目标（`Pressable` 等，且不在浮层内容树里），沿包含它的滚动链（最内层在前）把目标当前 `border_box`
+    /// 滚入可见；已完全可见不滚、不居中。返回是否改变了任何滚动偏移（需要再跑一轮布局收敛）。
+    ///
+    /// 覆盖键盘/roving 焦点目标（`Pressable`/`FocusScope` roving、Tabs、ListRow、VirtualList 行、SplitPane 分隔条）。
+    /// 文本输入焦点滚入由文本输入接线自行处理（焦点目标不在 `mount.targets` 里时这里跳过）；浮层内容树里的目标
+    /// 不在此列（其几何相对内容树，滚动区域在浮层内容内当前也尚不支持）。只在焦点目标变化的那一帧触发一次。
+    fn reveal_focused_target(&mut self, laid: &LaidOutBox, now: Duration) -> bool {
+        let focused = self.focus.focused().cloned();
+        if focused == self.last_focus_reveal {
+            return false;
+        }
+        self.last_focus_reveal.clone_from(&focused);
+        let Some(focused) = focused else {
+            return false;
+        };
+        let Some(entry) = self
+            .mount
+            .targets
+            .values()
+            .find(|entry| entry.active && entry.focus_id == focused && entry.tree.is_none())
+        else {
+            return false;
+        };
+        let Some(laid_path) = entry.laid_path.as_deref() else {
+            return false;
+        };
+        let Some(node) = laid_node_at(laid, laid_path) else {
+            return false;
+        };
+        let rect = node.geometry.border_box;
+        let target_box_path = entry.box_path.clone();
+        // 包含目标的滚动区域：按共享句柄把滚动帧对回挂载点（拿到占位盒 box_path），占位盒路径是目标路径前缀的
+        // 才是包含它的滚动区域；链按最内层在前（box_path 更长优先）。
+        let mut chain: Vec<(usize, usize)> = self
+            .scroll_frames
+            .iter()
+            .enumerate()
+            .filter_map(|(index, frame)| {
+                let handle = frame.state.handle_id();
+                let mount = self
+                    .scroll_mounts
+                    .iter()
+                    .find(|mount| mount.state.handle_id() == handle)?;
+                target_box_path
+                    .starts_with(&mount.box_path)
+                    .then_some((index, mount.box_path.len()))
+            })
+            .collect();
+        chain.sort_by_key(|(_, depth)| std::cmp::Reverse(*depth));
+        let chain: Vec<usize> = chain.into_iter().map(|(index, _)| index).collect();
+        if chain.is_empty() {
+            return false;
+        }
+        if self
+            .scroll
+            .reveal_rect(&self.scroll_frames, &chain, rect, now)
+        {
+            self.semantics_dirty = true;
+            return true;
+        }
+        false
     }
 
     /// 虚拟列表：布局后待落焦点与「焦点 → 活动项」同步。返回是否改变了焦点。
@@ -10752,6 +10822,102 @@ mod tests {
             error.message(),
             "VirtualList key 重复：index 0 与 index 6",
             "重复 key 诊断含两个索引（K 无 Debug，不含 key 值）"
+        );
+    }
+
+    #[test]
+    fn focus_change_reveals_target_minimally_inside_scroll_area() {
+        use crate::interaction::Pressable;
+        use crate::scroll::{ScrollArea, ScrollState};
+        let scroll_state = ScrollState::new();
+        let state_for_view = scroll_state.clone();
+        let (mut core, _sender) = core_with(
+            0_u8,
+            move |_state: &u8| -> Element<usize> {
+                let mut column = crate::layout::VStack::<usize>::new().width(
+                    crate::box_model::SizeRule::fill(crate::box_model::FillWeight::ONE),
+                );
+                for index in 0..8usize {
+                    column = column.child(Element::from(
+                        Pressable::new(move |_| {
+                            Element::from(
+                                GelvBox::new()
+                                    .width(crate::box_model::SizeRule::fill(
+                                        crate::box_model::FillWeight::ONE,
+                                    ))
+                                    .height(crate::box_model::SizeRule::fixed(
+                                        crate::tokens::SPACE_9,
+                                    )),
+                            )
+                        })
+                        .role(Role::Button)
+                        .name(format!("项 {index}"))
+                        .on_press(index),
+                    ));
+                }
+                Element::from(
+                    ScrollArea::new(state_for_view.clone())
+                        .width(crate::box_model::SizeRule::fill(
+                            crate::box_model::FillWeight::ONE,
+                        ))
+                        .height(crate::box_model::SizeRule::fill(
+                            crate::box_model::FillWeight::ONE,
+                        ))
+                        .child(column),
+                )
+            },
+            |_state, _message, _| {},
+        );
+        let viewport = GeometrySize::new(400.0, 320.0);
+        drive_virtual(&mut core, viewport, Duration::ZERO);
+        assert_eq!(scroll_state.offset().y, 0.0, "初始顶部无滚动");
+        // 逐次 Tab 直到焦点落到第 8 项（行高 64dp × 8 = 512dp > 视口 320dp，末项在视口外）。
+        let mut focused_last = false;
+        for _ in 0..12 {
+            let _ = core.handle_key(KeyEvent::press(Key::Tab), Duration::ZERO);
+            drive_virtual(&mut core, viewport, Duration::ZERO);
+            if let Some(key) = focused_target_key(&core)
+                && key.ends_with("/0/7")
+            {
+                focused_last = true;
+                break;
+            }
+            if let Some(key) = focused_target_key(&core) {
+                let index: usize = key
+                    .rsplit('/')
+                    .next()
+                    .and_then(|tail| tail.parse().ok())
+                    .unwrap_or(999);
+                if index < 8 {
+                    let top = index as f64 * 64.0;
+                    let bottom = top + 64.0;
+                    let offset = scroll_state.offset().y;
+                    assert!(
+                        top >= offset - 0.01 && bottom <= offset + 320.0 + 0.01,
+                        "焦点项 {index} 必须在视口内（offset {offset}）"
+                    );
+                    let minimal = (bottom - 320.0).max(0.0);
+                    assert!(
+                        (offset - minimal).abs() < 0.01,
+                        "最小必要滚入（焦点项 {index}）：offset {offset} 期望 {minimal}"
+                    );
+                }
+            }
+        }
+        assert!(
+            focused_last,
+            "Tab 应能走到第 8 项；焦点键：{:?}",
+            focused_target_key(&core)
+        );
+        assert!(
+            (scroll_state.offset().y - (512.0 - 320.0)).abs() < 0.01,
+            "末项滚入：offset = {} 期望 192（最小必要，底边贴视口底）",
+            scroll_state.offset().y
+        );
+        let paths = geometry_paths(&core);
+        assert!(
+            paths.iter().any(|path| path == "/0/7"),
+            "末项几何存在：{paths:?}"
         );
     }
 }
