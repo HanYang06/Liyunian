@@ -105,7 +105,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/gelv-dev.ps1 `
   `-SharedTarget` 或 `GELV_SHARED_TARGET=1` 时设置 `CARGO_TARGET_DIR=<git 公共目录>/gelv-shared-target`。运行结束后恢复原环境。
 - 超时：`-TimeoutSec N`（默认 0 不限时）；超时用 `taskkill /PID <子进程> /T /F` 杀整棵进程树并返回 **124**。
 - `-Quiet` 不转发子进程输出到控制台（日志仍完整）。
-- 退出码：子进程原样退出码；调用参数错误 64；构建锁等待超时 75；运行超时 124。
+- 退出码：子进程原样退出码；调用参数错误 64；构建锁等待超时 75；运行超时 124。读取方式：生成的 `command.ps1` 在 `exit` 前把最终 `$LASTEXITCODE` 写入 `runs/<run_id>/exit_code.txt`，wrapper 优先读该 marker；无 marker 时回退到 `WaitForExit()`/`Refresh()` 后的 `Process.ExitCode`，仍为 `$null` 时按失败 `1` 处理并打印警告（不把 `$null` 转成 0）。`meta.json`、`log.txt` 尾部 `exit_code:`、`index.jsonl` 与 `-Failures` 均与真实退出码一致。（2026-12-27 补修：Windows PowerShell 5.1 的 `Start-Process -PassThru` 未等待时 `ExitCode` 可能为 `$null`，此前会显示假 `exit=0`。）
 
 ### 2.2 进程治理 `-List` / `-Clean` / `-CleanStale`
 

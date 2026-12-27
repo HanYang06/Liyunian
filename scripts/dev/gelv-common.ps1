@@ -552,6 +552,9 @@ function Start-GelvRun {
     $errPath = Join-Path $runDir 'stderr.err'
     $metaPath = Join-Path $runDir 'meta.json'
     $commandPs1 = Join-Path $runDir 'command.ps1'
+    # 退出码标记：command.ps1 在 exit 前把最终 $gelvCode 写入该文件；wrapper 优先读它（PS 5.1 的
+    # Start-Process -PassThru 在未 WaitForExit/访问 Handle 时 ExitCode 可能为 null，[int]$null 会假 0）。
+    $exitMarkerPath = Join-Path $runDir 'exit_code.txt'
     $startedAt = Get-Date
 
     # 1) 生成命令包装脚本：在指定目录执行并原样返回退出码（命令文本或 cargo 参数数组）。
@@ -573,6 +576,7 @@ function Start-GelvRun {
         $body,
         '$gelvCode = $LASTEXITCODE',
         'if ($null -eq $gelvCode) { $gelvCode = 0 }',
+        ('try { [System.IO.File]::WriteAllText(' + (& $quote $exitMarkerPath) + ', [string]$gelvCode) } catch { }'),
         'exit $gelvCode'
     )
     [System.IO.File]::WriteAllLines($commandPs1, [string[]]$wrapperLines, (New-Object System.Text.UTF8Encoding($true)))
@@ -683,7 +687,30 @@ function Start-GelvRun {
         if ($timedOut) {
             $exitCode = 124
         } elseif ($proc.HasExited) {
-            $exitCode = [int]$proc.ExitCode
+            # 1) 优先读 command.ps1 写入的退出码标记（真实 $LASTEXITCODE，不依赖 Start-Process 的 ExitCode）。
+            $markerCode = $null
+            if (Test-Path -LiteralPath $exitMarkerPath) {
+                try {
+                    $markerText = ([System.IO.File]::ReadAllText($exitMarkerPath)).Trim()
+                    $parsedCode = 0
+                    if ([int]::TryParse($markerText, [ref]$parsedCode)) { $markerCode = $parsedCode }
+                } catch { $markerCode = $null }
+            }
+            if ($null -ne $markerCode) {
+                $exitCode = $markerCode
+            } else {
+                # 2) 回退：先 WaitForExit/Refresh 再读 ExitCode；仍为 null 时按失败（1）处理并提示，绝不静默当 0。
+                try { $proc.WaitForExit() } catch { }
+                try { $proc.Refresh() } catch { }
+                $rawExit = $null
+                try { $rawExit = $proc.ExitCode } catch { $rawExit = $null }
+                if ($null -eq $rawExit) {
+                    Write-GelvNote 'exit code unavailable from process and no exit_code.txt marker; treating as failure (1)'
+                    $exitCode = 1
+                } else {
+                    $exitCode = [int]$rawExit
+                }
+            }
         } else {
             $exitCode = 1
         }
