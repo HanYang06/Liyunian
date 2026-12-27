@@ -691,72 +691,21 @@ fn crate_does_not_depend_on_gpui_and_readme_lists_public_names() {
         "gelv-components 不依赖 gpui/gpui_platform（只依赖 gelv-ui 公开 API）"
     );
     let readme = fs::read_to_string(manifest.join("README.md")).expect("读取 README.md");
-    for name in [
-        "Text",
-        "Icon",
-        "IconName",
-        "IconSize",
-        "Surface",
-        "Divider",
-        "Badge",
-        "Button",
-        "Checkbox",
-        "IconButton",
-        "Image",
-        "ImageSource",
-        "ImageFit",
-        "ControlSize",
-        "AccessibleName",
-        "tokens",
-        "Element",
-        "Checkbox",
-        "ListRow",
-        "RadioGroup",
-        "RadioGroupDirection",
-        "RadioOption",
-        "ScrollAlign",
-        "ScrollArea",
-        "ScrollAxis",
-        "ScrollBarVisibility",
-        "ScrollState",
-        "SplitDirection",
-        "SplitPane",
-        "SplitRatio",
-        "SplitState",
-        "Switch",
-        "TabItem",
-        "Tabs",
-        "TextArea",
-        "TextAreaHeight",
-        "TextField",
-        "TextInputState",
-        "VirtualItemHeight",
-        "VirtualList",
-        "VirtualListState",
-        "Tooltip",
-        "Popover",
-        "Menu",
-        "MenuItem",
-        "MenuEntry",
-        "Dialog",
-        "DialogSize",
-        "Toast",
-        "ToastHost",
-        "ToastHostState",
-        "ToastId",
-        "ToastEndReason",
-        "ToastTone",
-        "Spinner",
-        "Progress",
-        "StatusTone",
-        "DismissReason",
-        "OverlayPlacement",
-        "OverlaySide",
-        "OverlayAlign",
-        "Select",
-        "SelectOption",
-    ] {
-        assert!(readme.contains(name), "README 公开 API 清单缺少 {name}");
+    // README 的公开 API 清单必须覆盖根导出的每一个名字：直接遍历真实导出集合，不再维护第二份手写名单
+    // （手写名单曾漏掉 18 个根导出名并重复 Checkbox；根导出由 export_list_matches_frozen_snapshot 冻结为 80 个）。
+    let lib = strip_non_code(&read_public_file("lib.rs"));
+    let exported = exported_names(&lib);
+    assert_eq!(
+        exported.len(),
+        80,
+        "根导出名字数应与冻结快照一致（README 清单检查遍历真实导出集合）"
+    );
+    for name in &exported {
+        let listed = readme.contains(&format!("`{name}`"));
+        assert!(
+            listed,
+            "README 公开 API 清单缺少根导出 {name}（应以行内代码写出名字）"
+        );
     }
     for file in [
         "badge.rs",

@@ -1,7 +1,8 @@
 //! 批 4b Select 真实窗口（闭合态）行为测试：字段框架 + ComboBox 触发控件挂载与语义构建（closed，不展开列表）、
 //! 键盘 Tab/Enter 激活触发控件发 on_open_change(true)、禁用触发控件不可聚焦且不激活、只读触发控件可聚焦但不发打开请求、
-//! 指针点击触发控件同样只发打开请求（页面忽略请求时保持闭合、无浮层）。展开列表（Popup 内容里的 Listbox 交互）依赖
-//! 尚未合入的 m4-overlays-content（浮层内容 RuntimeHook），本测试不展开；待合入后补 Select 展开行为测试。
+//! 指针点击触发控件同样只发打开请求（页面忽略请求时保持闭合、无浮层）。展开列表（Popup 内容里的 Listbox 交互）依赖的
+//! 浮层内容 RuntimeHook 与内容内 ScrollArea 已由 m4-overlays-content / m4-overlay-followup 合入；本测试不展开，
+//! Select 展开行为测试仍是覆盖缺口（见 API 审计记录）。
 //! 一个测试二进制只启动一次 GPUI 应用。
 
 #![allow(
