@@ -375,8 +375,10 @@ fn workspace_three_column_adaptive_panels_themes_and_scaling() {
                 .unwrap_or_else(|error| panic!("{profile:?}@{scale} 自适应节点校验失败: {error}"));
             // 各面板/状态的消息表也保持可构造（面板切换后的视图同样合法）。
             for panel in WorkspacePanel::ALL {
-                let mut switched = WorkspaceState::default();
-                switched.panel = panel;
+                let switched = WorkspaceState {
+                    panel,
+                    ..WorkspaceState::default()
+                };
                 workspace::view(&switched)
                     .validate()
                     .unwrap_or_else(|error| {

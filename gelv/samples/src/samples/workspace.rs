@@ -220,11 +220,11 @@ const TODOS: [(&str, &str, &str); 3] = [
 /// 样例内可读的状态事件日志（测试与演示读回；不代表业务日志）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkspaceEvent {
-    /// 切换面板（导航 ListRow 或 Compact 的 Tabs）。
+    /// 切换面板（导航 `ListRow` 或 Compact 的 Tabs）。
     Panel(WorkspacePanel),
     /// 选中邮件行（详情栏跟随）。
     SelectMail(usize),
-    /// 切换当前邮件的完成标记（详情栏 IconButton）。
+    /// 切换当前邮件的完成标记（详情栏 `IconButton`）。
     ToggleDone,
     /// 详情栏「回复」按钮。
     Reply,
@@ -234,9 +234,9 @@ pub enum WorkspaceEvent {
     Refresh,
     /// 待办面板「新建待办」按钮。
     NewTodo,
-    /// 分隔条拖拽/键盘调整后的 on_resize 消息（最终比例以 `SplitState` 为准）。
+    /// 分隔条拖拽/键盘调整后的 `on_resize` 消息（最终比例以 `SplitState` 为准）。
     Resize,
-    /// 分隔条双击/复位后的 on_reset 消息。
+    /// 分隔条双击/复位后的 `on_reset` 消息。
     Reset,
 }
 
@@ -247,7 +247,7 @@ pub struct WorkspaceState {
     pub panel: WorkspacePanel,
     /// 当前选中的邮件索引（0..[`MAILS`] 长度）。
     pub selected_mail: usize,
-    /// 当前邮件是否已标记完成（详情栏 IconButton 切换）。
+    /// 当前邮件是否已标记完成（详情栏 `IconButton` 切换）。
     pub done: bool,
     /// 导航栏/内容栏（Medium/Expanded 与 Expanded 内层）的共享分隔比例句柄。
     pub sidebar_split: SplitState,
@@ -281,8 +281,8 @@ impl WorkspaceState {
     }
 }
 
-/// 工作区消息（全部由公开组件回调发出）。
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// 工作区消息（全部由公开组件回调发出；字段均为 Copy，随枚举按值拷贝以避免回调传参告警）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkspaceMsg {
     /// 切换到指定面板。
     Panel(WorkspacePanel),
@@ -298,9 +298,9 @@ pub enum WorkspaceMsg {
     Refresh,
     /// 待办面板「新建待办」。
     NewTodo,
-    /// 分隔条调整（on_resize）。
+    /// 分隔条调整（`on_resize`）。
     Resize,
-    /// 分隔条复位（on_reset）。
+    /// 分隔条复位（`on_reset`）。
     Reset,
 }
 
@@ -336,6 +336,7 @@ pub fn update(state: &mut WorkspaceState, message: WorkspaceMsg) {
 }
 
 /// 把自适应工作区放进一个填满视口的画布根（`SizeRule::fill(ONE)` 宽度 = 视口宽；Expanded/Medium/Compact 按断点自动选择）。
+#[must_use]
 pub fn view(state: &WorkspaceState) -> Element<WorkspaceMsg> {
     Element::from(
         VStack::new()
@@ -502,7 +503,7 @@ fn panel_content(state: &WorkspaceState, panel: WorkspacePanel) -> Element<Works
         .into()
 }
 
-/// 收件箱邮件列表：`ScrollArea`（共享滚动句柄）+ 邮件 `ListRow`（leading 头像色块、description 发件人+摘要、meta 时间、selected、on_press 选中）。
+/// 收件箱邮件列表：`ScrollArea`（共享滚动句柄）+ 邮件 `ListRow`（leading 头像色块、description 发件人+摘要、meta 时间、selected、`on_press` 选中）。
 fn mail_list(state: &WorkspaceState) -> Element<WorkspaceMsg> {
     let mut list = VStack::new()
         .width(SizeRule::fill(FillWeight::ONE))
@@ -536,7 +537,7 @@ fn mail_list(state: &WorkspaceState) -> Element<WorkspaceMsg> {
     )
 }
 
-/// 提醒面板：静态 `ListRow` 议程（无 on_press 的静态行；leading 图标、description 时间地点、meta 今天/明天）。
+/// 提醒面板：静态 `ListRow` 议程（无 `on_press` 的静态行；leading 图标、description 时间地点、meta 今天/明天）。
 fn reminders_list() -> Element<WorkspaceMsg> {
     let mut list = VStack::new()
         .width(SizeRule::fill(FillWeight::ONE))

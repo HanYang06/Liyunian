@@ -174,10 +174,13 @@ fn view(state: &AppState) -> Element<Msg> {
                 )),
         ),
         Mode::Inputs => {
+            // TextInput 必须显式提供可访问名称：placeholder 只是提示文字，不能冒充 name（语义校验会拒绝无名输入）。
             let placeholder_input: Element<Msg> = TextInput::new(state.input_empty.clone())
+                .name("占位输入")
                 .placeholder(PLACEHOLDER)
                 .into();
             let text_input: Element<Msg> = TextInput::new(state.input_text.clone())
+                .name("输入文本")
                 .placeholder(PLACEHOLDER)
                 .into();
             Element::from(
