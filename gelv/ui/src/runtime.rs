@@ -702,7 +702,6 @@ struct IconRecord {
     box_path: Vec<usize>,
 }
 
-
 /// 文本输入 lowering 收集记录（每帧收集；布局后按 Adaptive 选择过滤为活动节点）。
 struct InputSighting<M: Clone + 'static> {
     key: String,
@@ -778,7 +777,6 @@ pub(crate) struct FocusedTextInput {
     /// 内容区宽度（dp）。
     pub(crate) content_width: f64,
 }
-
 
 /// 一帧的挂载结果：布局树、状态层/焦点环叠画、文本项、图标项与命中映射（platform 无关，适配层只读它绘制）。
 pub(crate) struct FrameScene {
