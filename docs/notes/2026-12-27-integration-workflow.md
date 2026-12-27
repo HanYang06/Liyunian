@@ -25,3 +25,9 @@
 - 同子系统的相邻缺口/后续项并入同一任务与分支处理；lane agent 在当前任务内发现本子系统相邻未完成项（不依赖未合入工作）就一并做完再回报。
 - lead 的派发消息要写详细，让 agent 一次拿到完成整块交付所需的全部信息与验收要求。
 - 规则已写入 AGENTS.md「Working as a team」与 docs/roadmap.md；提交 `55fdc04`。
+## Rebase 规则修正（2026-12-27 追加，用户指出）
+
+- 问题：lane 回报前习惯性 `git rebase integrate`，即使上游变化与自己的分支无关；这抹掉了「分支从哪一版、何时开始开发」的来路信息，还增加冲突与重测。
+- 正确前提：只有 `integrate` 的变更**确实影响自己**时才 rebase——与所改文件冲突、所消费的 API/依赖发生变化、或上游变化导致检查失败；并只调整受影响部分。
+- 上游前进但无关时：直接 `git merge --no-ff` 把任务分支合入 `integrate`；merge commit 的第二父提交与 merge-base 保留分支起点与开发时间。
+- 已更新：AGENTS.md（Working as a team、Development infrastructure 合并锁）、docs/roadmap.md、`.agents/skills/liyunian-git`、`.agents/skills/liyunian-team`。

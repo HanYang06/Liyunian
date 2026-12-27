@@ -32,7 +32,7 @@ This repository is developed by a lead plus a swarm of interchangeable lane agen
 
 ## Merge model in one paragraph
 
-The lead owns `integrate`; workers open their own worktrees/branches from `integrate`, keep the branch linear on it (`git rebase integrate`), run basic checks, then merge themselves with `git merge --no-ff` under the short merge lock `.git/integrate.lock`; the lead reviews diffs afterwards and runs the unified verification at gates, then merges `integrate` into `main` in one step and pushes at milestones. Details, lock protocol and recovery playbook live in the `liyunian-git` skill.
+The lead owns `integrate`; workers open their own worktrees/branches from `integrate`, commit on the branch, run basic checks, then merge themselves with `git merge --no-ff` under the short merge lock `.git/integrate.lock`; the lead reviews diffs afterwards and runs the unified verification at gates, then merges `integrate` into `main` in one step and pushes at milestones. A branch may stay based on an older `integrate`: rebase only when upstream changes actually affect it (conflict, changed API/dependency, failing check) and adapt only those parts; otherwise merge directly — the merge commit and merge base preserve when development started. Details, lock protocol and recovery playbook live in the `liyunian-git` skill.
 
 ## Verification: basic checks per task, full checks per gate
 
