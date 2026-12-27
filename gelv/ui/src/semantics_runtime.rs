@@ -647,6 +647,17 @@ impl<M: Clone + 'static> Walker<'_, M> {
             "pressable" => self.emit_pressable(element, &attrs, parent, scope, path),
             "focus_scope" => self.emit_focus_scope(element, &attrs, parent, scope, path),
             "split" => self.emit_split(element, &attrs, parent, scope, path),
+            // 虚拟列表：节点自身不建语义节点（外层 FocusScope 是 List 节点）；只遍历本帧实现项，项的身份路径
+            // 为 `{path}/@{id}`（与运行时交互目标/几何一致）；未实现项不建节点但计入集合总数（Collection extras）。
+            "virtual_list" => {
+                let Some(ops) = element.node().as_virtual_list() else {
+                    return Err(UiError::new("语义构建内部错误：virtual_list 节点无法读取"));
+                };
+                for (_, id, item) in ops.cached_items() {
+                    self.walk(&item, parent, scope, &format!("{path}/@{id}"))?;
+                }
+                Ok(())
+            }
             "image" => self.emit_image(element, &attrs, parent, scope, path),
             "icon-glyph" => self.emit_icon(element, &attrs, parent, scope, path),
             "popup" => self.emit_popup(element, &attrs, parent, scope, path),

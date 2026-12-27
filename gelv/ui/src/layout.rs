@@ -1580,6 +1580,8 @@ pub(crate) enum LowerStep {
     Child(usize),
     /// 进入交互节点求值后的内容子树。
     Content,
+    /// 虚拟列表实现项的稳定段（`/@<id>`；数字 id 在滚动回收与重建之间保持不变）。
+    ItemId(usize),
 }
 
 /// 需要通知运行时的布局原语类别。

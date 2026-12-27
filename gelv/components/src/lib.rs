@@ -72,6 +72,7 @@ mod text_area;
 mod text_field;
 mod toast;
 mod tooltip;
+mod virtual_list;
 
 pub use gelv_ui::box_model;
 pub use gelv_ui::image::{ImageFit, ImageSource};
@@ -108,6 +109,7 @@ pub use crate::text_area::{TextArea, TextAreaHeight};
 pub use crate::text_field::TextField;
 pub use crate::toast::{Toast, ToastHost};
 pub use crate::tooltip::Tooltip;
+pub use crate::virtual_list::VirtualList;
 
 #[cfg(test)]
 mod tests {

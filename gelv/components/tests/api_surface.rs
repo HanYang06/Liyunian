@@ -22,7 +22,7 @@ fn read_public_file(name: &str) -> String {
 }
 
 /// 公开源文件清单：新增公开模块/文件必须登记。
-const PUBLIC_FILES: [&str; 25] = [
+const PUBLIC_FILES: [&str; 26] = [
     "lib.rs",
     "badge.rs",
     "button.rs",
@@ -48,6 +48,7 @@ const PUBLIC_FILES: [&str; 25] = [
     "text_field.rs",
     "toast.rs",
     "tooltip.rs",
+    "virtual_list.rs",
 ];
 
 /// 公开样式面构造器文件（签名只允许 token 句柄/闭集/结构布尔/文本内容/子 Element）。
@@ -533,6 +534,7 @@ fn export_list_matches_frozen_snapshot() {
         "UiError",
         "VStack",
         "VirtualItemHeight",
+        "VirtualList",
         "VirtualListState",
         "box_model",
         "tokens",
@@ -729,6 +731,7 @@ fn crate_does_not_depend_on_gpui_and_readme_lists_public_names() {
         "TextField",
         "TextInputState",
         "VirtualItemHeight",
+        "VirtualList",
         "VirtualListState",
         "Tooltip",
         "Popover",
@@ -780,6 +783,7 @@ fn crate_does_not_depend_on_gpui_and_readme_lists_public_names() {
         "toast.rs",
         "tooltip.rs",
         "select.rs",
+        "virtual_list.rs",
     ] {
         assert!(
             manifest.join("src").join(file).is_file(),

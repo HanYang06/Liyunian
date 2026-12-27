@@ -623,7 +623,7 @@ impl ChildLayout for ScrollViewportLayout {
 /// 把内容 laid 子树从内容坐标平移到窗口坐标（加 `delta` = 视口原点 − 偏移），并裁到 `clip`（占位盒的
 /// 有效可见区域 = 祖先裁剪 ∩ 视口）：所有几何矩形平移、`baseline` 同步平移；`effective_clip` 与 `clip`
 /// 求交；`hit_rect` 再与新的有效裁剪求交（被视口/祖先裁掉的滚动内容不命中）。子项沿用同一 `clip`。
-fn translate_and_clip_laid(node: &mut LaidOutBox, delta: Point, clip: Option<Rect>) {
+pub(crate) fn translate_and_clip_laid(node: &mut LaidOutBox, delta: Point, clip: Option<Rect>) {
     let shift = |rect: Rect| -> Rect {
         Rect::new(
             finite_coord(rect.origin.x + delta.x),
@@ -703,6 +703,23 @@ pub(crate) struct ScrollMount<M: Clone + 'static> {
 }
 
 impl<M: Clone + 'static> ScrollMount<M> {
+    /// 由共享句柄、滚动条策略、可选 `on_scroll` 模板与占位盒路径直接构造挂载点（`VirtualList` 等复用滚动接线的
+    /// 占位盒用：虚拟列表没有自己的 `on_scroll` 回调，滚动条固定 `Auto`）。
+    #[must_use]
+    pub(crate) fn from_parts(
+        state: ScrollState,
+        scrollbar: ScrollBarVisibility,
+        on_scroll: Option<M>,
+        box_path: &[usize],
+    ) -> Self {
+        Self {
+            state,
+            scrollbar,
+            on_scroll,
+            box_path: box_path.to_vec(),
+        }
+    }
+
     /// 从 `ScrollArea` 节点与当前 lowering 的占位盒路径登记一个挂载点。
     #[must_use]
     pub(crate) fn new(node: &ScrollNode<M>, box_path: &[usize]) -> Self {
