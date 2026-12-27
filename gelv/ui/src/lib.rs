@@ -30,6 +30,16 @@
 //! [`Box::elevation`](box_model::Box::elevation) 选语义等级 token，不导出裸阴影、模糊或偏移；
 //! 适配层把解析出的多层外阴影按逻辑单位交给 GPUI 的 `BoxShadow`（`blur_radius` 即高斯 σ）。
 //!
+//! 交互状态机与状态层着色封在 crate 私有的 `state` 模块里：`InteractionState` 把输入事件（悬停进入/离开、
+//! 按下/松开、焦点/失焦、属性变化、窗口失焦、卸载）映射到 hover / pressed / selected / focus-visible /
+//! disabled / loading / invalid 七个状态并立即成立；`StateLayer` 用 `motion` 的 `StandardTransition`
+//! （Hover / Pressed / Selected / Disabled / FocusRing）把五个状态权重过渡到绘制值；`paint_state` 经 `color`
+//! 的 sRGB source-over 合成可绘制颜色（中性表面用 `color.state.*` 共享状态层，强调/危险表面用各自语义组的
+//! hover/pressed 角色，disabled 在中性表面用 `color.state.disabled`、在强调/危险表面用 `color.bg.disabled`，
+//! 前景用 `color.text.disabled`，不做整控件乘 opacity）。
+//! 页面不直接持有状态机或裸颜色；本模块不做 GPUI 绘制、焦点遍历或指针命中，事件来源与 Box/组件消费由
+//! 后续任务接线。
+//!
 //! # 最小示例
 //!
 //! ```no_run
@@ -77,6 +87,7 @@ mod contract;
 mod elevation;
 mod error;
 mod host;
+mod state;
 
 pub mod box_model;
 pub mod geometry;
