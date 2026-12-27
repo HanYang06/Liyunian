@@ -3,8 +3,8 @@
 //! 优先、否则 on_open_change(false)）/退场移除；Dialog 打开/安全区居中/宽度档（Sm/Md/Lg = 3/4/5 × space.10 +
 //! 浮层内边距）/Esc 与遮罩点击策略/关闭协议；ToastHost push → 显示 → 动作（动作消息先于 ActionTriggered 移除）/
 //! 关闭按钮（Dismissed）/超时（Timeout）/clear（HostCleared）/on_remove；Spinner 与 Progress 的几何与静态像素。
-//! Dialog actions/关闭按钮、Menu 项激活、Popover 焦点移动与归还依赖尚未合入的浮层内容交互 hook（m4-overlays-content），
-//! 见过程记录缺口清单。一个测试二进制只启动一次 GPUI 应用。
+//! Dialog actions/关闭按钮、Menu 项激活、Popover 焦点移动与归还尚无本文件的真实窗口测试（浮层内容交互 hook 与内容内
+//! ScrollArea 已由 m4-overlays-content / m4-overlay-followup 提供；见 API 审计记录的覆盖缺口清单）。一个测试二进制只启动一次 GPUI 应用。
 
 #![allow(
     clippy::assert_is_empty,

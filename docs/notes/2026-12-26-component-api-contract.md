@@ -4,6 +4,7 @@
 >
 > 关联设计：[component-api.md](../design/liyunian-gelv/component-api.md)（§8 五段样例、§9 冻结契约）、[kernel-components.md](../design/liyunian-gelv/kernel-components.md)、[field-framework.md](../design/liyunian-gelv/field-framework.md)、[listbox.md](../design/liyunian-gelv/listbox.md)、[toast.md](../design/liyunian-gelv/toast.md)、[radio-group.md](../design/liyunian-gelv/radio-group.md)、[icon-set.md](../design/liyunian-gelv/icon-set.md)、[image-assets.md](../design/liyunian-gelv/image-assets.md)、[text-input.md](../design/liyunian-gelv/text-input.md)、[typography.md](../design/liyunian-gelv/typography.md)、[scrolling.md](../design/liyunian-gelv/scrolling.md)、[overlays.md](../design/liyunian-gelv/overlays.md)、[layout-responsive.md](../design/liyunian-gelv/layout-responsive.md)、[accessibility.md](../design/liyunian-gelv/accessibility.md)、[focus-keyboard.md](../design/liyunian-gelv/focus-keyboard.md)、[engineering-foundation.md](../design/liyunian-gelv/engineering-foundation.md)。
 > M4 交接事实：[base-selection.md §6](2026-12-26-base-selection.md)、[gelv/ui README §10](../../gelv/ui/README.md)。
+> 2026-12-27 API 审计（[2026-12-27-api-audit.md](2026-12-27-api-audit.md)）在本记录末尾追加 §12「实现落地后的已裁定偏差与新增公开原语」；§1–§11 保留冻结与当时裁定时的历史表述，凡与 §12 冲突处以 §12 为准。
 
 ## 1. 结论摘要
 
@@ -145,7 +146,7 @@ impl std::fmt::Display for AccessibleName { /* ... */ }
 - **语义与无障碍**：M4 语义模型（`task-32`）提供语义节点、角色/状态/动作与快照；组件只填角色、名称、状态、值、动作与关系；`AccessibleName` 可随语义模型或适配层落位。
 - **宿主与消息接线**：`Host::new(theme, Box)` 仍服务原语场景；带消息的组件树由[元素与运行时契约](2026-12-27-element-runtime-contract.md)（设计条款 [component-runtime.md](../design/liyunian-gelv/component-runtime.md)）冻结：入口是 `ViewHost<S, M>::new(theme, state, view, update)` + `with_app_scale`/`with_reduced_motion`/`with_clock`/`run`，`update` 签名 `FnMut(&mut S, M, &MessageSender<M>)`，异步完成由应用克隆 `MessageSender<M>` 回投消息；`view: Fn(&S) -> Element<M>` 是纯函数；消息队列/批处理/同帧合并/重建保持/帧调度按该契约。本契约的组件侧边界（回调同步返回 `M`、消息入队、状态更新后重建视图、异步完成回投消息）与运行时一致。
 
-### 3.9 布局原语签名（M4 布局任务交付，页面经 §gelv_components§ 使用）
+### 3.9 布局原语签名（M4 布局任务交付，页面经 `gelv_components` 使用）
 
 §§§rust
 pub struct HStack<M: Clone + 'static> { /* 私有 */ }
@@ -1596,3 +1597,50 @@ M4 不创建 `gelv/components` 的占位实现、空 `Element` 包装、假 `But
 - lead 审查裁定（2026-12-27）：见 §10.1；本轮修订同步了 `component-api.md`、`kernel-components.md`、`overlays.md`，并 `git merge main`（`8033b3b`，无冲突）。
 - 运行时契约扩展（2026-12-27，本记录之后）：[2026-12-27-element-runtime-contract.md](2026-12-27-element-runtime-contract.md) 与 [component-runtime.md](../design/liyunian-gelv/component-runtime.md)；本记录 §3.2/§3.8/§5/§7.3/§10.2 的 `From`→`Into` 修正与 `ViewHost` 入口指向来自该任务。
 - lead 运行时审查裁定（2026-12-27，见运行时契约记录 §6.1）：排版按 `TextWrap`/`impl Into<String>`/公开 `TextRole` 对齐，`Text → Element<M>` 由 `m4-element` 提供，`Text` 不提供装饰性隐藏；本记录 §3.8/§5.1/§7.2 的 `Text` 调项已按此更新。
+
+
+## 12. 实现落地后的已裁定偏差与新增公开原语（2026-12-27 API 审计）
+
+> 本节由 2026-12-27 API 契约与导出核对任务（[2026-12-27-api-audit.md](2026-12-27-api-audit.md)）对照 `integrate` 实现（`62ae425`，含全部 M4 运行时与 M5 组件）追加；§1–§11 保留冻结与当时裁定时的表述，凡与本节冲突处以本节为准。以下条目均为已落地并冻结的公开契约（已裁定）。
+
+### 12.1 全局与新增公开原语
+
+- **`Element<M>: Clone`**（lead 已裁定，M5 批 3）：克隆共享同一不可变 `Rc` 节点（非深拷贝）；`Element<M>` 公开 `validate() -> Result<(), UiError>`、`diagnostic(impl Into<String>) -> Self` 与语义附着方法 `semantic_id`/`semantic_scope()`/`labelled_by`/`described_by`/`error_message`/`controls`/`semantic_live`（`semantic_scope` 无参数）；`From<Box>`、`From<Text>`、`From<VirtualList<K, M>>` 等由 `gelv_ui` 实现。
+- **`Frame<M>`**（已裁定）：`gelv_ui::layout::Frame`（`gelv_ui` 根重导出 `Frame`），带样式的行/列容器原语：`row()/column()/gap/justify/align/width/height/min_width/min_height/padding/padding_x/padding_y/background/border/radius/elevation/clip/child/children`；供 `Surface`/`Button`/`Switch`/`Tabs` 等组件展开，`gelv/gallery` 与 `gelv/samples` 也直接 `use gelv_ui::Frame` 做页面级容器。**`gelv_components` 不重导出 `Frame`**（当前导出缺口；页面经 `gelv_ui` 使用）。
+- **`ImageView<M>` / `ImageSource` / `ImageFit`**（已裁定）：低层原语 `gelv_ui::image::ImageView<M>`：`new(source, alt: impl Into<AccessibleName>)`、`decorative(source)`、`fit(ImageFit)`、`radius(Token<Length>)`、`width(SizeRule)`、`height(SizeRule)`、`on_load(M)`、`on_error(M)`；默认 `Cover` / `tokens::RADIUS_3` / `Hug`。`gelv_components::Image<M>` 转发 `ImageView<M>` 并重导出 `ImageSource`、`ImageFit`。
+- **`IconGlyph` / `IconName` / `IconSize`**（已裁定）：`IconName = gelv_ui::Icon`（14 个 v0 名的闭集；`name()` 给连字符名）；组件 `Icon` 提供 14 个关联常量 `Icon::Check` 等（值为 `IconName`）、`new(IconName)`、`size(IconSize)`（默认 `Md`）、`tone(TextTone)`（默认 `Primary`）、`accessible_name(impl Into<AccessibleName>)`；`IconSize` 重导出 `gelv_ui::IconSize`（`Sm`/`Md`/`Lg`，`token()`/`dp(&Theme)`）。组件 `Icon` 展开为 `gelv_ui::icons::IconGlyph`（`new`/`size`/`tone`/`decorative`/`accessible_name`，`From<IconGlyph> for Element<M>`），默认装饰性；`accessible_name` 后成为信息性（`Role::Image` + 名称）。
+- **`VirtualList<K, M>` / `VirtualListState<K>` / `VirtualItemHeight`**（已裁定）：`VirtualList<K, M>` 定义在 `gelv_ui::virtual_list`（`K: Clone + Eq + 'static`、`M: Clone + 'static`）：`new(count, key_at: impl Fn(usize) -> K + 'static)`、`item(impl Fn(usize) -> Element<M> + 'static)`、`state(VirtualListState<K>)`、`item_height(VirtualItemHeight)`、`selected_key(Option<K>)`、`overscan(usize)`、`width/height(SizeRule)`；`From<VirtualList<K, M>> for Element<M>`。`gelv_components::VirtualList` 只是 `pub use gelv_ui::VirtualList`（**不是** M5 独立壳）。`VirtualListState<K>`、`VirtualItemHeight::{Fixed, Estimated}`（`fixed`/`estimated`）由 `gelv_ui::scroll` 提供并在 `gelv_components` 重导出。默认 `item_height = Estimated(tokens::SPACE_10)`、`overscan = 4`、宽高 `Fill(1)`。
+- **`Select` / `SelectOption` / Listbox 内部契约**（已裁定）：`Select<V, M>::new(label, value: Option<V>, options: impl IntoIterator<Item = SelectOption<V>>)`；`SelectOption<V>::new(value, label)` + `disabled(bool)`；`V: Clone + PartialEq + 'static`。`Listbox` 不是公开组件：它是 `Select` 的 `Popup` 内容里的内部组合（`FocusScope(Role::ListBox)` + `ScrollArea` + `Pressable(Role::ListBoxOption)` 选项），由 `Select` 触发控件（`Pressable(Role::ComboBox)`，带 `expanded`/`required`/`read_only`/`value` 语义）持有；契约 §5.7 的「Listbox 是 Select 内部契约」按此落地。
+- **`Pressable<M>` 的已裁定新增**（已裁定）：除契约原有构造外，新增 `required(bool)`、`read_only(bool)`、`value(impl Into<String>)`、`expanded(bool)`（语义 `states`/`value`，`Select` 触发控件使用）与 `focus_text_input(TextInputState)`（激活只把焦点交给绑定输入、不产生消息）；另有语义方法 `semantic_id`/`name`/`description`/`role`/`labelled_by`/`described_by`/`error_message`/`controls`/`semantic_live` 等。`InteractionState` 访问器：`hovered`/`pressed`/`focus_visible`/`disabled`/`loading`/`selected`/`invalid`/`checked() -> ToggleState`/`expanded`。
+- **`FocusScope<M>` 的已裁定新增**（已裁定）：`new(content)`、`roving(RovingFocus)`、`trap(bool)`、`required(bool)`、`invalid(bool)`、`disabled(bool)`、`role`/`name`/`description` 与语义附着方法（RadioGroup 组级使用）。
+- **`ToastHost` / 浮层类型重导出与同名消歧**（已裁定）：`gelv_components` 重导出 `DismissReason`、`OverlayPlacement`、`OverlaySide`、`OverlayAlign`、`ToastEndReason`、`ToastId`、`ToastHostState`、`ToastTone`；**不重导出** `Popup`/`Modal`/`Tooltip`/`gelv_ui::overlays::ToastHost`（避免与 `gelv_components::Tooltip`/`ToastHost` 组件同名冲突；页面经 `gelv_ui` 用低层原语）。`gelv_components::ToastHost<M>` 是 M5 包装组件：`new(ToastHostState<M>)`、`on_remove(impl Fn(ToastId, ToastEndReason) -> M + 'static)`；`gelv_ui::overlays::ToastHost` 是低层原语。`ToastTone` 定义在 `gelv_ui::overlays`（`Info`/`Success`/`Warning`/`Danger`；`Toast::info/success/warning/danger` 映射）。
+- **`Toast::validate()`**（已裁定）：`Toast` 不是元素节点，`ToastHostState` 是 `gelv_ui` 共享句柄，空消息/空动作标签无法进入 `Element::validate()`；因此 `Toast<M>` 提供 `pub fn validate(&self) -> Result<(), UiError>`（`Toast 消息不能为空`、`Toast 动作标签不能为空（可访问名称来源）`），并实现本地 trait `IntoToastSpec<M>` 供 `ToastHostState::push`（`ToastSpec::new(tone, message)` + `.action` + `.dismissible`）。
+- **`ControlSize`**：`Sm`/`Md`/`Lg`；`token() -> Token<Length>`（`size.control.sm/md/lg`）、`icon_size() -> IconSize`（`size.icon.sm/md/lg`）、`ALL`。
+- **`RadioGroup` / `RadioOption` / `RadioGroupDirection`**：`RadioGroup::new(label, value: Option<V>, options: impl IntoIterator<Item = RadioOption<V>>)`，`RadioOption::new(value, label)` + `disabled(bool)`；`RadioGroupDirection::{Vertical, Horizontal}`；`V: Clone + PartialEq + 'static`。
+- **`DialogSize`**：`Sm`/`Md`（默认）/`Lg`（3/4/5 × `space.10`）。
+- **`Menu` / `MenuItem` / `MenuEntry`**：`MenuEntry<K>`（`#[non_exhaustive]`）为 `Item(MenuItem<K>)`/`Separator`；`MenuItem::new(key, label)` + `icon`/`shortcut`/`disabled`。
+- **`SizeRule::fill(FillWeight)`（不是 `u16`）**（已裁定）：`FillWeight(u32)` 在 `gelv_ui::box_model`（`ONE`/`TWO`/`THREE`/`new(u32)`/`value()`），经 `gelv_components::box_model::FillWeight` 使用（`gelv_components` 根只重导出 `box_model` 模块，不直接导出 `FillWeight`）。本记录 §3.6/§3.9/§4 与 §6 样例里 `SizeRule::fill(1)` 的写法一律按 `SizeRule::fill(FillWeight::ONE)` 理解。
+
+### 12.2 错误文本与诊断的落地口径（对照 §5.6）
+
+以下为实际实现（`gelv/components/src`、`gelv/ui/src`）与本记录 §5.6 表的差异或补充：
+
+- `Select`/`RadioGroup` 重复值：`Select 选项值重复：第 i 项与第 j 项`、`RadioGroup 选项值重复：第 i 项与第 j 项`（用序号，不是 `<value 的 Debug 摘要>`；`V` 无 `Debug` 约束）。`Select` 另有 `Select 选项标签重复：第 i 项与第 j 项（标签）`（去空白后比较）。
+- `Tabs`：`Tabs 标签 key 重复`、`Tabs 选中 key 不在标签集合`、`Tabs 选中标签缺少面板`、`Tabs 至少需要一个标签`、`TabItem 标签不能为空（可访问名称来源）`；**`Tabs 标签 key 为空` 未实现**（`K: Clone + Eq` 无 `Display`/`AsRef<str>`，记录为缺口）。`Menu` 的空 key 仅 `&'static str`/`String` 可判定：`Menu 菜单项 key 不能为空`。
+- `Text::max_lines(0)`：`Text::max_lines` 做 `lines.max(1)` 夹取，**不产生** `Text 的 max_lines 必须 ≥ 1` 静态诊断（§5.6 该行未实现）。
+- 重复绑定诊断（运行时）：实际文本是 `TextInputState 同时被 文本输入控件 #a 与 文本输入控件 #b 绑定；一个缓冲区只能有一个可编辑控件`（按控件 owner id 定位，不是组件标签/名称）；运行时与测试断言前缀 `TextInputState 同时被` 与 `一个缓冲区只能有一个可编辑控件`。
+- 组件内其余实际错误文本（§5.6 未列全，已由 `component_api_samples` 的错误表覆盖）：`Badge 文本不能为空（含义由文本表达）`、`Checkbox 缺少标签（可访问名称来源）`、`Switch 缺少标签（可访问名称来源）`、`ListRow 标题不能为空（可访问名称来源）`、`Tooltip 提示文本不能为空`、`Popover 缺少内容`、`Menu 缺少菜单项`、`MenuItem 缺少标签（可访问名称来源）`、`Menu 菜单项 key 重复：第 i 项与第 j 项`、`Select 缺少选项`、`Select 选项标签不能为空（可访问名称来源）`、`RadioGroup 缺少选项`、`RadioGroup 选项标签不能为空（可访问名称来源）`、`Toast 消息不能为空`、`Toast 动作标签不能为空（可访问名称来源）`。
+- 布局/滚动/虚拟列表诊断（`gelv_ui`，与 §5.6 一致并补充）：`VStack 不支持基线对齐（只有 HStack 支持）`、`Grid 缺少列轨道`、`Adaptive 缺少 Compact/Medium/Expanded 方案`、`SplitPane 缺少第一窗格`、`SplitPane 缺少第二窗格`、`SplitPane 溢出：min_first + min_second > 可用宽度`、`ScrollArea 缺少内容`、`VirtualList 缺少 item 构建器`、`VirtualList 缺少 VirtualListState`、`VirtualList key 重复：index 3 与 index 7`。
+
+### 12.3 五段样例的落地
+
+- 五段样例已按当前实际 API 写入 `gelv/components/tests/component_api_samples.rs` 的 `sample_mail_list`、`sample_compose_form`、`sample_delete_dialog`、`sample_workbench`、`sample_settings` 模块（纯 CPU 构造 + `Element::validate()`）；与 §6 文本的 API 差异有两处：`SizeRule::fill(1)` 改为 `SizeRule::fill(FillWeight::ONE)`（并 `use gelv_components::box_model::FillWeight`）；返回 `Element<Msg>` 的样例函数在尾部补 `.into()`（组件只实现 `Into<Element<M>>`，Rust 不在返回位置做隐式转换，§6 样例代码省略了 `.into()`）。其余调用形状（`VirtualList::new(count, key_at)`、`Tabs::new(selected, tabs)`、`SplitPane::new(direction, state)`、`SplitRatio::percent/HALF`、`Select::new(label, value, options)`、回调解构器直接作映射函数等）与 §6 一致。
+- 样例四的 `Adaptive` 三方案共享父层句柄；`VirtualList` 的 `K` 需 `Clone + Eq + 'static`、`M: Clone`。
+
+### 12.4 守卫与 README 修正（2026-12-27）
+
+- `gelv_components` 根导出 80 个名字（含 `box_model`、`tokens`）；`gelv/components/tests/api_surface.rs` 的冻结快照与实现一致。README 名单守卫原先手写 63 个名字（漏 18 个导出名、重复 `Checkbox`），现改为**遍历 `lib.rs` 真实根导出集合**（断言 80 个）并要求 README 以行内代码列出每个名字；`gelv/components/README.md` 中过期的根导出计数（57/74/77/78/79）与 `VirtualList` 自相矛盾表述已更正为 80 与已交付。
+- `gelv/ui/README.md` §11 根重导出清单原先漏 `TextInput`、`TextInputState`、`VirtualList` 三个名字；已补全，并在 `gelv/ui/tests/api_surface.rs` 新增 `readme_root_export_list_matches_lib_exports`（README 清单 ↔ `lib.rs` 双向一致守卫）。
+- `gelv/components/README.md` 的限制/后续接点中「浮层内容 hook 未合入」「`OverlayLowerHook::permissive` 不挂载交互内容」等表述已更新（`m4-overlays-content` 与 `m4-overlay-followup` 已合入；Select 展开列表缺少专门真实窗口测试、Dialog actions/Menu 项激活缺少本 crate 真实窗口测试仍是覆盖缺口，见审计记录）。
+- 已知缺口（不在本契约记录范围、留给对应 lane/lead）：`Frame` 未从 `gelv_components` 重导出（gallery/samples 直接依赖 `gelv_ui::Frame`）；`Tabs 标签 key 为空` 未实现；Select 展开列表（Listbox）无专门真实窗口测试；`Text::max_lines(0)` 无静态诊断；`Image` error 状态的「加载失败」描述未进语义；`SplitPane` 在浮层内容内仍返回可读 `UiError`。详见 [2026-12-27-api-audit.md](2026-12-27-api-audit.md)。
+

@@ -1745,3 +1745,58 @@ fn icons_module_is_public_and_generation_stays_build_time() {
         "IconGlyph 不接受裸颜色/裸像素（只接 IconSize/TextTone/AccessibleName 与 bool）"
     );
 }
+
+/// README §11 的「根重导出」清单必须与 `src/lib.rs` 的真实根导出双向一致。
+///
+/// 2026-12-27 API 审计发现该清单漏了 `TextInput`/`TextInputState`/`VirtualList` 三个根导出名
+/// （此前 README 没有守卫，只有导出快照冻结 lib.rs）。这里把 README 清单也纳入守卫：
+/// 清单里多写、少写、拼错名字都会失败；新增根导出时必须同时更新 lib.rs、导出快照与 README。
+#[test]
+fn readme_root_export_list_matches_lib_exports() {
+    let lib = strip_non_code(&read_public_file("lib.rs"));
+    let mut root_names: BTreeSet<String> = BTreeSet::new();
+    for line in lib.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("pub use ") {
+            let rest = rest.trim_end_matches(';');
+            if let (Some(open), Some(close)) = (rest.find('{'), rest.rfind('}')) {
+                for item in rest[open + 1..close].split(',') {
+                    let name = item.trim();
+                    if !name.is_empty() {
+                        root_names.insert(name.to_string());
+                    }
+                }
+            } else if let Some(name) = rest.rsplit("::").next() {
+                let name = name.trim();
+                if !name.is_empty() {
+                    root_names.insert(name.to_string());
+                }
+            }
+        }
+    }
+    assert!(
+        !root_names.is_empty(),
+        "lib.rs 应至少解析出一个根重导出名字"
+    );
+    let readme = fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("README.md"))
+        .expect("读取 gelv/ui/README.md");
+    let root_line = readme
+        .lines()
+        .find(|line| line.starts_with("- **根重导出：**"))
+        .expect("gelv/ui/README.md 应有「根重导出」清单行（§11）");
+    for name in &root_names {
+        assert!(
+            root_line.contains(&format!("`{name}`")),
+            "gelv/ui/README.md 根重导出清单缺少 `{name}`（与 src/lib.rs / 导出快照不一致）"
+        );
+    }
+    let mut listed: BTreeSet<String> = BTreeSet::new();
+    for span in root_line.split('`').skip(1).step_by(2) {
+        listed.insert(span.trim().to_string());
+    }
+    let extra: Vec<&String> = listed.difference(&root_names).collect();
+    assert!(
+        extra.is_empty(),
+        "gelv/ui/README.md 根重导出清单列出了 lib.rs 未导出的名字：{extra:?}"
+    );
+}
