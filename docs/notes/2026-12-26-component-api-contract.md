@@ -11,7 +11,7 @@
 
 关键决定：
 
-1. **一个页面元素类型，消息类型泛型。** 所有布局原语与组件都转换成 `gelv_ui::Element<M>`（`gelv_components` 重导出）；`M` 是页面自定义的消息枚举，约束为 `M: Clone + 'static`。`Element<M>` 是不透明值，页面不能 match。回调只返回 `M`，不返回执行结果、命令或 Future。
+1. **一个页面元素类型，消息类型泛型。** 所有布局原语与组件都转换成 `gelv_ui::Element<M>`（`gelv_components` 重导出）；`M` 是页面自定义的消息枚举，约束为 `M: Clone + 'static`。`Element<M>` 是不透明值，页面不能 match；**`Element<M>` 实现 `Clone`（2026-12-27 lead 裁定，M5 批 3）：克隆共享同一份不可变 `Rc` 节点（廉价、非深拷贝），供组件把 `Element` 槽位捕获进 `Fn` 内容闭包（`Pressable` 内容闭包随交互状态重复求值）；页面仍不能在节点层操作**。回调只返回 `M`，不返回执行结果、命令或 Future。
 2. **子元素与槽位用泛型，不用公共 trait object。** 容器与单槽位接收 `impl Into<Element<M>>`；列表槽位接收 `impl IntoIterator<Item = impl Into<Element<M>>>`。组件种类在 `Element<M>` 内部擦除，公开签名没有 `Box<dyn ...>`，也没有新的页面 trait。
 3. **回调两种形式，按是否有载荷区分。** 无载荷动作直接传消息值：`on_press(Msg::Save)`、`on_submit(Msg::Send)`、`on_focus/on_blur(...)`、`on_resize/on_reset/on_scroll/on_load/on_error(message)`；带载荷动作传映射函数：`on_change(impl Fn(bool/值/键) -> M)`、`on_select(impl Fn(K) -> M)`、`on_dismiss(impl Fn(DismissReason) -> M)`、`on_open_change(impl Fn(bool) -> M)`、`on_remove(impl Fn(ToastId, ToastEndReason) -> M)`。枚举元组变体构造器（如 `Msg::DigestChanged`）可直接当映射函数传。文本输入的 `on_change` 无载荷：已提交文本在父层持有的 `TextInputState` 里，应用在读消息时取 `state.text()`。
 4. **句柄归属。** 文本缓冲 `TextInputState`（包装内核值类型 `TextInputModel` 的父层共享句柄，由 M4 文本输入接线交付）、滚动 `ScrollState` / `VirtualListState<K>`、可拖拽分隔 `SplitState`、Toast 队列与计时 `ToastHostState<M>` 由父层持有并传入可克隆句柄；浮层打开状态是父层的 `bool` 属性（`.open(bool)`）；业务选择（`checked`、`value`、`selected`、`selected_key`）是父层属性。焦点、hover/pressed/focus-visible、roving 活动项、拖拽过程、浮层退场动画、Toast 可见计时属于组件上下文或运行时内部，不暴露句柄或消息。

@@ -1,0 +1,67 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail_batch3_raw_style.rs:5:50
+  |
+5 |     let _ = ListRow::<()>::new("行").fixed_height(64.0);
+  |                                      ------------ ^^^^ expected `Token<Length>`, found floating-point number
+  |                                      |
+  |                                      arguments to this method are incorrect
+  |
+  = note: expected struct `gelv_token::token::Token<gelv_token::value::Length>`
+               found type `{float}`
+note: method defined here
+ --> src/list_row.rs
+  |
+  | impl<M: Clone + 'static> ListRow<M> {
+...
+  |     pub fn fixed_height(mut self, height: Token<Length>) -> Self {
+  |            ^^^^^^^^^^^^
+
+error[E0599]: no method named `background` found for struct `ListRow<M>` in the current scope
+ --> tests/ui/fail_batch3_raw_style.rs:6:37
+  |
+6 |     let _ = ListRow::<()>::new("行").background("#fff");
+  |                                      ^^^^^^^^^^ method not found in `ListRow<()>`
+
+error[E0599]: no method named `on_click` found for struct `ListRow<M>` in the current scope
+ --> tests/ui/fail_batch3_raw_style.rs:7:37
+  |
+7 |     let _ = ListRow::<()>::new("行").on_click(());
+  |                                      ^^^^^^^^ method not found in `ListRow<()>`
+
+error[E0308]: mismatched types
+ --> tests/ui/fail_batch3_raw_style.rs:8:85
+  |
+8 |     let _ = Tabs::new(0_u8, [TabItem::new(0_u8, "甲").panel(Text::body("a"))]).width(100.0);
+  |                                                                                ----- ^^^^^ expected `SizeRule`, found floating-point number
+  |                                                                                |
+  |                                                                                arguments to this method are incorrect
+  |
+note: method defined here
+ --> src/tabs.rs
+  |
+  | impl<K: Clone + Eq + 'static, M: Clone + 'static> Tabs<K, M> {
+...
+  |     pub fn width(mut self, rule: SizeRule) -> Self {
+  |            ^^^^^
+
+error[E0599]: no method named `padding` found for struct `Tabs<K, M>` in the current scope
+ --> tests/ui/fail_batch3_raw_style.rs:9:79
+  |
+9 |     let _ = Tabs::new(0_u8, [TabItem::new(0_u8, "甲").panel(Text::body("a"))]).padding(8.0);
+  |                                                                                ^^^^^^^ method not found in `Tabs<u8, _>`
+
+error[E0308]: mismatched types
+  --> tests/ui/fail_batch3_raw_style.rs:10:52
+   |
+10 |     let _ = TabItem::<u8, ()>::new(0_u8, "甲").icon("info");
+   |                                                ---- ^^^^^^ expected `IconName`, found `&str`
+   |                                                |
+   |                                                arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/tabs.rs
+   |
+   | impl<K: Clone + Eq + 'static, M: Clone + 'static> TabItem<K, M> {
+...
+   |     pub fn icon(mut self, icon: IconName) -> Self {
+   |            ^^^^
