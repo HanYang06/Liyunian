@@ -31,7 +31,7 @@ fn read_public_file(name: &str) -> String {
 }
 
 /// 公共 API 所在的源文件清单；新增公开模块时必须把文件加进来。
-const PUBLIC_FILES: [&str; 23] = [
+const PUBLIC_FILES: [&str; 24] = [
     "lib.rs",
     "accessible_name.rs",
     "box_model.rs",
@@ -40,6 +40,7 @@ const PUBLIC_FILES: [&str; 23] = [
     "focus.rs",
     "geometry.rs",
     "host.rs",
+    "icons.rs",
     "image.rs",
     "interaction.rs",
     "layout.rs",
@@ -436,6 +437,7 @@ fn export_list_matches_frozen_snapshot() {
         "element",
         "focus",
         "geometry",
+        "icons",
         "image",
         "interaction",
         "layout",
@@ -466,6 +468,7 @@ fn export_list_matches_frozen_snapshot() {
         "pub use error::UiError;",
         "pub use focus::{RovingActivation, RovingAxis, RovingFocus};",
         "pub use host::Host;",
+        "pub use icons::{Icon, IconSize};",
         "pub use interaction::{FocusScope, InteractionState, Pressable};",
         "pub use layout::{Adaptive, CrossAxis, Grid, GridTrack, HStack, MainAxis};",
         "pub use layout::{SizeClass, Spacer, SplitDirection, SplitPane, SplitRatio, SplitState, VStack};",
@@ -1558,4 +1561,53 @@ fn text_input_wiring_stays_crate_private() {
             "文本输入接线不得依赖底座标识符 [{identifier}]（平台能力由 adapter/运行时负责）"
         );
     }
+}
+
+/// 图标管线守卫：公开面只含闭集图标/尺寸/只读几何；几何表在构建期从资产生成，不检入 src；
+/// 绘制入口（GPUI PathBuilder/paint_path）保持在私有 adapter，不预栅格化、不进入公共签名。
+#[test]
+fn icons_module_is_public_and_generation_stays_build_time() {
+    assert!(
+        PUBLIC_FILES.contains(&"icons.rs"),
+        "icons.rs 是公开模块，必须登记进公共文件清单"
+    );
+    let icons = read_public_file("icons.rs");
+    let icons_code = strip_non_code(&icons);
+    assert!(
+        icons.contains("include!(concat!(env!(\"OUT_DIR\"), \"/icon_table.rs\"))"),
+        "图标几何表必须由构建期生成到 OUT_DIR 并被 icons.rs include"
+    );
+    assert!(
+        !icons.contains("Token<Color>"),
+        "低层 icons 模块不接收颜色：tone token 由消费组件/绘制入口解析"
+    );
+    for key in ["tokens::ICON_SM", "tokens::ICON_MD", "tokens::ICON_LG"] {
+        assert!(icons_code.contains(key), "IconSize 必须映射 {key}");
+    }
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    assert!(manifest.join("build.rs").is_file(), "build.rs 必须存在");
+    assert!(
+        manifest.join("icon_gen.rs").is_file(),
+        "生成器/校验器 icon_gen.rs 必须存在"
+    );
+    assert!(
+        !manifest.join("src/icon_table.rs").exists(),
+        "图标几何表在构建期生成到 OUT_DIR，不检入 src（避免手改生成物）"
+    );
+    let lib = strip_non_code(&read_public_file("lib.rs"));
+    for forbidden in ["pub mod adapter", "pub mod icon_gen", "pub mod build"] {
+        assert!(
+            !lib.contains(forbidden),
+            "生成器/适配层不得公开：发现 [{forbidden}]"
+        );
+    }
+    // 绘制入口在私有 adapter：使用 GPUI 路径绘制（矢量），不做预栅格化位图/纹理缓存。
+    let adapter = read_public_file("adapter/icon.rs");
+    for needle in ["paint_path", "PathBuilder", "paint_icon", "icon_element"] {
+        assert!(adapter.contains(needle), "adapter/icon.rs 应包含 {needle}");
+    }
+    assert!(
+        !adapter.contains("resvg") && !adapter.contains("tiny_skia"),
+        "图标绘制走 GPUI 路径绘制，不预栅格化"
+    );
 }

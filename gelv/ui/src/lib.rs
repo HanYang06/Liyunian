@@ -14,6 +14,7 @@
 //! - [`time`]：可注入的 [`Clock`] 抽象、[`SystemClock`] 与测试用 [`ManualClock`]；
 //! - [`motion`]：动效运行时 [`TransitionRuntime`]（时间只来自注入时钟、时长/缓动只来自主题 token、
 //!   中断重定向、完成事件拉取、减少动态效果）与标准过渡目录 [`StandardTransition`]；
+//! - [`icons`]：图标管线——闭集图标标识 [`Icon`]（14 个 v0 名字，稳定顺序）、尺寸档 [`IconSize`]（只映射 `size.icon.sm/md/lg` token）与只读几何表（[`icon_geometry`](icons::icon_geometry)、[`IconShape`](icons::IconShape)、画布/描边/内容区常量）；几何在构建期由 `assets/icons` 的 14 个受限 SVG 源生成并校验（越界/关键线/非法元素/名字与登记一致），运行时矢量重画、不解析 SVG、不读图标文件，绘制入口在 crate 私有 `adapter::icon`（GPUI 路径绘制；M5 `Icon`/`IconButton` 组件与运行时节点接线后续消费）；
 //! - [`image`]：图像资源子系统——不透明 [`ImageSource`](image::ImageSource) 句柄、后台光栅解码与受限静态 SVG 栅格化、
 //!   请求合并与取消、每窗口内存缓存、失败记录、[`ImageState`](image::ImageState) 与 [`fit_image`](image::fit_image) 拟合几何；
 //! - [`box_model`]：公开绘制原语 [`Box`] 与测量/排布协议（背景、边框、圆角、矩形裁剪、Hug/Fill/Fixed、
@@ -99,6 +100,7 @@ mod contract;
 mod elevation;
 mod error;
 mod host;
+pub mod icons;
 #[allow(dead_code)]
 // A 阶段先落地接线纯逻辑与 CPU 测试；批次 2 合入后由 runtime/adapter 挂接消费并移除此豁免。
 mod overlays_wiring;
@@ -136,6 +138,7 @@ pub use element::Element;
 pub use error::UiError;
 pub use focus::{RovingActivation, RovingAxis, RovingFocus};
 pub use host::Host;
+pub use icons::{Icon, IconSize};
 pub use interaction::{FocusScope, InteractionState, Pressable};
 pub use layout::{Adaptive, CrossAxis, Grid, GridTrack, HStack, MainAxis};
 pub use layout::{SizeClass, Spacer, SplitDirection, SplitPane, SplitRatio, SplitState, VStack};

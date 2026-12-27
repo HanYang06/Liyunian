@@ -8,6 +8,8 @@
 //! 模块分工：
 //! - [`app`]：宿主窗口入口、根视图 `UiRoot`、逐帧布局与渲染、读回截图；
 //! - [`fonts`]：从仓库 `assets/fonts/` 注册 13 个打包字体（开窗前完成）；
+//! - [`icon`]：图标矢量绘制（GPUI `PathBuilder`/`paint_path` 按物理像素吸附重画，不预栅格化、不缓存纹理）
+//!   与仅 `test-support` 的真实窗口图标渲染探针；
 //! - [`paint`]：把排布后的 Box 子树画成 GPUI 元素（绝对定位、物理像素吸附、边框圆角、矩形裁剪）；
 //! - [`text`]：按显式 font family / weight / 字号对 run 塑形、测量（宽/高/首行基线）并生成可绘制字形运行；
 //!   提供打包字体族/覆盖查询的私有入口（不做字体选择、回退路由或断行——那是排版层的职责）；
@@ -23,6 +25,8 @@ pub(crate) mod fonts;
 pub(crate) mod image;
 #[cfg(feature = "test-support")]
 pub(crate) mod image_test_support;
+// 图标矢量绘制（GPUI PathBuilder/paint_path）与真实窗口探针；运行时/M5 Icon 节点接线后消费。
+pub(crate) mod icon;
 #[allow(dead_code)] // A 阶段先落地浮层绘制模块；批次 2 合入后由 view/runtime 挂接消费并移除此豁免。
 pub(crate) mod overlays;
 pub(crate) mod paint;
