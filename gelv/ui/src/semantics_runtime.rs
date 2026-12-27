@@ -472,6 +472,8 @@ struct Walker<'a, M: Clone + 'static> {
     node_origins: BTreeMap<NodeId, String>,
     /// 下一个语义节点要附着的描述（Tooltip 文本 → 触发者 description；由触发者子树的首个语义节点消费）。
     pending_description: Option<String>,
+    /// 下一个语义节点要注入的浮层触发者展开状态（`Popup` 的 `open` → 触发者子树内首个支持 expanded 的节点）。
+    pending_expanded: Option<bool>,
     _marker: std::marker::PhantomData<M>,
 }
 
@@ -796,7 +798,15 @@ impl<M: Clone + 'static> Walker<'_, M> {
         let transient = self.input.pressable_states.get(&id).unwrap_or(&resting);
         let mut semantics = node.semantics(transient);
         semantics.description = self.take_description(semantics.description);
-        let states = states_with_live(attrs, semantics.states);
+        let mut states = states_with_live(attrs, semantics.states);
+        // 浮层触发者：expanded 状态由运行时按 Popup 的 `open` 注入（Button/ComboBox/Menu/ListBox 角色允许）。
+        if matches!(
+            role,
+            Role::Button | Role::ComboBox | Role::Menu | Role::ListBox
+        ) && let Some(expanded) = self.pending_expanded.take()
+        {
+            states.expanded = Some(expanded);
+        }
         self.check_states(&id, role, &states)?;
         self.check_actions(&id, role, &semantics.actions)?;
         self.check_error_state(&id, attrs, &states)?;
@@ -899,7 +909,14 @@ impl<M: Clone + 'static> Walker<'_, M> {
         if self.input.hidden.contains(&id) {
             return Ok(());
         }
-        let states = states_with_live(attrs, semantics.states);
+        let mut states = states_with_live(attrs, semantics.states);
+        if matches!(
+            role,
+            Role::Button | Role::ComboBox | Role::Menu | Role::ListBox
+        ) && let Some(expanded) = self.pending_expanded.take()
+        {
+            states.expanded = Some(expanded);
+        }
         if states.modal && role != Role::Dialog {
             return Err(UiError::new(format!(
                 "语义状态与角色不兼容：节点 `{id}`（{}）只有 dialog 角色可以是模态（FocusScope trap(true) 只用于 Dialog）",
@@ -1181,14 +1198,43 @@ impl<M: Clone + 'static> Walker<'_, M> {
             OverlayParent::Plain => (parent.clone(), scope.to_owned()),
             OverlayParent::Group(id, child_scope) => (id, child_scope),
         };
-        self.walk(
+        // 触发者：暴露展开状态（expanded，由 Popup 的 open 同步）；触发者子树内首个支持 expanded 的语义节点消费，
+        // 未消费时不泄漏到内容或后续兄弟。
+        let saved_expanded = self.pending_expanded.take();
+        self.pending_expanded = Some(node.open);
+        let trigger_start = self.raw.len();
+        let trigger_result = self.walk(
             node.trigger(),
             &node_parent,
             &child_scope,
             &content_origin(path),
-        )?;
+        );
+        self.pending_expanded = saved_expanded;
+        trigger_result?;
+        let trigger_id = self.raw.get(trigger_start).map(|raw| raw.id.clone());
+        let content_path = child_origin(path, 1);
         if let Some(content) = node.content() {
-            self.walk(content, &node_parent, &child_scope, &child_origin(path, 1))?;
+            self.walk(content, &node_parent, &child_scope, &content_path)?;
+        }
+        // 触发者 controls：指向浮层内容根自身的语义节点（仅当内容根产生非静态文本节点时；纯文本/无标记
+        // 容器不产生可被 controls 指向的节点，省略该关系）。
+        if let Some(trigger_id) = trigger_id
+            && let Some(target) = self.origins.get(&content_path).cloned()
+            && let Some(target_role) = self
+                .raw
+                .iter()
+                .find(|raw| raw.id == target)
+                .map(|raw| raw.role)
+            && !matches!(target_role, Role::Text | Role::Heading)
+            && let Some(trigger_index) = self.raw.iter().position(|raw| raw.id == trigger_id)
+        {
+            let scope_prefix = format!("{}/", self.raw[trigger_index].scope);
+            if let Some(rel) = target.as_str().strip_prefix(&scope_prefix)
+                && let Ok(rel_id) = crate::semantics::SemanticId::new(rel.to_owned())
+                && !self.raw[trigger_index].attrs.controls.contains(&rel_id)
+            {
+                self.raw[trigger_index].attrs.controls.push(rel_id);
+            }
         }
         Ok(())
     }
@@ -1320,6 +1366,7 @@ pub(crate) fn build_semantics<M: Clone + 'static>(
         origins: BTreeMap::new(),
         node_origins: BTreeMap::new(),
         pending_description: None,
+        pending_expanded: None,
         _marker: std::marker::PhantomData,
     };
     walker.used.insert(root_id.clone());
@@ -2895,6 +2942,18 @@ mod tests {
             Some("window/button-3"),
             "Tooltip 触发者 origin 使用 /c 槽位"
         );
+        // 浮层触发者语义：expanded 按 Popup 的 open 注入；controls 指向内容语义根（Menu，非静态文本）。
+        let popup_trigger = snapshot.node("window/button-1").expect("Popup 触发者");
+        assert_eq!(
+            popup_trigger.states.expanded,
+            Some(true),
+            "Popup 打开时触发者 expanded=true"
+        );
+        assert_eq!(
+            popup_trigger.controls,
+            vec![NodeId::new("window/menu")],
+            "触发者 controls 指向浮层内容语义根 menu"
+        );
         let menu = snapshot.node("window/menu").expect("菜单节点");
         assert_eq!(menu.role, Role::Menu);
         assert_eq!(menu.name.as_deref(), Some("操作菜单"));
@@ -2962,5 +3021,80 @@ mod tests {
             "隐藏 Modal 后内容按钮不进入语义树"
         );
         assert!(runtime.snapshot().node("window/button-1").is_some());
+    }
+
+    #[test]
+    fn popup_trigger_expanded_and_controls_follow_open_state_and_content_root() {
+        use crate::overlays::Popup;
+        let trigger: Element<Msg> = pressable().role(Role::Button).name("打开").into();
+        let menu: Element<Msg> = FocusScope::new(VStack::new().child(text_body("项")))
+            .role(Role::Menu)
+            .name("菜单")
+            .semantic_id("menu")
+            .into();
+        let popup: Element<Msg> = Popup::<Msg>::new(trigger).open(false).content(menu).into();
+        // 关闭且内容被运行时隐藏（hidden_origins 隐藏 Popup 内容子树 `/1`；根即 Popup 时触发者 `/c`、内容 `/1`）：
+        // expanded=false，controls 不指向不存在的节点（关系保持有效）。
+        let mut input = SemanticBuildInput::default();
+        input.root_name = Some("窗口".to_owned());
+        input.hidden_origins.insert("/1".to_owned());
+        let runtime = build(&popup, &input).expect("关闭 Popup 语义树");
+        let snapshot = runtime.snapshot();
+        let trigger_node = snapshot
+            .nodes()
+            .iter()
+            .find(|node| node.name.as_deref() == Some("打开"))
+            .expect("触发者节点");
+        assert_eq!(trigger_node.states.expanded, Some(false));
+        assert!(
+            trigger_node.controls.is_empty(),
+            "内容隐藏时 controls 省略（目标不存在会让关系诊断失败）"
+        );
+        assert!(
+            snapshot.node("window/menu").is_none(),
+            "关闭 Popup 内容隐藏"
+        );
+        // 打开（不隐藏内容）：expanded=true，controls 指向内容根 Menu。
+        let open_input = SemanticBuildInput {
+            root_name: Some("窗口".to_owned()),
+            ..SemanticBuildInput::default()
+        };
+        let open_popup: Element<Msg> =
+            Popup::<Msg>::new(pressable().role(Role::Button).name("打开"))
+                .open(true)
+                .content(
+                    FocusScope::new(VStack::new().child(text_body("项")))
+                        .role(Role::Menu)
+                        .name("菜单")
+                        .semantic_id("menu"),
+                )
+                .into();
+        let runtime = build(&open_popup, &open_input).expect("打开 Popup 语义树");
+        let snapshot = runtime.snapshot();
+        let trigger_node = snapshot
+            .nodes()
+            .iter()
+            .find(|node| node.name.as_deref() == Some("打开"))
+            .expect("触发者节点");
+        assert_eq!(trigger_node.states.expanded, Some(true));
+        assert_eq!(trigger_node.controls, vec![NodeId::new("window/menu")]);
+        // 内容根只有静态文本（如 Popover 简单说明）：expanded 仍注入，controls 省略（静态文本不能作 controls 目标）。
+        let text_popup: Element<Msg> =
+            Popup::<Msg>::new(pressable().role(Role::Button).name("说明"))
+                .open(true)
+                .content(text_body("按发件人筛选"))
+                .into();
+        let runtime = build(&text_popup, &open_input).expect("Popover 文本内容语义树");
+        let snapshot = runtime.snapshot();
+        let trigger_node = snapshot
+            .nodes()
+            .iter()
+            .find(|node| node.name.as_deref() == Some("说明"))
+            .expect("触发者节点");
+        assert_eq!(trigger_node.states.expanded, Some(true));
+        assert!(
+            trigger_node.controls.is_empty(),
+            "静态文本内容不作 controls 目标（关系类型规则）"
+        );
     }
 }

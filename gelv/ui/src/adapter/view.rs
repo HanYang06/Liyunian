@@ -156,6 +156,78 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
         self.render_context(window).app_scale()
     }
 
+    /// 一帧的「求值 → lowering → 布局 → 对账」循环（多轮收敛，最多 `MAX_MOUNT_PASSES` 轮）。
+    ///
+    /// 返回最后一次文本预排版的字体目录（无文本叶时为 None）。`input_recorded` 是当帧文本输入的塑形
+    /// 留痕快照（与布局期焦点对账/环境构造共用）。失败返回可读 `UiError`（调用方结束宿主）。
+    fn run_layout_passes(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        now: Duration,
+        viewport_dp: crate::geometry::Size,
+        input_recorded: Option<&(RecordedShaper, Arc<FontCatalog>)>,
+    ) -> Result<Option<Arc<FontCatalog>>, UiError> {
+        let mut catalog: Option<Arc<FontCatalog>> = None;
+        for _pass in 0..crate::runtime::MAX_MOUNT_PASSES {
+            self.core.borrow_mut().evaluate_live(now);
+            // 塑形留痕覆盖真实 Text 叶与文本输入的显示文本（TextInputLeaf 的测量/几何共用同一快照）。
+            let mut texts: Vec<crate::typography::Text> = self.core.borrow().live_texts().to_vec();
+            texts.extend(
+                self.core
+                    .borrow()
+                    .text_input_shape_specs()
+                    .into_iter()
+                    .map(|(text, _)| text),
+            );
+            let pass_catalog = if texts.is_empty() {
+                None
+            } else {
+                Some(self.ensure_catalog()?)
+            };
+            let factory: Option<crate::layout::TextLeafFactory> = match &pass_catalog {
+                Some(pass_catalog) => {
+                    Some(self.build_text_factory(window, &texts, pass_catalog)?)
+                }
+                None => None,
+            };
+            let layout = match (input_recorded, pass_catalog.as_deref()) {
+                (Some((recorded, _)), Some(input_catalog)) => {
+                    let mut clipboard = GpuiClipboard::new(&*cx);
+                    let mut env = TextInputEnv {
+                        shaper: recorded,
+                        catalog: input_catalog,
+                        clipboard: &mut clipboard,
+                        scroll: None,
+                        page_lines: 3,
+                    };
+                    self.core.borrow_mut().layout_frame_with(
+                        viewport_dp,
+                        factory.as_ref(),
+                        now,
+                        Some(&mut env),
+                    )
+                }
+                _ => self.core.borrow_mut().layout_frame_with(
+                    viewport_dp,
+                    factory.as_ref(),
+                    now,
+                    None,
+                ),
+            };
+            match layout {
+                Ok(needs_reeval) => {
+                    catalog = pass_catalog;
+                    if !needs_reeval {
+                        break;
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(catalog)
+    }
+
     /// 运行时失败：写回宿主结果并结束事件循环。
     fn fail(&mut self, error: UiError, cx: &mut Context<Self>) {
         // 帧处理中途失败也要结束帧标记（否则后续 `send` 不再唤醒）。
@@ -445,7 +517,6 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
                 .and_then(|element| element.as_text().cloned())
         };
         let mut catalog: Option<Arc<FontCatalog>> = None;
-        let mut failure: Option<UiError> = None;
         // 文本输入的当帧塑形留痕快照（布局期焦点对账与环境构造共用；无输入时不必录制）。
         let input_specs = self.core.borrow().text_input_shape_specs();
         let input_recorded = if input_specs.is_empty() {
@@ -460,100 +531,19 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
             }
         };
         if text_root.is_none() && image_root.is_none() {
-            for _pass in 0..crate::runtime::MAX_MOUNT_PASSES {
-                self.core.borrow_mut().evaluate_live(now);
-                // 塑形留痕覆盖真实 Text 叶与文本输入的显示文本（TextInputLeaf 的测量/几何共用同一快照）。
-                let mut texts: Vec<crate::typography::Text> =
-                    self.core.borrow().live_texts().to_vec();
-                texts.extend(
-                    self.core
-                        .borrow()
-                        .text_input_shape_specs()
-                        .into_iter()
-                        .map(|(text, _)| text),
-                );
-                let pass_catalog = if texts.is_empty() {
-                    None
-                } else {
-                    match self.ensure_catalog() {
-                        Ok(catalog) => Some(catalog),
-                        Err(error) => {
-                            failure = Some(error);
-                            break;
-                        }
-                    }
-                };
-                let factory: Option<crate::layout::TextLeafFactory> = match &pass_catalog {
-                    Some(catalog) => match self.build_text_factory(window, &texts, catalog) {
-                        Ok(factory) => Some(factory),
-                        Err(error) => {
-                            failure = Some(error);
-                            break;
-                        }
-                    },
-                    None => None,
-                };
-                let layout = match (input_recorded.as_ref(), pass_catalog.as_deref()) {
-                    (Some((recorded, _)), Some(input_catalog)) => {
-                        let mut clipboard = GpuiClipboard::new(&*cx);
-                        let mut env = TextInputEnv {
-                            shaper: recorded,
-                            catalog: input_catalog,
-                            clipboard: &mut clipboard,
-                            scroll: None,
-                            page_lines: 3,
-                        };
-                        self.core.borrow_mut().layout_frame_with(
-                            viewport_dp,
-                            factory.as_ref(),
-                            now,
-                            Some(&mut env),
-                        )
-                    }
-                    _ => self.core.borrow_mut().layout_frame_with(
-                        viewport_dp,
-                        factory.as_ref(),
-                        now,
-                        None,
-                    ),
-                };
-                match layout {
-                    Ok(needs_reeval) => {
-                        catalog = pass_catalog;
-                        if !needs_reeval {
-                            break;
-                        }
-                    }
-                    Err(error) => {
-                        failure = Some(error);
-                        break;
-                    }
+            match self.run_layout_passes(window, cx, now, viewport_dp, input_recorded.as_ref()) {
+                Ok(pass_catalog) => catalog = pass_catalog,
+                Err(error) => {
+                    self.fail(error, cx);
+                    return root;
                 }
             }
         } else if text_root.is_some() {
             if let Err(error) = self.ensure_catalog() {
-                failure = Some(error);
-            } else {
-                catalog = self.catalog.clone();
-            }
-        }
-        if let Some(error) = failure {
-            self.fail(error, cx);
-            return root;
-        }
-        // 1.6) 布局内图像叶（Box/布局根）：按运行时本帧收集的图像项（身份路径 + 节点快照 + 布局给出的
-        // border box/有效裁剪）与图像阶段对账并轮询；Text 根清空布局图像叶；Image 根由 1.5 的
-        // show_root 对账（键集合不含 root 时卸载根项，见 `sync_layout_images`/`show_layout`）。
-        if image_root.is_none() {
-            let layout_images = if text_root.is_none() {
-                self.core.borrow().image_items().to_vec()
-            } else {
-                Vec::new()
-            };
-            if let Err(error) = self.sync_layout_images(&layout_images) {
                 self.fail(error, cx);
                 return root;
             }
+            catalog = self.catalog.clone();
         }
         // 浮层声明/内容需要字体目录（即使基础树没有文本叶）：有浮层声明时同样准备 catalog。
         let has_overlay_decls = {
@@ -570,7 +560,64 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
                 }
             }
         }
-        // 1.7) 错误占位 chrome：Error 状态图像项画 `error` 图标（danger.default）与空间允许时的
+        // 1.6) 浮层宿主同步与打开：声明同步/tick/测量定位/complete_open/Toast 镜像先于基础树绘制与图像
+        // 对账，使本帧新定位的宿主的内容图像/滚动帧/焦点状态在同一次 render 的后续布局轮中即可挂载。
+        let mut overlay_opened = false;
+        if has_overlay_decls && let Some(catalog_ref) = catalog.as_ref() {
+            let anchors = self.core.borrow().overlay_anchors().clone();
+            let root_element = self.core.borrow_mut().take_current();
+            if let Some(root_element) = root_element {
+                let synced = sync_overlay_host_for_frame(
+                    &self.core,
+                    &self.theme,
+                    self.ui_scale,
+                    window,
+                    &root_element,
+                    catalog_ref,
+                    &anchors,
+                    now,
+                );
+                self.core.borrow_mut().restore_current(root_element);
+                match synced {
+                    Ok(opened) => overlay_opened = opened,
+                    Err(error) => {
+                        self.fail(error, cx);
+                        return root;
+                    }
+                }
+            }
+            // 本帧打开了浮层（宿主由未定位变为 Opening/Open）：再跑一轮「求值 → lowering → 布局 → 对账」，
+            // 让运行时以宿主已定位的状态产出内容图像窗口坐标项、内容滚动帧/滚动条与内容焦点状态。
+            if overlay_opened && text_root.is_none() && image_root.is_none() {
+                match self.run_layout_passes(window, cx, now, viewport_dp, input_recorded.as_ref())
+                {
+                    Ok(pass_catalog) => {
+                        if pass_catalog.is_some() {
+                            catalog = pass_catalog;
+                        }
+                    }
+                    Err(error) => {
+                        self.fail(error, cx);
+                        return root;
+                    }
+                }
+            }
+        }
+        // 1.7) 布局内图像叶（Box/布局根）：按运行时最终帧收集的图像项（基础树 + 已定位浮层内容）与图像
+        // 阶段对账并轮询；Text 根清空布局图像叶；Image 根由 1.5 的 show_root 对账（键集合不含 root 时
+        // 卸载根项，见 `sync_layout_images`/`show_layout`）。
+        if image_root.is_none() {
+            let layout_images = if text_root.is_none() {
+                self.core.borrow().image_items().to_vec()
+            } else {
+                Vec::new()
+            };
+            if let Err(error) = self.sync_layout_images(&layout_images) {
+                self.fail(error, cx);
+                return root;
+            }
+        }
+        // 1.8) 错误占位 chrome：Error 状态图像项画 `error` 图标（danger.default）与空间允许时的
         // “无法加载图片”短文案（caption / text.primary；盒子尺寸与相邻布局不变）。短文案需要字体目录：
         // 仅在确有足够大的 Error 盒时惰性准备（与文本根/浮层同一 `ensure_catalog`）。
         // Error 占位 chrome 只画基础树图像项；浮层内容图像项的 Error chrome 在其浮层内容层序里绘制。
@@ -777,31 +824,26 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
         for element in scroll_bar_elements {
             root = root.child(element);
         }
-        // 浮层宿主层：收集声明/锚点 → 同步/tick → 测量定位/打开 → Toast 布局 → 按宿主顺序绘制
-        // （scrim/表面/内容/文本），绘制在基础场景/文本/焦点环之后（窗口级绝对定位，不被普通祖先裁剪）。
-        let mut overlay_opened = false;
+        // 浮层宿主层：按宿主有效顺序组装并绘制（scrim/表面/内容/文本），绘制在基础场景/文本/焦点环之后
+        // （窗口级绝对定位，不被普通祖先裁剪）。宿主同步/打开已在 1.6 完成，这里只消费最终帧场景。
         if has_overlay_decls && let Some(catalog) = catalog.as_ref() {
-            let anchors = self.core.borrow().overlay_anchors().clone();
             let root_element = self.core.borrow_mut().take_current();
             if let Some(root_element) = root_element {
-                let result = overlay_elements_for_frame(
+                let result = paint_overlay_elements_for_frame(
                     &self.core,
                     &self.theme,
                     window,
                     &render,
                     &root_element,
                     catalog,
-                    &anchors,
-                    now,
                     self.image_stage.as_mut(),
                 );
                 self.core.borrow_mut().restore_current(root_element);
                 match result {
-                    Ok((elements, opened)) => {
+                    Ok(elements) => {
                         for element in elements {
                             root = root.child(element);
                         }
-                        overlay_opened = opened;
                     }
                     Err(error) => {
                         self.fail(error, cx);
@@ -1612,25 +1654,32 @@ struct OverlayPaintEntry {
     source: OverlayPaintSource,
 }
 
-/// 一帧的浮层宿主层：同步声明与锚点、推进过渡/Tooltip/Toast（返回消息入队）、测量并完成打开请求、
-/// 同步 Toast 区域/条目镜像与布局，最后按宿主有效顺序组装绘制项交给 [`paint_overlay_layer`]。
+/// 一帧的浮层宿主同步：收集声明与锚点、推进过渡/Tooltip/Toast（返回消息入队）、测量并完成打开请求、
+/// 同步 Toast 区域/条目镜像与布局。返回本帧是否有浮层打开或焦点因浮层变化（调用方据此再跑一轮布局并
+/// 预约下一帧）。
 ///
-/// 对 `RuntimeCore` 的访问都在短小的 `borrow`/`borrow_mut` 内完成（测量/绘制前不持有借用）；渲染期
-/// 消息经发送句柄入队，帧内不唤醒（由 `end_frame` 剩余队列或 `next_deadline` 预约下一帧）。
+/// 对 `RuntimeCore` 的访问都在短小的 `borrow`/`borrow_mut` 内完成（测量前不持有借用）；渲染期消息经
+/// 发送句柄入队，帧内不唤醒（由 `end_frame` 剩余队列或 `next_deadline` 预约下一帧）。
 #[allow(clippy::too_many_arguments)]
 // 帧上下文、根元素、锚点与字体目录都来自 render 局部，打包成结构体只增样板。
-#[allow(clippy::too_many_lines)] // 一帧浮层宿主层的同步/tick/测量/打开/Toast/绘制项组装按顺序完整展开，便于审查帧管线。
-fn overlay_elements_for_frame<S: 'static, M: Clone + 'static>(
+#[allow(clippy::too_many_lines)] // 一帧浮层宿主层的同步/tick/测量/打开/Toast 按顺序完整展开，便于审查帧管线。
+fn sync_overlay_host_for_frame<S: 'static, M: Clone + 'static>(
     core: &Rc<RefCell<RuntimeCore<S, M>>>,
     theme: &Theme,
+    ui_scale: crate::metrics::UiScale,
     window: &mut Window,
-    render: &RenderContext<'_>,
     root_element: &crate::element::Element<M>,
     catalog: &Arc<FontCatalog>,
     anchors: &BTreeMap<OverlayKey, Rect>,
     now: Duration,
-    image_stage: Option<&mut ImageStage<M>>,
-) -> Result<(Vec<AnyElement>, bool), UiError> {
+) -> Result<bool, UiError> {
+    // 独立构造渲染上下文（视口/缩放由窗口与主题给出；与后续绘制同一口径，但不借用 ViewRoot 的其它字段）。
+    let render = RenderContext::new(
+        theme,
+        ui_scale,
+        window.scale_factor(),
+        logical_size(window.viewport_size()),
+    );
     let declarations = collect_overlay_declarations(root_element);
     let sender = core.borrow().sender();
     let viewport = render.viewport_dp();
@@ -1711,7 +1760,7 @@ fn overlay_elements_for_frame<S: 'static, M: Clone + 'static>(
             .tooltip_text(&key)
             .map(str::to_owned);
         let size = if let Some(text) = tooltip.as_deref() {
-            measure_tooltip(window, render, theme, catalog, text)?
+            measure_tooltip(window, &render, theme, catalog, text)?
         } else if overlay_content(root_element, &key).is_some() {
             // Popup/Modal 内容尺寸来自运行时同一挂载管线的浮层内容布局（含表面内边距；受限安全区）。
             let size = {
@@ -1757,7 +1806,7 @@ fn overlay_elements_for_frame<S: 'static, M: Clone + 'static>(
     for id in &toast_visible {
         let info = core.borrow().overlays().toast_info(*id);
         if let Some(info) = info {
-            let size = measure_toast(window, render, theme, catalog, &info)?;
+            let size = measure_toast(window, &render, theme, catalog, &info)?;
             toast_sizes.insert(*id, size);
         }
     }
@@ -1781,6 +1830,25 @@ fn overlay_elements_for_frame<S: 'static, M: Clone + 'static>(
     // 浮层打开（open_scope 移入初始焦点/焦点陷阱）与 Toast 焦点目标增删可能改变焦点：立即对账一次，
     // 让焦点状态层过渡从本帧时钟开始计时（下一帧/时钟到期即可绘制焦点环）。
     core.borrow_mut().reconcile_after_overlay();
+    Ok(opened_any)
+}
+
+/// 一帧的浮层宿主绘制：按宿主有效顺序组装绘制项（Tooltip 文本 / Popup/Modal 内容场景 / Toast 快照与
+/// 按钮状态）交给 [`paint_overlay_layer`] 绘制，并把本帧 Toast 公告转交运行时暂存。
+///
+/// 宿主同步/打开已由 [`sync_overlay_host_for_frame`] 完成（本帧新定位的宿主已触发补跑布局轮），这里只
+/// 消费最终帧场景、图像阶段与 Toast 模型。对 `RuntimeCore` 的访问都在短小的 `borrow` 内完成。
+#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_lines)] // 绘制项组装（浮层/Tooltip/Toast）+ 绘制 + 公告转交按顺序完整展开。
+fn paint_overlay_elements_for_frame<S: 'static, M: Clone + 'static>(
+    core: &Rc<RefCell<RuntimeCore<S, M>>>,
+    theme: &Theme,
+    window: &mut Window,
+    render: &RenderContext<'_>,
+    root_element: &crate::element::Element<M>,
+    catalog: &Arc<FontCatalog>,
+    image_stage: Option<&mut ImageStage<M>>,
+) -> Result<Vec<AnyElement>, UiError> {
     // 5) 按宿主有效顺序组装绘制项：非 Toast 浮层（Tooltip 文本或 Popup/Modal 内容）按条目状态绘制，
     //    Toast 条目以堆叠矩形单独画在最后（`toast` 区域与 `toast-item:*` 条目只用于输入/语义，不直接绘制）。
     let order = core.borrow().overlays().host().effective_order();
@@ -1931,5 +1999,5 @@ fn overlay_elements_for_frame<S: 'static, M: Clone + 'static>(
         wiring.take_announcements()
     };
     core.borrow_mut().push_overlay_announcements(announced);
-    Ok((painted, opened_any))
+    Ok(painted)
 }

@@ -390,7 +390,8 @@ fn batch4_overlays_and_feedback_behave_over_real_window() {
     let away_x = viewport.width * 0.2;
     let away_y = viewport.height * 0.55;
     assert_eq!(probe(&initial, away_x, away_y), canvas, "初始画布");
-    let tooltip_trigger = node_rect(&initial, "/2/0");
+    // 浮层触发者占浮层节点同一槽位的内容段 `/c`（元素身份规则；与 overlays_wiring 的 `/2/c`、`/3/c` 同一约定）。
+    let tooltip_trigger = node_rect(&initial, "/2/c");
     assert!(
         close(tooltip_trigger.origin.x, 16.0)
             && close(tooltip_trigger.origin.y, 0.0)
@@ -398,7 +399,7 @@ fn batch4_overlays_and_feedback_behave_over_real_window() {
             && close(tooltip_trigger.size.height, 32.0),
         "Tooltip 触发者应在 (16,0) 96×32：{tooltip_trigger:?}"
     );
-    let popover_trigger = node_rect(&initial, "/3/0");
+    let popover_trigger = node_rect(&initial, "/3/c");
     assert!(
         close(popover_trigger.origin.x, 112.0)
             && close(popover_trigger.origin.y, 0.0)

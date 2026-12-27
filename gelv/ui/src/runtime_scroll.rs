@@ -33,6 +33,7 @@ use crate::contract::LayoutContext;
 use crate::focus;
 use crate::geometry::{Point, Rect, Size};
 use crate::motion::{ReducedMotion, TransitionTokens};
+use crate::overlays::OverlayKey;
 use crate::scroll::{
     ScrollAxis, ScrollBarGeometry, ScrollBarOrientation, ScrollBarPart, ScrollBarPresence,
     ScrollBarPressOutcome, ScrollBarVisibility, ScrollNode, ScrollState,
@@ -724,6 +725,12 @@ pub(crate) struct ScrollMount<M: Clone + 'static> {
     pub(crate) box_path: Vec<usize>,
     /// 元素身份键（与 lowering 同一规则；基础树为元素路径，浮层内容内带 overlay:<key>/ 前缀；几何读回用）。
     pub(crate) key: String,
+    /// 所属 laid 树：None 为基础树；Some(key) 为该浮层声明的内容 laid 树（焦点滚入/作用域归属按树匹配）。
+    pub(crate) tree: Option<OverlayKey>,
+    /// 滚动区域焦点目标所属焦点作用域（lowering 时最近的非 roving 作用域；基础树保持 None）。
+    pub(crate) scope: Option<focus::ScopeId>,
+    /// 滚动区域焦点目标的最近可聚焦祖先（lowering 的 `Pressable` 栈；用于焦点回退）。
+    pub(crate) parent_focus: Option<focus::FocusId>,
 }
 
 impl<M: Clone + 'static> ScrollMount<M> {
@@ -742,6 +749,9 @@ impl<M: Clone + 'static> ScrollMount<M> {
             on_scroll,
             box_path: box_path.to_vec(),
             key: String::new(),
+            tree: None,
+            scope: None,
+            parent_focus: None,
         }
     }
 
@@ -754,6 +764,9 @@ impl<M: Clone + 'static> ScrollMount<M> {
             on_scroll: node.on_scroll().cloned(),
             box_path: box_path.to_vec(),
             key: String::new(),
+            tree: None,
+            scope: None,
+            parent_focus: None,
         }
     }
 
@@ -761,6 +774,27 @@ impl<M: Clone + 'static> ScrollMount<M> {
     #[must_use]
     pub(crate) fn with_key(mut self, key: &str) -> Self {
         key.clone_into(&mut self.key);
+        self
+    }
+
+    /// 记录挂载点所属的 laid 树（浮层内容 lowering 传 Some(浮层键)；基础树保持 None）。
+    #[must_use]
+    pub(crate) fn with_tree(mut self, tree: Option<OverlayKey>) -> Self {
+        self.tree = tree;
+        self
+    }
+
+    /// 记录滚动区域焦点目标所属的焦点作用域（浮层内容 lowering 传最近的浮层/组作用域）。
+    #[must_use]
+    pub(crate) fn with_scope(mut self, scope: Option<focus::ScopeId>) -> Self {
+        self.scope = scope;
+        self
+    }
+
+    /// 记录滚动区域焦点目标的最近可聚焦祖先（焦点移除后的回退目标）。
+    #[must_use]
+    pub(crate) fn with_parent_focus(mut self, parent: Option<focus::FocusId>) -> Self {
+        self.parent_focus = parent;
         self
     }
 }
