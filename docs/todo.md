@@ -76,24 +76,27 @@ theme-metrics §7.5 的截图验收与 §9 中依赖渲染的缩放、组件条�
 
 ## M4 · 基座原语（恢复中）
 
-> 2026-12-27：此前 subagent 因账户配额（HTTP 402）中断并暂停；现已按恢复请求继续。m4-elevation 与 m4-state 已在暂停前合入 main；恢复的 5 个任务从各自 WIP 检查点继续，其余依赖未满足的叶子保持暂停。检查点与恢复顺序见 `docs/notes/2026-12-27-pause-checkpoint.md`。
+> 2026-12-27：此前 subagent 因账户配额（HTTP 402）中断并暂停；现已按恢复请求继续并恢复并行推进。已合入：element、image、focus、typography 集成；进行中：layout、interaction、scroll 模型、SVG 子集、host runtime；其余按依赖后续派发。历史恢复记录见 `docs/notes/2026-12-27-pause-checkpoint.md`。
 
 - [x] 适配层边界、API 封口与确定性测试环境：`gelv/ui` 私有 GPUI 适配层、导出检查/禁止裸样式 compile-fail、固定字体/UiScale 的截图与几何基线、统一输入脚本、可控时钟、第一个 Box 绘制原语基线（已合入 main；16 张截图/几何基线与 4×4 缩放、API 守卫与 trybuild、动态字体注册、Box 首段）
 - [x] 用 GPUI 实际底座冻结组件 API 精确签名与五段调用样例（`docs/notes/2026-12-26-component-api-contract.md` + component-api/kernel-components/overlays 同步；编译验证在 M5 组件壳后执行）
 - [x] 组件运行时契约：`component-runtime.md`（设计文档第 26 份）与 `docs/notes/2026-12-27-element-runtime-contract.md`（Element<M>、交互原语、ViewHost/MessageSender、消息与重建保持、帧调度、测试扩展、实现拆分与 lead 裁定落定）
-- [ ] 元素树与组件运行时实现：`m4-element`（Element<M> 骨架/校验/UiError::new/守卫豁免，待合入）、`m4-layout`（布局原语+SplitPane）、`m4-interaction`（Pressable/FocusScope）、`m4-host-runtime`（ViewHost/MessageSender/挂载与调度）、`m4-testing-extension`（ViewSession/ViewGeometry/ViewCapture）、`m4-uia`（AccessKit/UIA 桥与 Narrator 人工门禁）
-- [ ] 排版集成：`TextWrap`/`Text` 命名对齐、GPUI `Shaper` 实现、`Text`→`Node::Text` 真实绘制、Box 文本 `LeafMeasure`、真实原语文本场景与基线（gpui-scout 进行中）
+- [x] 元素树 `m4-element`：`Element<M>` 不透明元素、私有 `ElementNode` 节点协议、`From<Box>`/`From<Text>`、前序 `validate`/`diagnostic`、`UiError::new` 公开、api_surface 豁免本地 Element 与 trybuild（合入 f1e0757；lead 独立检查全绿）
+- [ ] 组件运行时实现：`m4-layout`（布局原语 HStack/VStack/Grid/Spacer/Adaptive/SplitPane + AccessibleName，theme-base 进行中）、`m4-interaction`（Pressable/FocusScope/InteractionState + `SemanticId` 与元素语义附着，theme-font 进行中）、`m4-host-runtime`（ViewHost/MessageSender/消息批处理/挂载与帧调度/真实窗口事件，gpui-scout 进行中，先最小闭环）、`m4-testing-extension`（ViewSession/ViewGeometry/ViewCapture，待运行时）、`m4-uia`（AccessKit/UIA 桥与 Narrator 人工门禁，待运行时）
+- [x] 排版集成：`TextWrap` 命名（旧名 compile-fail）、`impl Into<String>`、`Text` 无 decorative、GPUI `TextShaper`、`Text`→`Node::Text` 逐簇绘制、`TextMeasure`（RecordedShaper + LeafMeasure）、公开 `Text` 驱动的 5 张真实基线（合入 c1fba28；lead 独立检查全绿并审阅基线；Box 叶内容绘制等遗留见 README §10）
 - [ ] 建立 release 性能基线测量与预算配置：首轮 release 基线已落盘（`gelv/ui/perf/baseline.json`），预算在 M5 前冻结
 - [x] 度量与颜色：sRGB/source-over/语义解析/WCAG 辅助、取整/hairline/圆角/UiScale::recompute、36 个真实窗口混合像素探针、16 基线零变化
 - [x] Box 核心：测量/排布协议、Hug/Fill/Fixed、min/max、margin、clip 与命中、基线、出流、LeafMeasure（10 集成 + 16 单元测试，基线不变）
 - [x] 动效运行时：TransitionRuntime/TransitionTokens、缓动求值、中断重定向、减少动态效果、15 项标准过渡目录（14 集成 + 12 单元测试）
 - [x] 文本输入内核：`TextInputModel`（grapheme/选区/命令/撤销重做/事务/IME 会话；38 项测试；接线未做）
-- [x] 排版核心：`typography.rs` 字体目录/覆盖、emoji 呈现路由、UAX14/Anywhere/NoWrap 断行、省略/对齐/基线、`Text` 构建器（26 项测试；`WrapStrategy`→`TextWrap` 与 `impl Into<String>` 命名对齐并入集成任务）
-- [x] 适配层文本切片：`adapter/text.rs` 显式 run 塑形/测量/绘制、`Node::Text`、emoji 固定 400、打包字体主字体、5 张文本基线（集成进行中）
+- [x] 排版核心：`typography.rs` 字体目录/覆盖、emoji 呈现路由、UAX14/Anywhere/NoWrap 断行、省略/对齐/基线、`Text` 构建器（含 `TextWrap`/`impl Into<String>`/`TextMeasure`）
+- [x] 适配层文本切片：`adapter/text.rs` 显式 run 塑形/测量/绘制、`Node::Text`、emoji 固定 400、打包字体主主体（已由排版集成替换为公开 Text 绘制通道）
 - [x] 无障碍语义模型：`semantics.rs` 稳定 NodeId、28 角色/状态/动作/动作分发、模态/inert/焦点、确定性 JSON 快照与虚拟列表语义（24 项测试；UIA 桥未接）
 - [x] 抬升与阴影：`elevation.rs` 解析/配对、`Box::elevation`、GPUI 多层外阴影、16 张抬升基线（合入 main e0a7803；lead 独立检查全绿）
 - [x] 交互状态层：`state.rs` 状态机/`paint_state`/`StateLayer` 与 40 项单测（合入 main 289746b；尚未接生产消费者）
-- [ ] 其余子系统：布局（等 `m4-element` 合入）、焦点/键盘/指针（WIP 恢复中）、UIA/AccessKit 桥（等运行时）、文本输入接线（等焦点/运行时）、浮层（等运行时/滚动）、滚动与虚拟化（恢复开工）、图像资源（WIP 恢复中）；WIP 分支：`m4-element`、`m4-typography-integration`、`m4-focus-model`、`m4-image`、`m4-scroll`
+- [x] 图像资源核心：`image.rs` `ImageSource`、内容识别 PNG/JPEG/WebP/GIF 首帧解码、每窗口工作池/请求合并/取消、LRU 缓存与失败记录、`ImageDecodeGate`、`fit_image` 与几何（合入 2f9a4a6；lead 独立检查全绿）
+- [x] 焦点/键盘/指针纯模型：`focus.rs` FocusModel/KeyDispatcher/PointerModel 与状态语义接点（合入 d4dcfc2；lead 独立检查全绿；GPUI 事件接线归运行时）
+- [ ] 其余子系统：布局原语（theme-base 进行中）、交互原语（theme-font 进行中）、滚动与虚拟化纯模型（token-core 审查合并中）、受限静态 SVG 子集（theme-color 进行中）、视图宿主与运行时（gpui-scout 进行中）、文本输入接线（等 interaction/运行时）、浮层（等运行时/滚动）、UIA/AccessKit 桥（等运行时）、测试扩展（等运行时）
 - M4 按原语子系统分线并行，M5 按四批做，步骤与出口见路线图。
 
 ## 先不做
