@@ -926,7 +926,13 @@ impl FocusModel {
         let mut next: Option<FocusId> = None;
         if let Some(init) = initial {
             if let Some(t) = self.target(&init) {
-                if self.target_legal(t) && t.scope.as_ref() == Some(&scope_id) {
+                // 初始焦点可以是作用域自身的直接成员，也可以位于其内的嵌套非模态作用域（如浮层内容里的
+                // Menu/FocusScope roving 面板）：按祖先链判断归属，不再要求目标直接挂在打开的作用域上。
+                if self.target_legal(t)
+                    && t.scope.as_ref().is_some_and(|target_scope| {
+                        self.scope_descends_from(Some(target_scope), &scope_id)
+                    })
+                {
                     next = Some(init);
                 }
             }

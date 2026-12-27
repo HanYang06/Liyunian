@@ -53,3 +53,35 @@
   - 语义角色约定：`ListRow` 有 `on_press` 为 `ListItem`（名称=标题、selected），静态行标题为 `Text`；`Tabs` 为 `TabList`/`Tab`；分隔条为 `Separator`（名称来自 `divider_name`）；`Button`/`IconButton` 为 `Button`；`Badge` 文案与 `Text::title` 均为 `Text` 角色（`Text::heading` 才是 `Heading`）。组件语义角色调整时需同步更新样例测试。
   - 样例不引入浮层、虚拟列表或远程内容（分别由 confirm / mail / editor 样例或后续任务覆盖）；`IconName` 只取闭集 14 个中的 Search/Info/Check/Warning/Success/Plus（无星标/日历专用图标，面板图标为近似语义）。
   - 真实窗口测试会启动 GPUI 应用（约 8–30s 各二进制）；按单次、顺序运行；并发负载下可能受时序影响（与既有真实窗口测试同性质）。详见 [docs/notes/2026-12-27-m6-sample-workspace.md](../../docs/notes/2026-12-27-m6-sample-workspace.md)。
+
+## 删除确认模态流（`samples::confirm`）
+
+`src/samples/confirm.rs` 是一个只组合公开 API 的薄页面：记录卡片 + 动作行（`详情` Popover 触发器 → `操作`
+Menu 触发器 → `删除…` Dialog 触发器，**破坏性动作放最后**）+ 中置 Dialog + ToastHost。事件日志
+`ConfirmState::log` 供验收断言；`ToastHostState` 非 `Send`，按组件测试同一做法放线程本地
+（`confirm::toast_host()` / `confirm::reset_toasts()`），`ConfirmState` 只含可发送标记与日志。
+
+- **公开 API：** `ConfirmState`（`new`/`default`、`popover_open`/`menu_open`/`dialog_open`/`deleted`/`log`、
+  `record_title()`）、`ConfirmAction`（`Rename`/`CopyLink`/`Archive`/`Export`/`SaveAs`）、`ConfirmMsg`
+  （Popover/Menu/Dialog 开关与关闭协议、菜单选择、删除确认/取消、Toast 撤销、Toast 移除）、`view(&ConfirmState)`、
+  `update(&mut ConfirmState, ConfirmMsg, &MessageSender<ConfirmMsg>)`、`toast_host()`、`reset_toasts()`。
+- **焦点/模态策略：** Dialog `DialogSize::Md`、`description`、`show_close_button(false)`（初始焦点安全落在
+  动作行首个「取消」，而不是关闭按钮）、`dismiss_on_escape(true)`、`dismiss_on_outside_press(false)`（遮罩
+  点击不关闭）、动作 `[取消, 删除(danger)]`（危险动作最后）；Popover `focus_content(true)`（打开即聚焦内容
+  「关闭详情」按钮，Esc/外部点击关闭并归还「详情」触发器）；Menu `focus_content(true)` + roving 纵向
+  （方向键跳过禁用「导出」与分隔条，Enter 选择；选择后关闭并归还「操作」触发器）；Toast 危险语气带
+  「撤销」动作与关闭按钮（运行时焦点目标，Tab 可达、焦点暂停计时）。
+- **键盘-only 验收：** `tests/confirm.rs`（真实窗口，单测 `confirm_modal_flow_keyboard_only_focus_trap_restore_and_undo`）：
+  Tab→详情 Enter 开 Popover→Esc 关（`on_dismiss(Escape)`、焦点归还触发器）→Enter 再开→外部点击关
+  （`OutsidePress`）→Enter 再开→Esc 关→Tab→操作 Enter 开 Menu→↓↓ 跳过禁用「导出」落到「归档」→Enter
+  归档弹 Toast→Tab→删除… Enter 开 Dialog→初始焦点「取消」Enter 取消（安全，未删除）→Enter 重开（证明焦点
+  归还打开它的触发器）→Tab/Shift+Tab 在陷阱内循环→遮罩点击不关闭且无消息→Tab 到「删除」Enter 确认→记录
+  已删除 + 危险 Toast→Tab 到 Toast「撤销」Enter 恢复→断言 Toast 栈（归档 Toast 保留、删除 Toast 按
+  ActionTriggered 移除、恢复 Toast 出现）与最终只剩 Toast 条目。
+- **运行时配套修复：** 样例 Menu 面板是 Popup 内容根下的 `FocusScope`（roving），原先
+  `FocusModel::open_scope` 只接受「初始焦点目标直接属于被打开作用域」，导致 `focus_content(true)` 的初始
+  焦点在嵌套非模态作用域时被丢弃、Menu 打开后焦点留在触发器；本任务把初始焦点接受条件放宽为「目标所属
+  作用域是被打开作用域本身或其后代」（`gelv/ui/src/focus.rs`），Menu/Popover 内容里的嵌套 FocusScope 都
+  随之可用。既有焦点纯模型单测见 `cargo test -p gelv-ui --lib focus`。
+- **运行：** `cargo test -p gelv-samples --test confirm -j 4 -- --test-threads=1`（真实窗口；单测约 34s，仅
+  必要定向验证时单跑）。过程记录见 [docs/notes/2026-12-27-sample-confirm.md](../../docs/notes/2026-12-27-sample-confirm.md)。
