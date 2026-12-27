@@ -40,11 +40,11 @@
 
 - 任务以完整交付为完成：实现、测试、对应文档和验收结果一起到位。只完成一部分就只报一部分，不勾掉里程碑条目。
 - 同一个方向的 agent 长期复用，完成一个任务后继续接该方向的下一个任务，不因为任务结束就弃用。
-- 每个任务在从 `main` 切出的独立 worktree 与分支里做，开工前写明独占的文件或目录。worker 在自己的分支上直接提交；需要同步 `main` 时用 `git rebase main` 把任务提交重放到最新 `main` 之上，不把 `main` merge 进任务分支（那样每条同步都留下一个合并节点，历史很快缠成一团）。lead 审查 diff 与验收，通过后分支先 rebase 到当前 `main`（线性、无 main 同步合并提交），由 worker 用 `git merge --no-ff` 把分支合回 `main`：每个任务只留一条合并节点，不 squash、不改写 `main` 历史；合并后删除 worktree，分支保留。
+- lead 自己掌控一条集成分支 `integrate`，作为开发期间唯一的汇合点；`main` 是闸门分支，只在 lead 统一验证通过后才前进。每个任务在从 `integrate` 切出的独立 worktree 与分支里做，开工前写明独占的文件或目录。worker 在自己的分支上直接提交，需要同步时用 `git rebase integrate` 把任务提交重放到最新 `integrate` 之上，不把 `integrate` 或 `main` merge 进任务分支。worker 回报前只跑基本检查（`cargo fmt --all -- --check` 与 `cargo check`，或限定 crate 的 `cargo clippy -p <crate> …`）和自己判断值得跑的少量针对性单测；全套测试、trybuild、真实窗口与全量 workspace 检查留给 lead 在收口时统一跑。lead 简审 diff 后由 lead 用 `git merge --no-ff` 把任务分支合进 `integrate`：每个任务只留一条合并节点，不 squash、不改写 `integrate` 历史；worker 不自行合并或提交到 `integrate`。合并后删除任务 worktree，分支保留。到闸门时 lead 在 `integrate` 上跑完整标准检查、修掉失败，再把 `integrate` 一次合入 `main`。
 - 用工单和 Timeline 记录任务；任务就绪就派，依赖未满足的压住；前一任务的契约（语法、类型、公开接口）定下来，依赖它的任务才开工。
 - `Cargo.toml`、`AGENTS.md`、本文件与待办这类手改共享文件只有 lead 能改；worker 需要时提给 lead。`Cargo.lock` 随造成改动的分支提交，合并冲突由合并者按实际依赖解决。
 - 不做 PR：没有外部审阅者，lead 的本地审查就是审查；直接在本地合并，再把 `main` 推到 `origin`，避免远端的合并方式破坏历史。
-- 任务先跑受影响范围内的检查；每个里程碑收口时在 `main` 上跑完整标准检查，并让独立验收 agent 对照设计文档和完成定义复验。标准检查不通过不算完成。
+- 任务回报前只跑基本检查（格式、类型检查）；每个里程碑或成批收口时 lead 在 `integrate` 快照上统一跑完整标准检查，并让独立验收 agent 对照设计文档和完成定义复验。标准检查不通过不算完成，`integrate` 不并入 `main`。
 - 设计文档是约束来源；实现证明某条机制不成立时，先改设计文档，再改代码与测试。
 - 一个里程碑的“做完的样子”全部成立才进入下一个。M3 的底座决定出来前不写生产原语，M5 全部满足完成定义前不写业务页面。
 
