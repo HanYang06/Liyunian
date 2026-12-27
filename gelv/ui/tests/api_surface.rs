@@ -675,8 +675,6 @@ fn text_builder_exposes_only_semantic_controls() {
         "request",
         "plan",
         "layout",
-        "decorative",
-        "is_decorative",
     ]
     .into_iter()
     .collect();
@@ -690,7 +688,6 @@ fn text_builder_exposes_only_semantic_controls() {
         "TextAlign",
         "TextWrap",
         "TextOverflow",
-        "bool",
         "impl",
         "Into",
         "String",

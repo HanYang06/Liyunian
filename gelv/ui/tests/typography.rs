@@ -853,13 +853,11 @@ fn text_builder_exposes_only_semantic_controls() {
             .request(None)
             .preserve_newlines
     );
-    // 语义构造器接受 impl Into<String>（&str 与 String 均可），decorative 默认 false。
+    // 语义构造器接受 impl Into<String>（&str 与 String 均可）。
     let owned = Text::title(String::from("拥有字符串"));
     assert_eq!(owned.content(), "拥有字符串");
     assert_eq!(owned.role(), TextRole::Title);
-    assert!(!owned.is_decorative());
-    assert!(Text::caption("装饰").decorative(true).is_decorative());
-    assert!(!Text::body("x").decorative(false).is_decorative());
+    assert_eq!(Text::caption("说明").content(), "说明");
     // Text::plan 只做字体计划。
     let plan = Text::body("你好 ❤️").plan(catalog(), theme());
     assert!(!plan.runs.is_empty());

@@ -1571,8 +1571,8 @@ impl TextLayoutRequest {
 /// 文本展示原语（排版层，typography.md §6）：只含语义构造器与组件契约冻结的可调项。
 ///
 /// 语义构造器：Text::heading / title / body / bodystrong / label / caption / code，内容接受 `impl Into<String>`。
-/// 可调项只限 tone、align、wrap、max_lines、overflow 与 decorative；不暴露字体族、字号、字重、行高、字距或裸颜色。
-/// 构造与测量都是纯值操作；节点树里的 Node::Text 与绘制由适配层集成任务接入。
+/// 可调项只限 tone、align、wrap、max_lines、overflow；不暴露字体族、字号、字重、行高、字距或裸颜色。
+/// `Text` 不提供装饰性隐藏（那是 Image/Icon 的语义）。构造与测量都是纯值操作；绘制经适配层 `TextScene`/`Node::Text`、测量经 `TextMeasure` 接入。
 ///
 /// 示例：
 ///
@@ -1593,7 +1593,6 @@ pub struct Text {
     wrap: TextWrap,
     max_lines: Option<usize>,
     overflow: TextOverflow,
-    decorative: bool,
 }
 
 impl Text {
@@ -1648,7 +1647,6 @@ impl Text {
             wrap: TextWrap::Word,
             max_lines: None,
             overflow: TextOverflow::Clip,
-            decorative: false,
         }
     }
 
@@ -1688,21 +1686,6 @@ impl Text {
     pub fn overflow(mut self, overflow: TextOverflow) -> Self {
         self.overflow = overflow;
         self
-    }
-
-    /// 设置是否是装饰性文字（`true` 时对辅助技术隐藏；默认 `false`）。
-    ///
-    /// 语义树/无障碍接线由后续任务读取 [`Self::is_decorative`]；本方法只承载契约字段。
-    #[must_use]
-    pub fn decorative(mut self, decorative: bool) -> Self {
-        self.decorative = decorative;
-        self
-    }
-
-    /// 是否是装饰性文字（默认 `false`）。
-    #[must_use]
-    pub fn is_decorative(&self) -> bool {
-        self.decorative
     }
 
     /// 文本内容。
