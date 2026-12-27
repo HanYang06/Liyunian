@@ -13,7 +13,8 @@ workspace = true
 [workspace]
 resolver = "3"
 members = [
-    "gelv/*"
+    "gelv/*",
+    "gelv-devtools/*"
     ]
 
 [workspace.lints.rust]
