@@ -11,6 +11,7 @@ Windows-first 的开发基础设施脚本，Windows PowerShell 5.1 与 PowerShel
 | `gelv-cargo.ps1` | `cargo` 包装：cargo 参数原样透传（避免 `-p` 等被 PowerShell 参数绑定吞掉），消费 `-Gelv*` 开关后走与 `-Run` 相同的受治理运行。 |
 | `gelv-logs.ps1` | 日志查询与轮转：`-List`、`-Latest`、`-Tail N`、`-Lane`、`-Task`、`-RunId`、`-Path`、`-Grep`、`-Failures`、`-Clean`。 |
 | `check-docs.ps1` | 文档交叉守卫（只读、不构建）：设计文档与 token key / 根导出名 / 26 内核组件 / 本地链接核对；退出码 0 通过、1 失败。 |
+| `gelv-gate.ps1` | 闸门四项验证脚本：在 `-RepoRoot` 指定的快照工作树依次跑 fmt / clippy / test（`--no-fail-fast`）/ deny，每项经 `gelv-dev.ps1 -Run` 取构建锁并复制完整日志到 `-OutDir`，写 `summary.md`（快照、结果表、失败提取、耗时）；退出码 0 全过 / 1 有失败 / 75 锁等待超时 / 64 参数错误。运行手册见 `docs/notes/2026-12-27-gate-runbook.md`。 |
 
 所有脚本都可在任意工作目录下调用（建议用仓库/工作树根的相对路径 `scripts/dev/...`，或直接写绝对路径）。
 
@@ -232,3 +233,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/check-docs.ps1
 - 本地链接：设计文档（含 README）内所有相对 Markdown 链接解析后必须存在，且 README 索引必须链接全部设计文档。
 
 运行输出示例：`[check-docs] checked 26 design docs, 106 token keys, 78 gelv_ui exports, 80 gelv_components exports, 26 kernel components, 270 links` 后跟 `[check-docs] PASS`；失败时逐条打印 `[check-docs] FAIL: ...` 并非零退出。新增公开导出或 token 角色时，先补设计文档（含反引号）再更新本守卫的期望计数/别名表。
+
+## 9. `gelv-gate.ps1`（闸门四项验证）
+
+把“冻结快照 → 四项标准检查 → 失败提取 → 摘要”固化为一条命令，配合运行手册 `docs/notes/2026-12-27-gate-runbook.md` 使用。Windows PowerShell 5.1 与 PowerShell 7 兼容，任意工作目录可调用。
+
+```powershell
+# 在 verify/batch-N 快照工作树内（脚本随工作树版本走）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/gelv-gate.ps1 -DryRun -Snapshot <commit>   # 只解析快照/输出目录并打印四项命令
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/gelv-gate.ps1 -Snapshot <commit> -TimeoutSec 2400
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/gelv-gate.ps1 -Help
+```
+
+- 参数：`-RepoRoot`（默认脚本所在仓库/工作树根）、`-Snapshot`（默认当前 HEAD；写进摘要并核对与 HEAD 是否一致）、`-OutDir`（默认 `<日志根>/gate-<shortsha>-<yyyyMMdd-HHmmss>`）、`-Jobs`（默认 4）、`-NoBuildLock`（透传给 wrapper；仅轻量不编译时使用）、`-TimeoutSec`（单步超时透传，0=不限，到点 124）、`-LockTimeoutSec`（构建锁等待，默认 900）、`-DryRun`、`-Help`。
+- 四项按顺序执行，均经 `scripts/dev/gelv-dev.ps1 -Run`（`-Lane verifier -Task gate -Label gate-<sha>-<ts>-<step>`）：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`、`cargo test --workspace --locked --no-fail-fast`、`cargo deny check`。每步自动取/释放构建锁；除锁等待超时（75）外，某步失败不会跳过后续步骤。
+- 输出：`<OutDir>/fmt.log`、`clippy.log`、`test.log`、`deny.log`（各步 wrapper `log.txt` 的完整副本，含头/尾与 failure tail；原始文件仍在 `<日志根>/runs/<run_id>/`）；`<OutDir>/summary.md`（Result、Snapshot/HEAD/dirty、版本与环境、四项表、test 合计、每步 run_id、失败目标/测试名提取、已知抖动提醒、日志清单）。控制台打印摘要（含失败片段）。
+- 失败提取（`FAILED` 大小写敏感）：`FAILED`、`test result: FAILED`、`^error\[`、`^error: `、`panicked at `；fmt 加 `^Diff in `；deny 加 `^error`；无命中时回退到日志末 8 行。
+- 退出码：`0` 四项全过；`1` 任一步失败或超时；`75` 构建锁等待超时（该步未执行、后续标 `NOT_RUN`）；`64` 参数/仓库/快照错误；`-Help`/`-DryRun` 为 0。
+- 自测（2026-12-27，`task/gate-runbook`）：PS 5.1.26100 与 7.7.1 的 AST 解析无错误；PS 5.1 `-Help` exit 0；PS 5.1/7 `-DryRun`（含其它 cwd 调用）解析正确且不执行；无效快照 exit 64；在临时 git 仓库（无 Cargo.toml）用 `-NoBuildLock -TimeoutSec 60` + 隔离 `GELV_LOG_DIR` 冒烟：四项真实失败退出码（1/101/101/1）传递正确，日志复制与 `summary.md`（失败提取 + 末尾回退）正常，gate exit 1，~10 s，无编译、不占锁。真实全量 gate 待 lead 通知后在最新 `integrate` 快照上首次使用。
+
