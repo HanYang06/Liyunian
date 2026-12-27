@@ -4141,7 +4141,8 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     ///
     /// 焦点在分隔条上时，方向键/Home/End 由运行时映射为 `SplitNode::apply_key` 并发送 `on_resize`。
     /// 返回是否需要新的一帧（焦点变化、命令消费、分隔条调整或状态层变化）。
-    #[allow(clippy::too_many_lines)] // 命令消费（含滚动/浮层/键盘与语义 dirty）逐项展开，显式顺序是正确性的一部分。
+    #[allow(clippy::too_many_lines)]
+    // 命令消费（含滚动/浮层/键盘与语义 dirty）逐项展开，显式顺序是正确性的一部分。
     #[allow(dead_code)] // 平台无关的键盘入口（无环境）；真实窗口走 handle_key_with，测试走本包装。
     pub(crate) fn handle_key(&mut self, event: KeyEvent, now: Duration) -> bool {
         self.handle_key_with(event, now, None)
@@ -4152,6 +4153,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     /// `KeyCommand::TextInput(event)` 分发给当前聚焦的文本输入（`apply_key`）：单行 Enter 提交 on_submit、
     /// 多行换行、字符/删除/移动/选区/复制粘贴按接线层规则；组字中方向键/Enter 先按模型规则确认组字。
     /// 焦点变化（Tab 进入/离开文本输入）后对账 on_focus/on_blur 与失焦 preedit 提交。
+    #[allow(clippy::too_many_lines)] // 命令消费（含滚动/浮层/文本输入/键盘与语义 dirty）顺序展开。
     pub(crate) fn handle_key_with(
         &mut self,
         event: KeyEvent,
@@ -4236,7 +4238,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                         }
                     }
                 }
-                other => {
+                other @ KeyCommand::Shortcut { .. } => {
                     self.record_deferred_command(other);
                     changed = true;
                 }
@@ -6479,7 +6481,6 @@ mod tests {
                 has_baseline: true,
                 intrinsic: crate::box_model::IntrinsicSize::default(),
                 overflow: crate::box_model::Overflow::default(),
-
             }
         }
     }

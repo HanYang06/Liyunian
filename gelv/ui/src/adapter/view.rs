@@ -295,12 +295,12 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
             let hit = self.core.borrow().pointer_hit_at(position);
             self.with_text_input(window, cx, |core, env| {
                 core.handle_pointer_with(
-                PointerEvent::Up {
-                    position,
-                    button: PointerButton::Primary,
-                    hit,
-                },
-                now,
+                    PointerEvent::Up {
+                        position,
+                        button: PointerButton::Primary,
+                        hit,
+                    },
+                    now,
                     env,
                 )
             })
