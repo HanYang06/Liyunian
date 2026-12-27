@@ -1325,6 +1325,98 @@ fn distance_squared(a: Point, b: Point) -> f64 {
     dx * dx + dy * dy
 }
 
+/// 文本叶的换行上界记录槽：`LeafMeasure::measure` 收到的换行宽度（与 `TextMeasure::wrap_width` 同一函数）。
+///
+/// 外层 `Option` 表示该 Text 叶是否被测量过（未选中 `Adaptive` 方案的文本不被测量）；内层
+/// `Option<f64>` 是换行上界（`None` 表示无界/自然宽）。绘制重排复用这里记录的上界，使
+/// 「测量用来折行的宽度」与「绘制用来折行的宽度」是同一个数：单行自然宽盒不会因为把盒宽
+/// 当作上界而多折一行，窄盒折行、省略号与 `max_lines` 的截断位置也与测量一致。
+#[derive(Clone, Copy, Default)]
+struct TextWrapObservation {
+    /// 是否被测量过（未选中 `Adaptive` 方案的文本不被测量）。
+    measured: bool,
+    /// 换行上界（`None` 表示无界/自然宽）。
+    max_width: Option<f64>,
+}
+
+#[derive(Clone, Default)]
+struct TextWrapSlot(Arc<Mutex<TextWrapObservation>>);
+
+impl TextWrapSlot {
+    /// 记录最近一次测量的换行上界（`layout` 的最后一次测量对应最终排布使用的几何）。
+    fn record(&self, width: Option<f64>) {
+        if let Ok(mut guard) = self.0.lock() {
+            *guard = TextWrapObservation {
+                measured: true,
+                max_width: width,
+            };
+        }
+    }
+
+    /// 已记录的上界；从未测量过返回 `None`。
+    fn recorded(&self) -> Option<TextWrapObservation> {
+        self.0
+            .lock()
+            .ok()
+            .and_then(|guard| guard.measured.then_some(*guard))
+    }
+}
+
+/// 包装 `TextLeafFactory`：为每个 Text 叶分配记录槽并包装 `LeafMeasure`，测量时记录换行上界后转发。
+/// 槽按调用顺序（= lowering 的文本叶顺序）保存，绘制阶段按同一顺序取回。
+struct TextWrapRecorder {
+    inner: Option<TextLeafFactory>,
+    slots: Arc<Mutex<Vec<TextWrapSlot>>>,
+}
+
+impl TextWrapRecorder {
+    /// 包装给定工厂（`None` 时保持「无文本工厂」语义：含 Text 的 lowering 仍会报可读错误）。
+    fn new(inner: Option<TextLeafFactory>) -> Self {
+        Self {
+            inner,
+            slots: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    /// 生成包装后的工厂；每次调用分配一个新槽并返回包装叶测量。
+    fn factory(&self) -> Option<TextLeafFactory> {
+        let inner = self.inner.clone()?;
+        let slots = Arc::clone(&self.slots);
+        Some(Arc::new(
+            move |text: Text| -> Result<Arc<dyn LeafMeasure>, UiError> {
+                let slot = TextWrapSlot::default();
+                if let Ok(mut guard) = slots.lock() {
+                    guard.push(slot.clone());
+                }
+                let leaf = inner(text)?;
+                Ok(Arc::new(WrapRecordingLeaf { inner: leaf, slot }) as Arc<dyn LeafMeasure>)
+            },
+        ))
+    }
+
+    /// 当前已分配槽的快照（Arcs 共享；布局后读取槽内已记录的换行上界）。
+    fn snapshot(&self) -> Vec<TextWrapSlot> {
+        match self.slots.lock() {
+            Ok(guard) => guard.clone(),
+            Err(_) => Vec::new(),
+        }
+    }
+}
+
+/// 记录换行上界后把测量转发给真实 `TextMeasure` 的叶测量包装。
+struct WrapRecordingLeaf {
+    inner: Arc<dyn LeafMeasure>,
+    slot: TextWrapSlot,
+}
+
+impl LeafMeasure for WrapRecordingLeaf {
+    fn measure(&self, constraints: Constraints) -> MeasureResult {
+        self.slot
+            .record(crate::typography::TextMeasure::wrap_width(constraints));
+        self.inner.measure(constraints)
+    }
+}
+
 /// lowering 扩展 hook：把 `SemanticWrapper`/`FocusScope`/`Pressable` 节点降为 Box，并把元素身份路径上的
 /// 交互目标、作用域、Adaptive/Split 与语义属性登记到挂载状态；同时求值 `Pressable` 内容闭包。
 struct RuntimeHook<'a, M: Clone + 'static> {
@@ -3297,6 +3389,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     ) -> Result<bool, UiError> {
         self.viewport_dp = viewport_dp;
         self.mount.begin_pass();
+        // 文本叶测量包装：记录每个 Text 叶测量时实际使用的换行上界，绘制重排复用同一上界。
+        let base_recorder = TextWrapRecorder::new(text_leaf.cloned());
+        let base_factory = base_recorder.factory();
         let (root_box, content_paths, overlay_probes) = {
             let current = self
                 .current
@@ -3309,7 +3404,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 clock: &self.clock,
                 reduced_motion: self.reduced_motion,
                 generation: self.page_generation,
-                text_leaf: text_leaf.cloned(),
+                text_leaf: base_factory.clone(),
                 pressable_stack: Vec::new(),
                 scope_stack: Vec::new(),
                 overlay_keys,
@@ -3319,7 +3414,8 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 target_prefix: String::new(),
                 trigger_focus: BTreeMap::new(),
             };
-            let root_box = layout::lower_element_at(current, text_leaf, &[], &[], &mut hook)?;
+            let root_box =
+                layout::lower_element_at(current, base_factory.as_ref(), &[], &[], &mut hook)?;
             // 锚点探针在布局（arrange）时才写入矩形：把观测槽带出 lowering，布局完成后统一收集。
             let overlay_probes = std::mem::take(&mut hook.overlay_anchors);
             let trigger_focus = std::mem::take(&mut hook.trigger_focus);
@@ -3335,9 +3431,20 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 .iter()
                 .map(|sighting| sighting.box_path.clone())
                 .collect();
-            paths.retain(|path| !input_paths.contains(path));
+            // 图像叶也带 Box 内容测量回调（`ImageLeafMeasure`），不是文本叶：与文本输入叶一样从
+            // 文本路径里剔除，过滤后 `content_paths` 与 lowering 的 Text 叶顺序（文本记录槽顺序）一一对应。
+            let image_paths: BTreeSet<Vec<usize>> = self
+                .mount
+                .images
+                .iter()
+                .map(|record| record.box_path.clone())
+                .collect();
+            paths.retain(|path| !input_paths.contains(path) && !image_paths.contains(path));
             (root_box, paths, overlay_probes)
         };
+        // 基础树 lowering 刚结束、布局尚未开始：此刻的槽只对应基础树的 Text 叶（文本输入叶的测量
+        // 发生在布局期间，之后分配的槽不属于基础树文本项）。
+        let base_text_slots = base_recorder.snapshot();
         // 滚动接线：取本轮 lowering 收集的挂载点；布局前先观察父层/`update` 对共享句柄的偏移修改
         // （程序化 `scroll_to*` 等）并推进程序化动画（`advance(now)`），使占位盒 `arrange` 用最新偏移。
         let scroll_mounts = std::mem::take(&mut self.mount.scroll_mounts);
@@ -3522,6 +3629,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         let scene = self.build_scene(
             laid,
             &content_paths,
+            &base_text_slots,
             viewport_dp,
             splits,
             icon_items,
@@ -3590,6 +3698,11 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             let target_start = self.mount.seen_targets.len();
             let scope_start = self.mount.seen_scopes.len();
             let adaptive_start = self.mount.adaptives.len();
+            let image_start = self.mount.images.len();
+            let input_start = self.mount.input_sightings.len();
+            // 每个浮层内容树单独包装文本工厂：记录本树 Text 叶的换行上界（不留到下一棵浮层内容树）。
+            let overlay_recorder = TextWrapRecorder::new(text_leaf.cloned());
+            let overlay_factory = overlay_recorder.factory();
             let prefix = format!("overlay:{}", key.as_str());
             let scope_id = overlay_scope_id(&key);
             let (root_box, local_probes, nested_focus) = {
@@ -3613,7 +3726,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                     clock: &self.clock,
                     reduced_motion: self.reduced_motion,
                     generation: self.page_generation,
-                    text_leaf: text_leaf.cloned(),
+                    text_leaf: overlay_factory.clone(),
                     pressable_stack: Vec::new(),
                     scope_stack: vec![scope_id],
                     overlay_keys: nested_keys,
@@ -3623,11 +3736,19 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                     trigger_focus: BTreeMap::new(),
                     image_intrinsics: &self.image_intrinsics,
                 };
-                let lowered = layout::lower_element_at(content, text_leaf, &[], &[], &mut hook)?;
+                let lowered = layout::lower_element_at(
+                    content,
+                    overlay_factory.as_ref(),
+                    &[],
+                    &[],
+                    &mut hook,
+                )?;
                 let probes = std::mem::take(&mut hook.overlay_anchors);
                 let focus = std::mem::take(&mut hook.trigger_focus);
                 (lowered, probes, focus)
             };
+            // 本浮层内容树 lowering 刚结束：此刻的槽只对应本树的 Text 叶。
+            let overlay_text_slots = overlay_recorder.snapshot();
             let mut root_box = root_box;
             if root_box.width.is_none() {
                 root_box.width = Some(SizeRule::Hug);
@@ -3734,6 +3855,19 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             // 文本项：与 evaluate_live 同序切出本内容树的文本（内容路径先序 = 文本顺序）。
             let mut content_paths = Vec::new();
             collect_content_paths(&root_box, &mut Vec::new(), &mut content_paths);
+            // 文本输入叶与图像叶不是文本项：与基础树一样剔除，过滤后路径与文本记录槽/文本顺序对齐。
+            let overlay_input_paths: BTreeSet<Vec<usize>> = self.mount.input_sightings
+                [input_start..]
+                .iter()
+                .map(|sighting| sighting.box_path.clone())
+                .collect();
+            let overlay_image_paths: BTreeSet<Vec<usize>> = self.mount.images[image_start..]
+                .iter()
+                .map(|record| record.box_path.clone())
+                .collect();
+            content_paths.retain(|path| {
+                !overlay_input_paths.contains(path) && !overlay_image_paths.contains(path)
+            });
             let mut text_items = Vec::new();
             for (index, path) in content_paths.iter().enumerate() {
                 let Some(text) = self.live_texts.get(next_text + index) else {
@@ -3747,10 +3881,18 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                     continue;
                 };
                 let content_box = node.geometry.content_box;
+                // 绘制重排使用测量时的换行上界（与布局一致）；未记录时回退到内容宽。
+                let max_width = match overlay_text_slots
+                    .get(index)
+                    .and_then(TextWrapSlot::recorded)
+                {
+                    Some(recorded) => recorded.max_width,
+                    None => Some(content_box.size.width),
+                };
                 text_items.push(TextSceneItem {
                     text: text.clone(),
                     origin: content_box.origin,
-                    max_width: Some(content_box.size.width),
+                    max_width,
                     clip: node.geometry.effective_clip,
                 });
             }
@@ -4377,6 +4519,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         &self,
         laid: LaidOutBox,
         content_paths: &[Vec<usize>],
+        text_wrap_slots: &[TextWrapSlot],
         viewport_dp: Size,
         splits: Vec<SplitRuntime>,
         icon_items: Vec<IconPaintItem>,
@@ -4483,10 +4626,16 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 continue;
             };
             let content = node.geometry.content_box;
+            // 绘制重排使用测量时的同一换行上界：单行自然宽盒不再把盒宽当上界而多折一行；窄盒折行、
+            // 省略号与 max_lines 截断位置与测量一致。未记录时回退到布局内容宽。
+            let max_width = match text_wrap_slots.get(index).and_then(TextWrapSlot::recorded) {
+                Some(recorded) => recorded.max_width,
+                None => Some(content.size.width),
+            };
             text_items.push(TextSceneItem {
                 text: text.clone(),
                 origin: content.origin,
-                max_width: Some(content.size.width),
+                max_width,
                 clip: node.geometry.effective_clip,
             });
         }

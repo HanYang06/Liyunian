@@ -920,7 +920,9 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
         catalog: &Arc<FontCatalog>,
         specs: &[(crate::typography::Text, Option<f64>)],
     ) -> RecordedShaper {
-        let app_scale = f64::from(self.ui_scale.app_scale(window.scale_factor()));
+        // 与 `RenderContext::app_scale` 同一 f64 口径：录制快照的簇宽度与绘制重排必须逐位一致，
+        // 否则自然宽文本叶在绘制时会因舍入差越过自身宽度而把末字折到下一行。
+        let app_scale = self.ui_scale.app_scale_f64(window.scale_factor());
         let trace: Rc<RefCell<Vec<ShapeTrace>>> = Rc::new(RefCell::new(Vec::new()));
         {
             let mut shaper =
@@ -1403,7 +1405,8 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
         texts: &[crate::typography::Text],
         catalog: &Arc<FontCatalog>,
     ) -> Result<crate::layout::TextLeafFactory, UiError> {
-        let app_scale = f64::from(self.ui_scale.app_scale(window.scale_factor()));
+        // 与 `RenderContext::app_scale` 同一 f64 口径（见 `record_shaper` 的说明）。
+        let app_scale = self.ui_scale.app_scale_f64(window.scale_factor());
         let trace: Rc<RefCell<Vec<ShapeTrace>>> = Rc::new(RefCell::new(Vec::new()));
         {
             let mut shaper =
