@@ -5,7 +5,7 @@
 | 样例 | 模块 | 验证 |
 | --- | --- | --- |
 | 邮箱式多栏 + 虚拟列表 | `samples::mail` | 滚动、选中、键盘、浮层 |
-| 工作区三栏与面板 | `samples::workspace` | SplitPane、Adaptive、主题 |
+| 工作区三栏与面板 | `samples::workspace` | SplitPane/Adaptive 三栏、面板切换（ListRow/Tabs）、ScrollArea/Button/IconButton、四主题与 100–200% 缩放 |
 | 设置/表单页 | `samples::form` | 输入、校验、加载与提交（已交付：TextField/TextArea/Select/RadioGroup/Checkbox/Switch/Button + 错误/加载/Toast；真实窗口 `tests/form.rs`） |
 | 删除确认模态流 | `samples::confirm` | 焦点陷阱、归还与危险操作 |
 | 大文本与中文编辑 | `samples::editor` | IME、排版与缩放 |
@@ -36,3 +36,20 @@
 
 **限制（与 `docs/notes/2026-12-27-sample-editor.md` 一致）：** 真实微软拼音的组字 preedit、候选窗口定位、退格删拼音、Esc 取消与失焦人工门禁未做（自动化覆盖 `apply_ime` 的 Commit 路径与 UI 文本输入接线；`apply_ime` 的 Start/Update/Cancel/Blur 由 `gelv/ui` 的 CPU 单测与 `text_wiring_window` 覆盖）；AutoGrow 超过 14 行的输入内容由内容盒裁剪（内部滚动未接，样例用外层 `ScrollArea` 滚动页面）；只读预览超过 12 行同样裁剪；播放真实窗口测试受资源治理约束（单次串行运行，由 lead 统一验证复跑）。
 
+## workspace 样例（`samples::workspace`，task-81）
+
+- **模块 API**：`WorkspaceState`（面板、选中邮件、完成标记、两个 `SplitState` 分隔句柄、`ScrollState`、事件日志）、`WorkspacePanel::{Inbox, Reminders, Todos}`、`WorkspaceMsg`、`WorkspaceEvent`、`update(state, message)`、`view(state) -> Element<WorkspaceMsg>`、`workspace_adaptive(state) -> Adaptive<WorkspaceMsg>`（三方案齐全，可放进给定宽度的容器验证 Compact/Medium）。只使用 `gelv_components` 的公开组件/原语与 `gelv_ui` 的重导出；不新增节点、不碰 GPUI 类型、不用裸样式。
+- **布局**：`Adaptive` 按可用内联宽度与主题断点（<640dp Compact / 640–1024dp Medium / ≥1024dp Expanded）只挂载选中方案：Compact = 单栏顶部 `Tabs`（收件箱/提醒/待办，只挂载选中标签面板）；Medium = `SplitPane` 两栏（`ListRow` 导航 + 面板内容）；Expanded = `SplitPane` 嵌套三栏（+ 详情栏；两条分隔条带名称、可拖拽/键盘调整/双击复位，`on_resize`/`on_reset` 消息进入事件日志）。
+- **内容组合**：收件箱 `ScrollArea` + 10 个邮件 `ListRow`（leading 头像色块、description 发件人+摘要、meta 时间、selected、on_press 选中）；详情栏 `Surface::raised`（头像/发件人/`Badge` 已完成或待处理/标题/`Divider`/正文段落/`Button` 回复·转发/`IconButton` 标记完成）；提醒面板静态 `ListRow`（无 on_press 的静态行）；待办面板 `Surface::raised` 卡片 + `Button`（新建待办）+ `IconButton`（搜索待办）；导航栏 `Surface::flat` + `ListRow`（selected 由父层传入）+ 重置分栏 `Button`。
+- **交互与状态**：点击导航/邮件/动作/标签 → `WorkspaceMsg` → `update` 改父层状态与事件日志；分隔比例句柄由父层持有后传入视图；完成标记随选中邮件切换而复位。
+- **测试与验收证据**（三个真实窗口测试二进制各启动一次 GPUI 应用；按顺序单次运行）：
+  - `cargo test -p gelv-samples --test workspace`（Light + 有效 UiScale 1.0，视口 1600dp → Expanded）：初始语义/几何：导航 `ListItem` 收件箱 selected=true、提醒 selected=false、待办存在；`Separator`「调整导航栏宽度」「调整详情栏宽度」；`Text`（`Text::title`）「收件箱」「周报与下周计划」；三栏横向顺序 导航行 < 导航分隔条 ≤ 主标题 < 详情分隔条 ≤ 详情标题且详情 x > 700dp；`Button` 回复/转发/标记完成存在；回复按钮内取样像素 = Light `accent.default`（容差 3）、按钮高度 20–40 物理像素。点击导航「提醒」→ `panel == Reminders`、日志 `[Panel(Reminders)]`、画面变化、`Text`「团队站会」「周报截止」存在、邮件 `ListItem` 不挂载、提醒导航 selected=true；点击「待办」→ `Text`「今日待办」、静态行标题 `Text`「复核组件守卫」、`Button`「新建待办」「搜索待办」存在，点击分别记录 `NewTodo`/`Refresh`。回「收件箱」→ 点击邮件行「发布检查清单」→ `selected_mail == 2`、日志 `SelectMail(2)`、画面变化、详情 `Text`「发布检查清单」、该行 selected=true；点击「回复」→日志含 `Reply`；点击「标记完成」→ `done == true`、日志末项 `ToggleDone`、`Text`「已完成」、按钮名变「取消完成」且「标记完成」消失。滚动收件箱（在首封邮件中心 scroll dy=200dp）→ `inbox_scroll.offset().y > 0`、画面变化。四主题（`ThemeProfile::ALL`）× 有效缩放 [1.0, 1.25, 1.5, 2.0]：`view`、`workspace_adaptive`、三面板视图各自 `validate()` 通过（纯 CPU）。
+  - `cargo test -p gelv-samples --test workspace_scale`（Dark + 有效 UiScale 2.0，800dp → Medium）：`geometry.ui_scale() == 2.0`；导航 `ListItem` 收件箱 selected、导航在内容左侧、主标题 x 在 340–560 物理像素、导航分隔条 x 在 300–420（22%×800dp×2≈352px）；无详情分隔条、无回复/转发按钮；截图宽 1600 物理像素；点击「待办」导航（坐标 = 语义 bounds 物理像素 ÷ 2）→ `panel == Todos`、日志 `[Panel(Todos)]`、画面变化；`Button`「新建待办」高度 ≈56 物理像素（Sm 28dp×2）、表面取样像素 = Dark `accent.default`（容差 3）；点击「新建待办」→日志末项 `NewTodo`。
+  - `cargo test -p gelv-samples --test workspace_compact`（Light + 有效 UiScale 3.0 测试专用缩放，可用宽约 533dp、高约 333dp → Compact）：无导航 `ListItem`、无两条分隔条、无回复/转发按钮；`TabList`「工作区面板」存在，`Tab` 收件箱 selected=true、提醒 selected=false、待办存在；选中收件箱面板的 `Text`「收件箱」与邮件 `ListItem` 挂载，标签条在面板标题上方；点击「提醒」标签 → `panel == Reminders`、日志 `[Panel(Reminders)]`、画面变化、`Tab` 提醒 selected=true、收件箱 selected=false、`Text`「团队站会」「提醒」存在、邮件 `ListItem` 不挂载（只挂选中标签面板）；点击「待办」标签 → `Text`「今日待办」、`Button`「新建待办」「搜索待办」存在（3.0 缩放下视口只有 ~333dp 高，底部动作行溢出到视口外、语义存在但无 bounds，不在此测试点击）；点击面板头 `Button`「刷新」→ 日志末项 `Refresh`、仍选中待办标签。
+  - 基本检查：`cargo fmt --all -- --check`、`cargo check -j 4 -p gelv-samples --all-targets --locked` 通过；无根 Cargo/lock 改动。
+- **限制与说明**：
+  - Compact 真实窗口用 UiScale 3.0（`UiScale::new` 只拒绝非正/非有限值，允许测试显式指定；3.0 不是产品缩放档）：系统窗口逻辑视口固定 1280×800，有效缩放 100–200% 对应可用宽 1600–800dp，只落 Expanded/Medium；Compact（<640dp）需 >2.5 的缩放，故单列 `tests/workspace_compact.rs` 以 3.0 覆盖（约 533×333dp，视口较矮，待办卡片底部动作行会溢出到视口外，故 Compact 只点击标签与面板头按钮）。`workspace_adaptive` 暴露三方案齐全的自适应节点供静态校验/嵌入方使用。
+  - 四主题覆盖：真实窗口为 Light@1.0（Expanded）、Dark@2.0（Medium）、Light@3.0（Compact）；四主题 × 四缩放（100–200%）的视图/自适应/三面板静态 `validate` 在 `tests/workspace.rs` 纯 CPU 完成（主题准备 + `validate()`）；未做 16 个真实窗口会话的四主题像素矩阵（资源治理要求避免真实窗口批量测试；主题对比度/角色解析已有 `gelv/ui`/`gelv/theme` 既有测试）。
+  - 语义角色约定：`ListRow` 有 `on_press` 为 `ListItem`（名称=标题、selected），静态行标题为 `Text`；`Tabs` 为 `TabList`/`Tab`；分隔条为 `Separator`（名称来自 `divider_name`）；`Button`/`IconButton` 为 `Button`；`Badge` 文案与 `Text::title` 均为 `Text` 角色（`Text::heading` 才是 `Heading`）。组件语义角色调整时需同步更新样例测试。
+  - 样例不引入浮层、虚拟列表或远程内容（分别由 confirm / mail / editor 样例或后续任务覆盖）；`IconName` 只取闭集 14 个中的 Search/Info/Check/Warning/Success/Plus（无星标/日历专用图标，面板图标为近似语义）。
+  - 真实窗口测试会启动 GPUI 应用（约 8–30s 各二进制）；按单次、顺序运行；并发负载下可能受时序影响（与既有真实窗口测试同性质）。详见 [docs/notes/2026-12-27-m6-sample-workspace.md](../../docs/notes/2026-12-27-m6-sample-workspace.md)。
