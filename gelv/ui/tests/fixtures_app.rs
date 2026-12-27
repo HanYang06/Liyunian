@@ -1,7 +1,6 @@
-//! M4 真实窗口样例（Box 根）：ViewSession 驱动一个最小计数器面板（根背景随消息变化），
-//! 验证初始画面与 Box 路径几何、后台线程/本线程 sender 投递、update 重建、截图变化与脚本无副作用。
-//! 当前运行时只挂载 Box/Text/布局原语；交互/滚动/浮层节点的 CPU 样例见 fixtures_surface.rs。
-//! 一个测试二进制只启动一次 GPUI 应用。
+//! M4 真实窗口样例（布局 + 交互）：ViewSession 驱动一个 HStack/VStack/Text/Pressable 计数器表单；
+//! 按几何中心悬停/按下/释放/点击按钮 → update → 重建 → 状态/画面变化；Tab 焦点环与 Enter 激活；
+//! disabled 不激活；后台线程 sender 与布局/交互身份路径几何。一个测试二进制只启动一次 GPUI 应用。
 
 #![allow(
     clippy::assert_is_empty,
@@ -18,9 +17,14 @@ use std::time::Duration;
 
 use gelv_theme::ThemeProfile;
 use gelv_token::{Color, Token};
+use gelv_ui::box_model::FillWeight;
 use gelv_ui::motion::ReducedMotion;
+use gelv_ui::semantics::Role;
 use gelv_ui::testing::{self, CapturedImage, ViewNodeKind, ViewSession};
-use gelv_ui::{Box, Element, ManualClock, MessageSender, SizeRule, Theme, UiScale, tokens};
+use gelv_ui::{
+    Box, CrossAxis, Element, HStack, InteractionState, MainAxis, ManualClock, MessageSender,
+    Pressable, SizeRule, Text, TextTone, Theme, UiScale, VStack, tokens,
+};
 
 fn theme() -> Theme {
     testing::repository_theme(ThemeProfile::Light).expect("仓库真实主题必须能准备")
@@ -32,11 +36,14 @@ fn rgb_of(theme: &Theme, token: Token<Color>) -> [u8; 3] {
     [channel(color.r()), channel(color.g()), channel(color.b())]
 }
 
-fn pixel_rgb(image: &CapturedImage, x: u32, y: u32) -> [u8; 3] {
-    let pixel = image.pixel(x, y).expect("像素坐标落在图像内");
-    [pixel[0], pixel[1], pixel[2]]
+fn pixel(image: &CapturedImage, x_dp: f64, y_dp: f64) -> [u8; 3] {
+    let x = x_dp.round().max(0.0) as u32;
+    let y = y_dp.round().max(0.0) as u32;
+    let value = image.pixel(x, y).expect("像素坐标落在图像内");
+    [value[0], value[1], value[2]]
 }
 
+#[track_caller]
 fn approx(actual: f64, expected: f64) {
     assert!(
         (actual - expected).abs() < 1e-6,
@@ -47,40 +54,14 @@ fn approx(actual: f64, expected: f64) {
 #[derive(Clone, Default)]
 struct State {
     count: u32,
+    blocked: u32,
     log: Vec<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Msg {
     Inc,
-}
-
-/// 最小应用：根盒铺满视口（padding 4dp、clip），根背景随计数变化；两个子盒用于路径几何断言。
-fn view(state: &State) -> Element<Msg> {
-    let background = match state.count {
-        0 => tokens::BG_CANVAS,
-        1 => tokens::DANGER_DEFAULT,
-        _ => tokens::SUCCESS_DEFAULT,
-    };
-    let scene = Box::new()
-        .background(background)
-        .padding(tokens::SPACE_2)
-        .clip(true)
-        .child(
-            Box::new()
-                .offset(tokens::SPACE_5, tokens::SPACE_5)
-                .width(SizeRule::fixed(tokens::SPACE_9))
-                .height(SizeRule::fixed(tokens::SPACE_9))
-                .background(tokens::BG_SURFACE),
-        )
-        .child(
-            Box::new()
-                .offset(tokens::SPACE_10, tokens::SPACE_5)
-                .width(SizeRule::fixed(tokens::SPACE_7))
-                .height(SizeRule::fixed(tokens::SPACE_7))
-                .background(tokens::BG_SUBTLE),
-        );
-    Element::from(scene)
+    Blocked,
 }
 
 fn update(state: &mut State, message: Msg, _sender: &MessageSender<Msg>) {
@@ -89,21 +70,113 @@ fn update(state: &mut State, message: Msg, _sender: &MessageSender<Msg>) {
             state.count += 1;
             state.log.push(state.count);
         }
+        Msg::Blocked => {
+            state.blocked += 1;
+            state.log.push(99);
+        }
     }
 }
 
+/// 计数器表单：VStack[标题, 计数正文, HStack(占位, 保存 Pressable, 禁用 Pressable, 提示 Text)]。
+/// 保存按钮内容 HStack 的指示点按 InteractionState 选语义色（静止 ACCENT_DEFAULT / 悬停 ACCENT_HOVER /
+/// 按下 DANGER_PRESSED），标签 Text 在按钮内容内。
+fn view(state: &State) -> Element<Msg> {
+    let save: Element<Msg> = Pressable::<Msg>::new(|interaction: InteractionState| {
+        let indicator = if interaction.pressed() {
+            tokens::DANGER_PRESSED
+        } else if interaction.hovered() {
+            tokens::ACCENT_HOVER
+        } else {
+            tokens::ACCENT_DEFAULT
+        };
+        Element::from(
+            HStack::new()
+                .gap(tokens::SPACE_2)
+                .justify(MainAxis::Center)
+                .align(CrossAxis::Center)
+                .width(SizeRule::fixed(tokens::SPACE_10))
+                .height(SizeRule::fixed(tokens::SPACE_8))
+                .child(
+                    Box::new()
+                        .width(SizeRule::fixed(tokens::SPACE_3))
+                        .height(SizeRule::fixed(tokens::SPACE_3))
+                        .radius(tokens::RADIUS_FULL)
+                        .background(indicator),
+                )
+                .child(Text::label("保存").tone(TextTone::OnAccent)),
+        )
+    })
+    .role(Role::Button)
+    .name("保存")
+    .focus_radius(tokens::RADIUS_3)
+    .on_press(Msg::Inc)
+    .into();
+    let disabled_button: Element<Msg> = Pressable::<Msg>::new(|interaction: InteractionState| {
+        let indicator = if interaction.disabled() {
+            tokens::BG_DISABLED
+        } else {
+            tokens::DANGER_DEFAULT
+        };
+        Element::from(
+            HStack::new()
+                .gap(tokens::SPACE_2)
+                .justify(MainAxis::Center)
+                .align(CrossAxis::Center)
+                .width(SizeRule::fixed(tokens::SPACE_10))
+                .height(SizeRule::fixed(tokens::SPACE_8))
+                .child(
+                    Box::new()
+                        .width(SizeRule::fixed(tokens::SPACE_3))
+                        .height(SizeRule::fixed(tokens::SPACE_3))
+                        .radius(tokens::RADIUS_FULL)
+                        .background(indicator),
+                )
+                .child(Text::label("已禁用").tone(TextTone::Disabled)),
+        )
+    })
+    .role(Role::Button)
+    .name("已禁用")
+    .disabled(true)
+    .on_press(Msg::Blocked)
+    .into();
+    let row: Element<Msg> = HStack::new()
+        .gap(tokens::SPACE_3)
+        .width(SizeRule::fill(FillWeight::ONE))
+        .child(
+            Box::new()
+                .width(SizeRule::fixed(tokens::SPACE_10))
+                .height(SizeRule::fixed(tokens::SPACE_8)),
+        )
+        .child(save)
+        .child(disabled_button)
+        .child(Text::caption("Tab 聚焦，Enter 激活").tone(TextTone::Muted))
+        .into();
+    VStack::new()
+        .gap(tokens::SPACE_3)
+        .width(SizeRule::fill(FillWeight::ONE))
+        .height(SizeRule::fill(FillWeight::ONE))
+        .child(Text::title("验收表单"))
+        .child(Text::body(format!(
+            "计数：{}（禁用触发：{}）",
+            state.count, state.blocked
+        )))
+        .child(row)
+        .into()
+}
+
 #[test]
-fn fixtures_app_box_root_view_session_counter_smoke() {
+fn fixtures_app_form_click_keyboard_focus_ring_and_geometry_smoke() {
     let light = theme();
-    let canvas = rgb_of(&light, tokens::BG_CANVAS);
-    let danger = rgb_of(&light, tokens::DANGER_DEFAULT);
-    let success = rgb_of(&light, tokens::SUCCESS_DEFAULT);
+    let ring = rgb_of(&light, tokens::FOCUS_RING);
+    let ring_offset = rgb_of(&light, tokens::FOCUS_RINGOFFSET);
+    let accent = rgb_of(&light, tokens::ACCENT_DEFAULT);
+    let accent_hover = rgb_of(&light, tokens::ACCENT_HOVER);
+    let danger_pressed = rgb_of(&light, tokens::DANGER_PRESSED);
     let clock = Arc::new(ManualClock::new());
-    let ui_scale = UiScale::new(1.0).expect("有效缩放 1.0");
     let mut session = ViewSession::new(
-        light.clone(),
-        ui_scale,
-        ReducedMotion::Full,
+        light,
+        UiScale::ONE,
+        ReducedMotion::Reduced,
         Arc::clone(&clock),
         State::default(),
         view,
@@ -113,7 +186,8 @@ fn fixtures_app_box_root_view_session_counter_smoke() {
     assert_eq!(session.state().count, 0);
     assert!(session.state().log.is_empty());
 
-    // 初始画面：主题/缩放/视口与 Box 路径几何（/、/0、/1）。
+    // 初始画面与几何：布局根 VStack /，Text 叶 /0 /1，HStack /2；保存 Pressable /2/1（内容 /c），
+    // 禁用 Pressable /2/2（内容 /c），提示 Text /2/3；指示点 /2/1/c/0。
     let initial = session.capture().expect("初始捕获");
     assert_eq!(initial.geometry.profile(), "light");
     assert!((initial.geometry.ui_scale() - 1.0).abs() < 1e-6);
@@ -123,47 +197,70 @@ fn fixtures_app_box_root_view_session_counter_smoke() {
         initial.geometry.image_size(),
         (initial.image.width(), initial.image.height())
     );
-    assert!(initial.semantics.is_none(), "语义层未接入时语义快照为 None");
+    assert!(
+        initial.semantics.is_none(),
+        "语义快照接点待 runtime-uia；当前保持 None"
+    );
     assert!(initial.geometry.overlays().is_empty());
-    // 窗口逻辑视口按 capture 报告；根盒铺满的是有效 dp 视口（viewport_logical / app_scale）。
-    let viewport = initial.geometry.viewport_logical();
-    assert!(viewport.width > 0.0 && viewport.height > 0.0);
-    let system_scale = f64::from(initial.geometry.system_scale());
-    let app_scale = f64::from(initial.geometry.ui_scale()) / system_scale;
+    let geometry = &initial.geometry;
+    let paths: Vec<&str> = geometry
+        .nodes()
+        .iter()
+        .map(|node| node.path.as_str())
+        .collect();
+    assert_eq!(
+        paths,
+        vec![
+            "/", "/0", "/1", "/2", "/2/0", "/2/1", "/2/1/c", "/2/1/c/0", "/2/1/c/1", "/2/2",
+            "/2/2/c", "/2/2/c/0", "/2/2/c/1", "/2/3",
+        ]
+    );
+    let system_scale = f64::from(geometry.system_scale());
+    let app_scale = f64::from(geometry.ui_scale()) / system_scale;
+    let viewport = geometry.viewport_logical();
     let expected_width = viewport.width / app_scale;
     let expected_height = viewport.height / app_scale;
-    let nodes = initial.geometry.nodes();
-    assert_eq!(nodes.len(), 3, "根 + 两个子盒");
-    assert_eq!(nodes[0].path, "/");
-    assert_eq!(nodes[1].path, "/0");
-    assert_eq!(nodes[2].path, "/1");
-    let root = initial.geometry.node("/").expect("根几何");
+    let root = geometry.node("/").expect("根几何");
     approx(root.border_box.origin.x, 0.0);
     approx(root.border_box.size.width, expected_width);
     approx(root.border_box.size.height, expected_height);
-    approx(root.content_box.origin.x, 4.0);
-    approx(root.content_box.origin.y, 4.0);
     assert_eq!(root.kind, ViewNodeKind::Box);
-    let first_child = initial.geometry.node("/0").expect("子盒 /0");
-    approx(first_child.border_box.origin.x, 20.0);
-    approx(first_child.border_box.origin.y, 20.0);
-    approx(first_child.border_box.size.width, 64.0);
-    approx(first_child.border_box.size.height, 64.0);
-    let second_child = initial.geometry.node("/1").expect("子盒 /1");
-    approx(second_child.border_box.origin.x, 100.0);
-    approx(second_child.border_box.origin.y, 20.0);
-    approx(second_child.border_box.size.width, 32.0);
+    for path in ["/0", "/1", "/2/1/c/1", "/2/2/c/1", "/2/3"] {
+        assert_eq!(
+            geometry.node(path).expect("Text 节点").kind,
+            ViewNodeKind::Text,
+            "{path} 应为 Text 叶"
+        );
+    }
+    assert!(geometry.node("/0").expect("标题").has_baseline);
+    let save = geometry.node("/2/1").expect("保存 Pressable");
+    let save_content = geometry.node("/2/1/c").expect("保存内容");
     assert_eq!(
-        pixel_rgb(&initial.image, 600, 500),
-        canvas,
-        "初始根背景画布色"
+        save.border_box, save_content.border_box,
+        "交互父与内容根共几何"
     );
-    assert!(
-        initial
-            .geometry
-            .to_json_string()
-            .contains("\"path\": \"/0\""),
-        "几何 JSON 包含子盒路径"
+    approx(save.border_box.origin.x, 104.0);
+    approx(save.border_box.size.width, 96.0);
+    approx(save.border_box.size.height, 48.0);
+    let indicator = geometry.node("/2/1/c/0").expect("指示点").border_box;
+    approx(indicator.size.width, 8.0);
+    approx(indicator.size.height, 8.0);
+    let disabled = geometry.node("/2/2").expect("禁用 Pressable");
+    assert!(disabled.border_box.origin.x > save.border_box.origin.x);
+    approx(disabled.border_box.size.width, 96.0);
+    approx(disabled.border_box.size.height, 48.0);
+    let caption = geometry.node("/2/3").expect("提示 Text");
+    assert!(caption.border_box.origin.x > disabled.border_box.origin.x);
+
+    // 初始指示点颜色是静止语义色（ACCENT_DEFAULT）。
+    let ind_center = (
+        indicator.origin.x + indicator.size.width / 2.0,
+        indicator.origin.y + indicator.size.height / 2.0,
+    );
+    assert_eq!(
+        pixel(&initial.image, ind_center.0, ind_center.1),
+        accent,
+        "初始按钮指示点为强调色"
     );
 
     // 注入时钟推进：没有到期过渡/计时器，状态与画面不变。
@@ -178,80 +275,131 @@ fn fixtures_app_box_root_view_session_counter_smoke() {
         "无到期过渡时画面保持"
     );
 
-    // 后台线程经 sender 投递消息：下一次 capture 前 update→重建→绘制。
+    // 后台线程经 sender 投递消息：下一次 capture 前 update 重建，画面/状态变化。
     let sender = session.sender();
     std::thread::spawn(move || sender.send(Msg::Inc))
         .join()
         .expect("后台投递线程正常结束");
-    let after_first = session.capture().expect("消息后捕获");
+    let after_sender = session.capture().expect("后台消息后捕获");
     assert_eq!(session.state().count, 1);
     assert_eq!(session.state().log, vec![1]);
+    assert!(testing::diff_images(&initial.image, &after_sender.image).diff_pixels > 0);
     assert_eq!(
-        pixel_rgb(&after_first.image, 600, 500),
-        danger,
-        "第一次消息后根背景变危险色"
-    );
-    assert!(testing::diff_images(&initial.image, &after_first.image).diff_pixels > 0);
-    assert_eq!(
-        after_first.geometry.node("/").expect("根").border_box,
-        root.border_box,
-        "状态变化不改变根几何"
-    );
-    assert_eq!(
-        after_first.geometry.node("/0").expect("子盒 /0").border_box,
-        first_child.border_box,
-        "状态变化不改变子盒几何"
+        after_sender
+            .geometry
+            .node("/2/1")
+            .expect("保存 Pressable")
+            .border_box,
+        save.border_box
     );
 
-    // 本线程 sender 再投递一条：画面继续变化到成功色。
-    session.sender().send(Msg::Inc);
-    let after_second = session.capture().expect("第二次消息后捕获");
-    assert_eq!(session.state().count, 2);
+    // 悬停 → 按下 → 释放：指示点按 InteractionState 选 ACCENT_HOVER / DANGER_PRESSED / 回到悬停色；
+    // 释放激活一次 → update/rebuild；状态与画面变化。
+    let (sx, sy) = (
+        save.border_box.origin.x + save.border_box.size.width / 2.0,
+        save.border_box.origin.y + save.border_box.size.height / 2.0,
+    );
+    session
+        .run_script(&testing::InputScript::new().hover(sx, sy))
+        .expect("悬停脚本应成功");
+    let hovered = session.capture().expect("悬停捕获");
+    assert_eq!(
+        pixel(&hovered.image, ind_center.0, ind_center.1),
+        accent_hover,
+        "悬停时内容闭包改选 ACCENT_HOVER"
+    );
+    assert_eq!(session.state().count, 1, "悬停不激活");
+    session
+        .run_script(&testing::InputScript::new().pointer_down(sx, sy))
+        .expect("按下脚本应成功");
+    let pressed = session.capture().expect("按下捕获");
+    assert_eq!(
+        pixel(&pressed.image, ind_center.0, ind_center.1),
+        danger_pressed,
+        "按下时内容闭包改选 DANGER_PRESSED"
+    );
+    assert_eq!(session.state().count, 1, "按下不激活（释放才激活）");
+    session
+        .run_script(&testing::InputScript::new().pointer_up(sx, sy))
+        .expect("释放脚本应成功");
+    let released = session.capture().expect("释放捕获");
+    assert_eq!(session.state().count, 2, "释放激活一次 → update 生效");
     assert_eq!(session.state().log, vec![1, 2]);
     assert_eq!(
-        pixel_rgb(&after_second.image, 600, 500),
-        success,
-        "第二次消息后根背景变成功色"
+        pixel(&released.image, ind_center.0, ind_center.1),
+        accent_hover,
+        "释放后仍悬停：回到悬停色"
     );
-    assert!(testing::diff_images(&after_first.image, &after_second.image).diff_pixels > 0);
+    assert!(testing::diff_images(&after_sender.image, &released.image).diff_pixels > 0);
+    assert_eq!(
+        released
+            .geometry
+            .node("/2/1")
+            .expect("保存 Pressable")
+            .border_box,
+        save.border_box,
+        "状态变化不改变交互节点几何"
+    );
 
-    // 输入脚本：当前没有焦点/命中目标，按键/点击/移动/悬停/滚轮不改变应用状态与画面。
-    let script = testing::InputScript::new()
-        .key("tab")
-        .click(30.0, 30.0)
-        .move_to(40.0, 40.0)
-        .hover(50.0, 50.0)
-        .scroll(30.0, 30.0, -12.0);
-    let report = session.run_script(&script).expect("输入脚本应成功");
-    assert_eq!(report.steps.len(), 5);
-    let descriptions: Vec<&str> = report
-        .steps
-        .iter()
-        .map(|step| step.description.as_str())
-        .collect();
-    assert_eq!(
-        descriptions,
-        vec![
-            "key:tab",
-            "click@30.0,30.0",
-            "move_to@40.0,40.0",
-            "hover@50.0,50.0",
-            "scroll@30.0,30.0:-12.0",
-        ]
+    // 指针移到根空白区域（清掉悬停），再点击禁用按钮中心：disabled 不命中、不激活、不产生悬停/按下视觉。
+    let (dx, dy) = (
+        disabled.border_box.origin.x + disabled.border_box.size.width / 2.0,
+        disabled.border_box.origin.y + disabled.border_box.size.height / 2.0,
     );
-    assert!(report.steps[1].handled, "点击被分发");
-    assert!(report.steps[2].handled, "move_to 被分发");
-    assert!(report.steps[3].handled, "hover 被分发");
-    assert!(report.frames >= 1);
-    for step in &report.steps {
-        assert!(step.frames_after >= step.frames_before);
-    }
-    assert_eq!(session.state().count, 2);
+    let (bx, by) = (
+        root.border_box.origin.x + root.border_box.size.width / 2.0,
+        root.border_box.origin.y + root.border_box.size.height / 2.0,
+    );
+    session
+        .run_script(&testing::InputScript::new().move_to(bx, by))
+        .expect("移出脚本应成功");
+    let blank = session.capture().expect("空白区域捕获");
+    session
+        .run_script(&testing::InputScript::new().click(dx, dy))
+        .expect("禁用按钮点击脚本应成功");
+    assert_eq!(session.state().blocked, 0, "disabled 不激活");
     assert_eq!(session.state().log, vec![1, 2]);
-    let after_script = session.capture().expect("脚本后捕获");
+    let after_disabled = session.capture().expect("禁用按钮点击后捕获");
     assert_eq!(
-        testing::diff_images(&after_second.image, &after_script.image).diff_pixels,
+        testing::diff_images(&blank.image, &after_disabled.image).diff_pixels,
         0,
-        "无目标输入不改变画面"
+        "禁用按钮不产生悬停/按下/激活视觉"
     );
+
+    // 键盘：Tab 聚焦唯一启用的 Pressable（保存）；焦点环像素（外环 2dp + 间隔 2dp）；Enter 激活。
+    session
+        .run_script(&testing::InputScript::new().key("tab"))
+        .expect("Tab 脚本应成功");
+    let focused = session.capture().expect("焦点捕获");
+    let focus_rect = focused
+        .geometry
+        .node("/2/1")
+        .expect("保存 Pressable")
+        .border_box;
+    let cy = focus_rect.origin.y + focus_rect.size.height / 2.0;
+    assert_eq!(
+        pixel(&focused.image, focus_rect.origin.x - 3.0, cy),
+        ring,
+        "外环（左缘外 3dp）为焦点环色"
+    );
+    assert_eq!(
+        pixel(&focused.image, focus_rect.origin.x - 1.0, cy),
+        ring_offset,
+        "环与控件之间 2dp 间隔为 focus.ringoffset"
+    );
+    session
+        .run_script(&testing::InputScript::new().key("enter"))
+        .expect("Enter 脚本应成功");
+    assert_eq!(session.state().count, 3, "Enter 激活保存按钮");
+    assert_eq!(session.state().log, vec![1, 2, 3]);
+    assert_eq!(session.state().blocked, 0);
+
+    // 最终捕获：几何路径集合稳定、JSON 含交互内容身份路径。
+    let last = session.capture().expect("最终捕获");
+    assert_eq!(last.geometry.nodes().len(), initial.geometry.nodes().len());
+    assert_eq!(
+        last.geometry.node("/2/2/c/1").expect("禁用标签").border_box,
+        geometry.node("/2/2/c/1").expect("禁用标签").border_box
+    );
+    assert!(last.geometry.to_json_string().contains("\"/2/1/c/1\""));
 }

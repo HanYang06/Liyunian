@@ -572,12 +572,37 @@ pub(crate) struct FocusRingPaint {
     pub(crate) gap_dp: f64,
 }
 
+/// 测试扩展 `ViewGeometry` 读回的元素几何条目（crate 内）：元素身份路径、类别与当前帧 laid 路径。
+///
+/// `path` 采用运行时身份路径（根 `/`；布局/Box 子项 `/0`、`/0/1`；`Pressable`/`FocusScope` 内容下降
+/// `/c`；`SplitPane` 的合成视觉分隔条为 `<split-key>#divider`，与运行时身份表中分隔条的键一致）。
+/// `laid_path` 是经 Adaptive 选中方案改写后的 laid 子树索引路径；捕获层用它取 `LaidOutBox` 的最终几何。
+#[derive(Clone, Debug)]
+pub(crate) struct GeometryNode {
+    pub(crate) path: String,
+    pub(crate) kind: GeometryNodeKind,
+    pub(crate) laid_path: Vec<usize>,
+}
+
+/// `ViewGeometry` 读回的节点类别（捕获层映射到公开 `testing::ViewNodeKind`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GeometryNodeKind {
+    /// Box 与布局/交互原语（语义包装透明，归入被包装元素）。
+    Box,
+    /// `Text` 原语叶（排版测量出的盒、基线与裁剪）。
+    Text,
+    /// `SplitPane` 的合成视觉分隔条（非元素子项）。
+    Divider,
+}
+
 /// 一帧的挂载结果：布局树、状态层/焦点环叠画、文本项与命中映射（platform 无关，适配层只读它绘制）。
 pub(crate) struct FrameScene {
     pub(crate) laid: LaidOutBox,
     pub(crate) overlays: Vec<StateOverlay>,
     pub(crate) focus_ring: Option<FocusRingPaint>,
     pub(crate) text_items: Vec<TextSceneItem>,
+    /// 按元素身份路径排列的几何索引（`ViewGeometry` 读回；只含当前帧挂载/选中的节点）。
+    pub(crate) geometry: Vec<GeometryNode>,
     /// laid 路径 → 交互目标（只含活动的 `Pressable`；分隔条按 `divider_hit` 优先命中）。
     hit_targets: HashMap<Vec<usize>, PointerTargetId>,
     splits: Vec<SplitRuntime>,
@@ -1295,6 +1320,163 @@ pub(crate) struct RuntimeCore<S: 'static, M: Clone + 'static> {
     key_pressed: Option<FocusId>,
 }
 
+/// 收集当前帧的元素几何索引（按元素身份路径先序；只含已挂载/选中节点）。
+fn collect_geometry_nodes<M: Clone + 'static>(
+    current: &Element<M>,
+    mount: &MountState<M>,
+    splits: &[SplitRuntime],
+) -> Vec<GeometryNode> {
+    let mut nodes = Vec::new();
+    let mut access = Vec::new();
+    let mut box_path = Vec::new();
+    geometry_element(
+        current,
+        &mut access,
+        &mut box_path,
+        mount,
+        &mount.adaptives,
+        splits,
+        &mut nodes,
+    );
+    nodes
+}
+
+/// 记录一个已挂载元素的几何条目；Adaptive 未选方案经 `translate_path` 返回 `None` 而自然略过。
+fn geometry_push(
+    access: &[LowerStep],
+    box_path: &[usize],
+    kind: GeometryNodeKind,
+    adaptives: &[AdaptiveRecord],
+    nodes: &mut Vec<GeometryNode>,
+) {
+    let Some(laid_path) = translate_path(box_path, adaptives) else {
+        return;
+    };
+    nodes.push(GeometryNode {
+        path: access_key(access),
+        kind,
+        laid_path,
+    });
+}
+
+/// 按元素身份路径遍历元素树，产出与 lowering 顺序一致的几何索引。
+///
+/// `SemanticWrapper` 透明（不产生步骤/不覆盖被包装元素）；`Pressable`/`FocusScope` 内容以 `Content`
+/// 步骤下降并共用同一 Box 槽位；`Adaptive` 只进入选中方案（与运行时挂载/命中一致）；`SplitPane` 额外
+/// 产出合成视觉分隔条（laid 子项 2）。`Box` 子项没有 `Element` 表示，按 Box 树子项序号继续。
+#[allow(clippy::too_many_arguments)]
+fn geometry_element<M: Clone + 'static>(
+    element: &Element<M>,
+    access: &mut Vec<LowerStep>,
+    box_path: &mut Vec<usize>,
+    mount: &MountState<M>,
+    adaptives: &[AdaptiveRecord],
+    splits: &[SplitRuntime],
+    nodes: &mut Vec<GeometryNode>,
+) {
+    match element.node().kind() {
+        "semantic" => {
+            if let Some(inner) = element.node().children().first() {
+                geometry_element(inner, access, box_path, mount, adaptives, splits, nodes);
+            }
+        }
+        "focus_scope" => {
+            geometry_push(access, box_path, GeometryNodeKind::Box, adaptives, nodes);
+            if let Some(content) = element.node().children().first() {
+                access.push(LowerStep::Content);
+                geometry_element(content, access, box_path, mount, adaptives, splits, nodes);
+                access.pop();
+            }
+        }
+        "pressable" => {
+            geometry_push(access, box_path, GeometryNodeKind::Box, adaptives, nodes);
+            let key = access_key(access);
+            if let Some(content) = mount
+                .targets
+                .get(&key)
+                .and_then(|entry| entry.content.as_ref())
+            {
+                access.push(LowerStep::Content);
+                geometry_element(content, access, box_path, mount, adaptives, splits, nodes);
+                access.pop();
+            }
+        }
+        "box" => {
+            geometry_push(access, box_path, GeometryNodeKind::Box, adaptives, nodes);
+            if let Some(scene) = element.as_box() {
+                geometry_box_tree(scene, access, box_path, adaptives, nodes);
+            }
+        }
+        "text" => geometry_push(access, box_path, GeometryNodeKind::Text, adaptives, nodes),
+        "adaptive" => {
+            geometry_push(access, box_path, GeometryNodeKind::Box, adaptives, nodes);
+            let selected = adaptives
+                .iter()
+                .find(|record| record.box_path == *box_path)
+                .and_then(|record| record.selected_position);
+            if let Some(position) = selected
+                && let Some(child) = element.node().children().get(position)
+            {
+                access.push(LowerStep::Child(position));
+                box_path.push(position);
+                geometry_element(child, access, box_path, mount, adaptives, splits, nodes);
+                box_path.pop();
+                access.pop();
+            }
+        }
+        "split" => {
+            geometry_push(access, box_path, GeometryNodeKind::Box, adaptives, nodes);
+            for (index, child) in element.node().children().iter().enumerate() {
+                access.push(LowerStep::Child(index));
+                box_path.push(index);
+                geometry_element(child, access, box_path, mount, adaptives, splits, nodes);
+                box_path.pop();
+                access.pop();
+            }
+            if splits
+                .iter()
+                .any(|split| split.access.as_slice() == access.as_slice())
+                && let Some(mut divider_path) = translate_path(box_path, adaptives)
+            {
+                divider_path.push(2);
+                nodes.push(GeometryNode {
+                    path: format!("{}#divider", access_key(access)),
+                    kind: GeometryNodeKind::Divider,
+                    laid_path: divider_path,
+                });
+            }
+        }
+        _ => {
+            geometry_push(access, box_path, GeometryNodeKind::Box, adaptives, nodes);
+            for (index, child) in element.node().children().iter().enumerate() {
+                access.push(LowerStep::Child(index));
+                box_path.push(index);
+                geometry_element(child, access, box_path, mount, adaptives, splits, nodes);
+                box_path.pop();
+                access.pop();
+            }
+        }
+    }
+}
+
+/// `Box` 子项树：子项不是 `Element`，按声明顺序追加 `Child(index)`/子项序号（与既有 `/0`、`/0/0` 路径一致）。
+fn geometry_box_tree(
+    scene: &GelvBox,
+    access: &mut Vec<LowerStep>,
+    box_path: &mut Vec<usize>,
+    adaptives: &[AdaptiveRecord],
+    nodes: &mut Vec<GeometryNode>,
+) {
+    for (index, child) in scene.children.iter().enumerate() {
+        access.push(LowerStep::Child(index));
+        box_path.push(index);
+        geometry_push(access, box_path, GeometryNodeKind::Box, adaptives, nodes);
+        geometry_box_tree(child, access, box_path, adaptives, nodes);
+        box_path.pop();
+        access.pop();
+    }
+}
+
 impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     /// 由宿主拆分出的输入建立运行时核心（`initial` 已在开窗前校验并检查可挂载）。
     pub(crate) fn new(parts: ViewHostParts<S, M>) -> Self {
@@ -1411,7 +1593,8 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         self.scene.as_ref()
     }
 
-    /// 当前布局树的克隆（测试扩展 `ViewGeometry` 读回用）。
+    /// 当前布局树的克隆（兼容保留；测试扩展 `ViewGeometry` 现使用 `frame_geometry_clone`）。
+    #[allow(dead_code)]
     pub(crate) fn frame_laid_clone(&self) -> Option<LaidOutBox> {
         self.scene.as_ref().map(|scene| scene.laid.clone())
     }
@@ -1424,6 +1607,13 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         self.scene = None;
         self.live_texts.clear();
         self.mount.semantic_records.clear();
+    }
+
+    /// 当前帧的布局树与元素几何索引克隆（测试扩展 `ViewGeometry` 读回用；同一帧原子快照）。
+    pub(crate) fn frame_geometry_clone(&self) -> Option<(LaidOutBox, Vec<GeometryNode>)> {
+        self.scene
+            .as_ref()
+            .map(|scene| (scene.laid.clone(), scene.geometry.clone()))
     }
 
     /// 最近一帧挂载导出的语义记录（供 `m4-uia` 与单元测试读回）。
@@ -2071,11 +2261,15 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 clip: node.geometry.effective_clip,
             });
         }
+        let geometry = self.current.as_ref().map_or_else(Vec::new, |current| {
+            collect_geometry_nodes(current, &self.mount, &splits)
+        });
         FrameScene {
             laid,
             overlays,
             focus_ring,
             text_items,
+            geometry,
             hit_targets,
             splits,
         }

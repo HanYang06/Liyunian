@@ -1464,24 +1464,40 @@ pub fn run_view_script<S: 'static, M: Clone + Send + 'static>(
 }
 // ===== ViewSession / ViewGeometry / ViewCapture（真实窗口 + 运行时最小闭环） =====
 
-/// 视图元素几何节点的类别（当前最小运行时支持 Box 与 Text 根；后续节点随运行时接入扩展）。
+/// 视图元素几何节点的类别。
+///
+/// `Box` 覆盖 Box 元素以及布局/交互原语（HStack/VStack/Grid/Spacer/Adaptive/SplitPane、Pressable、
+/// FocusScope 与透明语义包装下的被包装元素）；`Text` 是排版文本叶或 Text 根；`Divider` 是 SplitPane
+/// 的合成视觉分隔条（非元素子项，但运行时为其登记独立身份）。枚举标 `#[non_exhaustive]`，后续节点类别
+/// （滚动/虚拟列表项等）接入时追加。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ViewNodeKind {
-    /// Box 节点（Box 根及其子 Box 树）。
+    /// Box / 布局原语 / 交互原语节点（按元素身份路径报告最终盒几何）。
     Box,
-    /// 文本根节点（按排版尺寸与首行基线报告）。
+    /// 文本节点：Text 根（按排版尺寸与首行基线）或布局中的 Text 叶（按 lowering 后 laid 盒/基线/裁剪）。
     Text,
+    /// SplitPane 的合成视觉分隔条（`<split-key>#divider` 身份，另提供 div 的 border box 几何）。
+    Divider,
 }
 
 /// 一个视图元素的几何（逻辑 dp）：路径身份、border/padding/content box、基线、裁剪与溢出。
 ///
-/// 路径约定：根为 "/"，第 i 个子 Box 为 "/i"（嵌套为 "/0/2"）；列表项稳定 key 的段在虚拟列表
-/// 节点接入后扩展。Text 根的 border/padding/content box 取 TextLayout.size，baseline 为首行基线
-///（没有首行时回退到排版框底边）；其 clip_rect/effective_clip 目前为 None。
+/// 路径约定与运行时元素身份一致（根为 "/"）：
+/// - 布局/Box 子项按声明顺序追加 "/index"（如 "/0"、"/0/2"）；
+/// - `Pressable`/`FocusScope` 的内容子树追加 "/c"（如 "/0/c"、"/0/c/1"）；语义包装
+///   `Element::semantic_id`/`semantic_scope` 等透明，不增加路径段（被包装元素占用同一路径）；
+/// - `Adaptive` 只报告选中方案的子树，路径使用该方案在 Adaptive 子项中的声明序号（未选方案不出现）；
+/// - `SplitPane` 两个窗格为 "/0"、"/1"，合成视觉分隔条为 `<SplitPane 路径>#divider`（如 "/2#divider"，
+///   与运行时身份表/语义记录中的分隔条键一致）；
+/// - 列表项稳定 key 段在虚拟列表运行时接入后扩展（当前未挂载）。
+///
+/// 节点按先序（根 → 子项声明顺序；交互节点的内容紧随其交互父节点）排列，同一路径唯一。Text 根按
+/// `TextLayout.size` 与首行基线报告；布局中的 Text 叶按 lowering 后的 laid 盒（内容框、基线、clip、
+/// overflow）报告；Box/布局/交互节点与分隔条按最终布局几何报告。
 #[derive(Clone, Debug, PartialEq)]
 pub struct ViewNodeGeometry {
-    /// 元素身份路径（根为 /，子项按声明顺序追加 /index）。
+    /// 元素身份路径（与运行时 FocusId/SemanticRecord 键一致；详见类型文档的路径约定）。
     pub path: String,
     /// 节点类别。
     pub kind: ViewNodeKind,
@@ -1512,6 +1528,7 @@ impl ViewNodeGeometry {
             "kind": match self.kind {
                 ViewNodeKind::Box => "box",
                 ViewNodeKind::Text => "text",
+                ViewNodeKind::Divider => "divider",
             },
             "border_box": view_rect_json(self.border_box),
             "padding_box": view_rect_json(self.padding_box),
@@ -1538,8 +1555,10 @@ pub struct ViewOverlayGeometry {
     pub rect: Rect,
 }
 
-/// 视图元素树几何报告：按元素身份路径报告 Box/Text 几何；与既有 Box 场景的 GeometryReport
-/// 完全独立，不改变其字段或 16 张基线。
+/// 视图元素树几何报告：按元素身份路径报告 Box/Text/Divider 几何（布局原语、交互子树与 Text 叶）；
+/// 与既有 Box 场景的 GeometryReport 完全独立，不改变其字段或 16 张基线。几何单位为逻辑 dp；
+/// 捕获图像为物理像素（`image_size`），物理像素与 dp 的换算沿用既有 `UiScale`/系统 DPI 口径。
+/// `overlays` 在浮层运行时接线前为空；语义快照由 `ViewCapture::semantics` 单独提供。
 #[derive(Clone, Debug, PartialEq)]
 pub struct ViewGeometry {
     pub(crate) profile: String,

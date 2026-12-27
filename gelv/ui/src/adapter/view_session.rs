@@ -1,10 +1,11 @@
 //! 视图会话（ViewSession）的真实窗口驱动：独立 UI 线程运行 ViewHost 最小闭环运行时，测试线程经通道
 //! 多次发脚本/推进时钟/截图并读回状态与几何（仅 test-support）。
 //!
-//! 这里不修改 runtime.rs / adapter/view.rs：复用 RuntimeCore、ViewRoot、MessageSender 唤醒泵与
-//! test_support 的真实输入派发/settle。ViewGeometry 在 capture 时从 RuntimeCore::current() 以同一
-//! RenderContext 重算（Box 根/子 Box 路径；Text 根复用 render_text_scene 取 TextLayout 尺寸与基线），
-//! 语义快照暂为 None（语义层接入后填）。
+//! 复用 RuntimeCore、ViewRoot、MessageSender 唤醒泵与 test_support 的真实输入派发/settle，不修改
+//! adapter/view.rs。ViewGeometry 在 capture 时：纯 Box 根用同一 RenderContext 重算 Box 树；Text 根复用
+//! render_text_scene 取 TextLayout 尺寸与基线；布局/交互等根读取运行时当前帧的元素几何索引
+//! （`RuntimeCore::frame_geometry_clone`：元素身份路径 + 已翻译 laid 路径），不在测试层重新 lowering。
+//! 语义快照接点：RuntimeCore 提供语义树读回后填 Some，当前保持 None（不构造假数据）。
 
 #![allow(
     clippy::type_complexity,
@@ -32,7 +33,7 @@ use crate::element::Element;
 use crate::geometry::{Point, Rect};
 use crate::metrics::UiScale;
 use crate::motion::ReducedMotion;
-use crate::runtime::{MessageSender, RuntimeCore, ViewHostParts};
+use crate::runtime::{GeometryNode, GeometryNodeKind, MessageSender, RuntimeCore, ViewHostParts};
 use crate::testing::{
     CapturedImage, InputScript, ViewCapture, ViewGeometry, ViewNodeGeometry, ViewNodeKind,
     ViewScriptReport, ViewStepReport,
@@ -514,7 +515,7 @@ fn capture_on_ui<S: Clone + Send + 'static, M: Clone + Send + 'static>(
                 .map_err(|error| UiError::new(format!("读取视图会话画面失败: {error:#}")))?;
             let system_scale = window.scale_factor();
             let viewport_logical = logical_size(window.viewport_size());
-            let (root_box, root_text, root_image, laid_from_core) = {
+            let (root_box, root_text, root_image, core_geometry) = {
                 let core_rc = core_slot
                     .borrow()
                     .as_ref()
@@ -527,18 +528,17 @@ fn capture_on_ui<S: Clone + Send + 'static, M: Clone + Send + 'static>(
                     current.and_then(|element| element.as_box().cloned()),
                     current.and_then(|element| element.as_text().cloned()),
                     root_image,
-                    // 交互/布局原语根（Pressable/FocusScope/布局原语）的当前帧布局树由运行时持有；
-                    // 本文件的测试扩展只读回它，不再自行 lowering。Image 根不参与布局帧（运行时已
-                    // 清掉上一帧场景），读回为空。
+                    // 布局/交互等根的当前帧布局树与元素几何索引由运行时持有（身份路径 + laid 路径）；
+                    // 测试扩展只读回它，不自行 lowering（交互内容闭包/Adaptive 选择只有运行时有）。
+                    // Image 根不参与布局帧（运行时已清掉上一帧场景），读回为空。
                     if root_image {
                         None
                     } else {
-                        borrowed.frame_laid_clone()
+                        borrowed.frame_geometry_clone()
                     },
                 )
             };
-            if root_box.is_none() && root_text.is_none() && laid_from_core.is_none() && !root_image
-            {
+            if root_box.is_none() && root_text.is_none() && core_geometry.is_none() && !root_image {
                 return Err(UiError::new("运行时没有当前挂载元素"));
             }
             // 图像根（独立节点）：允许截图；几何节点暂为空（Image 的 ViewNodeKind/几何属于测试扩展
@@ -584,9 +584,9 @@ fn capture_on_ui<S: Clone + Send + 'static, M: Clone + Send + 'static>(
                     effective_clip: None,
                     overflow: Overflow::default(),
                 });
-            } else if let Some(laid) = laid_from_core {
-                // 交互/布局原语根：读回运行时最后一帧的布局树（根 /，子项按 laid 子项索引）。
-                collect_view_geometry(&mut nodes, &laid, "/");
+            } else if let Some((laid, geometry)) = core_geometry {
+                // 布局原语/交互等根：按元素身份路径报告几何，laid 路径用于取最终布局盒。
+                collect_core_geometry(&mut nodes, &laid, &geometry);
             }
             let geometry = ViewGeometry {
                 profile: theme.profile().name().to_owned(),
@@ -595,15 +595,59 @@ fn capture_on_ui<S: Clone + Send + 'static, M: Clone + Send + 'static>(
                 viewport_logical,
                 image_size: (image.width(), image.height()),
                 nodes,
+                // 浮层位置接点：浮层运行时挂接（overlays B）后在此填充窗口内矩形。
                 overlays: Vec::new(),
             };
             Ok(ViewCapture {
                 image: CapturedImage::from_image(image),
                 geometry,
+                // 语义快照接点：runtime-uia 的语义树读回（RuntimeCore 快照）合入后在此填 Some；
+                // 当前只有 semantic_records()，不构造假快照，保持 None。
                 semantics: None,
             })
         })
         .map_err(|error| UiError::new(format!("捕获视图会话画面失败: {error:#}")))?
+}
+
+/// 按运行时元素几何索引收集 `ViewNodeGeometry`（先序；身份路径来自索引，几何取 laid 节点）。
+///
+/// 索引由运行时按 lowering/挂载顺序生成：布局原语与 Box/Text、Pressable/FocusScope（含 `/c` 内容）与
+/// 透明语义包装、Adaptive 只含选中方案、SplitPane 含合成分隔条（`<split-key>#divider`）。Text 叶的
+/// laid 节点由 `TextMeasure` 测量，其内容框/基线/裁剪与 runtime-layout 的文本绘制同一份几何。
+fn collect_core_geometry(
+    nodes: &mut Vec<ViewNodeGeometry>,
+    laid: &LaidOutBox,
+    geometry: &[GeometryNode],
+) {
+    for entry in geometry {
+        let Some(node) = laid_node_at(laid, &entry.laid_path) else {
+            continue;
+        };
+        nodes.push(ViewNodeGeometry {
+            path: entry.path.clone(),
+            kind: match entry.kind {
+                GeometryNodeKind::Box => ViewNodeKind::Box,
+                GeometryNodeKind::Text => ViewNodeKind::Text,
+                GeometryNodeKind::Divider => ViewNodeKind::Divider,
+            },
+            border_box: node.geometry.border_box,
+            padding_box: node.geometry.padding_box,
+            content_box: node.geometry.content_box,
+            baseline: node.geometry.baseline,
+            has_baseline: node.geometry.has_baseline,
+            clip_rect: node.geometry.clip_rect,
+            effective_clip: node.geometry.effective_clip,
+            overflow: node.geometry.overflow,
+        });
+    }
+}
+
+/// 按 laid 子项索引路径取排布后的盒（与运行时 `laid_node_at` 同一口径）。
+fn laid_node_at<'a>(mut node: &'a LaidOutBox, path: &[usize]) -> Option<&'a LaidOutBox> {
+    for &index in path {
+        node = node.children.get(index)?;
+    }
+    Some(node)
 }
 
 /// 收集 Box 树的 ViewGeometry 节点（先序；根 /，子项 /0、/0/1...）。
