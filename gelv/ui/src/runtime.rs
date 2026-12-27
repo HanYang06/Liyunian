@@ -46,6 +46,12 @@ use crate::layout::{
     SplitKey, SplitNode, TextLeafFactory,
 };
 use crate::motion::{ReducedMotion, TransitionTokens};
+use crate::overlays::{
+    DismissReason, ModalNode, OverlayKey, PopupNode, ToastHostNode, TooltipNode,
+};
+use crate::overlays_wiring::{
+    OverlayWiring, ToastHit, collect_overlay_anchors, overlay_placeholder_box, wrap_overlay_anchor,
+};
 use crate::runtime_scroll::{
     ScrollAreaFrame, ScrollBarLayer, ScrollMount, ScrollRuntime, sanitize_viewport,
     scroll_chain_for_area, scroll_placeholder,
@@ -372,6 +378,19 @@ pub(crate) struct ViewHostParts<S: 'static, M: Clone + 'static> {
     pub(crate) clock: Arc<dyn Clock + Send + Sync>,
     pub(crate) initial: Element<M>,
     pub(crate) sender: MessageSender<M>,
+}
+
+/// 指针按下经浮层接线后的路由结果（适配层据此决定是否继续基础树/目标路由）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OverlayPointerDown {
+    /// 没有浮层意图/遮挡：继续基础树目标命中与 PointerModel。
+    Free,
+    /// 被浮层外部点击/锚点切换/遮罩策略消费（唯一关闭消息已入队）。
+    Consumed,
+    /// 指针落在可接收输入的浮层（弹层内容/Toast 表面）上：已处理 Toast 按钮，不路由到基础树。
+    Overlay,
+    /// 模态遮罩拦截后台：不路由到基础树（后台 inert）。
+    Background,
 }
 
 /// 一帧内消息批处理的统计（测试读回与调试用；不进入公开 API）。
@@ -901,9 +920,26 @@ struct RuntimeHook<'a, M: Clone + 'static> {
     text_leaf: Option<TextLeafFactory>,
     pressable_stack: Vec<FocusId>,
     scope_stack: Vec<ScopeId>,
+    /// 基础 lowering 顺序的浮层声明键队列（与元素树路径规则一致，见 `base_overlay_keys`）。
+    overlay_keys: VecDeque<OverlayKey>,
+    /// 浮层声明键 → 触发者锚点观测槽（布局完成后由 `collect_overlay_anchors` 收集）。
+    overlay_anchors: BTreeMap<OverlayKey, Arc<Mutex<Option<Rect>>>>,
 }
 
 impl<M: Clone + 'static> RuntimeHook<'_, M> {
+    /// 进入浮层触发者子树：PopUp/Tooltip 的触发者占用浮层节点同一 Box 槽位，身份路径追加 `Content`。
+    fn lower_overlay_trigger(
+        &mut self,
+        trigger: &Element<M>,
+        box_path: &[usize],
+        access: &[LowerStep],
+    ) -> Result<GelvBox, UiError> {
+        let mut child_access = access.to_vec();
+        child_access.push(LowerStep::Content);
+        let text_leaf = self.text_leaf.clone();
+        layout::lower_element_at(trigger, text_leaf.as_ref(), box_path, &child_access, self)
+    }
+
     /// 进入交互节点内容子树：在同一 Box 槽位、身份路径追加 `Content` 后递归 lowering。
     fn lower_content(
         &mut self,
@@ -1086,6 +1122,26 @@ impl<M: Clone + 'static> LowerHook<M> for RuntimeHook<'_, M> {
                 None => None,
             };
             return Ok(Some(scroll_placeholder(node, content)));
+        }
+        // 浮层节点：Popup/Tooltip 降为其触发者（AnchorProbe 包装记录触发者窗口矩形）；Modal/ToastHost 降为
+        // 零尺寸出流占位（浮层内容由窗口级浮层宿主层单独测量/绘制，不参与基础布局）。
+        if let Some(node) = any.downcast_ref::<PopupNode<M>>() {
+            let key = self.overlay_keys.pop_front();
+            let child = self.lower_overlay_trigger(node.trigger(), box_path, access)?;
+            let wrapped = wrap_overlay_anchor(key, child, &mut self.overlay_anchors);
+            return Ok(Some(wrapped));
+        }
+        if let Some(node) = any.downcast_ref::<TooltipNode<M>>() {
+            let key = self.overlay_keys.pop_front();
+            let child = self.lower_overlay_trigger(node.trigger(), box_path, access)?;
+            let wrapped = wrap_overlay_anchor(key, child, &mut self.overlay_anchors);
+            return Ok(Some(wrapped));
+        }
+        if any.downcast_ref::<ModalNode<M>>().is_some()
+            || any.downcast_ref::<ToastHostNode<M>>().is_some()
+        {
+            let _ = self.overlay_keys.pop_front();
+            return Ok(Some(overlay_placeholder_box()));
         }
         Ok(None)
     }
@@ -1374,6 +1430,10 @@ pub(crate) struct RuntimeCore<S: 'static, M: Clone + 'static> {
     scroll_tokens: TransitionTokens,
     /// 正在拖动的滚动区域下标（指针捕获由滚动运行时持有：窗口内离开轨道/视口继续追踪）。
     scroll_drag: Option<usize>,
+    /// 窗口级浮层接线（声明收集→宿主/焦点/Toast/Tooltip/过渡；见 `overlays_wiring`）。
+    overlays: OverlayWiring<M>,
+    /// 最近一次布局记录的浮层触发者锚点（声明键 → 窗口坐标 dp）。
+    overlay_anchors: BTreeMap<OverlayKey, Rect>,
 }
 
 /// 收集当前帧的元素几何索引（按元素身份路径先序；只含已挂载/选中节点）。
@@ -1539,6 +1599,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         let theme = parts.theme.clone();
         let clock = Arc::clone(&parts.clock);
         let scroll_tokens = TransitionTokens::from_theme(&theme);
+        let overlays = OverlayWiring::new(&theme, Arc::clone(&clock), parts.reduced_motion);
         Self {
             state: Some(parts.state),
             view: parts.view,
@@ -1569,6 +1630,8 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             scroll_targets: Vec::new(),
             scroll_tokens,
             scroll_drag: None,
+            overlays,
+            overlay_anchors: BTreeMap::new(),
         }
     }
 
@@ -1599,6 +1662,33 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     #[allow(dead_code)] // 运行时接口：测试读回/后续子系统消费。
     pub(crate) fn reduced_motion(&self) -> ReducedMotion {
         self.reduced_motion
+    }
+
+    /// 浮层接线只读访问（测试与几何读回）。
+    #[allow(dead_code)]
+    pub(crate) fn overlays(&self) -> &OverlayWiring<M> {
+        &self.overlays
+    }
+
+    /// 浮层接线与焦点模型的联合可变访问（适配层做同步/tick/打开/关闭时用；两个字段互不重叠）。
+    pub(crate) fn overlays_and_focus(&mut self) -> (&mut OverlayWiring<M>, &mut FocusModel) {
+        (&mut self.overlays, &mut self.focus)
+    }
+
+    /// 取出当前根元素（一帧内适配层做浮层内容查找时需要临时移出；结束必须归还）。
+    pub(crate) fn take_current(&mut self) -> Option<Element<M>> {
+        self.current.take()
+    }
+
+    /// 归还当前根元素。
+    pub(crate) fn restore_current(&mut self, element: Element<M>) {
+        self.current = Some(element);
+    }
+
+    /// 最近一次布局记录的浮层锚点（声明键 → 窗口坐标 dp）。
+    #[must_use]
+    pub(crate) fn overlay_anchors(&self) -> &BTreeMap<OverlayKey, Rect> {
+        &self.overlay_anchors
     }
 
     /// 焦点模型只读访问（测试与后续焦点环绘制）。
@@ -1692,8 +1782,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         &self.mount.diagnostics
     }
 
-    /// 下一个截止时间：所有活动状态层过渡运行器 `next_deadline` 与滚动区域（滚动条淡出、程序化动画结束、
-    /// `on_scroll` 时间窗口）截止时间的较早者（绝对时刻/注入时钟 `Duration` 口径）；没有待办时为 `None`。
+    /// 下一个截止时间：所有活动状态层过渡运行器 `next_deadline`、滚动区域（滚动条淡出、程序化动画结束、
+    /// `on_scroll` 时间窗口）与浮层接线（浮层过渡/Tooltip 延迟/Toast 计时）截止时间的较早者（绝对时刻/注入
+    /// 时钟 `Duration` 口径）；没有待办时为 `None`。
     pub(crate) fn next_deadline(&self, now: Duration) -> Option<Duration> {
         let layers = self
             .mount
@@ -1708,11 +1799,14 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             self.reduced_motion,
             None,
         );
-        match (layers, scroll) {
+        let overlays = self.overlays.next_deadline();
+        let layers_scroll = match (layers, scroll) {
             (Some(a), Some(b)) => Some(a.min(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
+            (a, b) => a.or(b),
+        };
+        match (layers_scroll, overlays) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
         }
     }
 
@@ -1873,11 +1967,12 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         now: Duration,
     ) -> Result<bool, UiError> {
         self.mount.begin_pass();
-        let (root_box, content_paths) = {
+        let (root_box, content_paths, overlay_probes) = {
             let current = self
                 .current
                 .as_ref()
                 .ok_or_else(|| UiError::new("运行时没有当前挂载元素"))?;
+            let overlay_keys = crate::overlays_wiring::base_overlay_keys(current);
             let mut hook = RuntimeHook {
                 mount: &mut self.mount,
                 theme: &self.theme,
@@ -1887,12 +1982,16 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 text_leaf: text_leaf.cloned(),
                 pressable_stack: Vec::new(),
                 scope_stack: Vec::new(),
+                overlay_keys,
+                overlay_anchors: BTreeMap::new(),
             };
             let root_box = layout::lower_element_at(current, text_leaf, &[], &[], &mut hook)?;
+            // 锚点探针在布局（arrange）时才写入矩形：把观测槽带出 lowering，布局完成后统一收集。
+            let overlay_probes = std::mem::take(&mut hook.overlay_anchors);
             drop(hook);
             let mut paths = Vec::new();
             collect_content_paths(&root_box, &mut Vec::new(), &mut paths);
-            (root_box, paths)
+            (root_box, paths, overlay_probes)
         };
         // 滚动接线：取本轮 lowering 收集的挂载点；布局前先观察父层/`update` 对共享句柄的偏移修改
         // （程序化 `scroll_to*` 等）并推进程序化动画（`advance(now)`），使占位盒 `arrange` 用最新偏移。
@@ -1904,6 +2003,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         let _ = self.scroll.note_programmatic(&scroll_states, now);
         let _ = self.scroll.advance_animations(&scroll_states, now);
         let laid = root_box.layout(&self.theme, viewport_dp);
+        self.overlay_anchors = collect_overlay_anchors(&overlay_probes);
         // 1) Adaptive：按最终内容宽度确定选中方案位置（只把选中方案里的目标/作用域视为活动）。
         let theme = &self.theme;
         let records = std::mem::take(&mut self.mount.adaptives);
@@ -2422,6 +2522,13 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     /// `hit_rect`/裁剪切出命中路径，并沿路径向上找最近的交互目标。禁用/加载中的目标返回
     /// `PointerHit::disabled`（模型按未命中处理，不悬停/按下/激活）。
     pub(crate) fn pointer_hit_at(&self, point: Point) -> Option<PointerHit> {
+        // 模态打开时后台 inert（不接受基础树命中）；指针落在可接收输入的浮层（弹层内容/Toast 表面）内
+        // 也不穿透到其下的基础目标。
+        if self.overlays.host().background_inert()
+            || self.overlays.host().pointer_target(point).is_some()
+        {
+            return None;
+        }
         let scene = self.scene.as_ref()?;
         for split in scene.splits.iter().rev() {
             if !split.draggable || !split.divider_hit.contains(point) {
@@ -2799,8 +2906,10 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         if event.phase == KeyPhase::Press && event.key != Key::Space {
             self.key_pressed = None;
         }
+        let escape_press = event.phase == KeyPhase::Press && event.key == Key::Escape;
         let env = KeyEnvironment::new(ImeDisposition::Inactive, now);
         let outcome = self.keys.dispatch(&mut self.focus, event, &env);
+        let had_command = outcome.command.is_some();
         let mut changed = outcome.focus_change.is_some() || outcome.command.is_some();
         if space_press
             && outcome.consumed
@@ -2832,6 +2941,21 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                         changed = true;
                     }
                 }
+                KeyCommand::DismissOverlay { scope } => {
+                    // Esc 关闭当前焦点所在浮层/顶层模态；非模态 Tab 离开也走 DismissOverlay（Programmatic）。
+                    let reason = if escape_press {
+                        DismissReason::Escape
+                    } else {
+                        DismissReason::Programmatic
+                    };
+                    let messages =
+                        self.overlays
+                            .dismiss_scope(&scope, reason, &mut self.focus, now);
+                    for message in messages {
+                        self.sender.send(message);
+                    }
+                    changed = true;
+                }
                 other => {
                     self.record_deferred_command(other);
                     changed = true;
@@ -2840,6 +2964,38 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         }
         if event.phase == KeyPhase::Press && self.handle_split_key(event) {
             changed = true;
+        }
+        if escape_press && !had_command {
+            // 兜底 1：焦点还没有可聚焦目标或焦点不在浮层作用域内时，Esc 仍关闭最上层模态——仅当其
+            // 策略允许 Esc 关闭；不允许时陷阱吞掉 Esc，不落到 Tooltip。
+            // 兜底 2：没有模态时，Esc 隐藏当前悬停/聚焦的 Tooltip（立即隐藏，不产生消息）。
+            let modal_scope = self.overlays.host().topmost_modal().map(|key| {
+                let allow = self
+                    .overlays
+                    .host()
+                    .info(&key)
+                    .is_some_and(|info| info.dismiss_on_escape);
+                (self.overlays.host().scope_for(&key), allow)
+            });
+            let mut handled = false;
+            if let Some((Some(scope), allow)) = modal_scope {
+                handled = true;
+                if allow {
+                    let messages = self.overlays.dismiss_scope(
+                        &scope,
+                        DismissReason::Escape,
+                        &mut self.focus,
+                        now,
+                    );
+                    for message in messages {
+                        self.sender.send(message);
+                    }
+                    changed = true;
+                }
+            }
+            if !handled && self.overlays.escape_tooltip(&mut self.focus) {
+                changed = true;
+            }
         }
         if self.key_pressed.is_some() && self.focus.focused() != self.key_pressed.as_ref() {
             self.key_pressed = None;
@@ -2942,6 +3098,76 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         }
         if self.reconcile_layers() {
             changed = true;
+        }
+        changed
+    }
+
+    /// 窗口激活/失活：先按旧状态把浮层计时结清到 `now`，再切换窗口激活（失活暂停 Toast 计时，恢复继续）；
+    /// 失活同时清指针 hover/pressed/capture 并标记窗口失焦。返回是否需要重绘/帧。
+    pub(crate) fn handle_window_activation(&mut self, active: bool, now: Duration) -> bool {
+        let was_active = self.overlays.window_active();
+        let messages = {
+            let (wiring, focus) = (&mut self.overlays, &mut self.focus);
+            wiring.set_window_active_at(active, now, focus)
+        };
+        for message in messages {
+            self.sender.send(message);
+        }
+        let mut changed = was_active != active;
+        if !active {
+            changed |= self.handle_window_blur();
+        }
+        changed
+    }
+
+    /// 指针按下先经浮层接线路由：外部点击/锚点切换/遮罩（返回唯一关闭消息并消费）、Toast 按钮（动作/关闭）、
+    /// 浮层内容（交还运行时按内容子树路由，本阶段不做基础树命中）、模态遮挡（后台不接收），否则交回基础树。
+    pub(crate) fn handle_overlay_pointer_down(
+        &mut self,
+        point: Point,
+        press_sequence: u64,
+        now: Duration,
+    ) -> OverlayPointerDown {
+        let route = {
+            let (wiring, focus) = (&mut self.overlays, &mut self.focus);
+            wiring.outside_press(point, press_sequence, focus, now)
+        };
+        if route.consumed {
+            for message in route.messages {
+                self.sender.send(message);
+            }
+            return OverlayPointerDown::Consumed;
+        }
+        if self.overlays.host().pointer_target(point).is_some() {
+            let messages = match self.overlays.toast_hit(point) {
+                Some(ToastHit::Action(id)) => self.overlays.activate_toast_action(id, now),
+                Some(ToastHit::Close(id)) => self.overlays.dismiss_toast(id, now),
+                Some(ToastHit::Surface(_)) | None => Vec::new(),
+            };
+            for message in messages {
+                self.sender.send(message);
+            }
+            return OverlayPointerDown::Overlay;
+        }
+        if self.overlays.host().background_inert() {
+            return OverlayPointerDown::Background;
+        }
+        OverlayPointerDown::Free
+    }
+
+    /// 指针移动/离开：先在旧悬停状态下把浮层计时结清到 `now`，再更新 Tooltip 悬停与 Toast 悬停（暂停计时）；
+    /// 返回是否需要重绘/帧。
+    pub(crate) fn handle_overlay_pointer_move(
+        &mut self,
+        point: Option<Point>,
+        now: Duration,
+    ) -> bool {
+        let (changed, messages) = {
+            let (wiring, focus) = (&mut self.overlays, &mut self.focus);
+            wiring.pointer_hover_at(now, point, focus)
+        };
+        for message in messages {
+            self.sender.send(message);
         }
         changed
     }
@@ -3128,7 +3354,7 @@ pub(crate) fn check_mountable<M: Clone + 'static>(element: &Element<M>) -> Resul
     match layout::lower_element_with_hook(element, Some(&factory), &mut hook) {
         Ok(_) => Ok(()),
         Err(error) => Err(UiError::new(format!(
-            "运行时尚未接入元素节点类别 `{}`：当前可挂载 Box、Text、Image 根、布局原语（HStack/VStack/Grid/Spacer/Adaptive/SplitPane）、交互原语（Pressable/FocusScope/语义包装）与 ScrollArea；{}（文本输入/浮层节点随后续批次接入）",
+            "运行时尚未接入元素节点类别 `{}`：当前可挂载 Box、Text、Image 根、布局原语（HStack/VStack/Grid/Spacer/Adaptive/SplitPane）、交互原语（Pressable/FocusScope/语义包装）、ScrollArea 与浮层节点（Popup/Modal/Tooltip/ToastHost）；{}（文本输入节点随后续批次接入）",
             element.node().kind(),
             error.message()
         ))),
@@ -3196,6 +3422,36 @@ impl<M: Clone + 'static> LowerHook<M> for MountCheckHook {
                 None => None,
             };
             return Ok(Some(scroll_placeholder(node, content)));
+        }
+        // 浮层节点：Popup/Tooltip 降为其触发者；Modal/ToastHost 为零尺寸出流占位。
+        if let Some(node) = any.downcast_ref::<PopupNode<M>>() {
+            let mut child_access = access.to_vec();
+            child_access.push(LowerStep::Content);
+            let lowered = layout::lower_element_at(
+                node.trigger(),
+                Some(&factory),
+                box_path,
+                &child_access,
+                self,
+            )?;
+            return Ok(Some(lowered));
+        }
+        if let Some(node) = any.downcast_ref::<TooltipNode<M>>() {
+            let mut child_access = access.to_vec();
+            child_access.push(LowerStep::Content);
+            let lowered = layout::lower_element_at(
+                node.trigger(),
+                Some(&factory),
+                box_path,
+                &child_access,
+                self,
+            )?;
+            return Ok(Some(lowered));
+        }
+        if any.downcast_ref::<ModalNode<M>>().is_some()
+            || any.downcast_ref::<ToastHostNode<M>>().is_some()
+        {
+            return Ok(Some(overlay_placeholder_box()));
         }
         Ok(None)
     }

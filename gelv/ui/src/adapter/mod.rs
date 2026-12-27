@@ -27,7 +27,6 @@ pub(crate) mod image;
 pub(crate) mod image_test_support;
 // 图标矢量绘制（GPUI PathBuilder/paint_path）与真实窗口探针；运行时/M5 Icon 节点接线后消费。
 pub(crate) mod icon;
-#[allow(dead_code)] // A 阶段先落地浮层绘制模块；批次 2 合入后由 view/runtime 挂接消费并移除此豁免。
 pub(crate) mod overlays;
 pub(crate) mod paint;
 pub(crate) mod scroll;
