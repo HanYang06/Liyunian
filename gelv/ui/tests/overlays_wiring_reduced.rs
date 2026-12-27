@@ -215,7 +215,7 @@ fn overlays_wiring_reduced_motion_is_immediate() {
     );
     let trigger = initial
         .geometry
-        .node("/2/0")
+        .node("/2/c")
         .expect("Popup 触发者几何")
         .border_box;
     assert!((trigger.origin.x - 16.0).abs() < 0.01 && (trigger.origin.y).abs() < 0.01);
@@ -276,7 +276,7 @@ fn overlays_wiring_reduced_motion_is_immediate() {
     // Tooltip：悬停延迟 400ms 到点即完全显示（进场立即完成）；离开立即隐藏。
     let tip_trigger = initial
         .geometry
-        .node("/3/0")
+        .node("/3/c")
         .expect("Tooltip 触发者几何")
         .border_box;
     let tip_x = tip_trigger.origin.x + tip_trigger.size.width / 2.0;

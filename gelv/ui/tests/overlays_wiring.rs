@@ -311,7 +311,7 @@ fn overlays_wiring_real_window_popup_modal_tooltip_toast() {
     // 触发者几何：Popup 触发者在 (16,0) 64×32；Tooltip 触发者紧跟其右 (80,0)。
     let popup_trigger = initial
         .geometry
-        .node("/2/0")
+        .node("/2/c")
         .expect("Popup 触发者几何")
         .border_box;
     assert!(
@@ -324,7 +324,7 @@ fn overlays_wiring_real_window_popup_modal_tooltip_toast() {
     assert_eq!(probe(&initial, 40.0, 16.0), accent, "Popup 触发者强调色");
     let tooltip_trigger = initial
         .geometry
-        .node("/3/0")
+        .node("/3/c")
         .expect("Tooltip 触发者几何")
         .border_box;
     assert!(
