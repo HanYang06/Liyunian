@@ -22,25 +22,36 @@ fn read_public_file(name: &str) -> String {
 }
 
 /// 公开源文件清单：新增公开模块/文件必须登记。
-const PUBLIC_FILES: [&str; 8] = [
+const PUBLIC_FILES: [&str; 14] = [
     "lib.rs",
     "badge.rs",
     "button.rs",
+    "checkbox.rs",
     "control_size.rs",
     "divider.rs",
+    "field.rs",
     "icon.rs",
     "icon_button.rs",
+    "radio_group.rs",
     "surface.rs",
+    "switch.rs",
+    "text_area.rs",
+    "text_field.rs",
 ];
 
 /// 公开样式面构造器文件（签名只允许 token 句柄/闭集/结构布尔/文本内容/子 Element）。
-const STYLE_SURFACE_FILES: [&str; 6] = [
+const STYLE_SURFACE_FILES: [&str; 11] = [
     "badge.rs",
     "button.rs",
+    "checkbox.rs",
     "divider.rs",
     "icon.rs",
     "icon_button.rs",
+    "radio_group.rs",
     "surface.rs",
+    "switch.rs",
+    "text_area.rs",
+    "text_field.rs",
 ];
 
 /// 底座标识符（公共文件里不得出现；`Element` 是 gelv_ui 的公开元素类型，不在此列）。
@@ -429,6 +440,7 @@ fn export_list_matches_frozen_snapshot() {
         "Badge",
         "Box",
         "Button",
+        "Checkbox",
         "ControlSize",
         "CrossAxis",
         "Divider",
@@ -441,6 +453,9 @@ fn export_list_matches_frozen_snapshot() {
         "IconName",
         "IconSize",
         "MainAxis",
+        "RadioGroup",
+        "RadioGroupDirection",
+        "RadioOption",
         "SizeClass",
         "SizeRule",
         "Spacer",
@@ -449,8 +464,13 @@ fn export_list_matches_frozen_snapshot() {
         "SplitRatio",
         "SplitState",
         "Surface",
+        "Switch",
         "Text",
         "TextAlign",
+        "TextArea",
+        "TextAreaHeight",
+        "TextField",
+        "TextInputState",
         "TextOverflow",
         "TextRole",
         "TextTone",
@@ -536,6 +556,15 @@ fn style_surface_builders_only_accept_semantic_controls() {
         "ControlSize",
         "String",
         "str",
+        "Option",
+        "Fn",
+        "static",
+        "V",
+        "u8",
+        "TextInputState",
+        "TextAreaHeight",
+        "RadioGroupDirection",
+        "RadioOption",
     ]
     .into_iter()
     .collect();
@@ -587,22 +616,38 @@ fn crate_does_not_depend_on_gpui_and_readme_lists_public_names() {
         "Divider",
         "Badge",
         "Button",
+        "Checkbox",
         "IconButton",
         "ControlSize",
         "AccessibleName",
         "tokens",
         "Element",
+        "TextField",
+        "TextArea",
+        "Checkbox",
+        "Switch",
+        "RadioGroup",
+        "RadioOption",
+        "RadioGroupDirection",
+        "TextAreaHeight",
+        "TextInputState",
     ] {
         assert!(readme.contains(name), "README 公开 API 清单缺少 {name}");
     }
     for file in [
         "badge.rs",
         "button.rs",
+        "checkbox.rs",
         "control_size.rs",
         "divider.rs",
+        "field.rs",
         "icon.rs",
         "icon_button.rs",
+        "radio_group.rs",
         "surface.rs",
+        "switch.rs",
+        "text_area.rs",
+        "text_field.rs",
     ] {
         assert!(
             manifest.join("src").join(file).is_file(),

@@ -1,0 +1,121 @@
+error[E0599]: no method named `background` found for struct `Checkbox<M>` in the current scope
+ --> tests/ui/fail_batch2_raw_style.rs:8:39
+  |
+8 |     let _ = Checkbox::<()>::new("同意").background("#fff");
+  |                                         ^^^^^^^^^^ method not found in `Checkbox<()>`
+
+error[E0308]: mismatched types
+ --> tests/ui/fail_batch2_raw_style.rs:9:44
+  |
+9 |     let _ = Checkbox::<()>::new("同意").size(14.0);
+  |                                         ---- ^^^^ expected `ControlSize`, found floating-point number
+  |                                         |
+  |                                         arguments to this method are incorrect
+  |
+note: method defined here
+ --> src/checkbox.rs
+  |
+  | impl<M: Clone + 'static> Checkbox<M> {
+...
+  |     pub fn size(mut self, size: ControlSize) -> Self {
+  |            ^^^^
+
+error[E0599]: no method named `padding` found for struct `Checkbox<M>` in the current scope
+  --> tests/ui/fail_batch2_raw_style.rs:10:39
+   |
+10 |     let _ = Checkbox::<()>::new("同意").padding(8.0);
+   |                                         ^^^^^^^ method not found in `Checkbox<()>`
+
+error[E0599]: no method named `round` found for struct `Checkbox<M>` in the current scope
+  --> tests/ui/fail_batch2_raw_style.rs:11:39
+   |
+11 |     let _ = Checkbox::<()>::new("同意").round();
+   |                                         ^^^^^ method not found in `Checkbox<()>`
+
+error[E0599]: no method named `background` found for struct `Switch<M>` in the current scope
+  --> tests/ui/fail_batch2_raw_style.rs:12:39
+   |
+12 |     let _ = Switch::<()>::new("自动保存").background("#fff");
+   |                                           ^^^^^^^^^^ method not found in `Switch<()>`
+
+error[E0308]: mismatched types
+  --> tests/ui/fail_batch2_raw_style.rs:13:44
+   |
+13 |     let _ = Switch::<()>::new("自动保存").size(16.0);
+   |                                           ---- ^^^^ expected `ControlSize`, found floating-point number
+   |                                           |
+   |                                           arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/switch.rs
+   |
+   | impl<M: Clone + 'static> Switch<M> {
+...
+   |     pub fn size(mut self, size: ControlSize) -> Self {
+   |            ^^^^
+
+error[E0599]: no method named `background` found for struct `TextField<M>` in the current scope
+  --> tests/ui/fail_batch2_raw_style.rs:14:72
+   |
+14 |     let _ = TextField::<()>::new("收件人", TextInputState::single_line()).background("#fff");
+   |                                                                           ^^^^^^^^^^ method not found in `TextField<()>`
+
+error[E0599]: no method named `radius` found for struct `TextField<M>` in the current scope
+  --> tests/ui/fail_batch2_raw_style.rs:17:10
+   |
+15 |     let _ = TextField::<()>::new("收件人", TextInputState::single_line())
+16 |         .size(ControlSize::Md)
+17 |         .radius(4.0);
+   |          ^^^^^^ method not found in `TextField<()>`
+
+error[E0599]: no method named `on_click` found for struct `TextField<M>` in the current scope
+  --> tests/ui/fail_batch2_raw_style.rs:18:72
+   |
+18 |     let _ = TextField::<()>::new("收件人", TextInputState::single_line()).on_click(());
+   |                                                                           ^^^^^^^^ method not found in `TextField<()>`
+
+error[E0308]: mismatched types
+  --> tests/ui/fail_batch2_raw_style.rs:19:75
+   |
+19 |     let _ = TextArea::<()>::new("正文", TextInputState::multiline()).height(3);
+   |                                                                      ------ ^ expected `TextAreaHeight`, found integer
+   |                                                                      |
+   |                                                                      arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/text_area.rs
+   |
+   | impl<M: Clone + 'static> TextArea<M> {
+...
+   |     pub fn height(mut self, height: TextAreaHeight) -> Self {
+   |            ^^^^^^
+help: try wrapping the expression in `gelv_components::TextAreaHeight::FixedRows`
+   |
+19 |     let _ = TextArea::<()>::new("正文", TextInputState::multiline()).height(gelv_components::TextAreaHeight::FixedRows(3));
+   |                                                                             +++++++++++++++++++++++++++++++++++++++++++ +
+
+error[E0599]: no method named `padding` found for struct `TextArea<M>` in the current scope
+  --> tests/ui/fail_batch2_raw_style.rs:20:68
+   |
+20 |     let _ = TextArea::<()>::new("正文", TextInputState::multiline()).padding(8.0);
+   |                                                                      ^^^^^^^ method not found in `TextArea<()>`
+
+error[E0599]: no method named `background` found for struct `RadioGroup<V, M>` in the current scope
+  --> tests/ui/fail_batch2_raw_style.rs:22:10
+   |
+21 |     let _ = RadioGroup::<u8, ()>::new("频率", None, [RadioOption::new(1_u8, "每天")])
+22 |         .background("#fff");
+   |          ^^^^^^^^^^ method not found in `RadioGroup<u8, ()>`
+
+error[E0599]: no method named `gap` found for struct `RadioGroup<V, M>` in the current scope
+  --> tests/ui/fail_batch2_raw_style.rs:24:10
+   |
+23 |     let _ = RadioGroup::<u8, ()>::new("频率", None, [RadioOption::new(1_u8, "每天")])
+24 |         .gap(8.0);
+   |          ^^^ method not found in `RadioGroup<u8, ()>`
+
+error[E0599]: no method named `padding` found for enum `TextAreaHeight` in the current scope
+  --> tests/ui/fail_batch2_raw_style.rs:25:37
+   |
+25 |     let _ = TextAreaHeight::rows(3).padding(4.0);
+   |                                     ^^^^^^^ method not found in `TextAreaHeight`

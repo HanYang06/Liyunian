@@ -21,7 +21,12 @@
 //!   on_press）；内容闭包按 `InteractionState` 选语义色并排 `Text`/`IconGlyph`；`ControlSize` 映射
 //!   `size.control.*` 与 `size.icon.*`；loading 显示静态忙态圆点（`Spinner` 属批 4）并阻止激活。
 //!
-//! 不在本批：`Image`/`ImageSource`/`ImageFit`（Image 组件与适配绘制缺口）、其余输入/组织/浮层组件。
+//! 批 2 输入（本批）：字段框架（crate 内 `field.rs`：label/description/error/required/消息区/语义关系）与
+//! `TextField<M>`/`TextArea<M>`/`Checkbox<M>`/`Switch<M>`/`RadioGroup<V, M>`/`RadioOption<V>`/`RadioGroupDirection`/`TextAreaHeight`；
+//! `TextInputState` 从 `gelv_ui` 重导出。`TextField`/`TextArea` 的文本输入行为依赖文本接线运行时（当前仅 CPU 形状/映射），
+//! `Checkbox`/`Switch`/`RadioGroup` 基于 `Pressable`/`FocusScope` 已有真实窗口行为测试。
+//!
+//! 不在本批：`Select`/`SelectOption`（批 4）、其余组织/浮层组件与 `Image`。
 //! 行为测试（点击/Enter/Space 激活、disabled/loading 不激活、hover/pressed 像素）依赖运行时
 //! interaction 挂载（`Pressable` 消费）合入，见 `docs/notes/2026-12-27-components-batch1.md`。
 
@@ -30,28 +35,39 @@
 
 mod badge;
 mod button;
+mod checkbox;
 mod control_size;
 mod divider;
+mod field;
 mod icon;
 mod icon_button;
 mod palette;
+mod radio_group;
 mod surface;
+mod switch;
+mod text_area;
+mod text_field;
 
 pub use gelv_ui::box_model;
 pub use gelv_ui::tokens;
 pub use gelv_ui::{
     AccessibleName, Adaptive, Box, CrossAxis, Element, Grid, GridTrack, HStack, IconSize, MainAxis,
     SizeClass, SizeRule, Spacer, SplitDirection, SplitPane, SplitRatio, SplitState, Text,
-    TextAlign, TextOverflow, TextRole, TextTone, TextWrap, UiError, VStack,
+    TextAlign, TextInputState, TextOverflow, TextRole, TextTone, TextWrap, UiError, VStack,
 };
 
 pub use crate::badge::Badge;
 pub use crate::button::Button;
+pub use crate::checkbox::Checkbox;
 pub use crate::control_size::ControlSize;
 pub use crate::divider::Divider;
 pub use crate::icon::{Icon, IconName};
 pub use crate::icon_button::IconButton;
+pub use crate::radio_group::{RadioGroup, RadioGroupDirection, RadioOption};
 pub use crate::surface::Surface;
+pub use crate::switch::Switch;
+pub use crate::text_area::{TextArea, TextAreaHeight};
+pub use crate::text_field::TextField;
 
 #[cfg(test)]
 mod tests {
