@@ -35,6 +35,7 @@ use crate::typography::FontCatalog;
 
 use super::app::{logical_size, render_text_scene, window_options};
 use super::fonts::{self, register_packaged_fonts};
+use super::image::ImageStage;
 use super::paint;
 use super::text::{RecordedShaper, ShapeTrace, TextShaper};
 
@@ -49,6 +50,8 @@ pub(crate) struct ViewRoot<S: 'static, M: Clone + 'static> {
     ui_scale: crate::metrics::UiScale,
     clock: Arc<dyn Clock + Send + Sync>,
     catalog: Option<Arc<FontCatalog>>,
+    /// 图像根阶段（每窗口 ImageRuntime + 单个 ImageMount<M> + 纹理缓存；首次遇到 Image 根时创建）。
+    image_stage: Option<ImageStage<M>>,
     focus_handle: FocusHandle,
     /// 运行时错误（渲染/重建失败）写回给宿主任务，由宿主结束窗口并返回 `Err`。
     outcome: Rc<RefCell<Option<Result<(), UiError>>>>,
@@ -91,6 +94,7 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
             ui_scale,
             clock,
             catalog: None,
+            image_stage: None,
             focus_handle,
             outcome,
             frames,
@@ -264,8 +268,24 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
             self.fail(error, cx);
             return root;
         }
+        // 1.5) 图像根（独立节点，身份路径 "/"）：挂载/对账/轮询先于绘制；来源/选项变化在本帧同步，
+        // 回调消息入队后由下一帧 step 处理并触发 update/view 重建。图像根与 Text 根一样不参与
+        // 布局 lowering/交互挂载：先清掉上一帧可能残留的 FrameScene、文本叶与语义记录（布局根路径不变）。
+        let image_root: Option<crate::image::ImageNode<M>> = self
+            .core
+            .borrow()
+            .current()
+            .and_then(|element| element.as_image().cloned());
+        if image_root.is_some() {
+            self.core.borrow_mut().clear_frame();
+        }
+        if let Err(error) = self.sync_image_root(image_root.as_ref()) {
+            self.fail(error, cx);
+            return root;
+        }
         let viewport_dp = self.render_context(window).viewport_dp();
-        // Text 根单独走文本项路径（不做交互 lowering）；其余根走「求值 → lowering → 布局 → 对账」循环。
+        // Text 根单独走文本项路径（不做交互 lowering）；其余（布局/交互根）走「求值 → lowering → 布局 → 对账」循环；
+        // Image 根走独立的图像阶段（见 1.5）。
         let text_root: Option<crate::typography::Text> = {
             let core = self.core.borrow();
             core.current()
@@ -273,7 +293,7 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
         };
         let mut catalog: Option<Arc<FontCatalog>> = None;
         let mut failure: Option<UiError> = None;
-        if text_root.is_none() {
+        if text_root.is_none() && image_root.is_none() {
             for _pass in 0..crate::runtime::MAX_MOUNT_PASSES {
                 self.core.borrow_mut().evaluate_live(now);
                 let texts: Vec<crate::typography::Text> = self.core.borrow().live_texts().to_vec();
@@ -315,17 +335,26 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
                     }
                 }
             }
-        } else if let Err(error) = self.ensure_catalog() {
-            failure = Some(error);
-        } else {
-            catalog = self.catalog.clone();
+        } else if text_root.is_some() {
+            if let Err(error) = self.ensure_catalog() {
+                failure = Some(error);
+            } else {
+                catalog = self.catalog.clone();
+            }
         }
         if let Some(error) = failure {
             self.fail(error, cx);
             return root;
         }
-        let render = self.render_context(window);
+        // 直接按字段构造渲染上下文（不借用整个 self，便于同时可变借用 image_stage 绘制）。
+        let render = RenderContext::new(
+            &self.theme,
+            self.ui_scale,
+            window.scale_factor(),
+            logical_size(window.viewport_size()),
+        );
         let mut text_elements: Vec<AnyElement> = Vec::new();
+        let mut image_elements: Vec<AnyElement> = Vec::new();
         let mut paint_failure: Option<UiError> = None;
         if let Some(text) = text_root {
             // 文本根：作为一个文本项从窗口原点按可用宽度排版。
@@ -344,6 +373,16 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
                     }
                 }
                 None => paint_failure = Some(UiError::new("排版字体目录尚未准备好")),
+            }
+        } else if image_root.is_some() {
+            // 图像根绘制（纹理/占位/fit/圆角，根场景无祖先裁剪）；根以画布色为底（Box/布局根自带背景；
+            // Text 根维持窗口默认底）。绘制失败经 paint_failure 转为运行时错误。
+            root = root.bg(paint::to_hsla(render.color(crate::tokens::BG_CANVAS)));
+            if let Some(stage) = self.image_stage.as_mut() {
+                match stage.paint(&render) {
+                    Ok(elements) => image_elements = elements,
+                    Err(error) => paint_failure = Some(error),
+                }
             }
         } else {
             let core = self.core.borrow();
@@ -382,6 +421,9 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
         for element in text_elements {
             root = root.child(element);
         }
+        for element in image_elements {
+            root = root.child(element);
+        }
         // 活动过渡的早截止时间驱动的定时帧（注入时钟口径）；空闲不预约。
         let deadline = self.core.borrow().next_deadline(now);
         if let Some(deadline) = deadline {
@@ -390,7 +432,11 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
         // 2) 本帧预算用尽仍有消息（每帧最多 256 条）或帧内自投递留下消息：预约下一帧继续，直到队列为空。
         let more = self.core.borrow().end_frame();
         if more {
-            window.refresh();
+            if let Some(wake) = self.core.borrow().sender().frame_wake() {
+                wake.request();
+            } else {
+                window.refresh();
+            }
         }
         root.track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
@@ -430,6 +476,45 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
 }
 
 impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
+    /// 图像根挂载/对账/轮询（每窗口一个 ImageRuntime + 单个 ImageMount<M>，身份路径 "/"）。
+    ///
+    /// 来源/选项/回调更新走 ImageStage 的 sync（相同为空操作）；视图移除时 unmount 并释放纹理。
+    /// poll 把 ImageEvent::Load/Error 经 ImageMount 映射为 on_load/on_error 消息并经 MessageSender
+    /// 入队（每个来源请求至多一次，由运行时保证），下一帧 step 处理并触发 update/view 重建。
+    /// 解码完成由 ImageRuntime 的唤醒回调请求一帧（不忙轮询）；缓存命中挂载即 Loaded，无 Loading 帧。
+    fn sync_image_root(
+        &mut self,
+        image: Option<&crate::image::ImageNode<M>>,
+    ) -> Result<(), UiError> {
+        let Some(node) = image else {
+            if let Some(stage) = self.image_stage.as_mut() {
+                stage.clear();
+            }
+            return Ok(());
+        };
+        if self.image_stage.is_none() {
+            let stage = ImageStage::<M>::new(crate::image::ImageRuntimeConfig::new())?;
+            if let Some(wake) = self.core.borrow().sender().frame_wake() {
+                stage.set_wake(Arc::new(move || wake.request()));
+            }
+            self.image_stage = Some(stage);
+        }
+        let density = self.ui_scale.effective();
+        let messages = {
+            let stage = self.image_stage.as_mut().expect("图像阶段刚刚创建");
+            stage.show_root(node.clone(), Point::new(0.0, 0.0), None, density)?;
+            stage.poll();
+            stage.drain_messages()
+        };
+        // 帧内 send 不唤醒（去重）；本帧结束若队列仍有消息，render 末尾统一经唤醒泵预约下一帧，
+        // step 才能处理 on_load/on_error 并触发 update/view 重建。
+        let sender = self.core.borrow().sender();
+        for message in messages {
+            sender.send(message);
+        }
+        Ok(())
+    }
+
     /// 惰性构建排版字体目录（纯解析 `assets/fonts/`，首次文本根时一次）。
     fn ensure_catalog(&mut self) -> Result<Arc<FontCatalog>, UiError> {
         if self.catalog.is_none() {

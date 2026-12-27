@@ -216,9 +216,40 @@ impl<M: Clone + 'static> MessageSender<M> {
         self.shared.close();
     }
 
+    /// 取得可跨线程持有的“请求一帧”唤醒句柄（只复制宿主已安装的唤醒回调，不携带消息类型 M）。
+    ///
+    /// 供后台完成通知（如图像解码完成）使用：不增加消息、不改变帧内 `send` 的去重语义；
+    /// 未安装唤醒回调或宿主已关闭时返回 `None`。
+    pub(crate) fn frame_wake(&self) -> Option<FrameWake> {
+        let wake = {
+            let state = self
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if state.closed {
+                None
+            } else {
+                state.wake.clone()
+            }
+        };
+        wake.map(FrameWake)
+    }
+
     /// 当前排队但尚未处理的消息数（帧调度与测试读回）。
     pub(crate) fn pending(&self) -> usize {
         self.shared.pending()
+    }
+}
+
+/// 可跨线程持有的“请求一帧”唤醒句柄（不携带消息类型 M；与 `MessageSender` 共用同一唤醒回调）。
+#[derive(Clone)]
+pub(crate) struct FrameWake(Arc<dyn Fn() + Send + Sync>);
+
+impl FrameWake {
+    /// 唤醒宿主的事件循环请求一帧（未阻塞、无消息投递；与 `send` 的唤醒走同一通道）。
+    pub(crate) fn request(&self) {
+        (self.0)();
     }
 }
 
@@ -1383,6 +1414,16 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     /// 当前布局树的克隆（测试扩展 `ViewGeometry` 读回用）。
     pub(crate) fn frame_laid_clone(&self) -> Option<LaidOutBox> {
         self.scene.as_ref().map(|scene| scene.laid.clone())
+    }
+
+    /// 根不是布局节点（Image 独立根）时清掉上一帧的布局场景、文本叶与语义挂载记录。
+    ///
+    /// Image 根不参与 `layout_frame` 的 lowering/交互挂载（与 Text 根一样单独走适配层绘制路径），
+    /// 上一帧（例如从 Box 根切换过来时）的 `FrameScene`、文本叶与语义记录不能沿用到这一帧。
+    pub(crate) fn clear_frame(&mut self) {
+        self.scene = None;
+        self.live_texts.clear();
+        self.mount.semantic_records.clear();
     }
 
     /// 最近一帧挂载导出的语义记录（供 `m4-uia` 与单元测试读回）。
@@ -2605,14 +2646,14 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     }
 }
 
-/// 检查根元素是否属于当前已接入挂载的节点类别（`Box`/`Text`、布局原语与交互原语）；其它节点类别
+/// 检查根元素是否属于当前已接入挂载的节点类别（`Box`/`Text`/`Image` 根、布局原语与交互原语）；其它节点类别
 /// 报可读错误。
 ///
 /// 用探针叶工厂与探针 hook 试降一次（`Pressable` 按默认/父层状态的公共快照求值内容）：能降成 Box
 /// 即说明类别已挂载；滚动/文本输入/浮层等未接入类别返回含节点 kind 的可读错误，不静默跳过、不画
 /// 空白界面。
 pub(crate) fn check_mountable<M: Clone + 'static>(element: &Element<M>) -> Result<(), UiError> {
-    if element.as_box().is_some() || element.as_text().is_some() {
+    if element.as_box().is_some() || element.as_text().is_some() || element.as_image().is_some() {
         return Ok(());
     }
     let factory: TextLeafFactory =
@@ -2625,7 +2666,7 @@ pub(crate) fn check_mountable<M: Clone + 'static>(element: &Element<M>) -> Resul
     match layout::lower_element_with_hook(element, Some(&factory), &mut hook) {
         Ok(_) => Ok(()),
         Err(error) => Err(UiError::new(format!(
-            "运行时尚未接入元素节点类别 `{}`：当前可挂载 Box、Text、布局原语（HStack/VStack/Grid/Spacer/Adaptive/SplitPane）与交互原语（Pressable/FocusScope/语义包装）；{}（滚动/文本输入/浮层节点随后续批次接入）",
+            "运行时尚未接入元素节点类别 `{}`：当前可挂载 Box、Text、Image 根、布局原语（HStack/VStack/Grid/Spacer/Adaptive/SplitPane）与交互原语（Pressable/FocusScope/语义包装）；{}（滚动/文本输入/浮层节点随后续批次接入）",
             element.node().kind(),
             error.message()
         ))),

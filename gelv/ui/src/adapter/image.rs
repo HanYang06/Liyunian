@@ -30,7 +30,7 @@ use crate::contract::{PhysicalRect, RenderContext};
 use crate::geometry::{Point, Rect, Size};
 use crate::image::{
     ImageBitmap, ImageMetadata, ImageMount, ImageNode, ImageRequestOptions, ImageRuntime,
-    ImageRuntimeConfig, ImageScene, ImageSceneItem, ImageSource, ImageState, fit_image,
+    ImageRuntimeConfig, ImageScene, ImageSource, ImageState, fit_image,
 };
 use crate::tokens;
 
@@ -81,9 +81,9 @@ fn render_image_from_bitmap(bitmap: &ImageBitmap) -> Result<Arc<RenderImage>, Ui
 }
 
 /// 一个已挂载的图像项：运行时句柄 + 当前节点属性 + 盒子几何与状态历史。
-struct StageItem {
-    mount: ImageMount<()>,
-    node: ImageNode<()>,
+struct StageItem<M: Clone + 'static> {
+    mount: ImageMount<M>,
+    node: ImageNode<M>,
     origin: Point,
     clip: Option<Rect>,
     box_size: Size,
@@ -113,25 +113,39 @@ pub(crate) struct ImageStageCapture {
     pub(crate) runtime_cache_bytes: usize,
 }
 
-/// 每窗口图像阶段：一个 ImageRuntime、按索引对账的挂载项与纹理缓存。
+/// 每窗口图像阶段（泛型消息 M）：一个 ImageRuntime、按索引对账的挂载项、纹理缓存与事件消息队列。
 ///
-/// 视图重建（show）时已有索引对账来源/选项/回调，多余索引卸载并释放纹理；新索引挂载。
-/// 宿主或测试驱动在每帧 render 开头调用 poll（应用后台完成并刷新状态快照），再 paint。
-pub(crate) struct ImageStage {
+/// 视图重建（show/show_root）时已有索引对账来源/选项/回调，多余索引卸载并释放纹理；新索引挂载。
+/// 宿主或测试驱动在每帧 render 开头调用 poll（应用后台完成、刷新状态快照、把 ImageMount::take_event
+/// 映射出的 on_load/on_error 消息收集进队列），再 drain_messages 投递、再 paint。
+/// UiRoot 图像脚本使用 ImageStage<()>（无消息）；ViewHost 运行时根使用 ImageStage<M>。
+pub(crate) struct ImageStage<M: Clone + 'static> {
     runtime: ImageRuntime,
-    items: Vec<StageItem>,
+    items: Vec<StageItem<M>>,
     textures: HashMap<TextureKey, Arc<RenderImage>>,
     uploads: u64,
+    messages: Vec<M>,
 }
 
-impl ImageStage {
+impl<M: Clone + 'static> ImageStage<M> {
     /// 用默认运行时配置创建空阶段。
+    ///
+    /// 仅 test-support：若进程级运行时闸门已由 set_runtime_image_decode_gate 安装，则以它创建
+    /// 运行时（供 ViewHost 真实窗口测试确定性捕获 Loading 占位）；否则普通运行时。
     pub(crate) fn new(config: ImageRuntimeConfig) -> Result<Self, UiError> {
+        #[cfg(feature = "test-support")]
+        let runtime = match crate::image::runtime_image_decode_gate() {
+            Some(gate) => ImageRuntime::with_test_gate(config, gate)?,
+            None => ImageRuntime::with_config(config)?,
+        };
+        #[cfg(not(feature = "test-support"))]
+        let runtime = ImageRuntime::with_config(config)?;
         Ok(Self {
-            runtime: ImageRuntime::with_config(config)?,
+            runtime,
             items: Vec::new(),
             textures: HashMap::new(),
             uploads: 0,
+            messages: Vec::new(),
         })
     }
 
@@ -146,17 +160,37 @@ impl ImageStage {
             items: Vec::new(),
             textures: HashMap::new(),
             uploads: 0,
+            messages: Vec::new(),
         })
     }
 
-    /// 设置图像场景：先解析全部项的盒子（任何一项失败则不改动已挂载状态），再按索引对账挂载、
+    /// 安装解码完成唤醒回调（后台 worker 完成后触发，用于请求下一帧；不忙轮询）。
+    pub(crate) fn set_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+        self.runtime.set_wake(wake);
+    }
+
+    /// 运行时根节点：单个 Image 节点（身份路径 "/"）挂在给定原点/祖先裁剪处，按索引 0 对账。
+    pub(crate) fn show_root(
+        &mut self,
+        node: ImageNode<M>,
+        origin: Point,
+        clip: Option<Rect>,
+        density: f32,
+    ) -> Result<(), UiError> {
+        self.reconcile(vec![(node, origin, clip)], density)
+    }
+
+    /// 先解析全部项的盒子（任何一项失败则不改动已挂载状态），再按索引对账挂载、
     /// 来源切换、卸载与纹理清理。density 由当前有效 UiScale 给出（100% = 1.0、200% = 2.0）。
-    pub(crate) fn show(&mut self, scene: ImageScene, density: f32) -> Result<(), UiError> {
+    fn reconcile(
+        &mut self,
+        items: Vec<(ImageNode<M>, Point, Option<Rect>)>,
+        density: f32,
+    ) -> Result<(), UiError> {
         let options = ImageRequestOptions::new().with_density(density)?;
-        let mut staged: Vec<(ImageNode<()>, Point, Option<Rect>, Size)> =
-            Vec::with_capacity(scene.items.len());
-        for item in scene.items {
-            let ImageSceneItem { node, origin, clip } = item;
+        let mut staged: Vec<(ImageNode<M>, Point, Option<Rect>, Size)> =
+            Vec::with_capacity(items.len());
+        for (node, origin, clip) in items {
             let cached = node
                 .source
                 .as_ref()
@@ -200,25 +234,38 @@ impl ImageStage {
         Ok(())
     }
 
-    /// 清空全部图像项：卸载句柄（取消请求、释放缓存固定）并释放纹理缓存。
+    /// 清空全部图像项：卸载句柄（取消请求、释放缓存固定）、丢弃未取走的消息并释放纹理缓存。
     pub(crate) fn clear(&mut self) {
         while let Some(item) = self.items.pop() {
             item.mount.unmount(&mut self.runtime);
         }
         self.textures.clear();
+        self.messages.clear();
     }
 
-    /// 每帧开头调用：排空后台完成、刷新状态快照与 ever_loading，并清理不再被引用的纹理。
+    /// 每帧开头调用：排空后台完成、刷新状态快照与 ever_loading，把事件映射为消息并清理纹理。
     pub(crate) fn poll(&mut self) {
         self.runtime.poll();
-        let runtime = &self.runtime;
-        for item in &mut self.items {
-            item.mount.refresh_state(runtime);
-            if item.mount.state() == ImageState::Loading {
-                item.ever_loading = true;
+        {
+            let runtime = &mut self.runtime;
+            for item in &mut self.items {
+                item.mount.refresh_state(runtime);
+                if item.mount.state() == ImageState::Loading {
+                    item.ever_loading = true;
+                }
+            }
+            for item in &mut self.items {
+                if let Some(message) = item.mount.take_event(runtime) {
+                    self.messages.push(message);
+                }
             }
         }
         self.prune_textures();
+    }
+
+    /// 取走 poll 收集到的 on_load/on_error 消息（宿主投递到消息队列；空回调槽位不产生消息）。
+    pub(crate) fn drain_messages(&mut self) -> Vec<M> {
+        std::mem::take(&mut self.messages)
     }
 
     /// 清理不再被任何当前 Loaded 项引用的纹理（卸载/来源切换/加载中旧图不保留）。
@@ -429,7 +476,10 @@ impl ImageStage {
 }
 
 /// 当前项在 Loaded 状态下对应的纹理键（未就绪返回 None）。
-fn current_texture_key(item: &StageItem, runtime: &ImageRuntime) -> Option<TextureKey> {
+fn current_texture_key<M: Clone + 'static>(
+    item: &StageItem<M>,
+    runtime: &ImageRuntime,
+) -> Option<TextureKey> {
     if item.mount.state() != ImageState::Loaded {
         return None;
     }
@@ -469,6 +519,20 @@ fn placeholder(
             .border_color(to_hsla(render.color(tokens::DANGER_DEFAULT)));
     }
     element
+}
+
+impl ImageStage<()> {
+    /// UiRoot 图像脚本入口：把 ImageScene（无消息场景）转给泛型对账逻辑。
+    pub(crate) fn show(&mut self, scene: ImageScene, density: f32) -> Result<(), UiError> {
+        self.reconcile(
+            scene
+                .items
+                .into_iter()
+                .map(|item| (item.node, item.origin, item.clip))
+                .collect(),
+            density,
+        )
+    }
 }
 
 #[cfg(test)]

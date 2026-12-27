@@ -65,7 +65,8 @@ pub(crate) struct UiRoot {
     /// 最近一次文本塑形失败的信息（设置节点时已校验；正常输入不会出现）。
     last_text_error: Option<String>,
     /// 图像场景阶段（每窗口一个运行时 + 挂载项 + 纹理缓存；首次设置图像场景时创建）。
-    image_stage: Option<ImageStage>,
+    /// 测试绘制入口无消息回调，固定为 ImageStage<()>。
+    image_stage: Option<ImageStage<()>>,
     /// 最近一次渲染的图像绘制/场景错误（测试读回；正常输入不出现）。
     last_image_error: Option<String>,
     /// 测试支持：真实窗口图像脚本安装的解码闸门。
@@ -262,11 +263,11 @@ impl UiRoot {
             let config = crate::image::ImageRuntimeConfig::new();
             #[cfg(feature = "test-support")]
             let stage = match self.image_gate.clone() {
-                Some(gate) => ImageStage::with_test_gate(config, gate)?,
-                None => ImageStage::new(config)?,
+                Some(gate) => ImageStage::<()>::with_test_gate(config, gate)?,
+                None => ImageStage::<()>::new(config)?,
             };
             #[cfg(not(feature = "test-support"))]
-            let stage = ImageStage::new(config)?;
+            let stage = ImageStage::<()>::new(config)?;
             self.image_stage = Some(stage);
         }
         if let Some(stage) = self.image_stage.as_mut() {
