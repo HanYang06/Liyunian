@@ -29,7 +29,7 @@
 ### 2.2 焦点顺序
 
 - Tab / Shift+Tab 按逻辑阅读顺序在停靠点之间移动。默认与视觉阅读顺序一致，不按绝对 z 坐标排序。
-- 复合控件是一个焦点作用域：例如 Tabs、Radio 组、Menu、List 等，Tab 进入该组时只停在一个项上，组内用方向键切换（roving focus）。具体键位见组件文档。`FocusScope` 的 roving 配置（轴、激活方式 `FollowFocus`/`OnConfirm`、`wrap`、`home_end`、`typeahead`）由原语声明；roving 组的实际焦点停在组容器/托管目标上，活动项作为活动后代暴露；`FocusModel::move_roving`/`move_roving_to` 与 `KeyDispatcher` 的 typeahead（1 秒缓冲 `TYPEAHEAD_WINDOW`，可用 `reset_typeahead` 清空）实现移动与激活。滚动区域目标 `scroll:<handle>` 默认参与 Tab 顺序（标签「滚动区域」，`scrollable(true)`），可消费 `KeyCommand::Scroll`。
+- 复合控件是一个焦点作用域：例如 Tabs、Radio 组、Menu、List 等，Tab 进入该组时只停在一个项上，组内用方向键切换（roving focus）。具体键位见组件文档。`FocusScope` 的 roving 配置（轴、激活方式 `FollowFocus`/`OnConfirm`、`wrap`、`home_end`、`typeahead`）由原语声明；roving 组的实际焦点停在组容器/托管目标上，活动项作为活动后代暴露；`FocusModel::move_roving`/`move_roving_to` 与 `KeyDispatcher` 的 typeahead（1 秒缓冲 `TYPEAHEAD_WINDOW`，可用 `reset_typeahead` 清空）实现移动与激活。`FocusModel::open_scope` 接受声明 `initial` 指向本作用域直接成员或位于其内嵌套非模态作用域（按作用域祖先链判断归属）的合法目标；没有显式 `initial` 时取首个启用可聚焦成员。滚动区域目标 `scroll:<handle>` 默认参与 Tab 顺序（标签「滚动区域」，`scrollable(true)`），可消费 `KeyCommand::Scroll`。
 - 焦点不能逃出模态层：模态打开时，后台控件对键盘和辅助技术变为不可达。
 - 当焦点控件被移除、禁用或所在分支被卸载时，焦点不能无声掉到根：应回到最近的合法祖先，或浮层的打开者；找不到时交回窗口定义的默认焦点位置。非模态浮层关闭时，焦点回打开它的控件。
 

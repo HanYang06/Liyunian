@@ -100,7 +100,7 @@
 - 删除确认等模态流（验证焦点陷阱、归还与危险操作）；
 - 大文本与中文编辑场景（验证 IME、排版与缩放）。
 
-样例只用于验证原语组合与 API 成立，不引入业务存储、网络或真实邮件协议。实现：`gelv/samples`（包名 `gelv-samples`）当前包含已落地的 `samples::form`（设置/表单页：字段框架、TextField/TextArea/Select/RadioGroup/Checkbox/Switch/Button、校验/加载/Toast/撤销）与 `samples::editor`（大文本与中文编辑：多点句柄、TextAreaHeight 行高、IME 提交路径、剪贴板/撤销、多行 Ctrl+Enter 提交、只读/禁用、外层滚动焦点滚入、150% 缩放）；`mail`/`workspace`/`confirm` 三段样例按路线图仍在推进，`gelv/samples` 的 README 保留五段样例行与限制。
+样例只用于验证原语组合与 API 成立，不引入业务存储、网络或真实邮件协议。实现：`gelv/samples`（包名 `gelv-samples`）当前包含已落地的 `samples::form`（设置/表单页：字段框架、TextField/TextArea/Select/RadioGroup/Checkbox/Switch/Button、校验/加载/Toast/撤销）、`samples::editor`（大文本与中文编辑：多点句柄、TextAreaHeight 行高、IME 提交路径、剪贴板/撤销、多行 Ctrl+Enter 提交、只读/禁用、外层滚动焦点滚入、150% 缩放）、`samples::workspace`（工作区三栏与面板：SplitPane/Adaptive/主题与缩放）与 `samples::confirm`（删除确认模态流：Dialog 危险确认 + Menu/Popover/Toast、焦点陷阱/初始/归还、键盘-only）；`samples::mail`（邮箱式多栏 + 虚拟列表）按路线图仍在推进。
 
 ## 5. 性能测量与预算
 
@@ -115,7 +115,7 @@
   5. 主题切换、应用缩放切换、浮层打开关闭的耗时。
 
 - 使用 release 构建，记录机器、构建配置、缩放、数据规模；不拿 debug 数据或合成事件的探针数字定预算。
-- 预算以“基准机器上的明确毫秒/内存数字”写进配置，由 release 基线实测确定，并在进入 M5 组件之前冻结；建立后新增版本超过预算或比基线退化超过约定阈值为失败。不能等到发布前才第一次测。实现：`gelv/ui/perf/baseline.json` 的 `budget.status = "frozen"`（42 项指标 + 13 项硬约束，release 三遍取中位数；时间类余量 2×、内存类 1.25×，`gelv/ui/scripts/perf-baseline.ps1 -Check` 回归检查失败退出非零）；harness 覆盖全场景、`ViewHost` 性能脚本、重排/重排计时辅助，历史保留首轮 Box 切片基线。
+- 预算以“基准机器上的明确毫秒/内存数字”写进配置，由 release 基线实测确定，并在组件开发前冻结；建立后新增版本超过预算或比基线退化超过约定阈值为失败。不能等到发布前才第一次测。实现：`gelv/ui/perf/baseline.json` 的 `budget.status = "frozen"`（42 项指标 + 13 项硬约束，release 三遍取中位数；时间类余量 2×、内存类 1.25×，`gelv/ui/scripts/perf-baseline.ps1 -Check` 回归检查失败退出非零）；harness 覆盖全场景、`ViewHost` 性能脚本、重排/重排计时辅助，历史保留首轮 Box 切片基线。
 - 目标硬约束：空闲时不持续渲染；活动动画才请求帧；虚拟列表每帧工作量由可见+overscan 决定，不随总项数线性增长。
 - 基准结果保留历史，以便看趋势；失败结果要能对比火焰图/分配/帧日志。
 
