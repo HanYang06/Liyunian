@@ -1,0 +1,492 @@
+//! 图像节点的适配层绘制（crate 私有）：每窗口图像阶段、纹理上传/缓存与占位绘制。
+//!
+//! 分工：平台无关的 ImageNode/ImageMount/ImageScene 与 ImageRuntime 在 crate::image；这里把
+//! ImageRuntime 读回的直通 alpha sRGB RGBA8 位图转换成 GPUI RenderImage 并交给窗口绘制，同时管理
+//! 每窗口的图像阶段（运行时 + 按索引对账的挂载项 + 纹理缓存）。GPUI 类型只出现在本文件与根视图。
+//!
+//! 纹理通道：GPUI RenderImage 期望直通（非预乘）BGRA 字节（gpui 的 decode_static_image 与
+//! svg_renderer 在 RGBA 解码后只交换 R/B，不在 CPU 预乘）；本层把 ImageBitmap 的直通 RGBA8
+//! 逐像素交换 R/B 得到直通 BGRA，alpha 保持不变，sRGB source-over 混合由 GPUI 的 D3D11 路径
+//! （B8G8R8A8_UNORM + SRC_ALPHA/INV_SRC_ALPHA）完成，与 color-surfaces §2 一致。
+//!
+//! 绘制：Loaded 用 fit_image 求内容矩形（Cover 可超出盒子，由 paint_image 的 bounds 交集裁剪到
+//! border box 并应用圆角；Contain/Original 在盒子内居中，Original 不放大）；圆角半径来自
+//! radius token，经 RenderContext::radius_px 取整并夹到半边长后交给圆角。Loading 画
+//! color.bg.subtle 的中性占位表面（无边框、无动画）；Error 在同一表面外加 1dp
+//! color.danger.default 边框（错误图标与“无法加载图片”短文案由 M5 Image 组件/语义层叠加，本
+//! 切片只保证语义表面与盒子不变）；Empty 不画任何内容。祖先裁剪由 ImageSceneItem 的可选 clip
+//! 矩形映射为与 Box/文本相同的 overflow_hidden 容器（物理像素吸附）。
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use gpui::{
+    AnyElement, Bounds, Corners, Div, IntoElement, ParentElement as _, RenderImage, Styled as _,
+    canvas, div, point, px, size,
+};
+
+use crate::UiError;
+use crate::contract::{PhysicalRect, RenderContext};
+use crate::geometry::{Point, Rect, Size};
+use crate::image::{
+    ImageBitmap, ImageMetadata, ImageMount, ImageNode, ImageRequestOptions, ImageRuntime,
+    ImageRuntimeConfig, ImageScene, ImageSceneItem, ImageSource, ImageState, fit_image,
+};
+use crate::tokens;
+
+use super::paint::to_hsla;
+
+#[cfg(feature = "test-support")]
+use crate::image::ImageDecodeGate;
+
+/// 纹理缓存键：来源身份 + 变体内容哈希 + 元数据密度 + 目标像素尺寸。
+///
+/// 相同键的位图内容与目标像素一致，可跨帧/跨项复用同一份 GPUI RenderImage；来源切换或卸载后
+/// 不再被任何当前项引用，随即从缓存移除并释放。
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct TextureKey {
+    id: String,
+    version: u64,
+    content_hash: u64,
+    density_bits: u32,
+    pixel_width: u32,
+    pixel_height: u32,
+}
+
+/// 由来源与元数据构造纹理键。
+fn texture_key(source: &ImageSource, metadata: ImageMetadata) -> TextureKey {
+    let pixel_size = metadata.pixel_size();
+    TextureKey {
+        id: source.id().to_owned(),
+        version: source.version(),
+        content_hash: source.content_hash(),
+        density_bits: metadata.density().to_bits(),
+        pixel_width: pixel_size.width(),
+        pixel_height: pixel_size.height(),
+    }
+}
+
+/// 把直通 alpha 的 sRGB RGBA8 位图上传为 GPUI 的直通 BGRA RenderImage（单帧、不预乘）。
+fn render_image_from_bitmap(bitmap: &ImageBitmap) -> Result<Arc<RenderImage>, UiError> {
+    let size = bitmap.pixel_size();
+    let mut bgra = bitmap.rgba8().to_vec();
+    for pixel in bgra.chunks_mut(4) {
+        pixel.swap(0, 2);
+    }
+    let buffer = ::image::RgbaImage::from_raw(size.width(), size.height(), bgra)
+        .ok_or_else(|| UiError::new("Image 纹理缓冲长度与像素尺寸不一致"))?;
+    Ok(Arc::new(RenderImage::new(vec![::image::Frame::new(
+        buffer,
+    )])))
+}
+
+/// 一个已挂载的图像项：运行时句柄 + 当前节点属性 + 盒子几何与状态历史。
+struct StageItem {
+    mount: ImageMount<()>,
+    node: ImageNode<()>,
+    origin: Point,
+    clip: Option<Rect>,
+    box_size: Size,
+    /// 挂载/切换来源后是否曾观察到 Loading（缓存命中应保持 false）。
+    ever_loading: bool,
+}
+
+/// 一次截图读回的一项（不含 GPUI 类型，供 test-support 转成公开报告）。
+#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+#[derive(Clone, Copy)]
+pub(crate) struct ImageItemCapture {
+    pub(crate) state: ImageState,
+    pub(crate) border_box: PhysicalRect,
+    pub(crate) content_box: Option<PhysicalRect>,
+    pub(crate) pixel_size: Option<crate::image::PixelSize>,
+    pub(crate) format: Option<crate::image::ImageFormat>,
+    pub(crate) ever_loading: bool,
+}
+
+/// 一次截图读回（图像项 + 纹理/运行时统计）。
+#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+pub(crate) struct ImageStageCapture {
+    pub(crate) items: Vec<ImageItemCapture>,
+    pub(crate) texture_count: usize,
+    pub(crate) upload_count: u64,
+    pub(crate) runtime_cache_entries: usize,
+    pub(crate) runtime_cache_bytes: usize,
+}
+
+/// 每窗口图像阶段：一个 ImageRuntime、按索引对账的挂载项与纹理缓存。
+///
+/// 视图重建（show）时已有索引对账来源/选项/回调，多余索引卸载并释放纹理；新索引挂载。
+/// 宿主或测试驱动在每帧 render 开头调用 poll（应用后台完成并刷新状态快照），再 paint。
+pub(crate) struct ImageStage {
+    runtime: ImageRuntime,
+    items: Vec<StageItem>,
+    textures: HashMap<TextureKey, Arc<RenderImage>>,
+    uploads: u64,
+}
+
+impl ImageStage {
+    /// 用默认运行时配置创建空阶段。
+    pub(crate) fn new(config: ImageRuntimeConfig) -> Result<Self, UiError> {
+        Ok(Self {
+            runtime: ImageRuntime::with_config(config)?,
+            items: Vec::new(),
+            textures: HashMap::new(),
+            uploads: 0,
+        })
+    }
+
+    /// 测试支持：创建带可控解码闸门的阶段（真实窗口脚本用 CloseGate/ReleaseGate 捕获 Loading 占位）。
+    #[cfg(feature = "test-support")]
+    pub(crate) fn with_test_gate(
+        config: ImageRuntimeConfig,
+        gate: ImageDecodeGate,
+    ) -> Result<Self, UiError> {
+        Ok(Self {
+            runtime: ImageRuntime::with_test_gate(config, gate)?,
+            items: Vec::new(),
+            textures: HashMap::new(),
+            uploads: 0,
+        })
+    }
+
+    /// 设置图像场景：先解析全部项的盒子（任何一项失败则不改动已挂载状态），再按索引对账挂载、
+    /// 来源切换、卸载与纹理清理。density 由当前有效 UiScale 给出（100% = 1.0、200% = 2.0）。
+    pub(crate) fn show(&mut self, scene: ImageScene, density: f32) -> Result<(), UiError> {
+        let options = ImageRequestOptions::new().with_density(density)?;
+        let mut staged: Vec<(ImageNode<()>, Point, Option<Rect>, Size)> =
+            Vec::with_capacity(scene.items.len());
+        for item in scene.items {
+            let ImageSceneItem { node, origin, clip } = item;
+            let cached = node
+                .source
+                .as_ref()
+                .and_then(|source| self.runtime.cached_metadata(source, options));
+            let box_size = node.resolve_box(cached)?;
+            staged.push((node, origin, clip, box_size));
+        }
+        {
+            let runtime = &mut self.runtime;
+            let items = &mut self.items;
+            while items.len() > staged.len() {
+                if let Some(item) = items.pop() {
+                    item.mount.unmount(runtime);
+                }
+            }
+            for (index, (node, origin, clip, box_size)) in staged.into_iter().enumerate() {
+                if let Some(existing) = items.get_mut(index) {
+                    existing.mount.sync(runtime, &node, options);
+                    existing.node = node;
+                    existing.origin = origin;
+                    existing.clip = clip;
+                    existing.box_size = box_size;
+                    if existing.mount.state() == ImageState::Loading {
+                        existing.ever_loading = true;
+                    }
+                } else {
+                    let mount = ImageMount::mount(runtime, &node, options);
+                    let ever_loading = mount.state() == ImageState::Loading;
+                    items.push(StageItem {
+                        mount,
+                        node,
+                        origin,
+                        clip,
+                        box_size,
+                        ever_loading,
+                    });
+                }
+            }
+        }
+        self.prune_textures();
+        Ok(())
+    }
+
+    /// 清空全部图像项：卸载句柄（取消请求、释放缓存固定）并释放纹理缓存。
+    pub(crate) fn clear(&mut self) {
+        while let Some(item) = self.items.pop() {
+            item.mount.unmount(&mut self.runtime);
+        }
+        self.textures.clear();
+    }
+
+    /// 每帧开头调用：排空后台完成、刷新状态快照与 ever_loading，并清理不再被引用的纹理。
+    pub(crate) fn poll(&mut self) {
+        self.runtime.poll();
+        let runtime = &self.runtime;
+        for item in &mut self.items {
+            item.mount.refresh_state(runtime);
+            if item.mount.state() == ImageState::Loading {
+                item.ever_loading = true;
+            }
+        }
+        self.prune_textures();
+    }
+
+    /// 清理不再被任何当前 Loaded 项引用的纹理（卸载/来源切换/加载中旧图不保留）。
+    fn prune_textures(&mut self) {
+        let live: HashSet<TextureKey> = {
+            let runtime = &self.runtime;
+            self.items
+                .iter()
+                .filter_map(|item| current_texture_key(item, runtime))
+                .collect()
+        };
+        self.textures.retain(|key, _| live.contains(key));
+    }
+
+    /// 场景内全部项是否已离开 Loading（Empty/Loaded/Error）。
+    pub(crate) fn all_settled(&self) -> bool {
+        self.items
+            .iter()
+            .all(|item| item.mount.state() != ImageState::Loading)
+    }
+
+    /// 清空运行时内存缓存（显示中的条目保留固定），返回移除条目数。
+    pub(crate) fn clear_cache(&mut self) -> usize {
+        self.runtime.clear_cache()
+    }
+
+    /// 读取截图/几何读回信息（不修改任何状态）。
+    pub(crate) fn capture_info(&self, render: &RenderContext<'_>) -> ImageStageCapture {
+        let items = self
+            .items
+            .iter()
+            .map(|item| {
+                let handle = item.mount.handle();
+                let metadata = handle.and_then(|handle| self.runtime.metadata(handle));
+                let border_box = render.physical_rect(Rect::new(
+                    item.origin.x,
+                    item.origin.y,
+                    item.box_size.width,
+                    item.box_size.height,
+                ));
+                let content_box = if item.mount.state() == ImageState::Loaded {
+                    metadata
+                        .and_then(|metadata| {
+                            fit_image(item.node.fit, item.box_size, metadata.logical_size()).ok()
+                        })
+                        .map(|content| {
+                            render.physical_rect(Rect::new(
+                                item.origin.x + content.origin.x,
+                                item.origin.y + content.origin.y,
+                                content.size.width,
+                                content.size.height,
+                            ))
+                        })
+                } else {
+                    None
+                };
+                ImageItemCapture {
+                    state: item.mount.state(),
+                    border_box,
+                    content_box,
+                    pixel_size: metadata.map(ImageMetadata::pixel_size),
+                    format: metadata.and_then(ImageMetadata::format),
+                    ever_loading: item.ever_loading,
+                }
+            })
+            .collect();
+        ImageStageCapture {
+            items,
+            texture_count: self.textures.len(),
+            upload_count: self.uploads,
+            runtime_cache_entries: self.runtime.cache_entry_count(),
+            runtime_cache_bytes: self.runtime.cache_bytes(),
+        }
+    }
+
+    /// 绘制全部图像项：返回按项顺序的绝对定位元素（Empty 不产生元素，但保留索引占位语义）。
+    ///
+    /// 单函数内按项依次处理 Empty/Loading/Error/Loaded 与可选祖先裁剪，状态分支共用同一份盒子/圆角
+    /// 换算；拆分会把几何换算复制多次，整体放行 too_many_lines。
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn paint(&mut self, render: &RenderContext<'_>) -> Result<Vec<AnyElement>, UiError> {
+        let mut elements = Vec::with_capacity(self.items.len());
+        let app_scale = render.app_scale();
+        let runtime = &self.runtime;
+        let textures = &mut self.textures;
+        let uploads = &mut self.uploads;
+        for item in &self.items {
+            let box_rect = render.physical_rect(Rect::new(
+                item.origin.x,
+                item.origin.y,
+                item.box_size.width,
+                item.box_size.height,
+            ));
+            let window_left = render.physical_to_logical(box_rect.x);
+            let window_top = render.physical_to_logical(box_rect.y);
+            let box_width = render.physical_to_logical(box_rect.width);
+            let box_height = render.physical_to_logical(box_rect.height);
+            let radius_logical = item.node.radius.map_or(0.0, |token| {
+                let radius_dp = render.layout_context().length_dp(token);
+                let radius_px = render.radius_px(radius_dp, box_rect.width, box_rect.height);
+                render.physical_to_logical(radius_px)
+            });
+            // 祖先裁剪：裁剪容器定位在 clip 矩形；元素坐标改为相对裁剪容器原点。
+            let (left, top, clip_wrapper) = match item.clip {
+                Some(clip) => {
+                    let clip_px = render.physical_rect(clip);
+                    let clip_left = render.physical_to_logical(clip_px.x);
+                    let clip_top = render.physical_to_logical(clip_px.y);
+                    (
+                        window_left - clip_left,
+                        window_top - clip_top,
+                        Some((
+                            clip_left,
+                            clip_top,
+                            render.physical_to_logical(clip_px.width),
+                            render.physical_to_logical(clip_px.height),
+                        )),
+                    )
+                }
+                None => (window_left, window_top, None),
+            };
+            let state = item.mount.state();
+            let element: AnyElement = match state {
+                ImageState::Empty => continue,
+                ImageState::Loading | ImageState::Error => placeholder(
+                    render,
+                    state,
+                    left,
+                    top,
+                    box_width,
+                    box_height,
+                    radius_logical,
+                )
+                .into_any_element(),
+                ImageState::Loaded => {
+                    let Some(handle) = item.mount.handle() else {
+                        continue;
+                    };
+                    let Some(bitmap) = runtime.bitmap(handle) else {
+                        continue;
+                    };
+                    let Some(metadata) = runtime.metadata(handle) else {
+                        continue;
+                    };
+                    let Some(source) = item.mount.source() else {
+                        continue;
+                    };
+                    let key = texture_key(source, metadata);
+                    let image = if let Some(cached) = textures.get(&key) {
+                        Arc::clone(cached)
+                    } else {
+                        let created = render_image_from_bitmap(&bitmap)?;
+                        textures.insert(key, Arc::clone(&created));
+                        *uploads += 1;
+                        created
+                    };
+                    let content = fit_image(item.node.fit, item.box_size, metadata.logical_size())?;
+                    let rel_left = (content.origin.x * app_scale) as f32;
+                    let rel_top = (content.origin.y * app_scale) as f32;
+                    let rel_width = (content.size.width * app_scale) as f32;
+                    let rel_height = (content.size.height * app_scale) as f32;
+                    let corners = Corners::all(px(radius_logical));
+                    let image_for_paint = Arc::clone(&image);
+                    canvas(
+                        |_, _, _| {},
+                        move |bounds, (), window, _cx| {
+                            let image_bounds = Bounds {
+                                origin: point(
+                                    bounds.origin.x + px(rel_left),
+                                    bounds.origin.y + px(rel_top),
+                                ),
+                                size: size(px(rel_width), px(rel_height)),
+                            };
+                            let _ = window.paint_image(
+                                bounds,
+                                image_bounds,
+                                corners,
+                                Arc::clone(&image_for_paint),
+                                0,
+                                false,
+                            );
+                        },
+                    )
+                    .absolute()
+                    .left(px(left))
+                    .top(px(top))
+                    .w(px(box_width))
+                    .h(px(box_height))
+                    .into_any_element()
+                }
+            };
+            let element = match clip_wrapper {
+                Some((clip_left, clip_top, clip_width, clip_height)) => div()
+                    .absolute()
+                    .left(px(clip_left))
+                    .top(px(clip_top))
+                    .w(px(clip_width))
+                    .h(px(clip_height))
+                    .overflow_hidden()
+                    .child(element)
+                    .into_any_element(),
+                None => element,
+            };
+            elements.push(element);
+        }
+        Ok(elements)
+    }
+}
+
+/// 当前项在 Loaded 状态下对应的纹理键（未就绪返回 None）。
+fn current_texture_key(item: &StageItem, runtime: &ImageRuntime) -> Option<TextureKey> {
+    if item.mount.state() != ImageState::Loaded {
+        return None;
+    }
+    let handle = item.mount.handle()?;
+    let metadata = runtime.metadata(handle)?;
+    let source = item.mount.source()?;
+    Some(texture_key(source, metadata))
+}
+
+/// 占位表面：Loading 用 color.bg.subtle 中性表面；Error 另加 1dp color.danger.default 边框。
+/// 两者都不改变盒子（由调用方按同一 border box 定位），不做动画。
+fn placeholder(
+    render: &RenderContext<'_>,
+    state: ImageState,
+    left: f32,
+    top: f32,
+    width: f32,
+    height: f32,
+    radius: f32,
+) -> Div {
+    let mut element = div()
+        .absolute()
+        .left(px(left))
+        .top(px(top))
+        .w(px(width))
+        .h(px(height))
+        .bg(to_hsla(render.color(tokens::BG_SUBTLE)));
+    if radius > 0.0 {
+        element = element.rounded(px(radius));
+    }
+    if state == ImageState::Error {
+        let border_dp = render.layout_context().length_dp(tokens::BORDER_1);
+        let border_px = render.border_px(border_dp);
+        let border_logical = render.physical_to_logical(border_px);
+        element = element
+            .border(px(border_logical))
+            .border_color(to_hsla(render.color(tokens::DANGER_DEFAULT)));
+    }
+    element
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bitmap_upload_swaps_red_and_blue_and_preserves_straight_alpha() {
+        let bitmap =
+            ImageBitmap::from_rgba8(2, 1, vec![10, 20, 30, 40, 200, 100, 50, 128]).expect("位图");
+        let image = render_image_from_bitmap(&bitmap).expect("纹理转换");
+        assert_eq!(image.frame_count(), 1);
+        assert_eq!(image.size(0).width.0, 2);
+        assert_eq!(image.size(0).height.0, 1);
+        assert_eq!(
+            image.as_bytes(0),
+            Some(&[30u8, 20, 10, 40, 50, 100, 200, 128][..]),
+            "直通 RGBA → 直通 BGRA：交换 R/B、不预乘、不改 alpha"
+        );
+    }
+}

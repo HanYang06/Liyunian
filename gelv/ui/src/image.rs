@@ -27,6 +27,7 @@
 //! 上限做 LRU 淘汰；正在显示的条目被引用固定，不参与淘汰。失败按来源 id/version 记录，
 //! 不自动重试；新来源标识或 [`clear_failures`](ImageRuntime::clear_failures) 后才重新请求。
 
+use std::any::Any;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -39,9 +40,11 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use ::image::{ImageFormat as RasterFormat, ImageReader, Limits};
+use gelv_token::{Length, Token};
 
 use crate::UiError;
-use crate::geometry::{Rect, Size};
+use crate::element::{Element, ElementNode};
+use crate::geometry::{Point, Rect, Size};
 
 // ---------- 公共纯值类型 ----------
 
@@ -1918,7 +1921,359 @@ fn resize_to_target(
     (new_width, new_height, resized)
 }
 
-// 单元测试只覆盖纯值与配置校验；真实解码、缓存、取消与线程生命周期在 tests/image_*.rs。
+// ---------- Image 节点、挂载协议与场景（crate 内；供运行时挂载、适配层绘制与后续 M5 组件） ----------
+
+/// Image 节点的 crate 内描述（未来公开 Image 组件的原语表示，不进入公开 API）。
+///
+/// 对应 image-assets.md §3/§4/§8：来源句柄、适合模式、圆角 token、盒子规则（显式宽高或由来源/缓存
+/// 元数据给出固有逻辑尺寸）、alt/装饰二选一属性，以及 on_load/on_error 消息槽位。语义树、错误图标
+/// 与短文案由后续组件/语义任务叠加；本节点只携带与布局/绘制/回调相关的属性。
+#[derive(Clone)]
+pub(crate) struct ImageNode<M: Clone + 'static> {
+    /// 来源；None 表示 Empty（保留盒子，不画占位）。
+    pub(crate) source: Option<ImageSource>,
+    /// 适合模式（默认 Cover）。
+    pub(crate) fit: ImageFit,
+    /// 圆角 token；None 表示直角（不裁剪圆角）。
+    pub(crate) radius: Option<Token<Length>>,
+    /// 显式宽（dp）；None 由固有逻辑尺寸决定。
+    pub(crate) width: Option<f64>,
+    /// 显式高（dp）；None 由固有逻辑尺寸决定。
+    pub(crate) height: Option<f64>,
+    /// 信息性 alt（非空）；与 decorative 二选一。
+    pub(crate) alt: Option<String>,
+    /// 显式装饰性（对辅助技术隐藏）；与 alt 二选一。
+    pub(crate) decorative: bool,
+    /// loaded 首次成立时的消息；运行时或测试驱动取用。
+    pub(crate) on_load: Option<M>,
+    /// error 首次成立时的消息。
+    pub(crate) on_error: Option<M>,
+}
+
+// 节点 builder 方法供本模块协议、测试与后续 M5 组件的 crate 内包装使用；当前批次部分方法只在
+// 测试或后续任务消费，整体放行 dead_code。
+#[allow(dead_code)]
+impl<M: Clone + 'static> ImageNode<M> {
+    /// 以来源构造 Image 节点：默认 Cover、无圆角、无显式尺寸、无回调；alt/装饰由调用方二选一。
+    #[must_use]
+    pub(crate) fn new(source: ImageSource) -> Self {
+        Self {
+            source: Some(source),
+            fit: ImageFit::Cover,
+            radius: None,
+            width: None,
+            height: None,
+            alt: None,
+            decorative: false,
+            on_load: None,
+            on_error: None,
+        }
+    }
+
+    /// 无来源（Empty）的 Image 节点：保留调用方给出的盒子，不画占位，不产生语义节点。
+    #[must_use]
+    pub(crate) fn empty() -> Self {
+        Self {
+            source: None,
+            fit: ImageFit::Cover,
+            radius: None,
+            width: None,
+            height: None,
+            alt: None,
+            decorative: false,
+            on_load: None,
+            on_error: None,
+        }
+    }
+
+    /// 设置适合模式。
+    #[must_use]
+    pub(crate) fn fit(mut self, fit: ImageFit) -> Self {
+        self.fit = fit;
+        self
+    }
+
+    /// 设置圆角 token。
+    #[must_use]
+    pub(crate) fn radius(mut self, radius: Token<Length>) -> Self {
+        self.radius = Some(radius);
+        self
+    }
+
+    /// 设置显式宽（dp）。
+    #[must_use]
+    pub(crate) fn width(mut self, width: f64) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    /// 设置显式高（dp）。
+    #[must_use]
+    pub(crate) fn height(mut self, height: f64) -> Self {
+        self.height = Some(height);
+        self
+    }
+
+    /// 设置信息性 alt（非空文本）；同时清除装饰性声明。
+    #[must_use]
+    pub(crate) fn alt(mut self, alt: impl Into<String>) -> Self {
+        self.alt = Some(alt.into());
+        self.decorative = false;
+        self
+    }
+
+    /// 声明为装饰性；同时清除 alt。
+    #[must_use]
+    pub(crate) fn decorative(mut self) -> Self {
+        self.decorative = true;
+        self.alt = None;
+        self
+    }
+
+    /// 设置 loaded 回调消息。
+    #[must_use]
+    pub(crate) fn on_load(mut self, message: M) -> Self {
+        self.on_load = Some(message);
+        self
+    }
+
+    /// 设置 error 回调消息。
+    #[must_use]
+    pub(crate) fn on_error(mut self, message: M) -> Self {
+        self.on_error = Some(message);
+        self
+    }
+
+    /// 解析布局盒子（dp）：显式宽高优先；缺的边按固有逻辑尺寸等比补齐；无显式尺寸时取固有尺寸。
+    ///
+    /// 固有逻辑尺寸来自已缓存元数据（若已缓存）或来源声明（ImageSource::logical_size）；两者都没有
+    /// 且宽高不完整时返回可读 UiError，不等待像素撑开布局（image-assets.md §3）。
+    pub(crate) fn resolve_box(&self, cached: Option<ImageMetadata>) -> Result<Size, UiError> {
+        let intrinsic = cached
+            .map(ImageMetadata::logical_size)
+            .or_else(|| self.source.as_ref().and_then(ImageSource::logical_size));
+        let (width, height) = match (self.width, self.height, intrinsic) {
+            (Some(width), Some(height), _) => (width, height),
+            (Some(width), None, Some(size)) => (width, width * size.height / size.width),
+            (None, Some(height), Some(size)) => (height * size.width / size.height, height),
+            (None, None, Some(size)) => (size.width, size.height),
+            _ => {
+                return Err(UiError::new(
+                    "Image 无法确定布局盒子：请给 width/height 或提供带固有尺寸的来源",
+                ));
+            }
+        };
+        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+            return Err(UiError::new(format!(
+                "Image 的盒子宽高必须是有限正数，收到 {width}×{height}"
+            )));
+        }
+        Ok(Size::new(width, height))
+    }
+}
+
+impl<M: Clone + 'static> ElementNode<M> for ImageNode<M> {
+    /// alt 二选一校验：没有非空 alt 也没有显式装饰性声明是作者用法错误（image-assets.md §8）。
+    fn diagnostic(&self) -> Option<String> {
+        if self.decorative
+            || self
+                .alt
+                .as_deref()
+                .is_some_and(|alt| !alt.trim().is_empty())
+        {
+            None
+        } else {
+            Some("Image 必须提供非空 alt 或显式声明为装饰性".to_owned())
+        }
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn kind(&self) -> &'static str {
+        "image"
+    }
+}
+
+impl<M: Clone + 'static> From<ImageNode<M>> for Element<M> {
+    /// 把 Image 节点嵌入元素树；运行时挂载与适配层按 kind/as_any 下转型分派。
+    fn from(node: ImageNode<M>) -> Self {
+        Self::from_node(node)
+    }
+}
+
+impl<M: Clone + 'static> Element<M> {
+    /// crate 内：只读访问 Image 节点（非 Image 元素返回 None），供运行时挂载与适配层分派。
+    #[allow(dead_code)] // 运行时挂载/适配层接线随后续任务使用。
+    pub(crate) fn as_image(&self) -> Option<&ImageNode<M>> {
+        self.node().as_any().downcast_ref::<ImageNode<M>>()
+    }
+}
+
+/// 一个已挂载 Image 的运行时接线：句柄、当前来源/选项、回调槽位与最近一次状态快照。
+///
+/// 生命周期：mount（挂载并按缓存/失败记录/进行中请求决定初始状态）→ sync（视图重建时按来源/
+/// 选项/回调对账）→ 宿主每帧调用 ImageRuntime::poll 后调用 take_event（至多一次映射
+/// on_load/on_error）→ 卸载/切源由 unmount/sync 取消旧请求；运行时保证旧事件不再交付。
+/// 节点本身不持有运行时：每窗口一份 ImageRuntime 由调用方创建并传入（component-runtime §6.7）。
+pub(crate) struct ImageMount<M: Clone + 'static> {
+    handle: Option<ImageHandle>,
+    source: Option<ImageSource>,
+    options: ImageRequestOptions,
+    on_load: Option<M>,
+    on_error: Option<M>,
+    state: ImageState,
+}
+
+// 挂载协议的取事件/可见性方法由宿主循环与后续运行时接线消费；当前批次部分由单元测试覆盖。
+#[allow(dead_code)]
+impl<M: Clone + 'static> ImageMount<M> {
+    /// 按节点挂载一个 Image：有来源时向运行时 mount（缓存命中直接 Loaded，不经过 Loading 帧）；
+    /// 无来源时保持 Empty，不分配句柄。options 通常由当前有效 UiScale 构造（density = effective）。
+    pub(crate) fn mount(
+        runtime: &mut ImageRuntime,
+        node: &ImageNode<M>,
+        options: ImageRequestOptions,
+    ) -> Self {
+        let mut mount = Self {
+            handle: None,
+            source: None,
+            options,
+            on_load: node.on_load.clone(),
+            on_error: node.on_error.clone(),
+            state: ImageState::Empty,
+        };
+        if let Some(source) = &node.source {
+            let handle = runtime.mount(source.clone(), options);
+            mount.handle = Some(handle);
+            mount.source = Some(source.clone());
+        }
+        mount.refresh_state(runtime);
+        mount
+    }
+
+    /// 视图重建时对账：来源切换走 set_source（旧请求取消、旧事件不落地、缓存命中直接 Loaded），
+    /// 选项变化走 set_request_options，回调槽位更新为新节点的消息；相同来源/选项是空操作。
+    pub(crate) fn sync(
+        &mut self,
+        runtime: &mut ImageRuntime,
+        node: &ImageNode<M>,
+        options: ImageRequestOptions,
+    ) {
+        self.on_load.clone_from(&node.on_load);
+        self.on_error.clone_from(&node.on_error);
+        match (self.handle, &node.source) {
+            (Some(handle), Some(source)) => {
+                if self.source.as_ref() != Some(source) {
+                    runtime.set_source(handle, Some(source.clone()));
+                    self.source = Some(source.clone());
+                }
+                if self.options != options {
+                    runtime.set_request_options(handle, options);
+                    self.options = options;
+                }
+            }
+            (Some(handle), None) => {
+                if self.source.is_some() {
+                    runtime.set_source(handle, None);
+                    self.source = None;
+                }
+                if self.options != options {
+                    runtime.set_request_options(handle, options);
+                    self.options = options;
+                }
+            }
+            (None, Some(source)) => {
+                let handle = runtime.mount(source.clone(), options);
+                self.handle = Some(handle);
+                self.source = Some(source.clone());
+                self.options = options;
+            }
+            (None, None) => {
+                self.source = None;
+                self.options = options;
+            }
+        }
+        self.refresh_state(runtime);
+    }
+
+    /// 可见性变化（虚拟化回收/隐藏）：隐藏取消请求并丢弃未交付事件；再次可见重新挂载请求。
+    /// 返回句柄是否有效（无来源/空挂载返回 false）。
+    pub(crate) fn set_visible(&mut self, runtime: &mut ImageRuntime, visible: bool) -> bool {
+        let Some(handle) = self.handle else {
+            return false;
+        };
+        let changed = runtime.set_visible(handle, visible);
+        self.refresh_state(runtime);
+        changed
+    }
+
+    /// 刷新状态快照（从运行时读回当前句柄状态；无句柄为 Empty）。
+    pub(crate) fn refresh_state(&mut self, runtime: &ImageRuntime) {
+        self.state = self
+            .handle
+            .and_then(|handle| runtime.state(handle))
+            .unwrap_or(ImageState::Empty);
+    }
+
+    /// 取走本句柄当前请求的事件并映射为消息（Load → on_load、Error → on_error），至多一次。
+    ///
+    /// 事件已被取走或回调槽位为空时返回 None；同时刷新状态快照。调用前宿主应先 poll 运行时。
+    pub(crate) fn take_event(&mut self, runtime: &mut ImageRuntime) -> Option<M> {
+        let handle = self.handle?;
+        self.refresh_state(runtime);
+        match runtime.take_event(handle) {
+            Some(ImageEvent::Load) => self.on_load.clone(),
+            Some(ImageEvent::Error) => self.on_error.clone(),
+            None => None,
+        }
+    }
+
+    /// 卸载：取消未完成请求、丢弃未交付事件、解除缓存固定。
+    pub(crate) fn unmount(mut self, runtime: &mut ImageRuntime) {
+        if let Some(handle) = self.handle.take() {
+            runtime.unmount(handle);
+        }
+        self.source = None;
+        self.state = ImageState::Empty;
+    }
+
+    /// 最近一次状态快照（Empty/Loading/Loaded/Error）。
+    pub(crate) fn state(&self) -> ImageState {
+        self.state
+    }
+
+    /// 当前句柄（无来源时为 None）。
+    pub(crate) fn handle(&self) -> Option<ImageHandle> {
+        self.handle
+    }
+
+    /// 当前来源（无来源时为 None）。
+    pub(crate) fn source(&self) -> Option<&ImageSource> {
+        self.source.as_ref()
+    }
+}
+
+/// Image 绘制场景：一组按绝对 dp 原点定位的图像项（测试绘制入口与后续运行时场景共用）。
+#[derive(Clone)]
+pub(crate) struct ImageScene {
+    /// 图像项（按绘制顺序；每项有独立的盒子与状态）。
+    pub(crate) items: Vec<ImageSceneItem>,
+}
+
+/// 场景中的一项：节点描述 + 盒子左上角（dp）+ 可选祖先裁剪矩形（dp，窗口坐标）。
+#[derive(Clone)]
+pub(crate) struct ImageSceneItem {
+    /// Image 节点属性（无消息；测试/绘制场景用）。
+    pub(crate) node: ImageNode<()>,
+    /// 盒子左上角（dp，窗口坐标；与 Box 同一坐标体系）。
+    pub(crate) origin: Point,
+    /// 祖先裁剪矩形（dp，窗口坐标）；None 表示不裁剪。
+    pub(crate) clip: Option<Rect>,
+}
+
+// 单元测试只覆盖纯值、配置校验、节点/挂载协议；真实解码、缓存、取消与线程生命周期在 tests/image_*.rs。
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2112,5 +2467,268 @@ mod tests {
         }
         assert!(fit_image(ImageFit::Cover, Size::new(0.0, 10.0), square).is_err());
         assert!(fit_image(ImageFit::Cover, box_size, Size::new(f64::NAN, 10.0)).is_err());
+    }
+
+    /// 测试用 2×2 纯色 PNG 来源。
+    fn test_png(id: &str, color: [u8; 4]) -> ImageSource {
+        use ::image::ImageEncoder as _;
+        let rgba = color.repeat(4);
+        let mut bytes = Vec::new();
+        ::image::codecs::png::PngEncoder::new(&mut bytes)
+            .write_image(&rgba, 2, 2, ::image::ExtendedColorType::Rgba8)
+            .expect("PNG 编码");
+        ImageSource::from_bytes(id, 1, bytes).expect("来源")
+    }
+
+    #[test]
+    fn image_node_resolves_box_rules_and_validates_alt() {
+        let bitmap =
+            ImageBitmap::from_rgba8(2, 1, vec![10, 20, 30, 255, 40, 50, 60, 255]).expect("位图");
+        let source = ImageSource::from_decoded("decoded", 1, bitmap, 1.0).expect("来源");
+        let declared = source
+            .clone()
+            .with_logical_size(Size::new(24.0, 12.0))
+            .expect("声明逻辑尺寸");
+
+        let node: ImageNode<&'static str> = ImageNode::new(declared.clone()).decorative();
+        assert_eq!(
+            node.resolve_box(None).expect("声明逻辑尺寸作固有尺寸"),
+            Size::new(24.0, 12.0)
+        );
+        // 只给宽：高按固有纵横比补齐；只给高：宽按比例补齐。
+        assert_eq!(
+            node.clone().width(48.0).resolve_box(None).expect("补齐高"),
+            Size::new(48.0, 24.0)
+        );
+        assert_eq!(
+            node.clone().height(6.0).resolve_box(None).expect("补齐宽"),
+            Size::new(12.0, 6.0)
+        );
+        // 宽高都显式时覆盖固有尺寸。
+        assert_eq!(
+            node.clone()
+                .width(10.0)
+                .height(20.0)
+                .resolve_box(None)
+                .expect("显式覆盖"),
+            Size::new(10.0, 20.0)
+        );
+
+        // 无声明逻辑尺寸且未缓存元数据：缺尺寸时报可读错误，不等待像素撑开布局。
+        let unknown: ImageNode<&'static str> = ImageNode::new(source.clone()).decorative();
+        let error = unknown.resolve_box(None).expect_err("无固有尺寸");
+        assert!(
+            error
+                .message()
+                .contains("Image 无法确定布局盒子：请给 width/height 或提供带固有尺寸的来源"),
+            "{}",
+            error.message()
+        );
+        // 已缓存元数据提供固有尺寸。
+        let metadata = ImageMetadata {
+            pixel_size: PixelSize::new(2, 1),
+            logical_size: Size::new(2.0, 1.0),
+            density: 1.0,
+            format: None,
+        };
+        assert_eq!(
+            unknown
+                .resolve_box(Some(metadata))
+                .expect("缓存元数据固有尺寸"),
+            Size::new(2.0, 1.0)
+        );
+        // 宽高都显式时无需固有尺寸；零/负/非有限尺寸拒绝。
+        assert_eq!(
+            unknown
+                .clone()
+                .width(30.0)
+                .height(20.0)
+                .resolve_box(None)
+                .expect("显式盒子"),
+            Size::new(30.0, 20.0)
+        );
+        assert!(
+            unknown
+                .clone()
+                .width(0.0)
+                .height(20.0)
+                .resolve_box(None)
+                .is_err()
+        );
+        assert!(
+            unknown
+                .clone()
+                .width(f64::NAN)
+                .height(20.0)
+                .resolve_box(None)
+                .is_err()
+        );
+
+        // 节点进入元素树：kind 为 image，可下转型；alt/装饰二选一校验。
+        let unnamed: Element<&'static str> = ImageNode::new(source.clone()).into();
+        assert_eq!(unnamed.node().kind(), "image");
+        assert!(unnamed.as_image().is_some());
+        let error = unnamed.validate().expect_err("缺 alt/装饰");
+        assert!(
+            error.message().contains("alt") && error.message().contains("装饰性"),
+            "{}",
+            error.message()
+        );
+        let named: Element<&'static str> = ImageNode::new(source.clone()).alt("红色示例").into();
+        assert!(named.validate().is_ok());
+        assert_eq!(
+            named.as_image().and_then(|node| node.alt.as_deref()),
+            Some("红色示例")
+        );
+        let decorative: Element<&'static str> = ImageNode::<&'static str>::new(source.clone())
+            .decorative()
+            .into();
+        assert!(decorative.validate().is_ok());
+        let blank: Element<&'static str> = ImageNode::new(source).alt("   ").into();
+        assert!(blank.validate().is_err(), "空白 alt 不算有效名称");
+    }
+
+    #[test]
+    fn image_mount_maps_events_once_and_cache_hits_load_directly() {
+        let mut runtime = ImageRuntime::new().expect("运行时");
+        let options = ImageRequestOptions::new();
+        let source = test_png("node", [255, 0, 0, 255]);
+        let node: ImageNode<&'static str> = ImageNode::new(source.clone())
+            .decorative()
+            .on_load("load")
+            .on_error("error");
+        let mut mount: ImageMount<&'static str> = ImageMount::mount(&mut runtime, &node, options);
+        assert_eq!(mount.state(), ImageState::Loading);
+        assert!(mount.handle().is_some());
+        assert_eq!(mount.source(), Some(&source));
+
+        // 驱动后台完成：轮询并取事件，直到离开 Loading。
+        let mut delivered = None;
+        for _ in 0..300 {
+            runtime.poll_wait(Duration::from_millis(20));
+            mount.refresh_state(&runtime);
+            if mount.state() != ImageState::Loading {
+                delivered = mount.take_event(&mut runtime);
+                break;
+            }
+        }
+        assert_eq!(mount.state(), ImageState::Loaded);
+        assert_eq!(delivered, Some("load"));
+        assert_eq!(
+            mount.take_event(&mut runtime),
+            None,
+            "同一请求的事件只交付一次"
+        );
+        assert!(runtime.bitmap(mount.handle().expect("句柄")).is_some());
+
+        // 相同来源/选项重建对账是空操作：不重启请求、不重复回调。
+        mount.sync(&mut runtime, &node, options);
+        assert_eq!(mount.state(), ImageState::Loaded);
+        assert_eq!(mount.take_event(&mut runtime), None);
+
+        // 卸载后句柄失效；同来源再挂载走缓存直接 Loaded（无 Loading 帧）并交付一次 on_load。
+        let handle = mount.handle().expect("句柄");
+        mount.unmount(&mut runtime);
+        assert!(runtime.state(handle).is_none());
+        assert!(runtime.take_event(handle).is_none());
+        let mut cached: ImageMount<&'static str> = ImageMount::mount(&mut runtime, &node, options);
+        assert_eq!(
+            cached.state(),
+            ImageState::Loaded,
+            "缓存命中直接 Loaded，不经过 Loading"
+        );
+        assert_eq!(cached.take_event(&mut runtime), Some("load"));
+        assert_eq!(cached.take_event(&mut runtime), None);
+        cached.unmount(&mut runtime);
+    }
+
+    #[test]
+    fn image_mount_source_switch_unmount_and_visibility_drop_stale_events() {
+        let mut runtime = ImageRuntime::new().expect("运行时");
+        let options = ImageRequestOptions::new();
+        let bad = ImageSource::from_bytes("bad", 1, b"not an image".to_vec()).expect("来源");
+        let good = test_png("good", [0, 255, 0, 255]);
+        let bad_node: ImageNode<&'static str> = ImageNode::new(bad)
+            .decorative()
+            .on_load("bad-load")
+            .on_error("bad-error");
+        let good_node: ImageNode<&'static str> = ImageNode::new(good.clone())
+            .decorative()
+            .on_load("good-load")
+            .on_error("good-error");
+
+        // 挂载坏来源后立即切到好来源：旧请求取消，旧失败/事件不落地。
+        let mut mount: ImageMount<&'static str> =
+            ImageMount::mount(&mut runtime, &bad_node, options);
+        mount.sync(&mut runtime, &good_node, options);
+        assert_eq!(mount.source(), Some(&good));
+        for _ in 0..300 {
+            runtime.poll_wait(Duration::from_millis(20));
+            mount.refresh_state(&runtime);
+            if mount.state() != ImageState::Loading {
+                break;
+            }
+        }
+        assert_eq!(mount.state(), ImageState::Loaded);
+        assert_eq!(
+            mount.take_event(&mut runtime),
+            Some("good-load"),
+            "只交付新来源的 on_load，旧来源的 on_error 不得到达"
+        );
+        assert_eq!(mount.take_event(&mut runtime), None);
+
+        // 错误路径：坏来源交付一次 on_error；失败记录命中再次挂载直接 Error，不再解码。
+        let mut failed: ImageMount<&'static str> =
+            ImageMount::mount(&mut runtime, &bad_node, options);
+        for _ in 0..300 {
+            runtime.poll_wait(Duration::from_millis(20));
+            failed.refresh_state(&runtime);
+            if failed.state() != ImageState::Loading {
+                break;
+            }
+        }
+        assert_eq!(failed.state(), ImageState::Error);
+        assert_eq!(failed.take_event(&mut runtime), Some("bad-error"));
+        assert_eq!(failed.take_event(&mut runtime), None);
+        let failed_handle = failed.handle().expect("句柄");
+        failed.unmount(&mut runtime);
+        assert!(runtime.take_event(failed_handle).is_none());
+        let mut again: ImageMount<&'static str> =
+            ImageMount::mount(&mut runtime, &bad_node, options);
+        assert_eq!(
+            again.state(),
+            ImageState::Error,
+            "失败记录命中直接 Error，不再进入解码"
+        );
+        assert_eq!(again.take_event(&mut runtime), Some("bad-error"));
+        assert_eq!(again.take_event(&mut runtime), None);
+        again.unmount(&mut runtime);
+
+        // 卸载取消：挂载后立即卸载，运行时不再保留该句柄与事件。
+        let pending: ImageMount<&'static str> =
+            ImageMount::mount(&mut runtime, &good_node, options);
+        let pending_handle = pending.handle().expect("句柄");
+        pending.unmount(&mut runtime);
+        runtime.poll_wait(Duration::from_millis(50));
+        assert!(runtime.state(pending_handle).is_none());
+        assert!(runtime.take_event(pending_handle).is_none());
+
+        // 隐藏取消并丢弃未交付事件；再次可见按缓存直接 Loaded 并交付一次 on_load。
+        let mut hidden: ImageMount<&'static str> =
+            ImageMount::mount(&mut runtime, &good_node, options);
+        assert_eq!(hidden.state(), ImageState::Loaded, "好来源已缓存");
+        assert_eq!(hidden.take_event(&mut runtime), Some("good-load"));
+        assert!(hidden.set_visible(&mut runtime, false));
+        assert_eq!(hidden.state(), ImageState::Loading);
+        assert_eq!(hidden.take_event(&mut runtime), None, "隐藏后不交付事件");
+        assert!(hidden.set_visible(&mut runtime, true));
+        assert_eq!(
+            hidden.state(),
+            ImageState::Loaded,
+            "再次可见按缓存直接 Loaded"
+        );
+        assert_eq!(hidden.take_event(&mut runtime), Some("good-load"));
+        assert_eq!(hidden.take_event(&mut runtime), None);
+        hidden.unmount(&mut runtime);
     }
 }

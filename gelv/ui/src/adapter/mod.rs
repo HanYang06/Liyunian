@@ -11,12 +11,18 @@
 //! - [`paint`]：把排布后的 Box 子树画成 GPUI 元素（绝对定位、物理像素吸附、边框圆角、矩形裁剪）；
 //! - [`text`]：按显式 font family / weight / 字号对 run 塑形、测量（宽/高/首行基线）并生成可绘制字形运行；
 //!   提供打包字体族/覆盖查询的私有入口（不做字体选择、回退路由或断行——那是排版层的职责）；
+//! - [`image`]：每窗口图像阶段（ImageRuntime + 挂载对账 + 纹理缓存）、RGBA→BGRA 纹理上传、
+//!   fit_image 内容矩形与圆角/祖先裁剪绘制、Loading/Error 占位表面；
+//! - [`image_test_support`]（仅 `test-support` 特性）：真实窗口图像绘制脚本（装配/等待/闸门/截图读回）；
 //! - [`test_support`]（仅 `test-support` 特性）：真实窗口测试会话、帧等待、输入事件派发与持续刷新驱动；
 //! - [`view_session`]（仅 `test-support` 特性）：ViewSession 的独立 UI 线程驱动（多次脚本/时钟/捕获复用真实窗口）。
 
 pub(crate) mod a11y;
 pub(crate) mod app;
 pub(crate) mod fonts;
+pub(crate) mod image;
+#[cfg(feature = "test-support")]
+pub(crate) mod image_test_support;
 #[allow(dead_code)] // A 阶段先落地浮层绘制模块；批次 2 合入后由 view/runtime 挂接消费并移除此豁免。
 pub(crate) mod overlays;
 pub(crate) mod paint;
