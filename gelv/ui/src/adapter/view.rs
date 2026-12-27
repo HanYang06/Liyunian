@@ -255,6 +255,8 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
         self.timer_generation.set(timer_generation);
         // 进入一帧：帧内消息投递不重复唤醒（本帧结束时按剩余队列决定是否预约下一帧）。
         self.core.borrow().begin_frame();
+        // 上一帧末记下的 on_resize 延迟消息在本帧开头入队，由这一步的批处理消费（每帧每个分隔条至多一条）。
+        self.core.borrow_mut().flush_outgoing();
         // 1) 每帧先推进消息（多批重建在这一次 render 里完成，布局/绘制仍只做一次）。
         let now = self.clock.now();
         let stepped = self.core.borrow_mut().step(now);
@@ -380,8 +382,6 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
         for element in text_elements {
             root = root.child(element);
         }
-        // 帧末把本帧的 on_resize 等延迟消息入队（每帧每个分隔条至多一条，最终值在 SplitState）。
-        self.core.borrow_mut().flush_outgoing();
         // 活动过渡的早截止时间驱动的定时帧（注入时钟口径）；空闲不预约。
         let deadline = self.core.borrow().next_deadline(now);
         if let Some(deadline) = deadline {

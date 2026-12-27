@@ -2040,7 +2040,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         }
     }
 
-    /// 清理本帧尚未入队的 `on_resize` 消息并投递（每帧每个分隔条至多一条，帧末调用）。
+    /// 清理本帧尚未入队的 `on_resize` 消息并投递（每帧每个分隔条至多一条，下一帧开头调用）。
     pub(crate) fn flush_outgoing(&mut self) {
         let messages: Vec<M> = std::mem::take(&mut self.pending_resize)
             .into_values()
@@ -3063,6 +3063,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn pressable_pointer_hover_press_activate_rebuilds_and_keeps_focus() {
         let states: Rc<RefCell<Vec<InteractionState>>> = Rc::new(RefCell::new(Vec::new()));
         let states_for_view = Rc::clone(&states);
@@ -3157,8 +3158,8 @@ mod tests {
             Duration::ZERO,
         );
         assert_eq!(sender.pending(), 1, "释放激活产生一条消息");
-        let stats = core.step(Duration::ZERO).expect("消息批次");
-        assert_eq!(stats.messages, 1);
+        let frame_stats = core.step(Duration::ZERO).expect("消息批次");
+        assert_eq!(frame_stats.messages, 1);
         drive_frame(&mut core, Duration::ZERO);
         assert_eq!(*core.state().expect("状态存在"), 1);
         assert_eq!(*log.borrow(), vec![1]);
@@ -3170,7 +3171,7 @@ mod tests {
             "重建保持焦点"
         );
         // 重建后内容闭包以新节点重新求值（页面代次变化），指针仍悬停。
-        assert!(states.borrow().iter().any(|state| state.hovered()));
+        assert!(states.borrow().iter().any(InteractionState::hovered));
         let _ = core.handle_pointer_leave();
         drive_frame(&mut core, Duration::ZERO);
         assert!(
@@ -3180,6 +3181,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn disabled_and_loading_pressables_are_not_hit_and_never_run_on_press_with() {
         let presses = Rc::new(Cell::new(0_u32));
         let presses_for_view = Rc::clone(&presses);
@@ -3359,9 +3361,10 @@ mod tests {
             Some("focus:/0".to_owned())
         );
         assert!(
-            record.borrow().iter().any(|(label, state)| *label == 0
-                && state.focus_visible()
-                && state.selected() == false),
+            record
+                .borrow()
+                .iter()
+                .any(|(label, state)| *label == 0 && state.focus_visible() && !state.selected()),
             "键盘焦点把 focus_visible=true 交给内容闭包"
         );
         // Enter 立即激活。
@@ -3696,6 +3699,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn split_pane_drag_keyboard_reset_and_readonly_in_core() {
         use crate::layout::{SplitDirection, SplitPane, SplitRatio, SplitState};
         let split_state = SplitState::new(SplitRatio::HALF);
