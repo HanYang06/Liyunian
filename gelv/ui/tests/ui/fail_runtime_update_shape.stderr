@@ -1,0 +1,21 @@
+error[E0271]: expected `{closure@fail_runtime_update_shape.rs:14:9}` to return `()`, but it returns `bool`
+  --> tests/ui/fail_runtime_update_shape.rs:14:58
+   |
+10 |     ViewHost::new(
+   |     ------------- required by a bound introduced by this call
+...
+14 |         |_: &mut u32, _: Msg, _: &MessageSender<Msg>| -> bool { true },
+   |         -------------------------------------------------^^^^
+   |         |                                                |
+   |         |                                                expected `()`, found `bool`
+   |         this closure
+   |
+note: required by a bound in `ViewHost::<S, M>::new`
+  --> src/runtime.rs
+   |
+   | impl<S: 'static, M: Clone + 'static> ViewHost<S, M> {
+...
+   |     pub fn new(
+...
+   |         update: impl FnMut(&mut S, M, &MessageSender<M>) + 'static,
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `ViewHost::<S, M>::new`

@@ -31,7 +31,7 @@ fn read_public_file(name: &str) -> String {
 }
 
 /// 公共 API 所在的源文件清单；新增公开模块时必须把文件加进来。
-const PUBLIC_FILES: [&str; 20] = [
+const PUBLIC_FILES: [&str; 21] = [
     "lib.rs",
     "accessible_name.rs",
     "box_model.rs",
@@ -44,6 +44,7 @@ const PUBLIC_FILES: [&str; 20] = [
     "layout.rs",
     "metrics.rs",
     "motion.rs",
+    "runtime.rs",
     "scroll.rs",
     "semantics.rs",
     "text_input.rs",
@@ -431,6 +432,7 @@ fn export_list_matches_frozen_snapshot() {
         "layout",
         "metrics",
         "motion",
+        "runtime",
         "scroll",
         "semantics",
         "testing",
@@ -459,6 +461,7 @@ fn export_list_matches_frozen_snapshot() {
         "pub use motion::{CompletedTransition, DurationRole, EasingCurve, EasingRole, Interpolate};",
         "pub use motion::{ReducedMotion, StandardTransition, Track, TransitionRuntime};",
         "pub use motion::{TransitionStatus, TransitionTiming, TransitionTokens, TransitionView};",
+        "pub use runtime::{MessageSender, ViewHost};",
         "pub use scroll::{ScrollAlign, ScrollAxis, ScrollBarVisibility, ScrollState};",
         "pub use scroll::{VirtualItemHeight, VirtualListState};",
         "pub use theme::Theme;",

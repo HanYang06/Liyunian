@@ -23,6 +23,9 @@ gpui_platform = { version = "=0.3.0" }
 serde_json = "1.0.157"
 # gpui 的 open_window 返回 anyhow::Result；适配层内部按同一个错误类型传递，不进入公开 API。
 anyhow = "1"
+# 视图宿主的跨线程消息唤醒：`MessageSender::send` 经 futures 的无界通道唤醒前景任务刷新窗口；
+# 版本与 gpui 的传递依赖（Cargo.lock 中已存在的 futures 0.3.34）对齐，不引入新版本。
+futures = "0.3"
 # 排版核心：字体目录直接解析打包 TTF（启动阶段一次，渲染期不读文件）、UAX #14 断行与字素簇切分；
 # `unicode-segmentation` 也供文本输入编辑内核计算 UAX #29 extended grapheme cluster 与词边界。
 # 版本与 Cargo.lock 中已有的传递依赖对齐，不引入新版本。
