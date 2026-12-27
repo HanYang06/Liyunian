@@ -349,7 +349,7 @@ impl<M: Clone + 'static> MessageSender<M> {
 
 - **与 `Host` 共存**：`Host::new(theme, Box).with_app_scale(f32).run()` 保持不变，用于静态 Box 场景与原语夹具；`ViewHost` 是带消息的页面元素树入口。`Host` 不增加 view/update 方法，两个入口共用适配层的窗口、字体注册与主题/UiScale 处理，互不替代。
 - **主题与 UiScale**：主题是宿主创建时注入的已预热快照，一个宿主运行期间不变；切换主题即换一份快照并重新创建宿主（“跟随系统外观”由应用外壳在创建宿主前选择 profile；陈列室的四主题矩阵由分场会话（用新主题重开窗口）覆盖）。有效 `UiScale = 系统 DPI × app_scale`；系统 DPI 来自窗口，窗口 DPI 变化时适配层用 `UiScale::recompute(previous_system_dpi, new_system_dpi, None)` 重算并整窗重建约束与布局，不做局部缩放；应用缩放变化在第一版只在创建宿主时给出。
-- **减少动态效果与时钟**：默认由适配层读取系统“减少动态效果”设置；`with_reduced_motion` 显式覆盖。测试与确定性环境总是显式注入 `ReducedMotion` 与 `ManualClock`。时钟只通过 `Clock` 读取，驱动过渡运行时与 Toast/Tooltip 计时；不读系统墙钟做动画判定。减少动态效果不改变状态语义、焦点、命中区与 Toast 时长（toast.md）。
+- **减少动态效果与时钟**：默认由适配层读取系统“减少动态效果”设置；`with_reduced_motion` 显式覆盖。时钟通过 `Clock` 抽象注入：默认 `SystemClock`，测试与确定性环境总是显式注入 `ReducedMotion` 与 `ManualClock`。时钟只驱动过渡运行时与 Toast/Tooltip 计时；不读系统墙钟做动画判定。减少动态效果不改变状态语义、焦点、命中区与 Toast 时长（toast.md）。
 - **窗口与单窗口边界**：第一版一个 `ViewHost` 打开一个可调整大小的真实窗口，初始逻辑视口 1280×800；窗口大小变化触发整窗重排与 Adaptive 重新选择，状态与句柄保留。窗口关闭后 `run` 返回 `Ok(())`，挂载树、消息队列、过渡与计时器随之释放，`MessageSender` 之后的投递是无操作。一个进程只启动一次 GPUI 应用（与现有测试环境相同），多窗口与多顶层（命令面板等）留给后续扩展：每个窗口各自拥有主题、UiScale、消息队列、浮层宿主与 Toast 队列，不共享可变全局状态。
 - **错误**：`run` 在打开窗口前检查应用缩放等参数；初始视图的 `validate()` 或挂载诊断失败、后续重建的诊断失败、字体/窗口/渲染基础设施失败都返回 `Err(UiError)`（可读消息）。作者错误不进入业务错误通道，也不以空白窗口继续运行。
 - **`MessageSender<M>` 的线程语义**：句柄内部是共享队列与唤醒回调；当 `M: Send` 时它自动是 `Send + Sync`，可克隆给后台线程/任务；当 `M` 不是 `Send` 时只能在 UI 线程使用。`send` 入队并请求一帧（或唤醒事件循环），从不在调用线程同步执行 `update`；队列保持到达顺序。
