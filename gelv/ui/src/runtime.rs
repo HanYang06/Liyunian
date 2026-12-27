@@ -45,7 +45,13 @@ use crate::layout::{
     self, AdaptiveNode, LayoutNodeKind, LowerHook, LowerStep, SplitDirection, SplitGeometry,
     SplitKey, SplitNode, TextLeafFactory,
 };
-use crate::motion::ReducedMotion;
+use crate::motion::{ReducedMotion, TransitionTokens};
+use crate::runtime_scroll::{
+    ScrollAreaFrame, ScrollBarLayer, ScrollMount, ScrollRuntime, sanitize_viewport,
+    scroll_chain_for_area, scroll_placeholder,
+};
+use crate::scroll::{ScrollBarPressOutcome, ScrollState};
+use crate::scroll_wiring::{ScrollBarOverlaySpec, geometry_for_state, scroll_line_step_dp};
 use crate::semantics::{Role, ToggleState};
 use crate::state as state_layer;
 use crate::state::{FocusSource, InteractionEvent, StateLayer, StateSurface};
@@ -606,6 +612,8 @@ pub(crate) struct FrameScene {
     /// laid 路径 → 交互目标（只含活动的 `Pressable`；分隔条按 `divider_hit` 优先命中）。
     hit_targets: HashMap<Vec<usize>, PointerTargetId>,
     splits: Vec<SplitRuntime>,
+    /// 滚动条 overlay 绘制数据（预序：外层在前、内层在后；适配层追加在文本项之后绘制）。
+    pub(crate) scroll_bars: Vec<ScrollBarLayer>,
 }
 
 /// 交互挂载的持久状态（跨帧/跨重建按身份保留）：目标状态层、作用域、Adaptive/Split 记录与语义记录。
@@ -624,6 +632,8 @@ struct MountState<M: Clone + 'static> {
     diagnostics: Vec<String>,
     split_drag: Option<SplitDrag>,
     last_divider_press: Option<(String, Duration, Point)>,
+    /// 本轮 lowering 收集的滚动挂载元数据（预序；布局后由运行时取走并解析成帧/滚动条数据）。
+    scroll_mounts: Vec<ScrollMount<M>>,
 }
 
 impl<M: Clone + 'static> MountState<M> {
@@ -641,6 +651,7 @@ impl<M: Clone + 'static> MountState<M> {
             diagnostics: Vec::new(),
             split_drag: None,
             last_divider_press: None,
+            scroll_mounts: Vec::new(),
         }
     }
 
@@ -658,6 +669,7 @@ impl<M: Clone + 'static> MountState<M> {
         self.seen_targets.clear();
         self.seen_scopes.clear();
         self.semantics.clear();
+        self.scroll_mounts.clear();
     }
 }
 
@@ -1045,6 +1057,36 @@ impl<M: Clone + 'static> LowerHook<M> for RuntimeHook<'_, M> {
             }
             return Ok(Some(block));
         }
+        if let Some(node) = element.as_scroll() {
+            // 滚动区域：占位盒占用本槽位（`box_path`），内容作为占位盒的子项（路径 `box_path + [0]`、身份
+            // `access + Child(0)`，与 `ScrollNode::children()` = 内容一致），用同一个 hook 递归降低——内容里的
+            // `Pressable`/`FocusScope`/`Text` 与嵌套滚动区域按同一路径/身份登记与收集；内容 laid 子树由占位盒
+            // 的 `ScrollViewportLayout` 在布局时按滚动约束排布、按偏移平移并裁到视口。
+            // 先登记本挂载点（预序：外层在前、内层在后），再 lowering 内容——内容里的嵌套滚动区域
+            // 因此排在外层之后（滚轮/键盘链与 `on_scroll` 通知下标都按本次序）。
+            self.mount
+                .scroll_mounts
+                .push(ScrollMount::new(node, box_path));
+            let content = match node.content() {
+                Some(content) => {
+                    let mut child_box_path = box_path.to_vec();
+                    child_box_path.push(0);
+                    let mut child_access = access.to_vec();
+                    child_access.push(LowerStep::Child(0));
+                    let text_leaf = self.text_leaf.clone();
+                    let lowered = layout::lower_element_at(
+                        content,
+                        text_leaf.as_ref(),
+                        &child_box_path,
+                        &child_access,
+                        self,
+                    )?;
+                    Some(lowered)
+                }
+                None => None,
+            };
+            return Ok(Some(scroll_placeholder(node, content)));
+        }
         Ok(None)
     }
 
@@ -1318,6 +1360,20 @@ pub(crate) struct RuntimeCore<S: 'static, M: Clone + 'static> {
     deferred_commands: Vec<KeyCommand>,
     /// 键盘 Space 按下挂起的目标（按下显示 pressed 视觉，释放激活后清除）。
     key_pressed: Option<FocusId>,
+    /// 滚动接线：按句柄身份保存 `on_scroll` 节流与观察偏移、悬停/靠近状态的运行时协议。
+    scroll: ScrollRuntime,
+    /// 最近一次 lowering 收集的滚动挂载元数据（预序；与 `scroll_frames`/`scroll_bars` 对齐）。
+    scroll_mounts: Vec<ScrollMount<M>>,
+    /// 最近一帧布局后的滚动区域快照（预序、窗口坐标几何；指针/键盘路由与帧截止时间用）。
+    scroll_frames: Vec<ScrollAreaFrame>,
+    /// 最近一帧的滚动条绘制数据（预序；适配层追加在文本项之后绘制）。
+    scroll_bars: Vec<ScrollBarLayer>,
+    /// 活跃滚动区域的焦点目标（下标与 `scroll_frames` 相同；稳定 id `scroll:<handle>`）。
+    scroll_targets: Vec<FocusId>,
+    /// 过渡 token（滚动条淡出/动画时长的唯一来源）。
+    scroll_tokens: TransitionTokens,
+    /// 正在拖动的滚动区域下标（指针捕获由滚动运行时持有：窗口内离开轨道/视口继续追踪）。
+    scroll_drag: Option<usize>,
 }
 
 /// 收集当前帧的元素几何索引（按元素身份路径先序；只含已挂载/选中节点）。
@@ -1482,6 +1538,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     pub(crate) fn new(parts: ViewHostParts<S, M>) -> Self {
         let theme = parts.theme.clone();
         let clock = Arc::clone(&parts.clock);
+        let scroll_tokens = TransitionTokens::from_theme(&theme);
         Self {
             state: Some(parts.state),
             view: parts.view,
@@ -1505,6 +1562,13 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             pending_resize: BTreeMap::new(),
             deferred_commands: Vec::new(),
             key_pressed: None,
+            scroll: ScrollRuntime::new(),
+            scroll_mounts: Vec::new(),
+            scroll_frames: Vec::new(),
+            scroll_bars: Vec::new(),
+            scroll_targets: Vec::new(),
+            scroll_tokens,
+            scroll_drag: None,
         }
     }
 
@@ -1628,13 +1692,28 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         &self.mount.diagnostics
     }
 
-    /// 下一个截止时间：所有活动状态层过渡运行器 `next_deadline` 的最小值（绝对时钟时间）。
-    pub(crate) fn next_deadline(&self, _now: Duration) -> Option<Duration> {
-        self.mount
+    /// 下一个截止时间：所有活动状态层过渡运行器 `next_deadline` 与滚动区域（滚动条淡出、程序化动画结束、
+    /// `on_scroll` 时间窗口）截止时间的较早者（绝对时刻/注入时钟 `Duration` 口径）；没有待办时为 `None`。
+    pub(crate) fn next_deadline(&self, now: Duration) -> Option<Duration> {
+        let layers = self
+            .mount
             .targets
             .values()
             .filter_map(|entry| entry.layer.next_deadline())
-            .min()
+            .min();
+        let scroll = self.scroll.next_deadline(
+            &self.scroll_frames,
+            now,
+            &self.scroll_tokens,
+            self.reduced_motion,
+            None,
+        );
+        match (layers, scroll) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
     }
 
     /// 推进所有状态层的过渡权重到 `now`（静止状态层无操作）。
@@ -1791,7 +1870,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         &mut self,
         viewport_dp: Size,
         text_leaf: Option<&TextLeafFactory>,
-        _now: Duration,
+        now: Duration,
     ) -> Result<bool, UiError> {
         self.mount.begin_pass();
         let (root_box, content_paths) = {
@@ -1815,6 +1894,15 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             collect_content_paths(&root_box, &mut Vec::new(), &mut paths);
             (root_box, paths)
         };
+        // 滚动接线：取本轮 lowering 收集的挂载点；布局前先观察父层/`update` 对共享句柄的偏移修改
+        // （程序化 `scroll_to*` 等）并推进程序化动画（`advance(now)`），使占位盒 `arrange` 用最新偏移。
+        let scroll_mounts = std::mem::take(&mut self.mount.scroll_mounts);
+        let scroll_states: Vec<ScrollState> = scroll_mounts
+            .iter()
+            .map(|mount| mount.state.clone())
+            .collect();
+        let _ = self.scroll.note_programmatic(&scroll_states, now);
+        let _ = self.scroll.advance_animations(&scroll_states, now);
         let laid = root_box.layout(&self.theme, viewport_dp);
         // 1) Adaptive：按最终内容宽度确定选中方案位置（只把选中方案里的目标/作用域视为活动）。
         let theme = &self.theme;
@@ -1921,13 +2009,34 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 draggable: candidate.draggable,
             });
         }
-        // 4) 焦点/作用域同步、清理失效目标、语义记录。
+        // 4) 滚动区域帧与滚动条绘制数据：挂载点的 lowered 路径经 Adaptive 选择翻译成 laid 路径取占位盒
+        //    （未选中方案里的挂载点跳过）；视口 = 占位盒 border box，有效可见区域 = 占位盒 `effective_clip`
+        //    （祖先裁剪 ∩ 自身 clip）；视口/内容已由占位盒 `arrange` 写回共享句柄。布局夹取后同步 on_scroll
+        //    pending/基线（纯布局收敛不触发通知）。
+        let (scroll_frames, scroll_bars) = resolve_scroll_frames(
+            &scroll_mounts,
+            &laid,
+            &self.mount.adaptives,
+            &self.theme,
+            &self.scroll_tokens,
+            self.reduced_motion,
+            now,
+        );
+        self.scroll_frames = scroll_frames;
+        self.scroll_bars = scroll_bars;
+        self.scroll_mounts = scroll_mounts;
+        self.scroll.sync_areas(&self.scroll_frames);
+        // 5) 焦点/作用域同步、清理失效目标、语义记录。
         self.sync_focus(&seen_targets, &seen_scopes);
-        // 5) 状态层对账（父层属性/悬停/按下/焦点/焦点可见性）；有变化时请求再跑一轮求值。
+        // 6) 状态层对账（父层属性/悬停/按下/焦点/焦点可见性）；有变化时请求再跑一轮求值。
         let needs_reeval = self.reconcile_layers();
-        // 6) 场景（状态层叠画、焦点环、文本项、命中映射与分隔条运行记录）。
+        // 7) 场景（状态层叠画、焦点环、文本项、命中映射、分隔条运行记录与滚动条绘制数据）。
         let scene = self.build_scene(laid, &content_paths, viewport_dp, splits);
         self.scene = Some(scene);
+        let scroll_bars = std::mem::take(&mut self.scroll_bars);
+        if let Some(scene) = self.scene.as_mut() {
+            scene.scroll_bars = scroll_bars;
+        }
         Ok(needs_reeval)
     }
 
@@ -2088,6 +2197,29 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 scope.trap_open = true;
             }
         }
+        // 滚动区域焦点目标（稳定 id `scroll:<handle>`，可滚动上下文：方向键/Home/End/PageUp/PageDown 由
+        // `KeyDispatcher` 交为 `KeyCommand::Scroll`）：按布局帧预序注册（Tab 顺序 = 外层在前、内层在后），
+        // 回收已卸载的滚动目标（移除当前焦点目标时焦点按回退规则转移）。
+        let mut scroll_ids: Vec<FocusId> = Vec::with_capacity(self.scroll_frames.len());
+        for index in 0..self.scroll_frames.len() {
+            let id = scroll_focus_id(self.scroll_frames[index].state.handle_id());
+            let _ = self.focus.register_target(
+                FocusTarget::new(id.clone())
+                    .label("滚动区域")
+                    .scrollable(true),
+            );
+            scroll_ids.push(id);
+        }
+        let stale_scroll: Vec<FocusId> = self
+            .scroll_targets
+            .iter()
+            .filter(|id| !scroll_ids.contains(id))
+            .cloned()
+            .collect();
+        for id in stale_scroll {
+            let _ = self.focus.remove_target(&id);
+        }
+        self.scroll_targets = scroll_ids;
         self.rebuild_semantic_records();
     }
 
@@ -2272,6 +2404,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             geometry,
             hit_targets,
             splits,
+            scroll_bars: Vec::new(),
         }
     }
 
@@ -2689,6 +2822,16 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                         changed = true;
                     }
                 }
+                KeyCommand::Scroll(command) => {
+                    // 滚动接线：焦点在可滚动目标上时沿该目标所在滚动链只让第一个能改变偏移的容器消费；
+                    // 偏移没有变化（到边界/轴不活动）时不请求帧；焦点不在滚动目标上时仍记为待接线命令。
+                    if let Some(scrolled) = self.scroll_key_command(command, now) {
+                        changed = scrolled || outcome.focus_change.is_some();
+                    } else {
+                        self.record_deferred_command(KeyCommand::Scroll(command));
+                        changed = true;
+                    }
+                }
                 other => {
                     self.record_deferred_command(other);
                     changed = true;
@@ -2809,19 +2952,144 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         self.key_pressed = None;
         self.mount.split_drag = None;
         self.mount.last_divider_press = None;
+        // 滚动接线：清悬停状态并结束滚动条拖动（窗口内离开轨道/窗口失焦都释放捕获）。
+        let now = self.clock.now();
+        let scroll_changed = self.scroll_blur(now);
         let outcome = self.pointer.handle(PointerEvent::WindowBlur);
         let layer_changed = self.reconcile_layers();
-        !outcome.events.is_empty() || layer_changed
+        !outcome.events.is_empty() || layer_changed || scroll_changed
     }
 
     /// 指针离开窗口：清 hover（`PointerEvent::Leave`）。
     #[allow(dead_code)] // 运行时接口：测试读回/后续子系统消费。
     pub(crate) fn handle_pointer_leave(&mut self) -> bool {
+        let now = self.clock.now();
+        let scroll_changed = self.scroll_blur(now);
         let outcome = self.pointer.handle(PointerEvent::Leave);
         let layer_changed = self.reconcile_layers();
-        !outcome.events.is_empty() || layer_changed
+        !outcome.events.is_empty() || layer_changed || scroll_changed
     }
 
+    // ==== 滚动接线（scroll wiring，B 部分）：最小调用块；协议实现全部在 runtime_scroll ====
+
+    /// 滚轮/触控板输入（逻辑像素，平台无关）：按指针下滚动链逐层消费；返回是否有偏移改变（请求帧）。
+    pub(crate) fn scroll_wheel(
+        &mut self,
+        point: Point,
+        logical_pixels: Point,
+        app_scale: f32,
+        now: Duration,
+    ) -> bool {
+        let before: Vec<Point> = self
+            .scroll_frames
+            .iter()
+            .map(|frame| frame.state.offset())
+            .collect();
+        let _ = self
+            .scroll
+            .wheel_at(&self.scroll_frames, point, logical_pixels, app_scale, now);
+        self.scroll_frames
+            .iter()
+            .zip(before)
+            .any(|(frame, before)| frame.state.offset() != before)
+    }
+
+    /// 滚动条指针按下（适配层在左键按下时先调用）：命中滚动条时消费指针并返回 `true`（内容不接收此
+    /// 次按下）；thumb → 开始拖动（后续由 `scroll_pointer_move`/`scroll_pointer_up` 继续/释放），
+    /// 轨道 → 按页滚动；锁定 → `Ignored`（消费指针、不滚动）；未命中任何滚动条返回 `false`。
+    pub(crate) fn scroll_pointer_down(&mut self, point: Point, now: Duration) -> bool {
+        let tokens = self.scroll_tokens.clone();
+        let press = self.scroll.press_at(
+            &self.scroll_frames,
+            point,
+            now,
+            &tokens,
+            self.reduced_motion,
+        );
+        match press.outcome {
+            ScrollBarPressOutcome::ThumbDragStarted => {
+                self.scroll_drag = press.area;
+                true
+            }
+            ScrollBarPressOutcome::TrackPage { .. } | ScrollBarPressOutcome::Ignored => true,
+            ScrollBarPressOutcome::Outside => false,
+        }
+    }
+
+    /// 拖动中移动指针（指针已捕获在按下时命中的滚动区域；离开轨道/窗口仍追踪并夹到两端）；
+    /// 返回偏移是否改变。没有拖动时返回 `false`。
+    pub(crate) fn scroll_pointer_move(&mut self, point: Point, now: Duration) -> bool {
+        let Some(area) = self.scroll_drag else {
+            return false;
+        };
+        self.scroll
+            .drag_pointer(&self.scroll_frames, area, point, now)
+    }
+
+    /// 松开指针：结束滚动条拖动（未在拖动时返回 `false`）。
+    pub(crate) fn scroll_pointer_up(&mut self, now: Duration) -> bool {
+        let Some(area) = self.scroll_drag.take() else {
+            return false;
+        };
+        let _ = ScrollRuntime::release_pointer(&self.scroll_frames, area, now);
+        true
+    }
+
+    /// 是否正在拖动滚动条 thumb（指针捕获中）。
+    #[must_use]
+    pub(crate) fn scroll_drag_active(&self) -> bool {
+        self.scroll_drag.is_some()
+    }
+
+    /// 指针在非拖动状态下移动：悬停滚动条（靠近时 `Auto` 滚动条显示）；返回是否有变化。
+    pub(crate) fn scroll_hover(&mut self, point: Point, now: Duration) -> bool {
+        self.scroll.hover_pointer(&self.scroll_frames, point, now)
+    }
+
+    /// 窗口失焦/指针离开窗口：清除悬停状态、结束拖动；返回是否有变化。
+    pub(crate) fn scroll_blur(&mut self, now: Duration) -> bool {
+        let mut changed = self.scroll.clear_hover(&self.scroll_frames, now);
+        if let Some(area) = self.scroll_drag.take() {
+            let _ = ScrollRuntime::release_pointer(&self.scroll_frames, area, now);
+            changed = true;
+        }
+        changed
+    }
+
+    /// 帧末：对每个滚动区域 `flush` 一帧至多一条 `on_scroll` 通知，按挂载点的 `on_scroll` 模板克隆消息
+    /// 返回（适配层在 `end_frame()` 之后经 `MessageSender` 入队，触发唤醒/下一帧批处理）。
+    #[must_use]
+    pub(crate) fn take_scroll_messages(&mut self, now: Duration) -> Vec<M> {
+        let notifications = self.scroll.flush_frame(&self.scroll_frames, now, None);
+        let mut out = Vec::new();
+        for (index, _notification) in notifications {
+            if let Some(message) = self
+                .scroll_mounts
+                .get(index)
+                .and_then(|mount| mount.on_scroll.as_ref())
+            {
+                out.push(message.clone());
+            }
+        }
+        out
+    }
+
+    /// 焦点在滚动区域目标上时把 `KeyCommand::Scroll` 交给该目标的滚动链；返回 `None` 表示焦点不在
+    /// 滚动目标上（不是滚动命令的消费者，按原逻辑处理）；`Some(bool)` 为是否消费（偏移有改变）。
+    fn scroll_key_command(
+        &mut self,
+        command: crate::focus::ScrollCommand,
+        now: Duration,
+    ) -> Option<bool> {
+        let focused = self.focus.focused()?.clone();
+        let index = self.scroll_targets.iter().position(|id| *id == focused)?;
+        let chain = scroll_chain_for_area(&self.scroll_frames, index);
+        let line_step = scroll_line_step_dp(&self.theme);
+        let consumed =
+            self.scroll
+                .key_scroll_in_chain(&self.scroll_frames, &chain, command, line_step, now);
+        Some(consumed.is_some())
+    }
     /// 测试/后续集成用：在核心的焦点模型里注册一个焦点目标（`Pressable` 挂载时会调用同一模型）。
     #[cfg(test)]
     pub(crate) fn focus_mut_for_tests(&mut self) -> &mut FocusModel {
@@ -2840,12 +3108,12 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     }
 }
 
-/// 检查根元素是否属于当前已接入挂载的节点类别（`Box`/`Text`/`Image` 根、布局原语与交互原语）；其它节点类别
-/// 报可读错误。
+/// 检查根元素是否属于当前已接入挂载的节点类别（`Box`/`Text`/`Image` 根、布局原语、交互原语与
+/// `ScrollArea`）；其它节点类别报可读错误。
 ///
-/// 用探针叶工厂与探针 hook 试降一次（`Pressable` 按默认/父层状态的公共快照求值内容）：能降成 Box
-/// 即说明类别已挂载；滚动/文本输入/浮层等未接入类别返回含节点 kind 的可读错误，不静默跳过、不画
-/// 空白界面。
+/// 用探针叶工厂与探针 hook 试降一次（`Pressable` 按默认/父层状态的公共快照求值内容、`ScrollArea` 递归
+/// 验证内容）：能降成 Box 即说明类别已挂载；文本输入/浮层等未接入类别返回含节点 kind 的可读错误，
+/// 不静默跳过、不画空白界面。
 pub(crate) fn check_mountable<M: Clone + 'static>(element: &Element<M>) -> Result<(), UiError> {
     if element.as_box().is_some() || element.as_text().is_some() || element.as_image().is_some() {
         return Ok(());
@@ -2860,7 +3128,7 @@ pub(crate) fn check_mountable<M: Clone + 'static>(element: &Element<M>) -> Resul
     match layout::lower_element_with_hook(element, Some(&factory), &mut hook) {
         Ok(_) => Ok(()),
         Err(error) => Err(UiError::new(format!(
-            "运行时尚未接入元素节点类别 `{}`：当前可挂载 Box、Text、Image 根、布局原语（HStack/VStack/Grid/Spacer/Adaptive/SplitPane）与交互原语（Pressable/FocusScope/语义包装）；{}（滚动/文本输入/浮层节点随后续批次接入）",
+            "运行时尚未接入元素节点类别 `{}`：当前可挂载 Box、Text、Image 根、布局原语（HStack/VStack/Grid/Spacer/Adaptive/SplitPane）、交互原语（Pressable/FocusScope/语义包装）与 ScrollArea；{}（文本输入/浮层节点随后续批次接入）",
             element.node().kind(),
             error.message()
         ))),
@@ -2908,6 +3176,27 @@ impl<M: Clone + 'static> LowerHook<M> for MountCheckHook {
                 layout::lower_element_at(&content, Some(&factory), box_path, &child_access, self)?;
             return Ok(Some(lowered));
         }
+        if let Some(node) = element.as_scroll() {
+            // 滚动区域：与运行时 lowering 同一占位盒/内容递归路径（探针只验证可挂载，不排布）。
+            let content = match node.content() {
+                Some(content) => {
+                    let mut child_box_path = box_path.to_vec();
+                    child_box_path.push(0);
+                    let mut child_access = access.to_vec();
+                    child_access.push(LowerStep::Child(0));
+                    let lowered = layout::lower_element_at(
+                        content,
+                        Some(&factory),
+                        &child_box_path,
+                        &child_access,
+                        self,
+                    )?;
+                    Some(lowered)
+                }
+                None => None,
+            };
+            return Ok(Some(scroll_placeholder(node, content)));
+        }
         Ok(None)
     }
 }
@@ -2928,6 +3217,54 @@ impl crate::box_model::LeafMeasure for ProbeLeaf {
             overflow: crate::box_model::Overflow::default(),
         }
     }
+}
+
+/// 滚动区域的焦点目标稳定 id（按共享句柄身份；跨重建不变）。
+fn scroll_focus_id(handle: usize) -> FocusId {
+    FocusId::new(format!("scroll:{handle}"))
+}
+
+/// 布局完成后由挂载元数据与最终 laid 树解析滚动区域帧与滚动条绘制数据（预序：外层在前、内层在后）。
+///
+/// 挂载点的 lowered 占位盒路径（含 Adaptive 方案位）经 [`translate_path`] 翻译成 laid 路径取占位盒
+/// （未选中方案里的挂载点没有 laid 节点，跳过）；视口 = 占位盒 `border_box`，有效可见区域 = 占位盒
+/// `effective_clip`（祖先裁剪 ∩ 自身 clip，缺省取视口）；几何由 `geometry_for_state` 从共享句柄与视口
+/// 矩形算出（视口/内容已由占位盒 `ScrollViewportLayout` 在排布时写回），presence 按注入时钟/主题 token/
+/// 减少动态效果计算。
+#[allow(clippy::too_many_arguments)]
+fn resolve_scroll_frames<M: Clone + 'static>(
+    mounts: &[ScrollMount<M>],
+    laid: &LaidOutBox,
+    adaptives: &[AdaptiveRecord],
+    theme: &Theme,
+    tokens: &TransitionTokens,
+    reduced_motion: ReducedMotion,
+    now: Duration,
+) -> (Vec<ScrollAreaFrame>, Vec<ScrollBarLayer>) {
+    let overlay = ScrollBarOverlaySpec::from_theme(theme);
+    let mut frames = Vec::with_capacity(mounts.len());
+    let mut bars = Vec::with_capacity(mounts.len());
+    for mount in mounts {
+        let Some(laid_path) = translate_path(&mount.box_path, adaptives) else {
+            continue;
+        };
+        let Some(node) = laid_node_at(laid, &laid_path) else {
+            continue;
+        };
+        let viewport_rect = sanitize_viewport(node.geometry.border_box);
+        let clip_rect = sanitize_viewport(node.geometry.effective_clip.unwrap_or(viewport_rect));
+        let geometry = geometry_for_state(&mount.state, viewport_rect, &overlay);
+        let frame = ScrollAreaFrame::new(mount.state.clone(), geometry.clone(), mount.scrollbar)
+            .with_visible_rect(clip_rect);
+        let presence = frame.presence(now, tokens, reduced_motion);
+        frames.push(frame);
+        bars.push(ScrollBarLayer {
+            clip_rect,
+            geometry,
+            presence,
+        });
+    }
+    (frames, bars)
 }
 
 /// 视图描述缓存（预留给后续挂载树的身份对齐）：

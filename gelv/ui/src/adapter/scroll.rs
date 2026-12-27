@@ -1,21 +1,19 @@
-//! 滚动条 overlay 与滚动视口裁剪的适配层绘制辅助（GPUI 类型只在本文件出现，不进入公开 API）。
+//! 滚动条 overlay 的适配层绘制辅助（GPUI 类型只在本文件出现，不进入公开 API）。
 //!
-//! 规则：
-//! - 内容画在视口裁剪容器内，内容原点平移到 `viewport.origin − state.offset()`（dp → 物理像素吸附
-//!   后换算回窗口逻辑像素，与 Box 绘制同一口径）；裁剪是矩形（视口盒）；滚动条是 overlay，不占内容
-//!   布局、不随内容滚动；
-//! - 轨道/thumb 的 dp 矩形来自 `scroll_wiring::ScrollGeometry`（贴视口右/下缘、内缩 `space.1`、厚度
-//!   `space.3`，最小 thumb 取 `size.hit.min`）；绘制时按物理像素网格吸附（四边分别取整），圆角取
-//!   `radius.full` 并夹到 `min(宽, 高)/2`（胶囊）；
-//! - 颜色只用语义 token：轨道 `color.border.subtle` 再乘 `opacity.4`（0.5）作中性半透明底，thumb
-//!   `color.border.strong`（高对比 profile 下是纯黑/近白）；两者都再乘 `ScrollBarPresence.opacity`
-//!   （`Auto` 淡出）；`Hidden`/不可见/透明度为 0 时不生成任何滚动条元素；
-//! - 不可滚动轴没有滚动条几何，自然不绘制；滚动条只按几何绘制，不改变内容布局或命中区（命中在
-//!   `runtime_scroll` 用同一 `ScrollGeometry` 判定）。
-
-// 运行时挂接（runtime.rs/adapter/view.rs）随 gpui-scout 的运行时批次合入；当前切片由本模块单元
-// 测试与 scroll_wiring 协议测试消费。接入后移除本 allow。
-#![allow(dead_code)]
+//! 内容本体随主 laid 树绘制：`ScrollArea` 的占位盒带 `clip(true)`，内容子树（由 `runtime_scroll::ScrollViewportLayout`
+//! 按当前偏移平移到视口坐标并裁到有效可见区域）是它的子项，`paint_scene` 自然画出裁剪后的滚动内容；
+//! 文本项也在同一 laid 树上取 `content_box.origin`/`effective_clip`。本模块只负责滚动条 overlay 层：
+//!
+//! - 每个滚动区域由 `runtime_scroll::ScrollBarLayer` 描述（`clip_rect` 有效可见区域、`geometry` 窗口
+//!   坐标的轨道/thumb 矩形、`presence` 当前显隐/透明度）；滚动条不占内容布局、不随内容滚动；
+//! - 轨道/thumb 的窗口坐标矩形来自 `ScrollGeometry`（贴视口右/下缘、内缩 `space.1`、厚度 `space.3`、
+//!   最小 thumb 取 `size.hit.min`），按物理像素网格吸附（四边分别取整）、圆角取 `radius.full` 并夹到
+//!   `min(宽, 高)/2`（胶囊）；滚动条层裁到有效可见区域（被祖先滚动区域裁掉的部分不画）；
+//! - 颜色只用语义 token：轨道 `color.border.subtle` 再乘 `opacity.4`（基础主题 0.5）作中性半透明底，
+//!   thumb `color.border.strong`（高对比 profile 下是纯黑/近白）；两者都再乘 `ScrollBarPresence.opacity`
+//!   （`Auto` 淡出）；`Hidden`/不可见/透明度为 0 或没有滚动条几何时不生成任何滚动条层；
+//! - 层顺序：适配层按逆序生成（内层在前、外层最后画在最上）；运行时把它追加在基础场景、状态层、
+//!   文本项与焦点环之后（滚动条在内容与文字之上）。
 
 use gelv_token::{Color, Length, Token};
 use gpui::{AnyElement, Div, IntoElement, ParentElement as _, Styled as _, div, px};
@@ -23,13 +21,11 @@ use gpui::{AnyElement, Div, IntoElement, ParentElement as _, Styled as _, div, p
 use crate::color::Srgb;
 use crate::contract::RenderContext;
 use crate::geometry::{Point, Rect};
-use crate::scroll::ScrollBarPresence;
-use crate::scroll_wiring::ScrollGeometry;
+use crate::runtime_scroll::ScrollBarLayer;
 use crate::theme::Theme;
 use crate::tokens;
 
 use super::paint;
-
 /// 滚动条外观（颜色/圆角来自语义 token；几何来自 `scroll_wiring` 的 overlay 规格）。
 ///
 /// 轨道用 `color.border.subtle` 乘 `opacity.4`（基础主题 0.5）作中性半透明底；thumb 用
@@ -94,9 +90,12 @@ pub(crate) fn bar_rect_px(
     }
 }
 
-/// 内容相对视口的物理像素平移量（`−offset`，按物理像素吸附）：内容原点画在视口原点 + 该值处。
+/// 内容原点相对视口的位移（`−offset`，按物理像素吸附）：内容窗口位置 = 视口原点 + 该值。
 /// 正偏移（向下/向右滚动）让内容向左/向上移动；非有限偏移按 0。
+///
+/// 运行时内容已由 `ScrollViewportLayout` 在主 laid 树里按偏移平移；本辅助保留给几何测试与后续独立内容层使用。
 #[must_use]
+#[allow(dead_code)]
 pub(crate) fn content_offset_px(render: &RenderContext<'_>, offset: Point) -> (i32, i32) {
     let x = if offset.x.is_finite() { offset.x } else { 0.0 };
     let y = if offset.y.is_finite() { offset.y } else { 0.0 };
@@ -116,13 +115,33 @@ fn weighted(render: &RenderContext<'_>, token: Token<Color>, weight: f64) -> Srg
         .expect("按权重缩放后的 alpha 仍在 0.0..=1.0 内")
 }
 
-/// 一个滚动条矩形（轨道或 thumb）的定位 div：绝对定位到窗口物理像素吸附矩形、按圆角上色。
-fn bar_element(render: &RenderContext<'_>, rect: Rect, radius_dp: f64, color: Srgb) -> AnyElement {
+/// 有效裁剪容器：绝对定位到 `clip`（物理像素吸附后的窗口矩形）、`overflow_hidden`。
+fn clip_wrapper(render: &RenderContext<'_>, clip: crate::metrics::PhysicalRect) -> Div {
+    div()
+        .absolute()
+        .left(px(render.physical_to_logical(clip.x)))
+        .top(px(render.physical_to_logical(clip.y)))
+        .w(px(render.physical_to_logical(clip.width)))
+        .h(px(render.physical_to_logical(clip.height)))
+        .overflow_hidden()
+}
+
+/// 一个滚动条矩形（轨道或 thumb）的定位 div：绝对定位到 `clip` 内的相对物理像素矩形、按圆角上色。
+/// `rect` 是窗口坐标（dp）；`clip` 是所在裁剪容器的窗口物理矩形，子项坐标相对它的原点。
+fn bar_element(
+    render: &RenderContext<'_>,
+    rect: Rect,
+    clip: crate::metrics::PhysicalRect,
+    radius_dp: f64,
+    color: Srgb,
+) -> AnyElement {
     let bar = bar_rect_px(render, rect, radius_dp);
+    let rel_x = bar.x - clip.x;
+    let rel_y = bar.y - clip.y;
     let mut element: Div = div()
         .absolute()
-        .left(px(render.physical_to_logical(bar.x)))
-        .top(px(render.physical_to_logical(bar.y)))
+        .left(px(render.physical_to_logical(rel_x)))
+        .top(px(render.physical_to_logical(rel_y)))
         .w(px(render.physical_to_logical(bar.width)))
         .h(px(render.physical_to_logical(bar.height)))
         .bg(paint::to_hsla(color));
@@ -132,86 +151,48 @@ fn bar_element(render: &RenderContext<'_>, rect: Rect, radius_dp: f64, color: Sr
     element.into_any_element()
 }
 
-/// 滚动条 overlay 元素（轨道 + thumb，按 presence 透明度）：只生成可见且透明度大于 0 的滚动条；
-/// `Hidden`/`Auto` 不可见（`presence.visible == false`）或透明度为 0 时返回空。
-///
-/// 返回的元素是绝对定位到窗口坐标系的层（轨道在内容之上、不参与内容布局、不随内容滚动），
-/// 由调用方追加到窗口根容器（与 `paint_scene` 同坐标系）。
+/// 绘制一帧的滚动条 overlay 层（按逆序：内层在前、外层最后画在最上）：每层是裁剪到该区域有效
+/// 可见区域的容器，轨道/thumb 的窗口坐标矩形相对裁剪原点物理像素吸附定位；`Hidden`/不可见/透明度
+/// 为 0/没有滚动条几何不生成层。调用方把返回的元素追加在基础场景、状态层、文本项与焦点环之后
+/// （滚动条在内容与文字之上，不随内容滚动）。
 #[must_use]
-pub(crate) fn scrollbar_elements(
+pub(crate) fn paint_scroll_bar_layers(
     render: &RenderContext<'_>,
-    geometry: &ScrollGeometry,
-    presence: ScrollBarPresence,
+    layers: &[ScrollBarLayer],
     style: ScrollBarStyle,
 ) -> Vec<AnyElement> {
-    if !presence.visible || !presence.opacity.is_finite() || presence.opacity <= 0.0 {
-        return Vec::new();
-    }
-    let opacity = presence.opacity.clamp(0.0, 1.0);
     let radius_dp = render.theme().snapshot().get(style.radius).dp();
-    let mut out = Vec::new();
-    for bar in [
-        geometry.vertical_bar.as_ref(),
-        geometry.horizontal_bar.as_ref(),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        let track_color = weighted(render, style.track, style.track_weight * opacity);
-        if track_color.alpha() > 0.0 {
-            out.push(bar_element(render, bar.track, radius_dp, track_color));
+    let mut bar_layers: Vec<AnyElement> = Vec::new();
+    for layer in layers {
+        let presence = layer.presence;
+        if !presence.visible || !presence.opacity.is_finite() || presence.opacity <= 0.0 {
+            continue;
         }
-        let thumb_color = weighted(render, style.thumb, opacity);
-        if thumb_color.alpha() > 0.0 {
-            out.push(bar_element(render, bar.thumb, radius_dp, thumb_color));
+        let opacity = presence.opacity.clamp(0.0, 1.0);
+        let clip = render.physical_rect(layer.clip_rect);
+        let mut bars: Vec<AnyElement> = Vec::new();
+        for bar in layer.bars() {
+            let track_color = weighted(render, style.track, style.track_weight * opacity);
+            if track_color.alpha() > 0.0 {
+                bars.push(bar_element(render, bar.track, clip, radius_dp, track_color));
+            }
+            let thumb_color = weighted(render, style.thumb, opacity);
+            if thumb_color.alpha() > 0.0 {
+                bars.push(bar_element(render, bar.thumb, clip, radius_dp, thumb_color));
+            }
+        }
+        if !bars.is_empty() {
+            bar_layers.push(clip_wrapper(render, clip).children(bars).into_any_element());
         }
     }
-    out
+    bar_layers.reverse();
+    bar_layers
 }
-
-/// 绘制一个滚动区域：视口裁剪层（含按偏移平移的内容场景）+ 滚动条 overlay 层。
-///
-/// `viewport_rect` 是父布局给视口盒的最终矩形（dp，窗口坐标）；`content` 是内容在内容坐标系
-/// （原点 `(0, 0)`、自然尺寸）里的最终布局；`geometry` 是同一帧的 `ScrollGeometry`（偏移、滚动条
-/// 轨道/thumb）；`presence` 是滚动条当前显隐/透明度（`state.scrollbar_presence(now, &tokens, reduced)`）。
-/// 返回绝对定位到窗口坐标系的层：调用方把返回的元素追加到窗口根容器（与 `paint_scene` 同坐标系）。
-/// 视口裁剪是矩形，内容在视口外不绘制；滚动条 overlay 不裁剪、不随内容滚动、不占内容布局。
-#[must_use]
-pub(crate) fn paint_scroll_area(
-    render: &RenderContext<'_>,
-    viewport_rect: Rect,
-    content: &crate::box_model::LaidOutBox,
-    geometry: &ScrollGeometry,
-    presence: ScrollBarPresence,
-    style: ScrollBarStyle,
-) -> Vec<AnyElement> {
-    let viewport_px = render.physical_rect(viewport_rect);
-    let (offset_x, offset_y) = content_offset_px(render, geometry.offset);
-    // 内容场景复用 Box 绘制（`paint_scene` 的绝对坐标相对它自己的原点）：把场景容器放在视口原点
-    // 平移 −offset 处，裁剪容器再把整层裁到视口矩形。
-    let scene = paint::paint_scene(content, render)
-        .absolute()
-        .left(px(render.physical_to_logical(offset_x)))
-        .top(px(render.physical_to_logical(offset_y)));
-    let clip = div()
-        .absolute()
-        .left(px(render.physical_to_logical(viewport_px.x)))
-        .top(px(render.physical_to_logical(viewport_px.y)))
-        .w(px(render.physical_to_logical(viewport_px.width)))
-        .h(px(render.physical_to_logical(viewport_px.height)))
-        .overflow_hidden()
-        .child(scene);
-    let mut layers: Vec<AnyElement> = Vec::new();
-    layers.push(clip.into_any_element());
-    layers.extend(scrollbar_elements(render, geometry, presence, style));
-    layers
-}
-
 #[cfg(test)]
 mod tests {
     //! 适配层滚动条绘制的纯几何/颜色单元测试（不打开窗口）：物理像素吸附、圆角夹取、`−offset`
-    //! 平移、token 选色与 presence 透明度/隐藏。真实窗口的裁剪/像素探针在 `tests/scroll_wiring*.rs`
-    //! （运行时挂接后）。
+    //! 平移、token 选色与 presence 透明度、滚动条层数与显隐/不可滚动轴。真实窗口的裁剪/像素探针在
+    //! `tests/scroll_wiring*.rs`。
 
     #![allow(clippy::float_cmp, clippy::too_many_lines)]
 
@@ -222,13 +203,11 @@ mod tests {
     use gelv_token::{CssAdapter, KvAdapter};
 
     use super::*;
-    use crate::box_model::Box as LayoutBox;
-    use crate::element::Element;
     use crate::geometry::Size;
     use crate::metrics::UiScale;
-    use crate::scroll::{ScrollAxis, ScrollState};
-    use crate::scroll_wiring::ScrollGeometry as Geometry;
-    use crate::scroll_wiring::{ScrollBarOverlaySpec, scroll_geometry};
+    use crate::runtime_scroll::ScrollBarLayer;
+    use crate::scroll::{ScrollAxis, ScrollBarPresence, ScrollState};
+    use crate::scroll_wiring::{ScrollBarOverlaySpec, geometry_for_state};
     use crate::tokens;
 
     /// 真实仓库主题（与其它单元测试同一路径，不依赖 test-support 特性）。
@@ -257,36 +236,34 @@ mod tests {
         )
     }
 
-    /// 纵向（或横向）可滚动状态的几何：视口 300×100，内容 300×400（max 300）；按 `viewport_rect` 求几何。
-    fn geometry_for(theme: &Theme, axis: ScrollAxis, viewport_rect: Rect) -> Geometry {
-        let state = ScrollState::new();
-        state.set_axis(axis);
-        let (viewport, content) = if axis.scrolls_horizontal() {
-            (Size::new(100.0, 300.0), Size::new(400.0, 300.0))
-        } else {
-            (Size::new(300.0, 100.0), Size::new(300.0, 400.0))
-        };
-        state.set_metrics(viewport, content);
-        let element: Element<()> = crate::scroll::ScrollArea::new(state.clone())
-            .axis(axis)
-            .child(LayoutBox::new())
-            .into();
-        let node = element.as_scroll().expect("ScrollArea 产出 ScrollNode");
-        scroll_geometry(
-            node,
+    /// 一个滚动条层：状态（视口 300×100、内容 300×400 → max 300）、窗口视口矩形 `viewport_rect`、
+    /// 有效可见区域 `clip_rect` 与 presence。
+    fn layer_for(
+        theme: &Theme,
+        state: &ScrollState,
+        viewport_rect: Rect,
+        clip_rect: Rect,
+        presence: ScrollBarPresence,
+    ) -> ScrollBarLayer {
+        state.set_axis(ScrollAxis::Vertical);
+        state.set_metrics(Size::new(300.0, 100.0), Size::new(300.0, 400.0));
+        let geometry = geometry_for_state(
+            state,
             viewport_rect,
             &ScrollBarOverlaySpec::from_theme(theme),
-        )
-    }
-
-    /// 隐藏但不影响几何的 presence（不可见）。
-    fn hidden_presence() -> ScrollBarPresence {
-        ScrollBarPresence {
-            visible: false,
-            opacity: 0.0,
-            fading: false,
+        );
+        ScrollBarLayer {
+            clip_rect,
+            geometry,
+            presence,
         }
     }
+
+    const VISIBLE: ScrollBarPresence = ScrollBarPresence {
+        visible: true,
+        opacity: 1.0,
+        fading: false,
+    };
 
     #[test]
     fn bar_rects_snap_to_physical_pixels_at_100_125_200_percent() {
@@ -299,7 +276,7 @@ mod tests {
         let bar = bar_rect_px(&ctx, track, radius_dp);
         assert_eq!((bar.x, bar.y, bar.width, bar.height), (290, 2, 8, 96));
         assert_eq!(bar.radius_px, 4, "radius.full 夹到 min(宽, 高)/2");
-        // 125%：物理像素 = dp × 1.25（10、2.5→3、10、120）；圆角 5。
+        // 125%：物理像素 = dp × 1.25（363、3、10、120）；圆角 5。
         let ctx = render_context(&theme, 1.25, 1.0);
         let bar = bar_rect_px(&ctx, track, radius_dp);
         assert_eq!((bar.x, bar.y, bar.width, bar.height), (363, 3, 10, 120));
@@ -372,124 +349,79 @@ mod tests {
     }
 
     #[test]
-    fn scrollbar_elements_follow_visibility_presence_and_scrollable_axes() {
+    fn paint_scroll_bar_layers_respects_presence_axis_and_order() {
         let theme = theme();
         let style = ScrollBarStyle::from_theme(&theme);
         let ctx = render_context(&theme, 1.0, 1.0);
-        let vertical = geometry_for(
-            &theme,
-            ScrollAxis::Vertical,
-            Rect::new(0.0, 0.0, 300.0, 100.0),
-        );
-        assert!(vertical.vertical_bar.is_some());
-        assert!(vertical.horizontal_bar.is_none());
-        let shown = ScrollBarPresence {
-            visible: true,
-            opacity: 1.0,
-            fading: false,
-        };
-        // 可见纵向滚动条：轨道 + thumb 两个元素。
-        assert_eq!(scrollbar_elements(&ctx, &vertical, shown, style).len(), 2);
-        // 淡出中（visible=true，opacity 0.5）：仍生成两个元素（alpha 由 presence.opacity 缩放）。
-        let fading = ScrollBarPresence {
-            visible: true,
-            opacity: 0.5,
-            fading: true,
-        };
-        assert_eq!(scrollbar_elements(&ctx, &vertical, fading, style).len(), 2);
-        // Hidden / Auto 未显示（visible=false）或透明度 0：不生成任何元素（不绘制）。
-        assert!(scrollbar_elements(&ctx, &vertical, hidden_presence(), style).is_empty());
-        let zero = ScrollBarPresence {
-            visible: true,
-            opacity: 0.0,
-            fading: true,
-        };
-        assert!(scrollbar_elements(&ctx, &vertical, zero, style).is_empty());
-        // 双轴可滚动：纵向 + 横向各一组（4 个元素）。
-        let both_state = ScrollState::new();
-        both_state.set_axis(ScrollAxis::Both);
-        both_state.set_metrics(Size::new(50.0, 40.0), Size::new(96.0, 96.0));
-        let element: Element<()> = crate::scroll::ScrollArea::new(both_state.clone())
-            .axis(ScrollAxis::Both)
-            .child(LayoutBox::new())
-            .into();
-        let node = element.as_scroll().expect("scroll");
-        let both = scroll_geometry(
-            node,
-            Rect::new(0.0, 0.0, 50.0, 40.0),
-            &ScrollBarOverlaySpec::from_theme(&theme),
-        );
-        assert_eq!(scrollbar_elements(&ctx, &both, shown, style).len(), 4);
-        // 不可滚动轴：内容不超过视口，没有滚动条几何 → 不生成元素。
-        let short_state = ScrollState::new();
-        short_state.set_axis(ScrollAxis::Vertical);
-        short_state.set_metrics(Size::new(300.0, 100.0), Size::new(300.0, 40.0));
-        let element: Element<()> = crate::scroll::ScrollArea::new(short_state.clone())
-            .axis(ScrollAxis::Vertical)
-            .child(LayoutBox::new())
-            .into();
-        let node = element.as_scroll().expect("scroll");
-        let short = scroll_geometry(
-            node,
-            Rect::new(0.0, 0.0, 300.0, 100.0),
-            &ScrollBarOverlaySpec::from_theme(&theme),
-        );
-        assert!(short.vertical_bar.is_none());
-        assert!(scrollbar_elements(&ctx, &short, shown, style).is_empty());
-    }
-
-    #[test]
-    fn paint_scroll_area_layers_are_clip_plus_scrollbars() {
-        let theme = theme();
-        let style = ScrollBarStyle::from_theme(&theme);
-        let ctx = render_context(&theme, 1.0, 1.0);
-        let viewport_rect = Rect::new(20.0, 30.0, 300.0, 100.0);
-        let geometry = geometry_for(&theme, ScrollAxis::Vertical, viewport_rect);
-        let content = LayoutBox::new().height(crate::box_model::SizeRule::fixed(tokens::SPACE_10));
-        let laid = crate::scroll_wiring::layout_box_content(
-            &content,
-            &theme,
-            ScrollAxis::Vertical,
-            Size::new(300.0, 100.0),
-        );
-        let shown = ScrollBarPresence {
-            visible: true,
-            opacity: 1.0,
-            fading: false,
-        };
-        // 可见滚动条：视口裁剪层 1 个 + 轨道/thumb 2 个。
-        let layers = paint_scroll_area(&ctx, viewport_rect, &laid, &geometry, shown, style);
-        assert_eq!(layers.len(), 3);
-        // 隐藏滚动条：只有视口裁剪层（内容仍按视口裁剪绘制）。
-        let layers = paint_scroll_area(
-            &ctx,
-            viewport_rect,
-            &laid,
-            &geometry,
-            hidden_presence(),
-            style,
-        );
-        assert_eq!(layers.len(), 1);
-        // 偏移不改变层数（内容层在裁剪容器内平移，滚动条不随内容滚动）。
         let state = ScrollState::new();
-        state.set_axis(ScrollAxis::Vertical);
-        state.set_metrics(Size::new(300.0, 100.0), Size::new(300.0, 400.0));
-        state.scroll_to(Point::new(0.0, 120.0));
-        let element: Element<()> = crate::scroll::ScrollArea::new(state.clone())
-            .axis(ScrollAxis::Vertical)
-            .child(LayoutBox::new())
-            .into();
-        let node = element.as_scroll().expect("scroll");
-        let scrolled = scroll_geometry(
-            node,
-            viewport_rect,
-            &ScrollBarOverlaySpec::from_theme(&theme),
+        let viewport_rect = Rect::new(20.0, 30.0, 300.0, 100.0);
+        // 可见：纵向轨道/thumb 同在一个裁剪容器里 → 1 层。
+        let layer = layer_for(&theme, &state, viewport_rect, viewport_rect, VISIBLE);
+        assert_eq!(layer.bars().len(), 1);
+        assert_eq!(
+            paint_scroll_bar_layers(&ctx, std::slice::from_ref(&layer), style).len(),
+            1
         );
-        assert_eq!(scrolled.offset.y, 120.0);
-        let layers = paint_scroll_area(&ctx, viewport_rect, &laid, &scrolled, shown, style);
-        assert_eq!(layers.len(), 3);
-        // 纵向几何的滚动条矩形在视口右缘内缩处：x = 20 + 300 − 2 − 8 = 310。
-        let bar = scrolled.vertical_bar.expect("纵向滚动条");
+        // 隐藏 / 透明度 0：不生成层。
+        let hidden = ScrollBarLayer {
+            presence: ScrollBarPresence {
+                visible: false,
+                opacity: 0.0,
+                fading: false,
+            },
+            ..layer.clone()
+        };
+        assert!(paint_scroll_bar_layers(&ctx, std::slice::from_ref(&hidden), style).is_empty());
+        // 淡出中（opacity 0.5）：仍生成滚动条层。
+        let fading = ScrollBarLayer {
+            presence: ScrollBarPresence {
+                visible: true,
+                opacity: 0.5,
+                fading: true,
+            },
+            ..layer.clone()
+        };
+        assert_eq!(
+            paint_scroll_bar_layers(&ctx, std::slice::from_ref(&fading), style).len(),
+            1
+        );
+        // 嵌套两层：滚动条层 2 个（按逆序：内层在前、外层最后）。
+        let outer_state = ScrollState::new();
+        let inner_state = ScrollState::new();
+        let outer = layer_for(&theme, &outer_state, viewport_rect, viewport_rect, VISIBLE);
+        let inner_rect = Rect::new(40.0, 50.0, 200.0, 60.0);
+        let inner = layer_for(&theme, &inner_state, inner_rect, inner_rect, VISIBLE);
+        assert_eq!(
+            paint_scroll_bar_layers(&ctx, &[outer, inner], style).len(),
+            2
+        );
+        // 不可滚动轴：内容高度不超过视口 → 没有滚动条几何 → 不生成层。
+        let short = ScrollState::new();
+        short.set_axis(ScrollAxis::Vertical);
+        short.set_metrics(Size::new(300.0, 100.0), Size::new(300.0, 40.0));
+        let short_layer = ScrollBarLayer {
+            clip_rect: viewport_rect,
+            geometry: geometry_for_state(
+                &short,
+                viewport_rect,
+                &ScrollBarOverlaySpec::from_theme(&theme),
+            ),
+            presence: VISIBLE,
+        };
+        assert!(short_layer.geometry.vertical_bar.is_none());
+        assert!(
+            paint_scroll_bar_layers(&ctx, std::slice::from_ref(&short_layer), style).is_empty()
+        );
+        // 偏移改变不改变层数（滚动条不随内容滚动）；轨道 x 按视口右缘定位。
+        state.scroll_to(Point::new(0.0, 120.0));
+        let scrolled = layer_for(&theme, &state, viewport_rect, viewport_rect, VISIBLE);
+        assert_eq!(
+            paint_scroll_bar_layers(&ctx, std::slice::from_ref(&scrolled), style).len(),
+            1
+        );
+        assert_eq!(scrolled.geometry.offset.y, 120.0);
+        let bar = scrolled.geometry.vertical_bar.expect("纵向滚动条");
+        // 视口右缘内缩：x = 20 + 300 − 2 − 8 = 310（窗口坐标，不随内容偏移）。
         approx(bar.track.origin.x, 310.0);
     }
 }

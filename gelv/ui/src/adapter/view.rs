@@ -29,6 +29,7 @@ use crate::focus::{
 };
 use crate::geometry::Point;
 use crate::runtime::{RuntimeCore, ViewHostParts};
+use crate::scroll_wiring::scroll_line_step_dp;
 use crate::theme::Theme;
 use crate::time::Clock;
 use crate::typography::FontCatalog;
@@ -184,6 +185,12 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
         let position = self.dp_position(window, event.position);
         let now = self.clock.now();
         let mut core = self.core.borrow_mut();
+        // 滚动条优先于内容：命中滚动条即消费指针（thumb → 开始拖动；轨道 → 按页；锁定 → Ignored）。
+        if core.scroll_pointer_down(position, now) {
+            drop(core);
+            cx.notify();
+            return;
+        }
         let hit = core.pointer_hit_at(position);
         let changed = core.handle_pointer(
             PointerEvent::Down {
@@ -204,15 +211,20 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
         let position = self.dp_position(window, event.position);
         let now = self.clock.now();
         let mut core = self.core.borrow_mut();
-        let hit = core.pointer_hit_at(position);
-        let changed = core.handle_pointer(
-            PointerEvent::Up {
-                position,
-                button: PointerButton::Primary,
-                hit,
-            },
-            now,
-        );
+        // 正在拖动滚动条 thumb：结束拖动（释放指针捕获）；否则交 `PointerModel`（内容目标）。
+        let changed = if core.scroll_drag_active() {
+            core.scroll_pointer_up(now)
+        } else {
+            let hit = core.pointer_hit_at(position);
+            core.handle_pointer(
+                PointerEvent::Up {
+                    position,
+                    button: PointerButton::Primary,
+                    hit,
+                },
+                now,
+            )
+        };
         drop(core);
         if changed {
             cx.notify();
@@ -229,23 +241,53 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
         let position = self.dp_position(window, event.position);
         let now = self.clock.now();
         let mut core = self.core.borrow_mut();
-        let hit = core.pointer_hit_at(position);
-        let changed = core.handle_pointer(PointerEvent::Move { position, hit }, now);
+        // 拖动滚动条 thumb：继续按指针位置映射偏移（离开轨道/仍按几何夹到两端）；否则悬停显隐 +
+        // 内容命中移动（有变化才请求帧）。
+        let changed = if core.scroll_drag_active() {
+            core.scroll_pointer_move(position, now)
+        } else {
+            let hovered = core.scroll_hover(position, now);
+            let hit = core.pointer_hit_at(position);
+            let pointer = core.handle_pointer(PointerEvent::Move { position, hit }, now);
+            hovered || pointer
+        };
         drop(core);
         if changed {
             cx.notify();
         }
     }
 
-    /// 滚轮事件：滚动子系统接入后路由到 `Scroll` 节点；当前没有滚动节点，事件不产生帧或消息。
-    #[allow(clippy::unused_self)]
+    /// 滚轮事件：GPUI 的增量是逻辑像素（`Pixels` = dp × 应用缩放；`Lines` 按正文字体行高换算），
+    /// 指针位置换算回 dp 后交 `runtime_scroll`：按指针下滚动链（最内层先、边界传外层、轴独立、
+    /// 不反弹）逐层消费；有偏移变化才请求帧。方向约定：+y 向下滚（查看更下方内容）。
     fn on_scroll(
         &mut self,
-        _event: &gpui::ScrollEvent,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
+        event: &gpui::ScrollEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) {
-        // 预留接口：`Scroll` 节点合入后在这里把滚轮归一化为平台无关滚动命令并路由。
+        let position = self.dp_position(window, event.position);
+        let app_scale = self.app_scale(window);
+        let logical = match event.delta {
+            gpui::ScrollDelta::Pixels(delta) => {
+                Point::new(f64::from(delta.x.as_f32()), f64::from(delta.y.as_f32()))
+            }
+            gpui::ScrollDelta::Lines(delta) => {
+                let line = scroll_line_step_dp(&self.theme);
+                Point::new(
+                    f64::from(delta.x) * line * app_scale,
+                    f64::from(delta.y) * line * app_scale,
+                )
+            }
+        };
+        let now = self.clock.now();
+        let changed = self
+            .core
+            .borrow_mut()
+            .scroll_wheel(position, logical, app_scale as f32, now);
+        if changed {
+            cx.notify();
+        }
     }
 }
 
@@ -355,6 +397,7 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
         );
         let mut text_elements: Vec<AnyElement> = Vec::new();
         let mut image_elements: Vec<AnyElement> = Vec::new();
+        let mut scroll_bar_elements: Vec<AnyElement> = Vec::new();
         let mut paint_failure: Option<UiError> = None;
         if let Some(text) = text_root {
             // 文本根：作为一个文本项从窗口原点按可用宽度排版。
@@ -412,30 +455,54 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
                     }
                 }
                 root = root.children(paint::paint_focus_ring(scene.focus_ring.as_ref(), &render));
+                // 滚动条 overlay：内容本体随主 laid 树绘制（裁剪在占位盒内），滚动条层追加在文本项之后。
+                let style = crate::adapter::scroll::ScrollBarStyle::from_theme(&self.theme);
+                scroll_bar_elements = crate::adapter::scroll::paint_scroll_bar_layers(
+                    &render,
+                    &scene.scroll_bars,
+                    style,
+                );
             }
         }
         if let Some(error) = paint_failure {
             self.fail(error, cx);
             return root;
         }
+        // 滚动 `on_scroll` 通知（每区域帧末至多一条）：消息在 `end_frame()` 之后发送以触发唤醒。
+        let scroll_messages = self.core.borrow_mut().take_scroll_messages(now);
         for element in text_elements {
             root = root.child(element);
         }
         for element in image_elements {
             root = root.child(element);
         }
+        for element in scroll_bar_elements {
+            root = root.child(element);
+        }
         // 活动过渡的早截止时间驱动的定时帧（注入时钟口径）；空闲不预约。
+        // 只预约“未来”的截止时间：等于/早于当前注入时刻的截止时间由推进时钟的一侧（或本次已发出的
+        // 刷新）负责，若在这里立即唤醒会与返回「结束当刻」的滚动条淡出截止时间形成自重绘循环。
         let deadline = self.core.borrow().next_deadline(now);
-        if let Some(deadline) = deadline {
+        if let Some(deadline) = deadline
+            && deadline > now
+        {
             self.schedule_deadline(deadline, timer_generation, cx);
         }
         // 2) 本帧预算用尽仍有消息（每帧最多 256 条）或帧内自投递留下消息：预约下一帧继续，直到队列为空。
+        //    滚动 `on_scroll` 消息在 `end_frame()` 之后发送：渲染期间 `window.refresh()` 是 no-op，帧激活期
+        //    内的 `send` 也不唤醒；帧结束后发送才触发唤醒泵 → 下一帧批处理消费。
         let more = self.core.borrow().end_frame();
         if more {
             if let Some(wake) = self.core.borrow().sender().frame_wake() {
                 wake.request();
             } else {
                 window.refresh();
+            }
+        }
+        if !scroll_messages.is_empty() {
+            let sender = self.core.borrow().sender();
+            for message in scroll_messages {
+                sender.send(message);
             }
         }
         root.track_focus(&self.focus_handle)

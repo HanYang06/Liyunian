@@ -419,6 +419,18 @@ pub(crate) fn scroll_geometry<M: Clone + 'static>(
     geometry_from_state(viewport_rect, node.state(), overlay)
 }
 
+/// 运行时用：从共享 `ScrollState` 与父布局给出的视口矩形构造几何（[`scroll_geometry`] 的句柄版本）。
+/// 运行时挂载滚动区域后每帧调用：`viewport_rect` 是视口盒在调用方坐标系（窗口坐标）里的最终矩形，
+/// 几何里的视口/滚动条矩形都按它定位（占位盒 `ScrollViewportLayout` 已把视口/内容写回句柄）。
+#[must_use]
+pub(crate) fn geometry_for_state(
+    state: &ScrollState,
+    viewport_rect: Rect,
+    overlay: &ScrollBarOverlaySpec,
+) -> ScrollGeometry {
+    geometry_from_state(viewport_rect, state, overlay)
+}
+
 /// 计算虚拟列表的最终几何：先以 `viewport_rect.size` 调用 `list.set_viewport`（把视口与总高度写回
 /// 共享 `ScrollState` 的唯一路径），再按与 `ScrollArea` 同一套规则构造 `ScrollGeometry`（内容 =
 /// `(视口宽, total_height)`，仅纵向）。虚拟列表与 `ScrollArea` 共用同一份 `ScrollState` 时，几何与
@@ -2007,7 +2019,7 @@ mod tests {
         );
         let fading = state.scrollbar_presence(ms(2000), &tokens, ReducedMotion::Full);
         assert!(fading.visible && fading.fading);
-        // 淡出结束：隐藏，不再请求帧。
+        // 淡出结束：隐藏；结束当刻仍返回一次结束时刻（重绘隐藏态），之后不再请求帧。
         assert!(
             !state
                 .scrollbar_presence(fade_end, &tokens, ReducedMotion::Full)
@@ -2015,6 +2027,10 @@ mod tests {
         );
         assert_eq!(
             state.scrollbar_next_deadline(fade_end, &tokens, ReducedMotion::Full),
+            Some(fade_end)
+        );
+        assert_eq!(
+            state.scrollbar_next_deadline(fade_end + ms(1), &tokens, ReducedMotion::Full),
             None
         );
 

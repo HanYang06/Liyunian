@@ -10,10 +10,11 @@
 //! 1. 重建后布局前：`ScrollRuntime::note_programmatic(&states, now)` 观察 `update`/父层对偏移的
 //!    直接修改（偏移变化 → 记滚动条活动与 `on_scroll` 变化）；`advance_animations(areas, now)` 推进
 //!    程序化动画（偏移变化同样记活动与变化）。
-//! 2. 布局：运行时用 `scroll_wiring::measure_scroll_area` 量视口/内容、把视口/内容写回共享
-//!    `ScrollState`，再对每个已挂载的 `ScrollArea` 调 `scroll_geometry` 得到本帧 `ScrollGeometry`，
-//!    填成 [`ScrollAreaFrame`]（预序：外层在前、内层在后）；布局夹取后 `sync_areas(&areas)` 刷新
-//!    pending/基线（纯布局收敛不产生 `on_scroll`）。
+//! 2. 布局：`ScrollArea` 降成带 [`ScrollViewportLayout`] 的占位 Box，其 `arrange` 在 Box 布局里按滚动
+//!    内容约束排布内容偏移/裁剪（视口/内容写回共享 `ScrollState`）；布局完成后运行时按挂载路径取占位盒
+//!    矩形与有效可见区域，用 `scroll_wiring::geometry_for_state` 得到本帧 `ScrollGeometry`，填成
+//!    [`ScrollAreaFrame`]（预序：外层在前、内层在后）；布局夹取后 `sync_areas(&areas)` 刷新 pending/基线
+//!    （纯布局收敛不产生 `on_scroll`）。
 //! 3. 输入：滚轮 [`ScrollRuntime::wheel_at`]、键盘 [`ScrollRuntime::key_scroll_in_chain`]、滚动条
 //!    按下 [`ScrollRuntime::press_at`] → 拖动 [`ScrollRuntime::drag_pointer`] / 释放
 //!    [`ScrollRuntime::release_pointer`]、焦点滚入 [`ScrollRuntime::reveal_rect`]；偏移实际变化的
@@ -23,25 +24,23 @@
 //! 5. 帧调度：`next_deadline(&areas, now, &tokens, reduced_motion, window)` 取滚动条淡出、程序化
 //!    动画结束与 `on_scroll` 时间窗口到期时刻的较早者，并入运行时下一帧截止时间；空闲为 `None`。
 
-// 运行时挂接（runtime.rs/adapter/view.rs）随 gpui-scout 的运行时批次合入；当前切片由本模块单元
-// 测试与 adapter 独立测试消费。接入后移除本 allow。
-#![allow(dead_code)]
-
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
+use crate::box_model::{Box as LayoutBox, ChildLayout, ChildMeasure, Constraints, LaidOutBox};
+use crate::contract::LayoutContext;
 use crate::focus;
-use crate::geometry::{Point, Rect};
+use crate::geometry::{Point, Rect, Size};
 use crate::motion::{ReducedMotion, TransitionTokens};
 use crate::scroll::{
-    ScrollBarOrientation, ScrollBarPart, ScrollBarPresence, ScrollBarPressOutcome,
-    ScrollBarVisibility, ScrollNode, ScrollState,
+    ScrollAxis, ScrollBarGeometry, ScrollBarOrientation, ScrollBarPart, ScrollBarPresence,
+    ScrollBarPressOutcome, ScrollBarVisibility, ScrollNode, ScrollState,
 };
 use crate::scroll_wiring::{
     ScrollGeometry, ScrollNotification, ScrollNotifier, apply_key_scroll, apply_wheel,
-    drag_scrollbar, release_scrollbar,
+    drag_scrollbar, layout_box_content, release_scrollbar,
 };
-
 /// 一个已挂载滚动区域在一帧内的只读快照：共享句柄、本帧最终几何（视口/裁剪、内容、偏移、滚动条
 /// 轨道/thumb）与滚动条显示策略。`areas` 按挂载树预序排列（外层在前、内层在后）。
 #[derive(Clone, Debug)]
@@ -52,6 +51,9 @@ pub(crate) struct ScrollAreaFrame {
     pub(crate) geometry: ScrollGeometry,
     /// 滚动条显示策略（`ScrollNode::scrollbar()`；只影响绘制/命中，不改变滚动能力）。
     pub(crate) visibility: ScrollBarVisibility,
+    /// 有效可见区域（窗口坐标，dp）：视口与祖先滚动区域可见区域的交集（没有被祖先裁掉时等于
+    /// `geometry.viewport`）。指针链/命中只用它判断“指针是否真的落在这个滚动区域上”。
+    pub(crate) visible_rect: Rect,
 }
 
 impl ScrollAreaFrame {
@@ -62,11 +64,20 @@ impl ScrollAreaFrame {
         geometry: ScrollGeometry,
         visibility: ScrollBarVisibility,
     ) -> Self {
+        let visible_rect = geometry.viewport;
         Self {
             state,
             geometry,
             visibility,
+            visible_rect,
         }
+    }
+
+    /// 记录该区域的有效可见区域（视口与祖先滚动区域可见区域的交集，窗口坐标）。
+    #[must_use]
+    pub(crate) fn with_visible_rect(mut self, visible_rect: Rect) -> Self {
+        self.visible_rect = visible_rect;
+        self
     }
 
     /// 该区域的滚动条当前显隐/透明度（`Auto` 按注入时钟、主题 token 与减少动态效果计算）。
@@ -101,7 +112,7 @@ pub(crate) fn scroll_chain_for_point(areas: &[ScrollAreaFrame], point: Point) ->
     let mut chain: Vec<usize> = areas
         .iter()
         .enumerate()
-        .filter(|(_, area)| area.geometry.viewport.contains(point))
+        .filter(|(_, area)| area.visible_rect.contains(point))
         .map(|(index, _)| index)
         .collect();
     chain.reverse();
@@ -134,6 +145,8 @@ pub(crate) struct ScrollRuntime {
     notifiers: BTreeMap<usize, ScrollNotifier>,
     // 句柄 → 上次观察到的偏移（程序化/外部写入检测用；第一次挂载以当时偏移为基线）。
     observed: BTreeMap<usize, Point>,
+    // 句柄 → 指针是否靠近该区域滚动条（进入/离开时调用 set_scrollbar_pointer_near 驱动显隐）。
+    pointer_near: BTreeMap<usize, bool>,
 }
 
 impl ScrollRuntime {
@@ -198,18 +211,19 @@ impl ScrollRuntime {
             areas.iter().map(|area| area.state.handle_id()).collect();
         self.notifiers.retain(|id, _| live.contains(id));
         self.observed.retain(|id, _| live.contains(id));
+        self.pointer_near.retain(|id, _| live.contains(id));
     }
 
     /// 推进所有区域的程序化滚动动画（`advance(now)`）：偏移变化的句柄记滚动条活动与 `on_scroll`
     /// 变化；返回是否有偏移变化（有则请求下一帧）。动画期间每帧调用，下一帧截止时间见
     /// [`next_deadline`](Self::next_deadline)。
-    pub(crate) fn advance_animations(&mut self, areas: &[ScrollAreaFrame], now: Duration) -> bool {
+    pub(crate) fn advance_animations(&mut self, states: &[ScrollState], now: Duration) -> bool {
         let mut changed_any = false;
-        for area in areas {
-            self.ensure(&area.state);
-            if area.state.advance(now) {
-                area.state.note_scrollbar_activity(now);
-                self.note_change(&area.state);
+        for state in states {
+            self.ensure(state);
+            if state.advance(now) {
+                state.note_scrollbar_activity(now);
+                self.note_change(state);
                 changed_any = true;
             }
         }
@@ -345,11 +359,61 @@ impl ScrollRuntime {
             .is_some_and(|frame| release_scrollbar(&frame.state, now))
     }
 
+    /// 指针悬停：把指针所在的**滚动条**（最内层优先，按几何轨道/thumb 判定；即使 `Auto` 滚动条尚未
+    /// 显示也算靠近）置为“靠近”（恒显示并重置空闲计时），其余区域取消靠近；返回是否有区域状态
+    /// 变化（需要重绘）。指针在内容上时所有区域都离开滚动条（`Auto` 滚动条进入空闲淡出计时）。
+    pub(crate) fn hover_pointer(
+        &mut self,
+        areas: &[ScrollAreaFrame],
+        point: Point,
+        now: Duration,
+    ) -> bool {
+        let mut newly_near: Option<usize> = None;
+        for index in scroll_chain_for_point(areas, point) {
+            if areas[index]
+                .geometry
+                .scrollbar_hit(ScrollBarVisibility::Always, true, point)
+                .is_some()
+            {
+                newly_near = Some(index);
+                break;
+            }
+        }
+        let mut changed = false;
+        for (index, area) in areas.iter().enumerate() {
+            let id = area.state.handle_id();
+            let near = newly_near == Some(index);
+            let previous = self.pointer_near.get(&id).copied().unwrap_or(false);
+            if near != previous {
+                area.state.set_scrollbar_pointer_near(near, now);
+                self.pointer_near.insert(id, near);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// 指针离开窗口/窗口失焦：清除所有区域的“指针靠近滚动条”状态并返回是否有变化。
+    pub(crate) fn clear_hover(&mut self, areas: &[ScrollAreaFrame], now: Duration) -> bool {
+        let mut changed = false;
+        for area in areas {
+            let id = area.state.handle_id();
+            if self.pointer_near.get(&id).copied().unwrap_or(false) {
+                area.state.set_scrollbar_pointer_near(false, now);
+                self.pointer_near.insert(id, false);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// 焦点滚入（运行时在焦点变化/焦点目标几何变化时调用）：`rect` 是目标矩形（窗口坐标，dp）；
     /// `chain` 是目标所在滚动区域的链（最内层在前，见 [`scroll_chain_for_area`]）。对链上每个区域：
     /// 把矩形换算到内容坐标（`点 − 视口原点 + 当前偏移`）后调用 `scroll_rect_into_view`（最小必要
     /// 滚入、不居中、已完全可见不滚）；内层滚动后目标在屏幕上的位置随偏移反向移动，换算给外层前
     /// 先调整矩形，因此外层只滚让目标可见所需的最小量。返回是否有区域改变了偏移（改变的容器记
+    #[allow(dead_code)]
+    // 焦点滚入协议：等 Pressable/FocusScope 接入运行时焦点变化路径后调用（见 docs 遗留）。
     /// 滚动条活动与 `on_scroll` 变化；焦点滚入是程序化滚动，`on_scroll` 触发）。
     pub(crate) fn reveal_rect(
         &mut self,
@@ -449,23 +513,253 @@ pub(crate) struct ScrollPointerPress {
     pub(crate) outcome: ScrollBarPressOutcome,
 }
 
-/// 挂载/重建时把 `ScrollArea` 节点的滚动条显示策略写回共享句柄（`set_scrollbar_visibility`）：
-/// `scrollbar_presence`/`scrollbar_next_deadline`/`scrollbar_hit` 读的是共享 `ScrollState` 的显隐
-/// 策略，节点 builder 的 `.scrollbar(...)` 只存在节点上；运行时在挂载/布局时同步这一次（幂等，
-/// 不改变滚动能力；`Hidden` 仍可滚轮/键盘/程序化滚动）。
+// ===== 滚动挂载与布局（新运行时架构）：占位盒的自定义子项布局 + 挂载元数据 + 滚动条绘制数据 =====
+
+/// 滚动视口占位盒的子项布局（[`ChildLayout`]，由 `ScrollArea` lowering 挂在占位 Box 上）。
 ///
-/// 与 `measure_scroll_area` 把轴/视口/内容写回 `ScrollState` 是配套的唯一路径：每次布局调用即可。
-pub(crate) fn apply_scrollbar_visibility<M: Clone + 'static>(node: &ScrollNode<M>) {
-    node.state().set_scrollbar_visibility(node.scrollbar());
+/// - `measure` 报空：占位盒尺寸只由它自己的宽高规则决定（与 `measure_scroll_area` 的视口盒同一套规则），
+///   内容不参与外层 Box 的自动尺寸；
+/// - `arrange` 是滚动布局的唯一入口：内容（占位盒的唯一子项 `children[0]`）按 `scroll_wiring::content_constraints`
+///   测量/排布（滚动轴无界、非滚动轴为视口），把轴/显隐策略/视口/内容经 `set_axis` +
+///   `set_scrollbar_visibility` + `set_metrics` 写回共享句柄（偏移由模型夹取），再把内容 laid 子树平移到
+///   `视口原点 − 偏移`、裁到占位盒的有效可见区域（祖先裁剪 ∩ 视口）后作为占位盒的子项返回。
+///
+/// 因此滚动内容里的交互目标、文本项与命中路径与主布局留在同一棵 laid 树上：路径（含占位盒下的内容
+/// 子项）与坐标/裁剪自然对齐，视口外（被裁掉）的内容不绘制、不命中。
+pub(crate) struct ScrollViewportLayout {
+    state: ScrollState,
+    axis: ScrollAxis,
+    scrollbar: ScrollBarVisibility,
 }
 
-/// `on_scroll` 消息模板：节点绑定了回调消息时克隆一份供运行时入队（消息发送/入队不在本模块；
-/// 运行时只在 `flush_frame` 给出该区域的 `ScrollNotification` 时调用）。
+impl ScrollViewportLayout {
+    /// 由共享句柄、滚动轴与滚动条显示策略构造（占位盒 lowering 时调用）。
+    #[must_use]
+    pub(crate) fn new(
+        state: ScrollState,
+        axis: ScrollAxis,
+        scrollbar: ScrollBarVisibility,
+    ) -> Self {
+        Self {
+            state,
+            axis,
+            scrollbar,
+        }
+    }
+}
+
+impl ChildLayout for ScrollViewportLayout {
+    fn measure(
+        &self,
+        _children: &[LayoutBox],
+        _content: Constraints,
+        _ctx: &LayoutContext<'_>,
+    ) -> ChildMeasure {
+        ChildMeasure::default()
+    }
+
+    fn arrange(
+        &self,
+        children: &[LayoutBox],
+        content_box: Rect,
+        inherited_clip: Option<Rect>,
+        ctx: &LayoutContext<'_>,
+    ) -> Vec<LaidOutBox> {
+        let viewport = Size::new(
+            finite_nonneg(content_box.size.width),
+            finite_nonneg(content_box.size.height),
+        );
+        self.state.set_axis(self.axis);
+        self.state.set_scrollbar_visibility(self.scrollbar);
+        let Some(content) = children.first() else {
+            // 缺失内容（静态校验先拦截）：视口/内容写回后不产生子项。
+            self.state.set_metrics(
+                viewport,
+                Size::new(
+                    if self.axis.scrolls_horizontal() {
+                        0.0
+                    } else {
+                        viewport.width
+                    },
+                    if self.axis.scrolls_vertical() {
+                        0.0
+                    } else {
+                        viewport.height
+                    },
+                ),
+            );
+            return Vec::new();
+        };
+        // 内容在内容坐标里布局（从 (0,0) 起，滚动轴自然尺寸）：Box 与嵌套 ScrollArea 同一路径递归。
+        let mut laid = layout_box_content(content, ctx.theme(), self.axis, viewport);
+        let natural = Size::new(
+            finite_nonneg(laid.geometry.border_box.size.width),
+            finite_nonneg(laid.geometry.border_box.size.height),
+        );
+        // 内容尺寸：滚动轴取自然尺寸、非滚动轴取视口尺寸（与 `scroll_wiring::measure_scroll_area` 一致）。
+        let content_size = Size::new(
+            if self.axis.scrolls_horizontal() {
+                natural.width
+            } else {
+                viewport.width
+            },
+            if self.axis.scrolls_vertical() {
+                natural.height
+            } else {
+                viewport.height
+            },
+        );
+        self.state.set_metrics(viewport, content_size);
+        let offset = self.state.offset();
+        let delta = Point::new(
+            finite_coord(content_box.origin.x - offset.x),
+            finite_coord(content_box.origin.y - offset.y),
+        );
+        translate_and_clip_laid(&mut laid, delta, inherited_clip);
+        vec![laid]
+    }
+}
+
+/// 把内容 laid 子树从内容坐标平移到窗口坐标（加 `delta` = 视口原点 − 偏移），并裁到 `clip`（占位盒的
+/// 有效可见区域 = 祖先裁剪 ∩ 视口）：所有几何矩形平移、`baseline` 同步平移；`effective_clip` 与 `clip`
+/// 求交；`hit_rect` 再与新的有效裁剪求交（被视口/祖先裁掉的滚动内容不命中）。子项沿用同一 `clip`。
+fn translate_and_clip_laid(node: &mut LaidOutBox, delta: Point, clip: Option<Rect>) {
+    let shift = |rect: Rect| -> Rect {
+        Rect::new(
+            finite_coord(rect.origin.x + delta.x),
+            finite_coord(rect.origin.y + delta.y),
+            finite_nonneg(rect.size.width),
+            finite_nonneg(rect.size.height),
+        )
+    };
+    node.geometry.border_box = shift(node.geometry.border_box);
+    node.geometry.padding_box = shift(node.geometry.padding_box);
+    node.geometry.content_box = shift(node.geometry.content_box);
+    node.geometry.clip_rect = node.geometry.clip_rect.map(shift);
+    node.geometry.effective_clip = node.geometry.effective_clip.map(shift);
+    node.geometry.hit_rect = shift(node.geometry.hit_rect);
+    node.geometry.baseline = finite_coord(node.geometry.baseline + delta.y);
+    let effective = match (node.geometry.effective_clip, clip) {
+        (Some(own), Some(outer)) => {
+            Some(
+                own.intersect(&outer)
+                    .unwrap_or(Rect::new(own.origin.x, own.origin.y, 0.0, 0.0)),
+            )
+        }
+        (Some(own), None) => Some(own),
+        (None, Some(outer)) => Some(outer),
+        (None, None) => None,
+    };
+    node.geometry.effective_clip = effective;
+    if let Some(effective) = effective {
+        let own = node.geometry.hit_rect;
+        node.geometry.hit_rect =
+            effective
+                .intersect(&own)
+                .unwrap_or(Rect::new(own.origin.x, own.origin.y, 0.0, 0.0));
+    }
+    for child in &mut node.children {
+        translate_and_clip_laid(child, delta, clip);
+    }
+}
+
+/// 有限非负长度；非有限或负值按 0。
+fn finite_nonneg(value: f64) -> f64 {
+    if value.is_finite() {
+        value.max(0.0)
+    } else {
+        0.0
+    }
+}
+
+/// 坐标清洗：NaN 按 0。
+fn finite_coord(value: f64) -> f64 {
+    if value.is_nan() { 0.0 } else { value }
+}
+
+/// 视口/裁剪矩形清洗（运行时从占位盒几何取矩形时用）：非负有限尺寸、NaN 原点归 0。
 #[must_use]
-pub(crate) fn scroll_message<M: Clone + 'static>(node: &ScrollNode<M>) -> Option<M> {
-    node.on_scroll().cloned()
+pub(crate) fn sanitize_viewport(rect: Rect) -> Rect {
+    Rect::new(
+        finite_coord(rect.origin.x),
+        finite_coord(rect.origin.y),
+        finite_nonneg(rect.size.width),
+        finite_nonneg(rect.size.height),
+    )
 }
 
+/// 一个已挂载滚动区域的 lowering 元数据（crate 私有运行时协议）：共享句柄、滚动条策略、`on_scroll`
+/// 回调模板与 lowered 树里的占位盒子项路径（经 Adaptive 方案位翻译成 laid 路径取视口矩形）。挂载顺序 =
+/// lowering 预序（外层在前、内层在后）。
+pub(crate) struct ScrollMount<M: Clone + 'static> {
+    /// 父层持有的共享滚动句柄。
+    pub(crate) state: ScrollState,
+    /// 滚动条显示策略（帧快照；写回共享句柄由占位盒 `arrange` 做）。
+    pub(crate) scrollbar: ScrollBarVisibility,
+    /// `on_scroll` 回调消息模板（帧末有通知时运行时克隆入队）。
+    pub(crate) on_scroll: Option<M>,
+    /// 占位盒在 lowered Box 树里的子项索引路径（交互目标与文本项路径以它为前提）。
+    pub(crate) box_path: Vec<usize>,
+}
+
+impl<M: Clone + 'static> ScrollMount<M> {
+    /// 从 `ScrollArea` 节点与当前 lowering 的占位盒路径登记一个挂载点。
+    #[must_use]
+    pub(crate) fn new(node: &ScrollNode<M>, box_path: &[usize]) -> Self {
+        Self {
+            state: node.state().clone(),
+            scrollbar: node.scrollbar(),
+            on_scroll: node.on_scroll().cloned(),
+            box_path: box_path.to_vec(),
+        }
+    }
+}
+
+/// 构造 `ScrollArea` 的占位盒（crate 内运行时协议，运行时 lowering 与挂载检查 hook 共用）：宽高规则与
+/// 视口盒一致、`clip(true)`，`layout` 指向 [`ScrollViewportLayout`]，子项 = 内容 lowering 结果（若存在）。
+#[must_use]
+pub(crate) fn scroll_placeholder<M: Clone + 'static>(
+    node: &ScrollNode<M>,
+    content: Option<LayoutBox>,
+) -> LayoutBox {
+    let mut placeholder = LayoutBox::new()
+        .width(node.width())
+        .height(node.height())
+        .clip(true);
+    placeholder.layout = Some(Arc::new(ScrollViewportLayout::new(
+        node.state().clone(),
+        node.axis(),
+        node.scrollbar(),
+    )));
+    if let Some(content) = content {
+        placeholder.children.push(content);
+    }
+    placeholder
+}
+
+/// 一帧内一个滚动区域的滚动条绘制数据（窗口坐标几何 + 有效可见区域 + 当前显隐/透明度；预序外层在前）。
+/// 运行时在布局后由挂载元数据与占位盒几何算出，适配层据此绘制滚动条 overlay 层（内容本体随主 laid 树
+/// 绘制，不再单独出内容层）。
+#[derive(Clone)]
+pub(crate) struct ScrollBarLayer {
+    /// 有效可见区域（视口与祖先可见区域的交集；与 `frame.visible_rect` 相同）。
+    pub(crate) clip_rect: Rect,
+    /// 本帧滚动区域几何（视口/内容/偏移/滚动条轨道与 thumb，窗口坐标）。
+    pub(crate) geometry: ScrollGeometry,
+    /// 滚动条当前显隐/透明度（`Auto` 按注入时钟、主题 token 与减少动态效果计算）。
+    pub(crate) presence: ScrollBarPresence,
+}
+
+impl ScrollBarLayer {
+    /// 本帧用于绘制的滚动条几何（窗口坐标；纵向在前、横向在后；不可滚动轴没有）。
+    #[must_use]
+    pub(crate) fn bars(&self) -> Vec<ScrollBarGeometry> {
+        [self.geometry.vertical_bar, self.geometry.horizontal_bar]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+}
 #[cfg(test)]
 mod tests {
     //! 运行时滚动协议单元测试（纯 CPU，不打开窗口）：链路由（指针最内层优先/键盘单容器）、滚动条
@@ -481,13 +775,14 @@ mod tests {
     use gelv_token::{CssAdapter, KvAdapter};
 
     use super::*;
-    use crate::box_model::Box as LayoutBox;
+    use crate::box_model::{Box as LayoutBox, FillWeight, SizeRule};
     use crate::element::Element;
     use crate::geometry::Size;
     use crate::motion::StandardTransition;
     use crate::scroll::{ScrollArea, ScrollAxis};
     use crate::scroll_wiring::{ScrollBarOverlaySpec, scroll_geometry, scroll_line_step_dp};
     use crate::theme::Theme;
+    use crate::tokens;
 
     /// 真实仓库主题（与其它单元测试同一路径，不依赖 test-support 特性）。
     fn theme() -> Theme {
@@ -532,8 +827,8 @@ mod tests {
             .child(LayoutBox::new())
             .into();
         let node = element.as_scroll().expect("ScrollArea 产出 ScrollNode");
-        // 与运行时同一路径：挂载/布局时把节点 builder 的显隐策略写回共享句柄。
-        apply_scrollbar_visibility(node);
+        // 与运行时同一路径：占位盒 `arrange` 把节点 builder 的显隐策略写回共享句柄。
+        state.set_scrollbar_visibility(visibility);
         let geometry = scroll_geometry(
             node,
             viewport_rect,
@@ -1217,8 +1512,13 @@ mod tests {
         );
         assert_eq!(
             runtime.next_deadline(&areas, fade_end, &tokens, ReducedMotion::Full, None),
+            Some(fade_end),
+            "淡出结束当刻仍返回一次结束时刻（重绘隐藏态）"
+        );
+        assert_eq!(
+            runtime.next_deadline(&areas, fade_end + ms(1), &tokens, ReducedMotion::Full, None),
             None,
-            "淡出结束且无 pending → 空闲"
+            "淡出结束之后且无 pending → 空闲"
         );
 
         // 程序化动画（用 Hidden 滚动条避免淡出截止时间干扰）：推进、通知 final_offset、动画结束截止时间。
@@ -1253,7 +1553,7 @@ mod tests {
             Some(end),
             "动画期间截止时间为动画结束时刻"
         );
-        assert!(anim_runtime.advance_animations(&anim_areas, ms(2040)));
+        assert!(anim_runtime.advance_animations(std::slice::from_ref(&anim), ms(2040)));
         let mid = anim.offset();
         assert!(mid.y > 0.0 && mid.y < 200.0);
         let flushed = anim_runtime.flush_frame(&anim_areas, ms(2040), None);
@@ -1265,7 +1565,7 @@ mod tests {
             Some(end)
         );
         // 到达终点：advance 落到目标并结束动画 → 最终通知 final_offset=true、偏移为最终值。
-        assert!(anim_runtime.advance_animations(&anim_areas, end + ms(1)));
+        assert!(anim_runtime.advance_animations(std::slice::from_ref(&anim), end + ms(1)));
         assert_eq!(anim.offset(), Point::new(0.0, 200.0));
         assert!(!anim.is_animating());
         let flushed = anim_runtime.flush_frame(&anim_areas, end + ms(1), None);
@@ -1284,7 +1584,7 @@ mod tests {
             "动画结束且无滚动条淡出/无 pending → 空闲"
         );
         // 无动画时 advance 不改变偏移、不请求帧。
-        assert!(!anim_runtime.advance_animations(&anim_areas, end + ms(50)));
+        assert!(!anim_runtime.advance_animations(std::slice::from_ref(&anim), end + ms(50)));
     }
 
     #[test]
@@ -1405,43 +1705,104 @@ mod tests {
     }
 
     #[test]
-    fn scroll_message_clones_node_template() {
+    fn scroll_placeholder_lays_content_by_offset_and_clips_hit_testing() {
         #[derive(Clone, Debug, PartialEq)]
         enum Msg {
             Scrolled,
         }
-        let with: Element<Msg> = ScrollArea::new(ScrollState::new())
+        let theme = theme();
+        let state = ScrollState::new();
+        // 内容：一个固定高度（比视口高）的 Box；视口：固定宽高的占位盒（经 ScrollArea 节点构造）。
+        let content = LayoutBox::new().height(SizeRule::hug()).child(
+            LayoutBox::new()
+                .width(SizeRule::fill(FillWeight::ONE))
+                .height(SizeRule::fixed(tokens::SPACE_10)),
+        );
+        let mut placeholder = LayoutBox::new()
+            .width(SizeRule::fixed(tokens::SPACE_10))
+            .height(SizeRule::fixed(tokens::SPACE_7))
+            .clip(true)
+            .child(content);
+        placeholder.layout = Some(Arc::new(ScrollViewportLayout::new(
+            state.clone(),
+            ScrollAxis::Vertical,
+            ScrollBarVisibility::Always,
+        )));
+        let laid = placeholder.layout(&theme, Size::new(1280.0, 800.0));
+        let viewport = state.viewport();
+        assert!(
+            viewport.width > 0.0 && viewport.height > 0.0,
+            "视口由占位盒规则决定"
+        );
+        assert!(
+            state.max_offset().y > 0.0,
+            "内容自然高度大于视口 → 可滚动：{:?}",
+            state.max_offset()
+        );
+        assert_eq!(state.axis(), ScrollAxis::Vertical, "arrange 写回滚动轴");
+        assert_eq!(
+            state.scrollbar_visibility(),
+            ScrollBarVisibility::Always,
+            "arrange 写回显隐策略"
+        );
+        assert_eq!(
+            laid.children.len(),
+            1,
+            "占位盒的子项 = 平移/裁剪后的内容 laid 子树"
+        );
+        let viewport_rect = laid.geometry.border_box;
+        let content_laid = &laid.children[0];
+        // 未滚动：内容原点 = 视口原点；内容根的自然高度 > 视口高度（超出视口）。
+        assert!((content_laid.geometry.border_box.origin.y - viewport_rect.origin.y).abs() < 1e-9);
+        assert!(content_laid.geometry.border_box.size.height > viewport_rect.size.height);
+        // 内容子树的有效裁剪 = 视口（祖先裁剪 ∩ 占位盒 clip）；被裁掉的部分不命中。
+        let clip = viewport_rect;
+        assert_eq!(content_laid.geometry.effective_clip, Some(clip));
+        assert!(
+            content_laid.geometry.hit_rect.size.height <= viewport_rect.size.height + 1e-9,
+            "内容命中矩形裁到视口：{:?}",
+            content_laid.geometry.hit_rect
+        );
+        // 滚动后内容整体上移：内容原点 = 视口原点 − 偏移；裁剪保持视口。
+        state.scroll_to(Point::new(0.0, 20.0));
+        let offset = state.offset();
+        assert!(offset.y > 0.0);
+        let laid = placeholder.layout(&theme, Size::new(1280.0, 800.0));
+        let scrolled = &laid.children[0];
+        assert!(
+            (scrolled.geometry.border_box.origin.y - (viewport_rect.origin.y - offset.y)).abs()
+                < 1e-9,
+            "内容按偏移平移：{} vs {}",
+            scrolled.geometry.border_box.origin.y,
+            viewport_rect.origin.y - offset.y
+        );
+        assert_eq!(scrolled.geometry.effective_clip, Some(clip));
+        // 内容里的子项（文本/交互目标路径下的节点）同样平移并裁到视口。
+        assert_eq!(scrolled.children.len(), 1);
+        let child = &scrolled.children[0];
+        assert!(
+            (child.geometry.border_box.origin.y - (viewport_rect.origin.y - offset.y)).abs() < 1e-9
+        );
+        assert_eq!(child.geometry.effective_clip, Some(clip));
+        assert!(child.geometry.hit_rect.size.height <= viewport_rect.size.height + 1e-9);
+        // 挂载元数据：共享句柄、滚动条策略、on_scroll 模板与 lowered 占位盒路径。
+        let with: Element<Msg> = ScrollArea::new(state.clone())
             .on_scroll(Msg::Scrolled)
             .child(LayoutBox::new())
             .into();
         let node = with.as_scroll().expect("ScrollArea 产出 ScrollNode");
-        assert_eq!(scroll_message(node), Some(Msg::Scrolled));
-        let without: Element<Msg> = ScrollArea::new(ScrollState::new())
-            .child(LayoutBox::new())
-            .into();
-        let node = without.as_scroll().expect("ScrollArea 产出 ScrollNode");
-        assert_eq!(scroll_message(node), None);
-
-        // 节点 builder 的 `.scrollbar(...)` 只存在节点上：挂载时写回共享句柄后 presence/deadline 一致。
-        let state = ScrollState::new();
-        let hidden: Element<()> = ScrollArea::new(state.clone())
-            .scrollbar(ScrollBarVisibility::Hidden)
-            .child(LayoutBox::new())
-            .into();
-        let node = hidden.as_scroll().expect("ScrollArea 产出 ScrollNode");
+        let mount = ScrollMount::new(node, &[1, 0]);
+        assert_eq!(mount.on_scroll, Some(Msg::Scrolled));
+        assert_eq!(mount.box_path, vec![1, 0]);
         assert_eq!(
-            state.scrollbar_visibility(),
-            ScrollBarVisibility::Auto,
-            "同步前是句柄默认值"
+            mount.state.handle_id(),
+            state.handle_id(),
+            "挂载点共享同一句柄"
         );
-        apply_scrollbar_visibility(node);
-        assert_eq!(state.scrollbar_visibility(), ScrollBarVisibility::Hidden);
-        let always: Element<()> = ScrollArea::new(state.clone())
-            .scrollbar(ScrollBarVisibility::Always)
-            .child(LayoutBox::new())
-            .into();
-        let node = always.as_scroll().expect("ScrollArea 产出 ScrollNode");
-        apply_scrollbar_visibility(node);
-        assert_eq!(state.scrollbar_visibility(), ScrollBarVisibility::Always);
+        // 占位盒：与节点宽高规则一致、clip(true)、单一内容子项、layout 为滚动视口布局。
+        let placeholder = scroll_placeholder(node, Some(LayoutBox::new()));
+        assert_eq!(placeholder.children.len(), 1);
+        assert!(placeholder.clip);
+        assert!(placeholder.layout.is_some());
     }
 }

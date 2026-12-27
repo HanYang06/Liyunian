@@ -1214,7 +1214,8 @@ impl ScrollState {
     ///
     /// 纯查询（不改状态）：`Always`/`Hidden`、拖动中、指针靠近或尚无活动记录时为 `None`（无需为
     /// 滚动条淡出请求帧）；空闲期间返回空闲延迟结束时刻，淡出期间返回淡出结束时刻，已隐藏后返回
-    /// `None`。减少动态效果或淡出时长为 0 时，空闲结束即隐藏。运行时用注入时钟把返回值并入下一帧
+    /// `None`（淡出结束当刻仍返回结束时刻一次，供结束帧重绘隐藏态）。减少动态效果或淡出时长为 0 时，
+    /// 空闲结束即隐藏。运行时用注入时钟把返回值并入下一帧
     /// 截止时间（只需在显示/淡出期间请求帧，不需要常驻定时器）。
     #[must_use]
     #[allow(dead_code)] // 运行时协议查询：消费方是后续运行时帧调度与 scroll_wiring 单元测试。
@@ -1246,7 +1247,13 @@ impl ScrollState {
             return None;
         }
         let fade_end = fade_start.checked_add(fade)?;
-        if now < fade_end { Some(fade_end) } else { None }
+        // 含结束当刻：淡出结束的那一帧仍需重绘一次隐藏态（`presence` 在 now >= fade_end 时已隐藏），
+        // 之后（now > fade_end）不再请求帧。
+        if now <= fade_end {
+            Some(fade_end)
+        } else {
+            None
+        }
     }
 }
 
