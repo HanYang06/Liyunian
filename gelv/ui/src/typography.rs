@@ -1799,7 +1799,9 @@ impl TextMeasure {
     }
 
     /// 内容区约束下用于换行的宽度（dp）：`min(max_width, available_width)`；都为无限时 `None`。
-    fn wrap_width(constraints: Constraints) -> Option<f64> {
+    ///
+    /// 运行时文本叶的换行宽度记录（绘制复用同一换行上界）也走这一函数，保证测量与绘制同一口径。
+    pub(crate) fn wrap_width(constraints: Constraints) -> Option<f64> {
         let bound = constraints.max_width.min(constraints.available_width);
         bound.is_finite().then(|| bound.max(0.0))
     }

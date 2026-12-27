@@ -190,6 +190,8 @@
 - 真实 GPUI 塑形进入无窗口测量：在窗口会话里用 recording `TextShaper` 按同一换行宽度跑一遍 `text.layout`，把全部簇/空串/省略号请求记录成 `RecordedShaper` 快照再构造 `TextMeasure`；跨主题/缩放/字体变化时重建快照。测试入口 `testing::measure_text_leaf_cases` 同时读回 `MeasureResult`（直接 `LeafMeasure::measure`）与挂在 `Box::width(hug).height(hug).content(Arc<TextMeasure>)` 下的 `box_measured`。
 - `Box::content(Arc<dyn LeafMeasure>)` 已可接收 `TextMeasure` 参与测量/排布/基线/Hug；但 **Box 目前不绘制叶内容**（`LeafMeasure` 只测量、无绘制钩子），所以文本进 Box 的场景只完成测量接线，绘制仍由 `contract::Node::Text`/`TextScene` 通道完成——这是 §10 的遗留接口需求。
 
+**运行时测量/绘制折行一致性（m4-text-wrap-fix）。** 运行时文本叶的布局测量与绘制重排必须使用同一折行决策：`adapter/view.rs` 的文本工厂/文本输入录制改用与 `RenderContext::app_scale` 相同的 f64 应用缩放（`app_scale_f64`），避免 f32 舍入使录制簇宽与绘制簇宽不同；`runtime.rs` 用 `TextWrapRecorder` 包装 `TextLeafFactory`，在每个 Text 叶 `LeafMeasure::measure` 时记录 `TextMeasure::wrap_width(constraints)`（`min(max_width, available_width)`，`pub(crate)` 共享），并在基础树与浮层内容的 `TextSceneItem.max_width` 中使用该记录上界（未记录才回退内容盒宽）；`content_paths` 同时剔除图像叶与文本输入叶路径，使文本槽顺序与 `live_texts` 对齐。这样单行自然宽盒不会因把盒宽当上界而把末字折行，窄盒折行、`NoWrap`/省略号/`max_lines` 与对齐参考宽度与测量一致；TextInput 占位/输入与滚动/浮层裁剪内文本走同一路径。细节与测试见 [2026-12-27-text-wrap-fix.md](../../docs/notes/2026-12-27-text-wrap-fix.md)。
+
 **测试与基线（新增；不改 16 张 Box 与 16 张抬升基线）：**
 
 - `tests/typography_leaf.rs`（5 个测试，其中 4 个 mock `MeasureShaper`、1 个真实窗口）：mock 覆盖 Hug/换行/min-max/基线/固有宽度/省略号/NoWrap 溢出/非法度量→`InvalidShape` 与 trait 回退 0×0；真实窗口 `measure_text_leaf_cases` 7 个用例（body-hug 100%/200%、heading-emoji、长中文换行、code、ellipsis、empty）验证 `measured`/`box_measured` 与 `TextLayout` 一致、strut、固有宽度、基线、溢出；实测 `Text::body("Hello, 理与念！")` 100% 宽 97.71dp / 高 22.00dp / 首行基线 17.10dp，长中文在 180dp 下 7 行。
