@@ -40,7 +40,9 @@
 
 - 任务以完整交付为完成：实现、测试、对应文档和验收结果一起到位。只完成一部分就只报一部分，不勾掉里程碑条目。
 - 同一个方向的 agent 长期复用，完成一个任务后继续接该方向的下一个任务，不因为任务结束就弃用。
-- lead 自己掌控一条集成分支 `integrate`，作为开发期间唯一的汇合点；`main` 是闸门分支，只在 lead 统一验证通过后才前进。每个任务在从 `integrate` 切出的独立 worktree 与分支里做，开工前写明独占的文件或目录。worker 在自己的分支上直接提交，需要同步时用 `git rebase integrate` 把任务提交重放到最新 `integrate` 之上，不把 `integrate` 或 `main` merge 进任务分支。worker 回报前只跑基本检查（`cargo fmt --all -- --check` 与 `cargo check`，或限定 crate 的 `cargo clippy -p <crate> …`）和自己判断值得跑的少量针对性单测；全套测试、trybuild、真实窗口与全量 workspace 检查留给 lead 在收口时统一跑。lead 简审 diff 后由 lead 用 `git merge --no-ff` 把任务分支合进 `integrate`：每个任务只留一条合并节点，不 squash、不改写 `integrate` 历史；worker 不自行合并或提交到 `integrate`。合并后删除任务 worktree，分支保留。到闸门时 lead 在 `integrate` 上跑完整标准检查、修掉失败，再把 `integrate` 一次合入 `main`。
+- lead 自己掌控一条集成分支 `integrate`，作为开发期间唯一的汇合点；`main` 是闸门分支，只在 lead 统一验证通过后才前进。每个任务在从 `integrate` 切出的独立 worktree 与分支里做，开工前写明独占的文件或目录。worker 在自己的分支上直接提交，需要同步时用 `git rebase integrate` 把任务提交重放到最新 `integrate` 之上，不把 `integrate` 或 `main` merge 进任务分支。worker 回报前只跑基本检查（`cargo fmt --all -- --check` 与 `cargo check`，或限定 crate 的 `cargo clippy -p <crate> …`）和自己判断值得跑的少量针对性单测；全套测试、trybuild、真实窗口与全量 workspace 检查留给 lead 在收口时统一跑。
+- lane agent 有长期授权：自行从 `integrate` 开 worktree 与分支；任务太大时自行拆成几个完整的子交付（每个各自一个分支）；基本检查通过后自行用 `git merge --no-ff` 把分支合回 `integrate`：每个交付只留一条合并节点，不 squash、不改写 `integrate` 历史；合并前先 `git rebase integrate`。并发自行合并用仓库级合并锁 `.git/integrate.lock`（目录形式；已存在就稍等重试；持锁时确认主工作树干净且在 `integrate` 上→rebase→merge；冲突则 abort 后 rebase 重试；合并成功后移除自己的 worktree、保留分支、删锁）。lead 对所有改动 `integrate` 的命令也取同一把锁；合并后 lead 审 diff，闸门时统一验证，发现问题再派修复。
+- lane agent 一次领取一串任务（队列）连续做：完成一个交付→基本检查→自己合并回 `integrate`→立刻做队列里的下一个，不等 lead；中途回报已合并内容即可。绝不把改文档、改测试、改一个函数或参数当成一个任务。到闸门时 lead 在 `integrate` 上跑完整标准检查、修掉失败，再把 `integrate` 一次合入 `main`。
 - 用工单和 Timeline 记录任务；任务就绪就派，依赖未满足的压住；前一任务的契约（语法、类型、公开接口）定下来，依赖它的任务才开工。
 - 任务按整块交付派发，不拆成小修小补：一个任务覆盖一个完整模块、一个子系统切片或一批组件（实现、测试、文档、验收证据一起，通常跨多个文件、几百到上千行）。同一子系统的相邻缺口和后续项并入同一任务与分支处理；lane agent 在任务内发现本子系统相邻的未完成项且不依赖未合入工作的，就在本任务内一并做完再回报。把工单写详细，让 agent 一次拿到完成整块交付所需的全部信息。
 - `Cargo.toml`、`AGENTS.md`、本文件与待办这类手改共享文件只有 lead 能改；worker 需要时提给 lead。`Cargo.lock` 随造成改动的分支提交，合并冲突由合并者按实际依赖解决。

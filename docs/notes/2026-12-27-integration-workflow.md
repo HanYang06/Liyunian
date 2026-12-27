@@ -12,6 +12,7 @@
 - worker 不自行合并、不提交到 `integrate`/`main`；回报 HEAD、改动摘要、关键决定与已知缺口，由 lead 简审 diff 后由 lead `git merge --no-ff task/<name>` 合入 `integrate`，随后 lead 清理任务 worktree（保留分支）。
 - 测试代码仍随任务提交（单元/真实窗口测试都是交付物的一部分），只是默认不在任务内反复长跑；lead 在收口时统一跑、失败再定位给对应 lane 修。
 - 验证 agent 只在 lead 通知的 `integrate` 快照（verify/batch-N 分支/worktree）上跑完整四项，不再各自在旧 main 快照上长跑；已知偶发真实窗口时序抖动单跑确认。
+- 2026-12-27 追加（用户第二轮要求）：lane agent 获得长期授权，自行开 worktree/分支、必要时把大任务拆成几个完整子交付、基本检查通过后自行 `git rebase integrate` + `git merge --no-ff` 合并回 `integrate`（用 `.git/integrate.lock` 合并锁避免并发冲突；lead 改 `integrate` 也取同一把锁）。lead 改为一次给每条 lane 发一串任务队列，agent 连续做完一个就合并回 `integrate` 再做下一个；lead 审 diff、闸门统一验证、再派修复。
 
 ## 起点状态
 
