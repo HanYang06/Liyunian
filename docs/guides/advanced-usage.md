@@ -771,7 +771,7 @@ let ratio = Srgb::from_color(theme.snapshot().get(tokens::TEXT_PRIMARY))
 assert!(ratio >= 7.0, "高对比档正文对比度 {ratio:.2} 低于 7:1");
 ```
 
-改主题或加角色后至少跑这三类守卫：`cargo test -p gelv-theme`（真实主题、角色清单、语义规则与对比度）；`cargo test -p gelv-gallery --test contrast`（组件代表性组合）；以及 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/check-docs.ps1`（标准 token key、根导出名、内核组件名与设计文档链接的交叉核对）。标准角色的增删会改变这个脚本期望的计数；如果新增了公开导出，还要同步 `gelv/ui/tests/api_surface.rs` 与 `gelv/components/tests/api_surface.rs` 的导出快照与 `compile_fail` 样例（见[工程基座](../design/liyunian-gelv/engineering-foundation.md) §6）。
+改主题或加角色后至少跑这三类守卫：`cargo test -p gelv-theme`（真实主题、角色清单、语义规则与对比度）；`cargo test -p gelv-gallery --test contrast`（组件代表性组合）；以及 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/check-docs.ps1`（标准 token key、根导出名、内核组件名，以及设计文档、教程、过程记录与入口索引文档的本地链接和入口链接的交叉核对）。标准角色的增删会改变这个脚本期望的计数；如果新增了公开导出，还要同步 `gelv/ui/tests/api_surface.rs` 与 `gelv/components/tests/api_surface.rs` 的导出快照与 `compile_fail` 样例（见[工程基座](../design/liyunian-gelv/engineering-foundation.md) §6）。
 
 ## 6. 语义与无障碍：让界面能被读出，也能被替代操作
 
@@ -1152,7 +1152,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/gelv-gate.ps1 -S
 
 退出码 0 表示四项全过，1 表示有检查失败，75 表示取构建锁超时（该步记为未运行），64 表示参数、仓库或快照错误。默认输出目录在日志根下，也可以用 `-OutDir` 指定；`-Jobs` 透传给包装器，`-NoBuildLock` 只适合不编译的轻量场景。完整参数与失败提取规则见 [scripts/dev/README.md](../../scripts/dev/README.md) §9。
 
-文档也有自己的守卫：`scripts/dev/check-docs.ps1` 只读文本、不编译，核对四件事——清单里的标准 token key 全部能在设计文档里以完整 key 找到、`gelv_ui` 与 `gelv_components` 的根导出名都以反引号标识符出现在设计文档里、26 个内核组件名与导出及 `kernel-components.md` 的小节一一对应、设计文档的相对链接有效且 README 索引覆盖全部设计文档。改动标准角色、公开导出或设计文档后运行它，失败时按 `[check-docs] FAIL:` 的提示补文档、更新导出快照或调整脚本里的预期计数：
+文档也有自己的守卫：`scripts/dev/check-docs.ps1` 只读文本、不编译，核对这些事——清单里的标准 token key 全部能在设计文档里以完整 key 找到；`gelv_ui` 与 `gelv_components` 的根导出名都以反引号标识符出现在设计文档里；26 个内核组件名与导出及 `kernel-components.md` 的小节一一对应；全部设计文档、根 `README.md`、`docs/README.md`、`docs/roadmap.md`、`docs/todo.md`、教程与过程记录中的本地 Markdown 链接都指向存在的目标；设计入口 README 覆盖全部设计文档、教程索引覆盖全部 7 篇教程、过程记录索引覆盖全部过程记录；根 `README.md` 与 `docs/README.md` 链接设计、教程、过程记录三个入口 README 以及路线图与待办，根 `README.md` 另链接文档总索引 `docs/README.md`。改动标准角色、公开导出、文档入口或索引后运行它，失败时按 `[check-docs] FAIL:` 的提示补文档、更新导出快照或调整脚本里的预期计数：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/check-docs.ps1

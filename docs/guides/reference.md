@@ -395,7 +395,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/check-docs.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/check-docs.ps1 -RepoRoot D:/Project/Liyunian-worktrees/<name>
 ```
 
-`check-docs.ps1` 只读仓库文本、不构建也不取锁：核对设计文档里的 106 个 token key、`gelv_ui`/`gelv_components` 的根导出名、26 个内核组件名与 `kernel-components.md` 的 `###` 小节，以及设计文档的相对链接。新增公开导出或 token 角色时，先补设计文档，再同步守卫。
+`check-docs.ps1` 只读仓库文本、不构建也不取锁：核对设计文档里的 106 个 token key、`gelv_ui`/`gelv_components` 的根导出名、26 个内核组件名与 `kernel-components.md` 的 `###` 小节；核对设计文档、根 `README.md`、`docs/README.md`、`docs/roadmap.md`、`docs/todo.md`、教程与过程记录及相关入口中的本地 Markdown 链接；核对设计入口、教程索引与过程记录索引是否覆盖各自全部文档，以及根 `README.md` 与 `docs/README.md` 是否链接设计、教程、过程记录三个入口与路线图、待办。新增公开导出或 token 角色时，先补设计文档，再同步守卫；新增教程或过程记录时在对应索引里补链接。
 
 常用单跑目标：`cargo test -p gelv-ui --lib`（颜色、度量、文本、状态层、运行时核心等单元测试）、`cargo test -p gelv-ui --test api_surface --test compile_fail`（导出快照与 trybuild 守卫）、`cargo test -p gelv-components --test api_surface --test component_api_samples`（组件导出与错误表）、`cargo test -p gelv-gallery --test contrast --test gallery_structure`（主题对比度与陈列室 CPU 检查）。完整目标列表在 `gelv/ui/README.md` 的命令速查与 `gelv/components/README.md` 的命令一节。
 

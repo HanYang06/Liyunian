@@ -193,7 +193,7 @@ Tooltip 不建独立可聚焦节点，文本并入触发者子树首个语义节
 
 真实窗口测试覆盖接线与绘制：`overlays_wiring.rs` 覆盖打开/测量/外部点击/防误触/Modal 遮罩与焦点/工具提示时间/Toast；`overlays_wiring_reduced.rs` 覆盖减少动态效果的立即完成；`overlays_wiring_content.rs`、`_content_text.rs`、`_content_media.rs`、`_content_toast.rs`、`_content_toast_visual.rs`、`_content_gaps.rs`、`_content_nested.rs` 覆盖内容 Pressable/文本输入/图标/图像/内容 ScrollArea/内容分栏、Modal 初始焦点与 Tab 陷阱、嵌套浮层锚点与层序及连带关闭、Toast 按钮焦点/暂停/状态层/焦点环、首帧挂载与内容几何；`uia_overlay.rs` 与 `fixtures_runtime.rs` 覆盖浮层语义可见性、Modal 隐藏、Tooltip 描述、公告与 Toast 按钮。
 
-公开面与文档由守卫固定：`gelv/ui/tests/api_surface.rs` 固定 `overlays` 的公开项清单、根重导出与私有节点边界；`gelv/ui/tests/compile_fail.rs` 含公开调用形状的 pass 样例 `pass_overlays_public_api.rs` 与私有节点导入失败的 fail 样例 `fail_overlays_private_node.rs`；`scripts/dev/check-docs.ps1` 交叉核对设计文档中的 106 个 token key、`gelv_ui`/`gelv_components` 根导出、26 个内核组件标题与相对链接。
+公开面与文档由守卫固定：`gelv/ui/tests/api_surface.rs` 固定 `overlays` 的公开项清单、根重导出与私有节点边界；`gelv/ui/tests/compile_fail.rs` 含公开调用形状的 pass 样例 `pass_overlays_public_api.rs` 与私有节点导入失败的 fail 样例 `fail_overlays_private_node.rs`；`scripts/dev/check-docs.ps1` 交叉核对设计文档中的 106 个 token key、`gelv_ui`/`gelv_components` 根导出、26 个内核组件标题，以及设计文档、入口、教程与过程记录中的本地链接、三个索引的覆盖和入口链接。
 
 ## 12. 交接
 

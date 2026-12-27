@@ -118,7 +118,7 @@ hover 只在指针确实位于有效目标上时存在：无捕获时 `Leave` �
 
 指针状态机由 `gelv/ui/tests/focus_pointer.rs` 覆盖内外释放、拖出取消、重新进入恢复、捕获跨 `Leave` 与窗口外释放、取消与捕获丢失不补发激活、禁用命中忽略、hover 与 pressed 独立、拖拽阈值与事件、样式与目标失效清理、事务中再次按下与非捕获释放忽略；`gelv/ui/tests/focus_pointer_box.rs` 对照真实主题布局的 `Box::layout` 与命中，验证重叠子项、空白根、圆角、margin、阴影与裁剪。运行时层的真实窗口测试（`runtime_interaction`、`view_geometry_interaction`、`fixtures_app`、`overlays_wiring_content*`、`overlays_wiring_content_toast_visual` 等）断言键盘 Tab 与 Enter 激活、焦点环像素（`border.2` 外环加 `space.1` 间隔）、模态陷阱与归还，以及浮层内容与 Toast 的窗口级焦点环；`runtime::tests` 与滚动测试的 CPU 用例断言焦点变化时滚动区域的最小滚入与已完全可见时不滚动。
 
-公开面的守卫由 `gelv/ui/tests/api_surface.rs` 与 `compile_fail` 承担：焦点模块只暴露模型类型，页面不接触焦点句柄、裸样式或 GPUI 类型；样式面与公开签名检查约束所有构造函数。`scripts/dev/check-docs.ps1` 核对设计文档中必需的 token key、根导出名、内核组件标题与相对链接。
+公开面的守卫由 `gelv/ui/tests/api_surface.rs` 与 `compile_fail` 承担：焦点模块只暴露模型类型，页面不接触焦点句柄、裸样式或 GPUI 类型；样式面与公开签名检查约束所有构造函数。`scripts/dev/check-docs.ps1` 核对设计文档中必需的 token key、根导出名、内核组件标题，以及设计文档、入口、教程与过程记录中的本地链接、三个索引的覆盖和入口链接。
 
 设计条款与运行时接线之间存在几处边界，属于设计的组成部分：运行时的目标按 `Pressable`、文本输入、滚动区域、Toast 按钮分段注册后重排，混合页面里文本输入排在可点控件之后，完整逻辑阅读顺序要求跨类别交错时并不成立；文本输入的可见焦点只有光标与选区，不绘制控件焦点环；应用快捷键只在模型层注册，`ViewHost` 不暴露注册入口，作用域上下文的 `push_context`/`pop_context` 在模型层可用而运行时没有压栈路径；`set_window_default` 与 `clear_focus` 在模型层可用，运行时没有配置窗口默认目标，也不在空白点击时清除焦点；typeahead 大小写匹配采用 `to_lowercase` 而不是完整 Unicode case folding；非模态浮层内的 Tab 一律关闭浮层并从打开者继续，内容自身不形成可遍历的内部 Tab 序列。
 

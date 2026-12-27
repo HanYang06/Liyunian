@@ -169,7 +169,7 @@ UI 结构靠组合，不靠继承：没有组件类层次，也没有万能 prop
 - `gelv_ui/tests/api_surface.rs` 冻结 20 个公开模块名与 28 条根 `pub use` 语句（79 个根导出名），登记 25 个公共源文件（`PUBLIC_FILES`）、5 个样式面文件（`STYLE_SURFACE_FILES`）、35 个底座禁用标识符（含 `Element` 豁免的专用测试）与 10 个裸值类型；并检查 `adapter`/`contract` 私有、节点协议私有、颜色/抬升/状态层私有、README 根导出清单与 `lib.rs` 一致。
 - `gelv_components/tests/api_surface.rs` 冻结 80 个根导出名，登记 26 个公共源文件、22 个样式面文件、27 个底座禁用标识符与 19 个裸值类型，检查所有模块保持私有、公开签名不出现裸样式或裸数值、`gelv-components` 不依赖 gpui、README 列出全部根导出名。
 - `gelv_ui/tests/compile_fail.rs` 用 trybuild 固定 30 个 compile-fail（底座类型与私有模块、裸颜色/尺寸/边距/圆角/填充/抬升/边框、私有节点、非 `Clone` 消息、旧 `TextWrap` 名等）与 11 个 pass 调用形状；`gelv/components/tests/compile_fail.rs` 固定 7 个 compile-fail（各批裸样式与 `IconButton` 缺名称）与 6 个 pass 调用形状。
-- `gelv/components/tests/component_api_samples.rs` 含 19 个测试：各批构造形状、错误表断言与五段样例。`scripts/dev/check-docs.ps1` 另核对 106 个必需 token key 在设计文档中以完整 key 出现、79 个 `gelv_ui` 根导出名与 80 个 `gelv_components` 根导出名以反引号标识符出现、26 个内核组件在 [kernel-components.md](kernel-components.md) 有对应 `###` 小节，以及全部相对链接。
+- `gelv/components/tests/component_api_samples.rs` 含 19 个测试：各批构造形状、错误表断言与五段样例。`scripts/dev/check-docs.ps1` 另核对 106 个必需 token key 在设计文档中以完整 key 出现、79 个 `gelv_ui` 根导出名与 80 个 `gelv_components` 根导出名以反引号标识符出现、26 个内核组件在 [kernel-components.md](kernel-components.md) 有对应 `###` 小节，以及设计文档、入口、教程与过程记录中的全部本地相对链接、设计/教程/过程记录三个索引的覆盖和根 `README.md`/`docs/README.md` 的入口链接。
 
 这些边界的直接后果是：`Frame` 只能经 `gelv_ui` 使用；`Tabs` 没有空 key 诊断；`VirtualList<K, M>` 的构造形状由 CPU 样例覆盖，没有单独的 trybuild pass 文件。`Image` 的错误占位由适配层在固定盒子内绘制（空间允许时带「无法加载图片」短文案），`ImageSource` 只有 `Clone`、没有 `Hash`；这些边界写在对应子系统文档中。
 

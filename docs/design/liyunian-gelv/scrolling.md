@@ -176,7 +176,7 @@ AccessKit 桥把 `Role::ScrollView` 映射为 `AkRole::ScrollView`；对 `Scroll
 
 真实窗口与组件测试覆盖：`gelv/ui/tests/scroll_area.rs`（公开构造器默认值、链式调用、诊断与内容槽）、`scroll_wiring.rs`、`scroll_wiring_pointer.rs`、`scroll_wiring_nested.rs`、`scroll_wiring_interaction.rs`（裁剪绘制、滚轮与键盘、指针与滚动条、嵌套滚动、内容内 Pressable 命中与焦点）、`scroll_pointer_capture.rs`（拖出窗口仍捕获、窗外松手结束）、16 个 `scroll_bar_<profile>_<scale>.rs`（四主题四缩放像素矩阵与对比度）；组件侧 `gelv/components/tests/virtual_list_behavior.rs`、`component_behavior_select_virtual.rs` 与 `component_api_samples.rs` 的错误表。
 
-公开面与文档守卫：`gelv/ui/tests/api_surface.rs` 固定 `ScrollArea` 构造器白名单（只允许 `new`/`axis`/`scrollbar`/`width`/`height`/`on_scroll`/`child`）、根重导出快照，并断言 `ScrollNode` 与 `scroll_wiring` 保持 crate 私有；`gelv/ui/tests/compile_fail.rs` 含 `pass_scroll_area_public_api.rs`、`fail_scroll_area_raw_size.rs` 与 `fail_scroll_area_non_clone_message.rs`；`scripts/dev/check-docs.ps1` 交叉核对设计文档中的 106 个 token key、`gelv_ui`/`gelv_components` 根导出、26 个内核组件标题与相对链接。
+公开面与文档守卫：`gelv/ui/tests/api_surface.rs` 固定 `ScrollArea` 构造器白名单（只允许 `new`/`axis`/`scrollbar`/`width`/`height`/`on_scroll`/`child`）、根重导出快照，并断言 `ScrollNode` 与 `scroll_wiring` 保持 crate 私有；`gelv/ui/tests/compile_fail.rs` 含 `pass_scroll_area_public_api.rs`、`fail_scroll_area_raw_size.rs` 与 `fail_scroll_area_non_clone_message.rs`；`scripts/dev/check-docs.ps1` 交叉核对设计文档中的 106 个 token key、`gelv_ui`/`gelv_components` 根导出、26 个内核组件标题，以及设计文档、入口、教程与过程记录中的本地链接、三个索引的覆盖和入口链接。
 
 ## 10. 交接
 
