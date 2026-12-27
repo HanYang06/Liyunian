@@ -1331,14 +1331,59 @@ pub(crate) fn select_size_class(theme: &Theme, inline_width: f64) -> SizeClass {
 /// 使用恒返回 `None` 的 [`NoLowerHook`]，公开 API、布局语义与诊断不变。
 pub(crate) trait LowerHook<M: Clone + 'static> {
     /// 尝试降低一个未被 Box/Text/布局原语分支处理的元素；`Ok(None)` 交回默认错误。
-    fn lower(&mut self, element: &Element<M>) -> Result<Option<Box>, UiError>;
+    ///
+    /// `box_path` 是该元素对应的 lowered Box 子项索引路径（内容根与交互节点占用同一槽位）；
+    /// `access` 是元素身份路径（布局子项 `Child(i)`、交互节点内容下降 `Content`），用于运行时按身份
+    /// 登记目标/作用域并把命中结果映射回元素。
+    fn lower(
+        &mut self,
+        element: &Element<M>,
+        box_path: &[usize],
+        access: &[LowerStep],
+    ) -> Result<Option<Box>, UiError>;
+
+    /// 布局原语节点进入 lowering 时的通知（`Adaptive` 的方案选择、`SplitPane` 的分隔条与窗格
+    /// 几何都需要运行时在布局后按同一 lowered 路径找回节点）；默认实现忽略。
+    fn layout_node(
+        &mut self,
+        _element: &Element<M>,
+        _box_path: &[usize],
+        _access: &[LowerStep],
+        _kind: LayoutNodeKind,
+    ) {
+    }
+}
+
+/// 元素身份路径的一步：布局子项按声明序号下降，或进入交互节点的内容子树（`Pressable`/`FocusScope`）。
+/// `SemanticWrapper` 透明（不产生步骤）；运行时用它推导稳定的 `FocusId`/`PointerTargetId`/`ScopeId`
+/// 与缓存键。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum LowerStep {
+    /// 布局/元素子项序号（与 `ElementNode::children()` 顺序一致）。
+    Child(usize),
+    /// 进入交互节点求值后的内容子树。
+    Content,
+}
+
+/// 需要通知运行时的布局原语类别。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LayoutNodeKind {
+    /// `Adaptive`：运行时在布局后按内容宽度确定选中方案，只激活选中方案里的目标。
+    Adaptive,
+    /// `SplitPane`：运行时在布局后取两窗格/分隔条几何并登记分隔条目标。
+    Split,
 }
 
 /// `lower_element` 使用的默认 hook：不接管任何节点（未知类别仍按原错误报告）。
 struct NoLowerHook;
 
 impl<M: Clone + 'static> LowerHook<M> for NoLowerHook {
-    fn lower(&mut self, _element: &Element<M>) -> Result<Option<Box>, UiError> {
+    fn lower(
+        &mut self,
+        _element: &Element<M>,
+        _box_path: &[usize],
+        _access: &[LowerStep],
+    ) -> Result<Option<Box>, UiError> {
         Ok(None)
     }
 }
@@ -1357,8 +1402,32 @@ pub(crate) fn lower_element_with_hook<M: Clone + 'static>(
     text_leaf: Option<&TextLeafFactory>,
     hook: &mut dyn LowerHook<M>,
 ) -> Result<Box, UiError> {
+    lower_element_at(element, text_leaf, &[], &[], hook)
+}
+
+/// 在给定 lowered Box 槽位与元素身份路径上 lowering 一棵子树（交互节点 hook 降低内容子树时复用同一槽位）。
+///
+/// # Errors
+///
+/// 同 [`lower_element_with_hook`]。
+pub(crate) fn lower_element_at<M: Clone + 'static>(
+    element: &Element<M>,
+    text_leaf: Option<&TextLeafFactory>,
+    box_path: &[usize],
+    access: &[LowerStep],
+    hook: &mut dyn LowerHook<M>,
+) -> Result<Box, UiError> {
     element.validate()?;
-    lower_inner(element, text_leaf, SpacerFill::Both, hook)
+    let mut box_path = box_path.to_vec();
+    let mut access = access.to_vec();
+    lower_inner(
+        element,
+        text_leaf,
+        SpacerFill::Both,
+        hook,
+        &mut box_path,
+        &mut access,
+    )
 }
 
 /// 默认 lowering 入口（等价于 `lower_element_with_hook` + 恒 `None` 的 [`NoLowerHook`]）。
@@ -1377,6 +1446,8 @@ fn lower_inner<M: Clone + 'static>(
     text_leaf: Option<&TextLeafFactory>,
     spacer_fill: SpacerFill,
     hook: &mut dyn LowerHook<M>,
+    box_path: &mut Vec<usize>,
+    access: &mut Vec<LowerStep>,
 ) -> Result<Box, UiError> {
     if let Some(root) = element.as_box() {
         return Ok(root.clone());
@@ -1401,8 +1472,13 @@ fn lower_inner<M: Clone + 'static>(
             Axis::Vertical => SpacerFill::Vertical,
         };
         let mut boxes = Vec::with_capacity(node.children.len());
-        for child in &node.children {
-            boxes.push(lower_inner(child, text_leaf, child_fill, hook)?);
+        for (index, child) in node.children.iter().enumerate() {
+            box_path.push(index);
+            access.push(LowerStep::Child(index));
+            let lowered = lower_inner(child, text_leaf, child_fill, hook, box_path, access);
+            box_path.pop();
+            access.pop();
+            boxes.push(lowered?);
         }
         let mut root = Box::new();
         root.width = Some(node.width);
@@ -1418,8 +1494,20 @@ fn lower_inner<M: Clone + 'static>(
     }
     if let Some(node) = any.downcast_ref::<GridNode<M>>() {
         let mut boxes = Vec::with_capacity(node.children.len());
-        for child in &node.children {
-            boxes.push(lower_inner(child, text_leaf, SpacerFill::Horizontal, hook)?);
+        for (index, child) in node.children.iter().enumerate() {
+            box_path.push(index);
+            access.push(LowerStep::Child(index));
+            let lowered = lower_inner(
+                child,
+                text_leaf,
+                SpacerFill::Horizontal,
+                hook,
+                box_path,
+                access,
+            );
+            box_path.pop();
+            access.pop();
+            boxes.push(lowered?);
         }
         let mut root = Box::new();
         root.width = Some(node.width);
@@ -1447,18 +1535,28 @@ fn lower_inner<M: Clone + 'static>(
         return Ok(root);
     }
     if let Some(node) = any.downcast_ref::<AdaptiveNode<M>>() {
+        hook.layout_node(element, box_path, access, LayoutNodeKind::Adaptive);
         let mut plan_children: [Option<usize>; 3] = [None; 3];
         let mut boxes = Vec::with_capacity(node.plans.len());
         let mut position = 0_usize;
         for (class_index, present) in node.plan_present.iter().enumerate() {
             if *present {
                 plan_children[class_index] = Some(position);
-                boxes.push(lower_inner(
+                // 方案位置 = 该方案在 `children()`（全部已设方案按 Compact/Medium/Expanded 顺序）
+                // 里的声明序号 = lowered Box 子项索引；未选方案不参与布局与命中，但 lowering 仍降为纯 Box。
+                box_path.push(position);
+                access.push(LowerStep::Child(position));
+                let lowered = lower_inner(
                     &node.plans[position],
                     text_leaf,
                     spacer_fill,
                     hook,
-                )?);
+                    box_path,
+                    access,
+                );
+                box_path.pop();
+                access.pop();
+                boxes.push(lowered?);
                 position += 1;
             }
         }
@@ -1470,9 +1568,15 @@ fn lower_inner<M: Clone + 'static>(
         return Ok(root);
     }
     if let Some(node) = any.downcast_ref::<SplitNode<M>>() {
+        hook.layout_node(element, box_path, access, LayoutNodeKind::Split);
         let mut boxes = Vec::with_capacity(node.children.len());
-        for child in &node.children {
-            boxes.push(lower_inner(child, text_leaf, SpacerFill::Both, hook)?);
+        for (index, child) in node.children.iter().enumerate() {
+            box_path.push(index);
+            access.push(LowerStep::Child(index));
+            let lowered = lower_inner(child, text_leaf, SpacerFill::Both, hook, box_path, access);
+            box_path.pop();
+            access.pop();
+            boxes.push(lowered?);
         }
         let mut root = Box::new();
         root.width = Some(node.width);
@@ -1487,7 +1591,7 @@ fn lower_inner<M: Clone + 'static>(
         return Ok(root);
     }
     // 运行时扩展 hook：在未知类别错误之前给交互/包装节点一次降低机会（wrap/focus_scope/pressable）。
-    if let Some(block) = hook.lower(element)? {
+    if let Some(block) = hook.lower(element, box_path, access)? {
         return Ok(block);
     }
     Err(UiError::new(format!(
@@ -4107,7 +4211,12 @@ mod tests {
     }
 
     impl<M: Clone + 'static> LowerHook<M> for ProbeHook {
-        fn lower(&mut self, element: &Element<M>) -> Result<Option<Box>, UiError> {
+        fn lower(
+            &mut self,
+            element: &Element<M>,
+            _box_path: &[usize],
+            _access: &[LowerStep],
+        ) -> Result<Option<Box>, UiError> {
             if element.node().kind() == "unknown-leaf" {
                 self.calls += 1;
                 let mut root = Box::new();
@@ -4176,6 +4285,102 @@ mod tests {
         assert_eq!(
             block.children[0].width,
             Some(SizeRule::fixed(crate::tokens::SPACE_3))
+        );
+    }
+
+    /// 记录 hook 收到的 lowered Box 路径、元素身份路径与布局原语通知的测试 hook。
+    struct PathHook {
+        lowers: Vec<(Vec<usize>, Vec<LowerStep>)>,
+        layout_nodes: Vec<(LayoutNodeKind, Vec<usize>, Vec<LowerStep>)>,
+    }
+
+    impl<M: Clone + 'static> LowerHook<M> for PathHook {
+        fn lower(
+            &mut self,
+            element: &Element<M>,
+            box_path: &[usize],
+            access: &[LowerStep],
+        ) -> Result<Option<Box>, UiError> {
+            if element.node().kind() == "unknown-leaf" {
+                self.lowers.push((box_path.to_vec(), access.to_vec()));
+                let mut root = Box::new();
+                root.width = Some(SizeRule::fixed(crate::tokens::SPACE_3));
+                root.height = Some(SizeRule::fixed(crate::tokens::SPACE_3));
+                return Ok(Some(root));
+            }
+            Ok(None)
+        }
+
+        fn layout_node(
+            &mut self,
+            _element: &Element<M>,
+            box_path: &[usize],
+            access: &[LowerStep],
+            kind: LayoutNodeKind,
+        ) {
+            self.layout_nodes
+                .push((kind, box_path.to_vec(), access.to_vec()));
+        }
+    }
+
+    #[test]
+    fn lower_hook_receives_box_paths_access_paths_and_layout_node_notifications() {
+        let leaf = || -> Element<()> { Element::from_node(UnknownLeaf) };
+        // HStack 的第 2 个子项是 Adaptive（3 方案），其 Compact 方案里再放 SplitPane（两窗格叶）。
+        let split: Element<()> = SplitPane::new(
+            SplitDirection::Horizontal,
+            SplitState::new(SplitRatio::HALF),
+        )
+        .first(leaf())
+        .second(leaf())
+        .into();
+        let adaptive: Adaptive<()> = Adaptive::new()
+            .compact(split)
+            .medium(leaf())
+            .expanded(leaf());
+        let stack: Element<()> = HStack::new().child(leaf()).child(adaptive).into();
+        let mut hook = PathHook {
+            lowers: Vec::new(),
+            layout_nodes: Vec::new(),
+        };
+        lower_element_with_hook(&stack, None, &mut hook).expect("hook 降低应成功");
+        // Adaptive 位于 HStack 子项 1；其 Compact 方案位置 0 内的 SplitPane 两个窗格叶路径为 [1,0,0]/[1,0,1]。
+        let lowers: Vec<(Vec<usize>, Vec<LowerStep>)> = hook.lowers.clone();
+        assert_eq!(
+            lowers,
+            vec![
+                (vec![0], vec![LowerStep::Child(0)]),
+                (
+                    vec![1, 0, 0],
+                    vec![
+                        LowerStep::Child(1),
+                        LowerStep::Child(0),
+                        LowerStep::Child(0)
+                    ]
+                ),
+                (
+                    vec![1, 0, 1],
+                    vec![
+                        LowerStep::Child(1),
+                        LowerStep::Child(0),
+                        LowerStep::Child(1)
+                    ]
+                ),
+                (vec![1, 1], vec![LowerStep::Child(1), LowerStep::Child(1)]),
+                (vec![1, 2], vec![LowerStep::Child(1), LowerStep::Child(2)]),
+            ]
+        );
+        let kinds: Vec<(LayoutNodeKind, Vec<usize>, Vec<LowerStep>)> = hook.layout_nodes.clone();
+        assert_eq!(
+            kinds,
+            vec![
+                (LayoutNodeKind::Adaptive, vec![1], vec![LowerStep::Child(1)],),
+                (
+                    LayoutNodeKind::Split,
+                    vec![1, 0],
+                    vec![LowerStep::Child(1), LowerStep::Child(0)],
+                ),
+            ]
         );
     }
 }
