@@ -982,6 +982,9 @@ fn interaction_module_exposes_only_primitives_and_keeps_nodes_crate_private() {
     );
     assert!(code.contains("impl<M: Clone + 'static> From<Pressable<M>> for Element<M>"));
     assert!(code.contains("impl<M: Clone + 'static> From<FocusScope<M>> for Element<M>"));
+}
+
+#[test]
 fn overlays_module_keeps_nodes_private_and_public_surface_frozen() {
     // overlays.rs 的公开项清单是冻结面：新增/删除公开名字必须评审并同步 lib.rs 导出、README 与编译样例。
     // 浮层节点类型（PopupNode/ModalNode/TooltipNode/ToastHostNode）保持 pub(crate)，运行时在 crate 内
