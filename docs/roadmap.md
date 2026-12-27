@@ -18,7 +18,7 @@
 
 还缺的：
 
-- **M4 进行中（2026-12-27 恢复后）**：已合入 main 的恢复成果：元素树 `Element<M>` 基础（merge f1e0757）、图像资源核心（2f9a4a6）、焦点/键盘/指针纯模型（d4dcfc2）、排版集成（c1fba28）。并行进行中：布局原语 `m4-layout`（HStack/VStack/Grid/Spacer/Adaptive/SplitPane + AccessibleName）、交互原语 `m4-interaction`（Pressable/FocusScope/InteractionState 与 `SemanticId` 语义附着）、滚动与虚拟化纯模型 `m4-scroll`、受限静态 SVG 子集 `m4-svg`、视图宿主与运行时 `m4-host-runtime`（`ViewHost`/`MessageSender`/挂载/帧调度/真实窗口事件）。尚未开始：文本输入接线 `m4-text-wiring`、浮层 `m4-overlays`、UIA/AccessKit 桥 `m4-uia`、测试扩展 `m4-testing-extension`、性能预算冻结 `m4-perf-budget`、公开 API 薄样例与 M4 验收 `m4-fixtures`，以及 M5/M6。
+- **M4 进行中（2026-12-27 恢复后，结果导向并行推进）**：已合入 main：元素树 `Element<M>`（f1e0757）、图像资源核心（2f9a4a6）与受限静态 SVG 子集（59cf4ef）、焦点/键盘/指针纯模型（d4dcfc2）、排版集成（c1fba28）、滚动与虚拟化纯模型（e16f4c6）、布局原语与 AccessibleName（75f5fe2）、视图宿主最小闭环 `ViewHost`/`MessageSender`（399502a）、交互原语与语义附着（40b80c6）、运行时布局接入（163cfa2）。进行中/待接：运行时 interaction 命中/命令/状态层/焦点环接入（`m4-runtime-interaction`）、`ScrollArea`/ScrollNode 与滚动接线、文本输入接线（模型合并中）与适配层 IME/光标绘制、浮层模型（合并中）与浮层接线、图像节点与适配层绘制、语义树运行时构建与 AccessKit/UIA 桥、测试扩展 `ViewSession`/`ViewGeometry`/`ViewCapture`、release 性能预算冻结与 M4 fixtures 验收；之后 M5/M6。
 - **M5–M6 还没开始**：内核组件与陈列室、集成样例。
 - **开源协议与版权声明还没定**（需要项目作者拍板）。
 - **rust-analyzer 人工核对还没做**（tokens.md §9 第 8 条）。
