@@ -102,7 +102,13 @@ fn contrast(left: [u8; 3], right: [u8; 3]) -> f64 {
 fn pixel(image: &CapturedImage, x: f64, y: f64) -> [u8; 3] {
     let x = x.round().max(0.0) as u32;
     let y = y.round().max(0.0) as u32;
-    let value = image.pixel(x, y).expect("像素坐标落在图像内");
+    let value = image.pixel(x, y).unwrap_or_else(|| {
+        panic!(
+            "像素坐标 ({x}, {y}) 落在图像 {}×{} 内",
+            image.width(),
+            image.height()
+        )
+    });
     [value[0], value[1], value[2]]
 }
 
@@ -212,7 +218,10 @@ pub(crate) fn run_case(profile: ThemeProfile, scale: f32) {
     let scan_start = ((bar.track.origin.x - 2.0) * ui).floor().max(0.0) as u32;
     let scan_end = ((bar.track.origin.x + bar.track.size.width + 2.0) * ui).ceil() as u32;
     let mut thumb_px = 0_u32;
-    for x in scan_start..=scan_end {
+    // 扫描范围允许包含视口右缘外的 2dp 探针（见下方「滚动条在视口内」断言），但像素读取必须停在图像
+    // 最后一列：x == 图像宽度是越界列而非图内像素。
+    let scan_last = scan_end.min(image.width().saturating_sub(1));
+    for x in scan_start..=scan_last {
         if close(pixel(image, f64::from(x), scan_y), thumb_rgb, 3) {
             thumb_px += 1;
         }

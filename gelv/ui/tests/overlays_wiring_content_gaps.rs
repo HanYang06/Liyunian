@@ -240,6 +240,10 @@ fn view(state: &State) -> Element<Msg> {
         SplitPane::new(SplitDirection::Horizontal, state.split.clone())
             .first(button("甲", tokens::BG_RAISED, Msg::A))
             .second(button("乙", tokens::BG_RAISED, Msg::B))
+            // 96dp 宽减去 1dp 分隔条可用 95dp；显式把两个最小窗格压到 8dp（默认 SPACE_7=32dp 时
+            // 第一窗格上限只有 (95−32)/95≈0.663，键盘右移后已到顶，指针再右拖无法继续增大）。
+            .min_first(tokens::SPACE_3)
+            .min_second(tokens::SPACE_3)
             .width(SizeRule::fixed(tokens::SPACE_10))
             .height(SizeRule::fixed(tokens::SPACE_8))
             .on_resize(Msg::Resize)

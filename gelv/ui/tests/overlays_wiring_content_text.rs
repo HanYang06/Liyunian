@@ -123,6 +123,7 @@ fn view(state: &State) -> Element<Msg> {
         .height(SizeRule::fixed(tokens::SPACE_7));
     let open = button("打开对话框", tokens::BG_SUBTLE, Msg::OpenModal(true));
     let input: Element<Msg> = TextInput::new(state.input.clone())
+        .name("名称")
         .placeholder("名称")
         .on_change(Msg::Change)
         .on_submit(Msg::Submit)
