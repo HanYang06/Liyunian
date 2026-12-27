@@ -215,3 +215,7 @@ target/release/examples/perf_baseline.exe --mode startup|startup_view|switch|inp
 - 修改：`gelv/ui/examples/perf_baseline.rs`、`gelv/ui/scripts/perf-baseline.ps1`、`gelv/ui/src/adapter/view.rs`（test-support 方法）、`gelv/ui/src/adapter/mod.rs`、`gelv/ui/src/testing.rs`（新性能脚本类型/入口）、`gelv/ui/README.md`、`gelv/ui/perf/baseline.json`（3 遍实测 + 冻结预算 + history 保留首轮 v1）
 - 不改：AGENTS/roadmap/todo/root Cargo/docs/design（§5 规则成立）。
 
+
+## 后续状态（性能收尾，2026-12-27）
+
+`task/m4-perf-vlist` 接手性能收尾后：`gelv/ui/perf/baseline.json` 仍是本文所记的 VirtualList 前冻结基线（`snapshot.integrate = 7418aae`，空闲硬约束记录为 ≤2，`history` 一条）；`scripts/perf-baseline.ps1` 的 VirtualList 场景与 800ms 空闲阈值 ≤3 配置尚未写回 `baseline.json`，待 lead 在最新 integrate 上统一重测（3 遍）并 `-Check` 复核后写回（旧 v2 文档追加进 `history`）。此前 `perf_baseline.exe` 的 view-perf 窗口因 `view_perf.rs` 漏调用离屏摆放而可能在桌面留下可见的「格律 — 视图性能窗口」；现已改用无条件离屏的 `place_window_offscreen` + `silent_window_options`，脚本也加了子进程超时与退出/失败清理，确保不留后台进程或可见窗口。详见 [2026-12-27-perf-vlist.md](2026-12-27-perf-vlist.md)。

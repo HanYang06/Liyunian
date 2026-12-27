@@ -632,24 +632,20 @@ pub(crate) fn windows_visible() -> bool {
     }
 }
 
-/// 静默窗口：`open_window` 回调在 GPUI 创建并显示窗口之后、首帧绘制之前调用。
+/// 无条件把窗口移到虚拟桌面之外（-32000, -32000），不带 `SWP_SHOWWINDOW` 也不激活。
 ///
-/// GPUI 0.3.0 的 `WindowOptions` 只接受屏幕内的 `window_bounds`（显示器中心点检查失败会回退默认
-/// 居中位置），`show=false` 的隐藏窗口和最小化窗口都不派发下一帧回调（`wait_next_frame` 超时）。
-/// 因此窗口仍以 `show: true` 正常创建（GPUI 完成显示与渲染面初始化），随后在本回调里用 Win32
-/// `SetWindowPos` 把原生窗口移到虚拟桌面之外（-32000, -32000），不带 `SWP_SHOWWINDOW` 也不激活：
-/// 窗口保持「可绘制/可截图/可接收直接派发输入与 UIA」的可见状态，但不在任何显示器可见区域内、
-/// 不抢前台焦点；配合 `WindowKind::PopUp`（`WS_EX_TOOLWINDOW`）不占任务栏/Alt-Tab。
-/// `GELV_VISIBLE_WINDOWS=1` 或生产入口直接返回，保持屏幕内居中可激活。
+/// 性能基线/性能探针等必须静默的入口直接调用本函数（不检查 `windows_visible`）：即使非
+/// `test-support` 构建或设置了 `GELV_VISIBLE_WINDOWS=1`，窗口也不会出现在用户桌面。
+/// 常规静默测试入口走 [`place_silent_window`]，它在 `windows_visible()` 为真时保持窗口可见。
 ///
-/// 限制：窗口从正常创建到移到屏幕外之间理论上存在极短的首帧间隔；当前实测为 `IsWindowVisible`
-/// 且离屏，不在桌面留下可见画面。
+/// 前置条件与限制同 [`place_silent_window`]：必须在 `open_window` 回调里、首帧绘制前调用；窗口从
+/// 正常创建到移到屏幕外之间理论上存在极短的首帧间隔，实测为 `IsWindowVisible` 且离屏。
 ///
 /// 本函数是 crate 内唯一 `#[allow(unsafe_code)]`：GPUI 未暴露移动窗口的安全 API，仅调用一次 Win32
 /// `SetWindowPos`（与 gpui_platform_windows 同一组 API）；其余代码仍受 `unsafe_code = "deny"` 约束。
 #[cfg(windows)]
 #[allow(unsafe_code)]
-pub(crate) fn place_silent_window(window: &Window) {
+pub(crate) fn place_window_offscreen(window: &Window) {
     use raw_window_handle::RawWindowHandle;
     const SWP_NOSIZE: u32 = 0x0001;
     const SWP_NOZORDER: u32 = 0x0004;
@@ -666,9 +662,6 @@ pub(crate) fn place_silent_window(window: &Window) {
             cy: i32,
             flags: u32,
         ) -> i32;
-    }
-    if windows_visible() {
-        return;
     }
     // GPUI 的 `Window` 有同名固有方法 `window_handle() -> AnyWindowHandle`，这里显式调用
     // `raw_window_handle::HasWindowHandle` 的实现取得原生窗口句柄。
@@ -692,17 +685,31 @@ pub(crate) fn place_silent_window(window: &Window) {
     }
 }
 
-/// 非 Windows 平台无静默离屏句柄处理（当前目标平台为 Windows-first）；保留同签名供调用方无条件调用。
+/// 非 Windows 平台无离屏句柄处理（当前目标平台为 Windows-first）；保留同签名供调用方无条件调用。
 #[cfg(not(windows))]
-pub(crate) fn place_silent_window(_window: &Window) {}
+pub(crate) fn place_window_offscreen(_window: &Window) {}
 
-/// 窗口选项：固定逻辑视口，居中打开。
+/// 静默窗口：`open_window` 回调在 GPUI 创建并显示窗口之后、首帧绘制之前调用。
 ///
-/// 测试默认静默：正常显示创建但 `focus=false`（不抢前台焦点）、`WindowKind::PopUp`
-/// （`WS_EX_TOOLWINDOW`，不占任务栏/Alt-Tab），随后由 `place_silent_window` 在回调里移到屏幕外；
-/// `GELV_VISIBLE_WINDOWS=1` 时恢复 `WindowKind::Normal`、居中可见可激活（见 [`windows_visible`]）。
-pub(crate) fn window_options(cx: &mut App, title: &str) -> WindowOptions {
-    let visible = windows_visible();
+/// GPUI 0.3.0 的 `WindowOptions` 只接受屏幕内的 `window_bounds`（显示器中心点检查失败会回退默认
+/// 居中位置），`show=false` 的隐藏窗口和最小化窗口都不派发下一帧回调（`wait_next_frame` 超时）。
+/// 因此窗口仍以 `show: true` 正常创建（GPUI 完成显示与渲染面初始化），随后在本回调里用 Win32
+/// `SetWindowPos` 把原生窗口移到虚拟桌面之外（-32000, -32000），不带 `SWP_SHOWWINDOW` 也不激活：
+/// 窗口保持「可绘制/可截图/可接收直接派发输入与 UIA」的可见状态，但不在任何显示器可见区域内、
+/// 不抢前台焦点；配合 `WindowKind::PopUp`（`WS_EX_TOOLWINDOW`）不占任务栏/Alt-Tab。
+/// `GELV_VISIBLE_WINDOWS=1` 或生产入口直接返回，保持屏幕内居中可激活。
+///
+/// 限制：窗口从正常创建到移到屏幕外之间理论上存在极短的首帧间隔；当前实测为 `IsWindowVisible`
+/// 且离屏，不在桌面留下可见画面。
+pub(crate) fn place_silent_window(window: &Window) {
+    if windows_visible() {
+        return;
+    }
+    place_window_offscreen(window);
+}
+
+/// 按显式可见性生成窗口选项（固定逻辑视口；可见时居中，静默时不抢焦点且无任务栏）。
+fn window_options_with_visibility(cx: &mut App, title: &str, visible: bool) -> WindowOptions {
     let bounds = Bounds::centered(None, size(px(VIEWPORT_WIDTH), px(VIEWPORT_HEIGHT)), cx);
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -711,7 +718,7 @@ pub(crate) fn window_options(cx: &mut App, title: &str) -> WindowOptions {
             ..Default::default()
         }),
         // 静默：以不抢焦点的工具窗口正常创建（GPUI 完成显示/渲染面初始化），回调里
-        // `place_silent_window` 立即把窗口移到屏幕外；回调在首帧绘制前同步执行。
+        // `place_silent_window` / `place_window_offscreen` 立即把窗口移到屏幕外；回调在首帧绘制前同步执行。
         show: true,
         focus: visible,
         kind: if visible {
@@ -721,6 +728,22 @@ pub(crate) fn window_options(cx: &mut App, title: &str) -> WindowOptions {
         },
         ..Default::default()
     }
+}
+
+/// 窗口选项：固定逻辑视口，居中打开。
+///
+/// 测试默认静默：正常显示创建但 `focus=false`（不抢前台焦点）、`WindowKind::PopUp`
+/// （`WS_EX_TOOLWINDOW`，不占任务栏/Alt-Tab），随后由 `place_silent_window` 在回调里移到屏幕外；
+/// `GELV_VISIBLE_WINDOWS=1` 时恢复 `WindowKind::Normal`、居中可见可激活（见 [`windows_visible`]）。
+pub(crate) fn window_options(cx: &mut App, title: &str) -> WindowOptions {
+    window_options_with_visibility(cx, title, windows_visible())
+}
+
+/// 必须静默的入口（性能基线/性能探针）使用的窗口选项：无视 `test-support` 特性与
+/// `GELV_VISIBLE_WINDOWS`，始终是不抢焦点、无任务栏（`WindowKind::PopUp`）的工具窗口，
+/// 再由 [`place_window_offscreen`] 无条件移到屏幕外。
+pub(crate) fn silent_window_options(cx: &mut App, title: &str) -> WindowOptions {
+    window_options_with_visibility(cx, title, false)
 }
 
 /// 宿主交互入口：注册打包字体、打开真实窗口并运行事件循环，直到窗口关闭。

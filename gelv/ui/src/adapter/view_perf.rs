@@ -40,7 +40,7 @@ use crate::testing::{
 use crate::theme::Theme;
 use crate::time::{Clock, ManualClock};
 
-use super::app::{logical_size, window_options};
+use super::app::{logical_size, place_window_offscreen, silent_window_options};
 use super::fonts::register_packaged_fonts;
 use super::test_support::{describe_step, dispatch_step, settle_view, wait_next_frame};
 use super::view::ViewRoot;
@@ -150,8 +150,11 @@ fn run_window<S: 'static, M: Clone + Send + 'static>(
             let runtime_error = Rc::clone(&runtime_error_in_run);
             let runtime_error_in_open = Rc::clone(&runtime_error);
             let frames_in_open = Rc::clone(&frames_in_run);
-            let options = window_options(cx, "格律 — 视图性能窗口");
+            // 性能窗口必须始终静默：离屏（-32000,-32000）、不抢焦点、无任务栏。用无条件离屏助手
+            // （不看 `GELV_VISIBLE_WINDOWS` 也不看 `test-support` 特性）避免桌面残留「视图性能窗口」。
+            let options = silent_window_options(cx, "格律 — 视图性能窗口");
             let opening = cx.open_window(options, move |window, cx| {
+                place_window_offscreen(window);
                 let core = Rc::new(RefCell::new(RuntimeCore::new(parts)));
                 *core_slot_in_open.borrow_mut() = Some(Rc::clone(&core));
                 cx.new(|cx| {

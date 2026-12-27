@@ -2,19 +2,51 @@
 # 重跑 gelv/ui 的 release 性能基线（3 遍取 min/avg/max，写 gelv/ui/perf/baseline.json，含冻结预算与历史）
 # 或按已冻结预算做回归检查（-Check：不写文件，超预算/退化超阈值/硬约束失败时退出非零）。
 # 场景与口径见脚本内 Invoke-Suite / Get-FlatMetrics、docs/notes/2026-12-27-perf-budget.md 与 gelv/ui/README.md 性能段。
-# 用法：pwsh -NoProfile -File gelv/ui/scripts/perf-baseline.ps1 [-SkipBuild] [-Check] [-Passes 3] [-HoldSeconds 8]
+# 用法：pwsh -NoProfile -File gelv/ui/scripts/perf-baseline.ps1 [-SkipBuild] [-Check] [-Passes 3] [-HoldSeconds 8] [-ModeTimeoutSec 120]
+# 窗口始终离屏静默（不抢焦点、无任务栏）；每个 perf_baseline 子进程都有超时，脚本结束/失败/超时都会终止
+# 本 worktree 的 perf_baseline 进程树，绝不留后台进程或可见窗口。
 param(
     [switch]$SkipBuild,
     [switch]$Check,
     [int]$Passes = 3,
-    [int]$HoldSeconds = 8
+    [int]$HoldSeconds = 8,
+    [int]$ModeTimeoutSec = 120
 )
 $ErrorActionPreference = 'Stop'
 $uiRoot = Split-Path -Parent $PSScriptRoot
 $repoRoot = Split-Path -Parent (Split-Path -Parent $uiRoot)
 Set-Location $repoRoot
 $env:CARGO_TERM_COLOR = 'never'
+# 性能基线窗口必须始终静默离屏：不继承外部 `GELV_VISIBLE_WINDOWS=1`（该变量只用于调试可见测试窗口）。
+$env:GELV_VISIBLE_WINDOWS = '0'
+$script:perfPids = [System.Collections.Generic.List[int]]::new()
+$script:modeTimeoutSec = $ModeTimeoutSec
+
+# 终止一个由本脚本启动的 perf_baseline 进程树（只处理可执行路径等于本 worktree release 示例的进程，
+# 避免误杀其它 lane / 其它 worktree 的构建或测试）；先 taskkill /T 连子进程一起终止，再兜底 Stop-Process。
+function Stop-PerfProcessTree([int]$ProcessId) {
+    if ($ProcessId -le 0) { return }
+    $p = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+    if (-not $p) { return }
+    $path = $null
+    try { $path = $p.Path } catch {}
+    if ($path -and ($path -ne $exe)) { return }
+    try { & taskkill.exe /PID $ProcessId /T /F 2>$null | Out-Null } catch {}
+    try { Stop-Process -Id $ProcessId -Force -ErrorAction SilentlyContinue } catch {}
+}
+
+# 兜底清理：本次启动记录过的 PID + 本 worktree 的 release 示例残留（例如上一次脚本被外部中断后遗留）。
+function Stop-AllPerfProcesses {
+    foreach ($id in $script:perfPids) { Stop-PerfProcessTree $id }
+    Get-Process -Name 'perf_baseline' -ErrorAction SilentlyContinue | ForEach-Object {
+        $path = $null
+        try { $path = $_.Path } catch {}
+        if ($path -and ($path -eq $exe)) { Stop-PerfProcessTree $_.Id }
+    }
+}
+
 $exe = Join-Path $repoRoot 'target/release/examples/perf_baseline.exe'
+try {
 if (-not $SkipBuild) {
     Write-Host '>>> cargo build --release -p gelv-ui --example perf_baseline --locked'
     cargo build --release -p gelv-ui --example perf_baseline --locked 2>&1 | Select-Object -Last 4
@@ -25,44 +57,85 @@ $outPath = Join-Path $uiRoot 'perf/baseline.json'
 $tmp = Join-Path $env:TEMP 'gelv-ui-perf'
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 
-function Invoke-Mode([string[]]$arguments) {
-    $out = & $exe @arguments 2>$null | Select-Object -Last 1
-    if ($LASTEXITCODE -ne 0) { throw ('perf_baseline 失败: ' + ($arguments -join ' ')) }
-    return ($out | ConvertFrom-Json)
+# 以独立子进程运行一个 mode：带超时（默认 ModeTimeoutSec 秒）、重定向 stdout/stderr、失败/超时/结束都
+# 终止进程树；返回最后一行 JSON。性能窗口由示例自身离屏创建，脚本不依赖可见窗口。
+function Invoke-Mode([string[]]$arguments, [int]$timeoutSec = 0) {
+    if ($timeoutSec -le 0) { $timeoutSec = $script:modeTimeoutSec }
+    $id = [guid]::NewGuid().ToString('N')
+    $stdoutPath = Join-Path $tmp ("mode-$id.out")
+    $stderrPath = Join-Path $tmp ("mode-$id.err")
+    $proc = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
+    $script:perfPids.Add($proc.Id)
+    try {
+        if (-not $proc.WaitForExit($timeoutSec * 1000)) {
+            Stop-PerfProcessTree $proc.Id
+            throw ('perf_baseline 超时（' + $timeoutSec + 's，已终止进程树）: ' + ($arguments -join ' '))
+        }
+        $proc.Refresh()
+        if ($proc.ExitCode -ne 0) {
+            $err = Get-Content $stderrPath -Raw -ErrorAction SilentlyContinue
+            throw ('perf_baseline 失败（exit ' + $proc.ExitCode + '）: ' + ($arguments -join ' ') + $(if ($err) { ' — ' + $err.Trim() } else { '' }))
+        }
+        $raw = Get-Content $stdoutPath -Raw -ErrorAction SilentlyContinue
+        $out = $raw | Select-Object -Last 1
+        if (-not $out) { throw ('perf_baseline 没有输出 JSON: ' + ($arguments -join ' ')) }
+        return ($out | ConvertFrom-Json)
+    }
+    finally {
+        if (-not $proc.HasExited) { Stop-PerfProcessTree $proc.Id }
+    }
 }
 
+# hold 场景：外部每 2s 采样内存，进程超时 = 请求秒数 + 30s 兜底；超时/失败/结束都终止进程树。
 function Measure-Hold([string]$scenario, [int]$seconds, [string]$tag) {
     $jsonPath = Join-Path $tmp "hold-$scenario-$tag.json"
-    $proc = Start-Process -FilePath $exe -ArgumentList @('--mode','hold','--scenario',$scenario,'--seconds',"$seconds") -PassThru -RedirectStandardOutput $jsonPath
-    $samples = @()
-    foreach ($at in @(2, 4, 6, 8)) {
-        Start-Sleep -Seconds 2
-        $p = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
-        if (-not $p) { break }
-        $samples += [ordered]@{
-            t_s = $at
-            working_set_mb = [math]::Round($p.WorkingSet64 / 1MB, 1)
-            private_mb = [math]::Round($p.PrivateMemorySize64 / 1MB, 1)
-            cpu_s = [math]::Round($p.CPU, 2)
+    $errPath = Join-Path $tmp "hold-$scenario-$tag.err"
+    $timeoutSec = $seconds + 30
+    $proc = Start-Process -FilePath $exe -ArgumentList @('--mode','hold','--scenario',$scenario,'--seconds',"$seconds") -PassThru -WindowStyle Hidden -RedirectStandardOutput $jsonPath -RedirectStandardError $errPath
+    $script:perfPids.Add($proc.Id)
+    try {
+        $samples = @()
+        foreach ($at in @(2, 4, 6, 8)) {
+            Start-Sleep -Seconds 2
+            $p = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
+            if (-not $p) { break }
+            $samples += [ordered]@{
+                t_s = $at
+                working_set_mb = [math]::Round($p.WorkingSet64 / 1MB, 1)
+                private_mb = [math]::Round($p.PrivateMemorySize64 / 1MB, 1)
+                cpu_s = [math]::Round($p.CPU, 2)
+            }
+        }
+        if (-not $proc.WaitForExit($timeoutSec * 1000)) {
+            Stop-PerfProcessTree $proc.Id
+            throw ("hold 场景 $scenario 超时（" + $timeoutSec + "s，已终止进程树）")
+        }
+        $proc.Refresh()
+        if ($proc.ExitCode -ne 0) {
+            $err = Get-Content $errPath -Raw -ErrorAction SilentlyContinue
+            throw ("hold 场景 $scenario 失败（exit " + $proc.ExitCode + "）" + $(if ($err) { ' — ' + $err.Trim() } else { '' }))
+        }
+        $rawHold = Get-Content $jsonPath -Raw -ErrorAction SilentlyContinue
+        if (-not $rawHold) { throw "hold 场景 $scenario 没有输出 JSON" }
+        $holdOut = $rawHold | ConvertFrom-Json
+        $last = if ($samples.Count -gt 0) { $samples[-1] } else { [ordered]@{ working_set_mb = 0; private_mb = 0 } }
+        return [ordered]@{
+            scenario = $scenario
+            seconds = $seconds
+            samples = $samples
+            working_set_mb = $last.working_set_mb
+            private_mb = $last.private_mb
+            frames = $holdOut.frames
+            first_frame_ms = $holdOut.first_frame_ms
+            idle_frames = if ($holdOut.PSObject.Properties.Name -contains 'idle_frames') { $holdOut.idle_frames } else { $null }
+            idle_warmup_frames = if ($holdOut.PSObject.Properties.Name -contains 'idle_warmup_frames') { $holdOut.idle_warmup_frames } else { $null }
+            items = $holdOut.items
+            body_chars = $holdOut.body_chars
+            boxes = if ($holdOut.PSObject.Properties.Name -contains 'boxes') { $holdOut.boxes } else { $null }
         }
     }
-    $proc.WaitForExit(30000) | Out-Null
-    $holdOut = Get-Content $jsonPath -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
-    if (-not $holdOut) { throw "hold 场景 $scenario 没有输出 JSON" }
-    $last = if ($samples.Count -gt 0) { $samples[-1] } else { [ordered]@{ working_set_mb = 0; private_mb = 0 } }
-    return [ordered]@{
-        scenario = $scenario
-        seconds = $seconds
-        samples = $samples
-        working_set_mb = $last.working_set_mb
-        private_mb = $last.private_mb
-        frames = $holdOut.frames
-        first_frame_ms = $holdOut.first_frame_ms
-        idle_frames = if ($holdOut.PSObject.Properties.Name -contains 'idle_frames') { $holdOut.idle_frames } else { $null }
-        idle_warmup_frames = if ($holdOut.PSObject.Properties.Name -contains 'idle_warmup_frames') { $holdOut.idle_warmup_frames } else { $null }
-        items = $holdOut.items
-        body_chars = $holdOut.body_chars
-        boxes = if ($holdOut.PSObject.Properties.Name -contains 'boxes') { $holdOut.boxes } else { $null }
+    finally {
+        if (-not $proc.HasExited) { Stop-PerfProcessTree $proc.Id }
     }
 }
 
@@ -442,3 +515,7 @@ Write-Host ('10k 滚动延迟 avg=' + $aggregate['scroll_latency_avg_ms'].avg + 
 Write-Host ('页面切换 to_compose avg=' + $aggregate['pages_to_compose_avg_ms'].avg + ' / to_inbox avg=' + $aggregate['pages_to_inbox_avg_ms'].avg + ' ms；浮层 open avg=' + $aggregate['overlay_open_avg_ms'].avg + ' / close avg=' + $aggregate['overlay_close_avg_ms'].avg + ' ms')
 Write-Host ('重排 avg=' + $aggregate['reflow_avg_ms'].avg + ' max=' + $aggregate['reflow_max_ms'].avg + ' ms；内存 idle WS=' + $aggregate['memory_idle_ws_mb'].avg + ' / heavy=' + $aggregate['memory_heavy_ws_mb'].avg + ' / list10k=' + $aggregate['memory_list10k_ws_mb'].avg + ' / body=' + $aggregate['memory_body_ws_mb'].avg + ' MB')
 Write-Host ('预算已冻结：' + $budgetMetrics.Count + ' 项指标 + ' + $hardConstraints.Count + ' 项硬约束；检查：pwsh -NoProfile -File gelv/ui/scripts/perf-baseline.ps1 -SkipBuild -Check')
+}
+finally {
+    Stop-AllPerfProcesses
+}
