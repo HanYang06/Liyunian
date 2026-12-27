@@ -126,7 +126,7 @@
 - 关键契约有 compile-fail 测试：例如尝试从页面传裸颜色、裸 padding 必须不能编译。
 - API 增删改要同步改文档、陈列室与兼容性检查；公共 crate 按语义化版本管理，删除/重命名遵循弃用周期。
 - 基础能力只能通过格律公开 API 组合；上层产品组件不能被写进格律内核（避免耦合业务）。
-- 文档中的 token 名、组件名、能力名与代码中的导出名互相检查，避免“设计文档有、实现没有”或“实现有、文档没登记”。实现：`gelv/ui/tests/api_surface.rs` 与 `gelv/components/tests/api_surface.rs` 维护根导出名字快照、`PUBLIC_FILES` 源文件清单与裸样式白名单；`gelv/components/tests/compile_fail.rs` 用 trybuild 拒绝裸样式/错误入口；`gelv/gallery/tests/gallery_structure.rs` 校验分节、矩阵、CLI、token 刻度与全分节 view。设计文档名称与代码导出名的一次性交叉核对结果与遗留见 `docs/notes/2026-12-27-docs-sync.md`，当前不一致项已按实现事实修正。
+- 文档中的 token 名、组件名、能力名与代码中的导出名互相检查，避免“设计文档有、实现没有”或“实现有、文档没登记”。实现：`gelv/ui/tests/api_surface.rs` 与 `gelv/components/tests/api_surface.rs` 维护根导出名字快照、`PUBLIC_FILES` 源文件清单与裸样式白名单；`gelv/components/tests/compile_fail.rs` 用 trybuild 拒绝裸样式/错误入口；`gelv/gallery/tests/gallery_structure.rs` 校验分节、矩阵、CLI、token 刻度与全分节 view。设计文档名称与代码导出名的可重复核对由 `scripts/dev/check-docs.ps1` 执行（106 个必需 token key 完整出现、根导出名作为反引号标识符出现、26 个内核组件名与导出/小节对应、本地链接与 README 索引有效；退出码 0/1）；当前结果与遗留见 `docs/notes/2026-12-27-docs-guard.md`，历史核对记录见 `docs/notes/2026-12-27-docs-sync.md`。
 
 ## 7. 组件完成定义
 

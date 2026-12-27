@@ -10,6 +10,7 @@ Windows-first 的开发基础设施脚本，Windows PowerShell 5.1 与 PowerShel
 | `gelv-dev.ps1` | 入口：`-Run "<命令>"` 受治理运行；`-List/-Clean/-CleanStale` 进程治理；`-Lock/-Unlock/-LockStatus/-CleanStaleLock` 合并锁。 |
 | `gelv-cargo.ps1` | `cargo` 包装：cargo 参数原样透传（避免 `-p` 等被 PowerShell 参数绑定吞掉），消费 `-Gelv*` 开关后走与 `-Run` 相同的受治理运行。 |
 | `gelv-logs.ps1` | 日志查询与轮转：`-List`、`-Latest`、`-Tail N`、`-Lane`、`-Task`、`-RunId`、`-Path`、`-Grep`、`-Failures`、`-Clean`。 |
+| `check-docs.ps1` | 文档交叉守卫（只读、不构建）：设计文档与 token key / 根导出名 / 26 内核组件 / 本地链接核对；退出码 0 通过、1 失败。 |
 
 所有脚本都可在任意工作目录下调用（建议用仓库/工作树根的相对路径 `scripts/dev/...`，或直接写绝对路径）。
 
@@ -213,3 +214,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/gelv-logs.ps1 -C
 - 轮转：隔离 `GELV_LOG_DIR` 下 4 次运行执行 `-Clean -MaxFiles 2` 删除最早的 2 次，保留最新 2 次并重写索引。
 - 进程列表：`-List` 在他 lane 正在编译时列出其 cargo/rustc 与 target 下测试可执行文件（`matched_by` 为 ancestor-path/own-path/target-exe/registry），
   不列出当前 shell/agent 进程。
+
+## 8. `check-docs.ps1`（文档交叉守卫）
+
+把 design docs 与公开导出名、必需 token key、内核组件名和本地链接的核对固化为可重复运行的工具（engineering-foundation.md §6）。只读仓库文本，不调用 Cargo、不取构建锁，可在任意工作目录运行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/check-docs.ps1
+# 或在特定 worktree: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/check-docs.ps1 -RepoRoot D:/Project/Liyunian-worktrees/<name>
+```
+
+检查项与失败信息（ASCII 输出，退出码 0/1）：
+
+- 106 个必需 token key：从 `gelv/theme/src/role.rs` 的 `STANDARD_ROLES` 解析完整 key（断言 106），与 `gelv/ui/src/tokens.rs` 的 106 个句柄 key 集合相等，并要求每个 key 以完整字符串出现在 `docs/design/liyunian-gelv/*.md`。
+- `gelv/ui/src/lib.rs` 与 `gelv/components/src/lib.rs` 的根 `pub use` 名字：每个导出名必须出现在设计文档的「反引号标识符集合」中；脚本内的 `$ExportAliases`（导出名 → 文档别名）与 `$ExportAllowMissing` 是显式逃生口，默认空，优先修文档或加别名。
+- 26 个内核组件名（Text、Icon、Image、Surface、Divider、Button、IconButton、TextField、TextArea、Checkbox、RadioGroup、Switch、Select、Tabs、ListRow、ScrollArea、VirtualList、SplitPane、Tooltip、Menu、Popover、Dialog、Toast、Spinner、Progress、Badge）：必须是 `gelv_ui`/`gelv_components` 根导出、`kernel-components.md` 中有对应 `### <name>` 小节且文档中以反引号出现；出现额外组件标题也失败。
+- 本地链接：设计文档（含 README）内所有相对 Markdown 链接解析后必须存在，且 README 索引必须链接全部设计文档。
+
+运行输出示例：`[check-docs] checked 26 design docs, 106 token keys, 78 gelv_ui exports, 80 gelv_components exports, 26 kernel components, 270 links` 后跟 `[check-docs] PASS`；失败时逐条打印 `[check-docs] FAIL: ...` 并非零退出。新增公开导出或 token 角色时，先补设计文档（含反引号）再更新本守卫的期望计数/别名表。
