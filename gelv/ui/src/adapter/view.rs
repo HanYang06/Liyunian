@@ -37,7 +37,7 @@ use crate::overlays_wiring::{
 };
 use crate::runtime::{
     FocusedTextInput, OverlayContentScene, OverlayPointerDown, RuntimeCore, TextInputPlacement,
-    ViewHostParts, text_with_role,
+    ToastPaintState, ViewHostParts, text_with_role,
 };
 use crate::runtime_semantics::ROOT_ACCESSIBLE_NAME;
 use crate::scroll_wiring::scroll_line_step_dp;
@@ -276,17 +276,28 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
                 })
             }
             OverlayPointerDown::Overlay => {
-                // 指针落在可接收输入的浮层（弹层内容/Toast 表面）：不触发基础滚动条，交给 PointerModel
-                // 按指针命中（浮层内容内的交互目标由 pointer_hit_at 在内容 laid 树内求得）。
+                // 浮层内容里的滚动条优先于内容命中（thumb 拖动/轨道按页与基础树同一滚动运行时：
+                // 内容滚动帧已按宿主矩形换算为窗口坐标并排在基础树之后）。
+                if self.core.borrow_mut().scroll_pointer_down(position, now) {
+                    cx.notify();
+                    return;
+                }
+                // 指针落在可接收输入的浮层（弹层内容/Toast 表面）：交给 PointerModel
+                // 按指针命中（浮层内容内的交互目标与文本输入由 pointer_hit_at 在内容 laid 树内求得）；
+                // 带文本输入环境以支持内容内文本输入的指针点选/拖动选区（与基础树同一路径）。
                 let hit = self.core.borrow().pointer_hit_at(position);
-                self.core.borrow_mut().handle_pointer(
-                    PointerEvent::Down {
-                        position,
-                        button: PointerButton::Primary,
-                        hit,
-                    },
-                    now,
-                )
+                self.with_text_input(window, cx, |core, env| {
+                    core.set_pointer_shift(shift);
+                    core.handle_pointer_with(
+                        PointerEvent::Down {
+                            position,
+                            button: PointerButton::Primary,
+                            hit,
+                        },
+                        now,
+                        env,
+                    )
+                })
             }
             OverlayPointerDown::Consumed | OverlayPointerDown::Background => true,
         };
@@ -299,23 +310,25 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
     fn on_mouse_up(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let position = self.dp_position(window, event.position);
         let now = self.clock.now();
-        let changed = if self.core.borrow().scroll_drag_active() {
-            // 正在拖动滚动条 thumb：结束拖动（释放指针捕获）；否则交 `PointerModel`（内容目标）。
-            self.core.borrow_mut().scroll_pointer_up(now)
-        } else {
-            let hit = self.core.borrow().pointer_hit_at(position);
-            self.with_text_input(window, cx, |core, env| {
-                core.handle_pointer_with(
-                    PointerEvent::Up {
-                        position,
-                        button: PointerButton::Primary,
-                        hit,
-                    },
-                    now,
-                    env,
-                )
-            })
-        };
+        let toast_pressed = self.core.borrow_mut().handle_overlay_pointer_up();
+        let changed = toast_pressed
+            | if self.core.borrow().scroll_drag_active() {
+                // 正在拖动滚动条 thumb：结束拖动（释放指针捕获）；否则交 `PointerModel`（内容目标）。
+                self.core.borrow_mut().scroll_pointer_up(now)
+            } else {
+                let hit = self.core.borrow().pointer_hit_at(position);
+                self.with_text_input(window, cx, |core, env| {
+                    core.handle_pointer_with(
+                        PointerEvent::Up {
+                            position,
+                            button: PointerButton::Primary,
+                            hit,
+                        },
+                        now,
+                        env,
+                    )
+                })
+            };
         if changed {
             cx.notify();
         }
@@ -560,10 +573,15 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
         // 1.7) 错误占位 chrome：Error 状态图像项画 `error` 图标（danger.default）与空间允许时的
         // “无法加载图片”短文案（caption / text.primary；盒子尺寸与相邻布局不变）。短文案需要字体目录：
         // 仅在确有足够大的 Error 盒时惰性准备（与文本根/浮层同一 `ensure_catalog`）。
-        let error_items = self
-            .image_stage
-            .as_ref()
-            .map_or_else(Vec::new, ImageStage::error_items);
+        // Error 占位 chrome 只画基础树图像项；浮层内容图像项的 Error chrome 在其浮层内容层序里绘制。
+        let error_items: Vec<_> = match self.image_stage.as_ref() {
+            Some(stage) => stage
+                .error_items()
+                .into_iter()
+                .filter(|item| !item.key.starts_with("overlay:"))
+                .collect(),
+            None => Vec::new(),
+        };
         if error_items
             .iter()
             .any(|item| super::image::error_wants_label(&self.theme, item))
@@ -616,7 +634,8 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
             // Text 根维持窗口默认底）。绘制失败经 paint_failure 转为运行时错误。
             root = root.bg(paint::to_hsla(render.color(crate::tokens::BG_CANVAS)));
             if let Some(stage) = self.image_stage.as_mut() {
-                match stage.paint(&render) {
+                // 基础层只画基础树图像叶；浮层内容里的图像叶（overlay: 前缀键）在各浮层层序里绘制。
+                match stage.paint_filtered(&render, |key| !key.starts_with("overlay:")) {
                     Ok(elements) => image_elements = elements,
                     Err(error) => paint_failure = Some(error),
                 }
@@ -774,6 +793,7 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
                     catalog,
                     &anchors,
                     now,
+                    self.image_stage.as_mut(),
                 );
                 self.core.borrow_mut().restore_current(root_element);
                 match result {
@@ -1179,7 +1199,7 @@ impl<S: 'static, M: Clone + 'static> EntityInputHandler for ViewRoot<S, M> {
 }
 
 /// 文本输入的一项文本场景：非空显示文本按节点 tone 画；空且未组字时画占位文字（禁用色 tone）；再空则画单个空格取行盒。
-fn text_input_scene_item(placement: &TextInputPlacement) -> TextSceneItem {
+pub(crate) fn text_input_scene_item(placement: &TextInputPlacement) -> TextSceneItem {
     let composing = placement.display.is_composing();
     let placeholder = placement
         .placeholder
@@ -1209,7 +1229,7 @@ fn text_input_scene_item(placement: &TextInputPlacement) -> TextSceneItem {
 }
 
 /// 由文本输入排版报告算光标/选区/组字下划线（物理像素色带）：返回（选区带，光标/组字下划线带）。
-fn text_input_bands(
+pub(crate) fn text_input_bands(
     placement: &TextInputPlacement,
     report: &RenderedTextItem,
     theme: &Theme,
@@ -1542,8 +1562,8 @@ enum OverlayPaintSource {
     Content(Box<OverlayContentScene>),
     /// Tooltip 纯文本。
     Tooltip(String),
-    /// Toast 快照。
-    Toast(ToastInfo),
+    /// Toast 快照与按钮绘制状态。
+    Toast(ToastInfo, ToastPaintState),
 }
 
 /// 一项待绘制的浮层（拥有数据；在 [`overlay_elements_for_frame`] 内组装成 [`OverlayPaintItem`]）。
@@ -1574,6 +1594,7 @@ fn overlay_elements_for_frame<S: 'static, M: Clone + 'static>(
     catalog: &Arc<FontCatalog>,
     anchors: &BTreeMap<OverlayKey, Rect>,
     now: Duration,
+    image_stage: Option<&mut ImageStage<M>>,
 ) -> Result<(Vec<AnyElement>, bool), UiError> {
     let declarations = collect_overlay_declarations(root_element);
     let sender = core.borrow().sender();
@@ -1817,6 +1838,7 @@ fn overlay_elements_for_frame<S: 'static, M: Clone + 'static>(
                 wiring.toast_offset(id),
             )
         };
+        let state = core.borrow().toast_paint_state(&info);
         entries.push(OverlayPaintEntry {
             key: toast_item_key(id),
             rect,
@@ -1824,7 +1846,7 @@ fn overlay_elements_for_frame<S: 'static, M: Clone + 'static>(
             offset,
             scrim: false,
             surface: OverlaySurface::Overlay,
-            source: OverlayPaintSource::Toast(info),
+            source: OverlayPaintSource::Toast(info, state),
         });
     }
     let paint_items: Vec<OverlayPaintItem<'_>> = entries
@@ -1852,18 +1874,21 @@ fn overlay_elements_for_frame<S: 'static, M: Clone + 'static>(
                     text: text.as_str(),
                 },
             },
-            OverlayPaintSource::Toast(info) => OverlayPaintItem {
+            OverlayPaintSource::Toast(info, state) => OverlayPaintItem {
                 key: entry.key.clone(),
                 rect: entry.rect,
                 progress: entry.progress,
                 offset: entry.offset,
                 scrim: entry.scrim,
                 surface: entry.surface,
-                kind: OverlayPaintKind::Toast { info: info.clone() },
+                kind: OverlayPaintKind::Toast {
+                    info: info.clone(),
+                    state: *state,
+                },
             },
         })
         .collect();
-    let painted = paint_overlay_layer(window, render, theme, catalog, &paint_items)?;
+    let painted = paint_overlay_layer(window, render, theme, catalog, &paint_items, image_stage)?;
     // Toast 公告转入运行时暂存（供语义树/live region 消费一次；不再每帧丢弃，模型只在首次可见时 Announce）。
     let announced = {
         let mut core = core.borrow_mut();

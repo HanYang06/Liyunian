@@ -367,6 +367,7 @@ impl<M: Clone + 'static> ImageStage<M> {
             .iter()
             .filter(|item| item.mount.state() == ImageState::Error)
             .map(|item| ImageErrorItem {
+                key: item.key.clone(),
                 rect: Rect::new(
                     item.origin.x,
                     item.origin.y,
@@ -455,14 +456,27 @@ impl<M: Clone + 'static> ImageStage<M> {
     ///
     /// 单函数内按项依次处理 Empty/Loading/Error/Loaded 与可选祖先裁剪，状态分支共用同一份盒子/圆角
     /// 换算；拆分会把几何换算复制多次，整体放行 too_many_lines。
-    #[allow(clippy::too_many_lines)]
     pub(crate) fn paint(&mut self, render: &RenderContext<'_>) -> Result<Vec<AnyElement>, UiError> {
+        self.paint_filtered(render, |_| true)
+    }
+
+    /// 绘制满足 `select(身份键)` 的子集图像项：基础树与浮层内容树共用同一阶段（同一身份键对账/解码/缓存），
+    /// 但按各自层序分别绘制（基础场景绘制非 overlay 前缀项；浮层内容按自身键集合在其层序里绘制）。
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn paint_filtered(
+        &mut self,
+        render: &RenderContext<'_>,
+        select: impl Fn(&str) -> bool,
+    ) -> Result<Vec<AnyElement>, UiError> {
         let mut elements = Vec::with_capacity(self.items.len());
         let app_scale = render.app_scale();
         let runtime = &self.runtime;
         let textures = &mut self.textures;
         let uploads = &mut self.uploads;
         for item in &self.items {
+            if !select(&item.key) {
+                continue;
+            }
             let box_rect = render.physical_rect(Rect::new(
                 item.origin.x,
                 item.origin.y,
@@ -603,8 +617,10 @@ fn current_texture_key<M: Clone + 'static>(
 pub(crate) const ERROR_LABEL: &str = "无法加载图片";
 
 /// 一个 Error 状态图像项的窗口几何（dp）：border box 与有效裁剪（供错误占位 chrome 绘制）。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct ImageErrorItem {
+    /// 图像叶身份键（基础树元素路径，或浮层内容叶的 overlay:<key>/... 前缀键）。
+    pub(crate) key: String,
     /// 图像叶的 border box（dp，窗口坐标；布局图像已含滚动平移）。
     pub(crate) rect: Rect,
     /// 有效裁剪（dp；布局图像的祖先/视口裁剪）。

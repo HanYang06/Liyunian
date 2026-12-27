@@ -53,8 +53,8 @@ use crate::layout::{
 use crate::metrics::UiScale;
 use crate::motion::{ReducedMotion, TransitionTokens};
 use crate::overlays::{
-    DismissReason, ModalNode, OverlayKey, OverlayState, PopupNode, ToastHostNode, ToastId,
-    TooltipNode,
+    DismissReason, ModalNode, OverlayInfo, OverlayKey, OverlayState, PopupNode, ToastHostNode,
+    ToastId, ToastInfo, TooltipNode,
 };
 use crate::overlays_wiring::{
     OverlayKind, OverlayWiring, ToastAnnouncement, ToastHit, collect_overlay_anchors,
@@ -67,8 +67,10 @@ use crate::runtime_scroll::{
     scroll_chain_for_area, scroll_placeholder,
 };
 use crate::runtime_semantics::{self, BuiltSemantics, SemanticFrame};
-use crate::scroll::{ScrollBarPressOutcome, ScrollState};
-use crate::scroll_wiring::{ScrollBarOverlaySpec, geometry_for_state, scroll_line_step_dp};
+use crate::scroll::{ScrollBarGeometry, ScrollBarPressOutcome, ScrollState};
+use crate::scroll_wiring::{
+    ScrollBarOverlaySpec, ScrollGeometry, geometry_for_state, scroll_line_step_dp,
+};
 use crate::semantics::{ActionOutcome, ActionRequest, NodeId, Role, Snapshot, ToggleState};
 use crate::semantics_runtime::{
     SemanticAnnouncement, SemanticCommand, SemanticCommandSink, SemanticToastButton,
@@ -518,6 +520,8 @@ struct TargetEntry<M: Clone + 'static> {
     blurred_applied: bool,
     /// 所属 laid 树：None 为基础树；Some(key) 为该浮层声明的内容 laid 树（身份键前缀 overlay:<key>）。
     tree: Option<OverlayKey>,
+    /// 本帧 lowering 顺序号（交互目标与文本输入共用计数器；浮层初始焦点按它取内容内首个可聚焦项）。
+    order: u64,
 }
 
 /// `Adaptive` 节点记录：lowered 路径、方案存在位，以及布局后求出的选中方案位置与 laid 路径。
@@ -669,8 +673,10 @@ pub(crate) enum GeometryNodeKind {
 }
 
 /// 一个低层图标元素的绘制项（platform 无关）：图标、最终布局盒（dp）、解析后的 tone 颜色与有效裁剪。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct IconPaintItem {
+    /// 元素身份路径键（基础树元素路径或浮层内容叶的 overlay:<key>/... 前缀键；绘制不消费，几何读回用）。
+    pub(crate) key: String,
     /// 图标标识（闭集）。
     pub(crate) icon: Icon,
     /// 图标槽布局盒（dp；即 `IconGlyph` 占位盒的最终 border box，布局后取）。
@@ -722,6 +728,8 @@ struct InputSighting<M: Clone + 'static> {
     parent_focus: Option<FocusId>,
     scope: Option<ScopeId>,
     sighting: TextInputSighting<M>,
+    /// lowering 顺序号（与 Pressable 目标共用；浮层初始焦点按它取首个可聚焦项）。
+    order: u64,
 }
 
 /// 本帧活动的文本输入：稳定 id、布局几何与裁剪（供命中、焦点、场景与事件路由）。
@@ -736,6 +744,11 @@ struct ActiveTextInput {
     disabled: bool,
     parent_focus: Option<FocusId>,
     scope: Option<ScopeId>,
+    /// 所属 laid 树：None 基础树；Some(key) 浮层内容 laid 树（此时 origin/clip 是内容 laid 树局部坐标，
+    /// 窗口坐标在查询时按宿主矩形 + 表面内边距换算）。
+    tree: Option<OverlayKey>,
+    /// lowering 顺序号（与 Pressable 目标共用；浮层初始焦点按它取首个可聚焦项）。
+    order: u64,
     origin: Point,
     content_width: f64,
     /// 输入自身的最终内容盒（窗口坐标，已投影布局；不含祖先裁剪）：焦点滚入按它判断光标是否被输入自身裁剪。
@@ -793,22 +806,57 @@ pub(crate) struct FocusedTextInput {
     pub(crate) content_width: f64,
 }
 
-/// 浮层内容布局结果：内容构建中间项、总尺寸（含表面内边距）与嵌套浮层的局部锚点（声明键 → (父浮层键,
-/// 父浮层内容局部坐标矩形)）。
-struct OverlayContentLayout {
-    builds: Vec<OverlayContentBuild>,
+/// 浮层内容里的一条文本输入解析结果（布局后、resolve_text_inputs 前）：sighting、相对内容 laid 树的路径
+/// 与内容局部几何（origin/clip 相对内容原点）。
+struct OverlayInputRecord<M: Clone + 'static> {
+    record: InputSighting<M>,
+    laid_path: Vec<usize>,
+    origin: Point,
+    content_width: f64,
+    /// 内容局部的内容盒（输入自身最终盒的高度供焦点滚入判定；浮层内容输入不参与基础树滚入）。
+    content: Rect,
+    clip: Rect,
+}
+
+/// 浮层内容里的一条图像叶（内容 laid 树局部坐标）：身份键带 overlay 前缀；适配层/运行时按宿主浮层
+/// 矩形 + 表面内边距换算成窗口坐标后交给 ImageStage 解码/绘制。
+struct OverlayContentImage<M: Clone + 'static> {
+    key: String,
+    node: ImageNode<M>,
+    rect: Rect,
+    clip: Option<Rect>,
+}
+
+/// 浮层内容布局结果：内容构建中间项、总尺寸（含表面内边距）、嵌套浮层的局部锚点（声明键 → (父浮层键,
+/// 父浮层内容局部坐标矩形)）与内容内信息性图标语义记录（几何为内容局部坐标）。
+struct OverlayContentLayout<M: Clone + 'static> {
+    builds: Vec<OverlayContentBuild<M>>,
     sizes: BTreeMap<OverlayKey, Size>,
     nested_anchors: BTreeMap<OverlayKey, (OverlayKey, Rect)>,
+    icon_semantics: Vec<IconSemanticRecord>,
 }
 
 /// 浮层内容布局中间结果（目标已解析；状态层/焦点环在 reconcile_layers 之后按最新权重构建）。
-struct OverlayContentBuild {
+struct OverlayContentBuild<M: Clone + 'static> {
     key: OverlayKey,
     laid: LaidOutBox,
     targets: Vec<String>,
     text_items: Vec<TextSceneItem>,
     hit_targets: HashMap<Vec<usize>, PointerTargetId>,
     inner_size: Size,
+    /// 内容里的图像叶（内容局部坐标；宿主位置已知时另生成窗口坐标的 Stage 项）。
+    images: Vec<OverlayContentImage<M>>,
+    /// 内容里解析好的图标绘制项（内容局部坐标）。
+    icons: Vec<IconPaintItem>,
+    /// 内容里解析好的文本输入（resolve_text_inputs 消费后成为活动挂载）。
+    inputs: Vec<OverlayInputRecord<M>>,
+    /// 内容元素几何（身份路径 → 内容局部 border box）。
+    geometry: Vec<(String, Rect)>,
+    /// 内容里 ScrollArea 的本地帧/滚动条（内容 laid 树局部坐标）与对应挂载（布局帧按宿主已定位时换算
+    /// 为窗口坐标并入全局滚动帧/挂载表；未定位时本帧不挂载）。
+    scroll_frames: Vec<ScrollAreaFrame>,
+    scroll_bars_local: Vec<ScrollBarLayer>,
+    scroll_mounts: Vec<ScrollMount<M>>,
 }
 
 /// 单个浮层内容（Popup/Modal）的 laid 场景：内容树原点为内容原点 (0,0)，绘制时按浮层内矩形平移。
@@ -818,8 +866,19 @@ pub(crate) struct OverlayContentScene {
     pub(crate) overlays: Vec<StateOverlay>,
     pub(crate) focus_ring: Option<FocusRingPaint>,
     pub(crate) text_items: Vec<TextSceneItem>,
-    /// 内容 laid 路径 → 交互目标（只含该浮层内容树里活动的 Pressable）。
+    /// 内容 laid 路径 → 交互目标（该浮层内容树里活动的 Pressable 与文本输入）。
     pub(crate) hit_targets: HashMap<Vec<usize>, PointerTargetId>,
+    /// 内容里的图标绘制项（内容 laid 树局部坐标，随内容内边距平移后绘制）。
+    pub(crate) icons: Vec<IconPaintItem>,
+    /// 内容内图像叶的身份键（ImageStage 按精确键集合在浮层层序里绘制；盒/裁剪由 Stage 持有）。
+    pub(crate) image_keys: Vec<String>,
+    /// 内容里的文本输入场景项（origin/clip 为内容 laid 树局部坐标；适配层按浮层内矩形平移）。
+    pub(crate) text_inputs: Vec<TextInputPlacement>,
+    /// 内容元素几何读回（元素树身份路径 → 内容 laid 树局部 border box；适配层捕获时按宿主矩形 +
+    /// 表面内边距换算为窗口坐标并入 ViewGeometry::overlays，供 gallery/验收读取内容内元素几何）。
+    pub(crate) geometry: Vec<(String, Rect)>,
+    /// 内容内 ScrollArea 的滚动条绘制层（窗口坐标；宿主已定位时在内容层序里绘制）。
+    pub(crate) scroll_bars: Vec<ScrollBarLayer>,
     /// 内容尺寸（不含表面内边距；适配层可用于内层绘制区域校验/测试读回）。
     #[allow(dead_code)]
     pub(crate) inner_size: Size,
@@ -906,6 +965,8 @@ struct MountState<M: Clone + 'static> {
     text_inputs: TextInputRuntime<M>,
     /// 每帧 lowering 收集的文本输入 sightings（布局后解析为活动节点）。
     input_sightings: Vec<InputSighting<M>>,
+    /// 本轮 lowering 的交互顺序计数器（Pressable 目标与 TextInput 共用；begin_pass 归零）。
+    lower_order: u64,
     /// 本帧活动的文本输入（已解析 laid 路径/几何；命中/焦点/场景/事件路由共用）。
     text_input_places: Vec<ActiveTextInput>,
     /// 已注册到焦点模型的文本输入焦点目标（卸载时移除）。
@@ -947,6 +1008,7 @@ impl<M: Clone + 'static> MountState<M> {
             scroll_mounts: Vec::new(),
             text_inputs: TextInputRuntime::new(),
             input_sightings: Vec::new(),
+            lower_order: 0,
             text_input_places: Vec::new(),
             text_input_focus_ids: Vec::new(),
             text_input_widths: BTreeMap::new(),
@@ -980,6 +1042,15 @@ impl<M: Clone + 'static> MountState<M> {
         self.input_sightings.clear();
         self.seen_virtual.clear();
         self.virtual_positions.clear();
+
+        self.lower_order = 0;
+    }
+
+    /// 取下一个 lowering 顺序号（每帧从 0 递增；交互目标与文本输入共用同一计数器）。
+    fn next_lower_order(&mut self) -> u64 {
+        let order = self.lower_order;
+        self.lower_order = self.lower_order.wrapping_add(1);
+        order
     }
 }
 
@@ -1261,6 +1332,23 @@ pub(crate) struct OverlayVisibility {
     pub(crate) state: OverlayState,
 }
 
+/// 一条 Toast 动作/关闭按钮的绘制状态（hover/pressed 来自运行时指针跟踪；focused/focus_visible 来自焦点模型）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // hovered/pressed/focused/focus_visible 是独立可同时成立的按钮绘制状态。
+pub(crate) struct ToastButtonState {
+    pub(crate) hovered: bool,
+    pub(crate) pressed: bool,
+    pub(crate) focused: bool,
+    pub(crate) focus_visible: bool,
+}
+
+/// 一条 Toast 的动作/关闭按钮绘制状态（无对应按钮为 None）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ToastPaintState {
+    pub(crate) action: Option<ToastButtonState>,
+    pub(crate) close: Option<ToastButtonState>,
+}
+
 /// 在身份表里取或新建目标条目（新建条目时创建状态层并套用父层属性）。
 #[allow(clippy::too_many_arguments)]
 fn ensure_entry<'a, M: Clone + 'static>(
@@ -1273,6 +1361,7 @@ fn ensure_entry<'a, M: Clone + 'static>(
     clock: &Arc<dyn Clock + Send + Sync>,
     reduced_motion: ReducedMotion,
 ) -> &'a mut TargetEntry<M> {
+    let order = mount.next_lower_order();
     if !mount.targets.contains_key(key) {
         let (focus_id, pointer_id) = match kind {
             TargetKind::Pressable => (pressable_focus_id(key), pressable_pointer_id(key)),
@@ -1306,10 +1395,12 @@ fn ensure_entry<'a, M: Clone + 'static>(
             description: None,
             blurred_applied: false,
             tree: None,
+            order: 0,
         };
         mount.targets.insert(key.to_owned(), entry);
     }
     let entry = mount.targets.get_mut(key).expect("目标刚刚插入");
+    entry.order = order;
     entry.parent = parent;
     // 父层属性立即同步进状态机（禁用会清短暂状态、加载清 pressed）；重复设置不产生变化。
     for event in [
@@ -1412,6 +1503,18 @@ fn collect_content_paths(node: &GelvBox, path: &mut Vec<usize>, out: &mut Vec<Ve
         path.push(index);
         collect_content_paths(child, path, out);
         path.pop();
+    }
+}
+
+/// 浮层声明键（`root` 或 `root/0/1`）→ 元素树身份路径（`/` 或 `/0/1`；与 runtime_semantics 的 origin
+/// 编码一致：浮层键已按元素树子项下标构造，嵌套内容子项下标含 Popup=1/Modal=0）。
+fn overlay_element_path(key: &OverlayKey) -> String {
+    let text = key.as_str();
+    let rest = text.strip_prefix("root").unwrap_or(text);
+    if rest.is_empty() {
+        "/".to_owned()
+    } else {
+        rest.to_owned()
     }
 }
 
@@ -1629,12 +1732,15 @@ impl<M: Clone + 'static> RuntimeHook<'_, M> {
         access: &[LowerStep],
     ) -> Result<GelvBox, UiError> {
         let sighting = TextInputSighting::from_node(input);
+        let order = self.mount.next_lower_order();
+        // 身份键随 lowering 树前缀（基础树为空串；浮层内容为 overlay:<key>），内容内输入与基础树键不冲突。
         self.mount.input_sightings.push(InputSighting {
-            key: access_key(access),
+            key: format!("{}{}", self.target_prefix, access_key(access)),
             box_path: box_path.to_vec(),
             parent_focus: self.pressable_stack.last().cloned(),
             scope: self.scope_stack.last().cloned(),
             sighting,
+            order,
         });
         let Some(factory) = self.text_leaf.clone() else {
             return Err(UiError::new(
@@ -1943,11 +2049,6 @@ impl<M: Clone + 'static> LowerHook<M> for RuntimeHook<'_, M> {
             return Ok(Some(placeholder));
         }
         if let Some(node) = element.as_scroll() {
-            if self.overlay_key.is_some() {
-                return Err(UiError::new(format!(
-                    "浮层内容内暂不支持 ScrollArea（身份路径 {key}）；滚动区域先放在基础树，后续再接内容内滚动"
-                )));
-            }
             // 滚动区域：占位盒占用本槽位（`box_path`），内容作为占位盒的子项（路径 `box_path + [0]`、身份
             // `access + Child(0)`，与 `ScrollNode::children()` = 内容一致），用同一个 hook 递归降低——内容里的
             // `Pressable`/`FocusScope`/`Text` 与嵌套滚动区域按同一路径/身份登记与收集；内容 laid 子树由占位盒
@@ -1956,7 +2057,7 @@ impl<M: Clone + 'static> LowerHook<M> for RuntimeHook<'_, M> {
             // 因此排在外层之后（滚轮/键盘链与 `on_scroll` 通知下标都按本次序）。
             self.mount
                 .scroll_mounts
-                .push(ScrollMount::new(node, box_path));
+                .push(ScrollMount::new(node, box_path).with_key(&key));
             let content = match node.content() {
                 Some(content) => {
                     let mut child_box_path = box_path.to_vec();
@@ -2460,6 +2561,9 @@ pub(crate) struct RuntimeCore<S: 'static, M: Clone + 'static> {
     overlay_trigger_focus: BTreeMap<OverlayKey, FocusId>,
     /// Toast 动作/关闭按钮的焦点目标（每帧同步；每条 Toast 先动作后关闭，追加在窗口焦点顺序末尾）。
     toast_focus_targets: Vec<FocusId>,
+    /// 指针当前悬停/按下的 Toast 按钮命中（Toast 按钮状态层绘制用；Surface/取消时清空）。
+    toast_hover: Option<ToastHit>,
+    toast_pressed: Option<ToastHit>,
     /// 尚未被语义树/live region 取走的 Toast 公告暂存（只在模型 Announce 事件时追加，不重复播报）。
     overlay_announcements: Vec<ToastAnnouncement>,
     /// 最近一次被语义树消费的公告（live region 节点来源；新公告到达时整体替换，避免每次重建丢失）。
@@ -2692,6 +2796,8 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             pointer_shift: false,
             overlay_trigger_focus: BTreeMap::new(),
             toast_focus_targets: Vec::new(),
+            toast_hover: None,
+            toast_pressed: None,
             overlay_announcements: Vec::new(),
             semantic_announcements: Vec::new(),
         }
@@ -2783,26 +2889,66 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         key: &OverlayKey,
     ) -> crate::overlays_wiring::OverlayFocusHint {
         let prefix = format!("overlay:{}/", key.as_str());
-        let initial = self
+        // 初始焦点 = 内容里 lowering 顺序最靠前的可聚焦项（Pressable 目标与文本输入共用顺序号；
+        // 注册/Tab 顺序仍是 Pressable 先、文本输入后，与基础树同一约定）。
+        let first_target = self
             .mount
             .seen_targets
             .iter()
             .filter(|target| target.starts_with(&prefix))
-            .find_map(|target| {
+            .filter_map(|target| {
                 let entry = self.mount.targets.get(target)?;
                 (entry.active
                     && entry.kind == TargetKind::Pressable
                     && entry.focusable
                     && !entry.parent.disabled
                     && !entry.parent.loading)
-                    .then(|| entry.focus_id.clone())
-            });
+                    .then(|| (entry.order, entry.focus_id.clone()))
+            })
+            .min_by_key(|(order, _)| *order);
+        let first_input = self
+            .mount
+            .text_input_places
+            .iter()
+            .filter(|place| place.key.starts_with(&prefix) && !place.disabled)
+            .min_by_key(|place| place.order)
+            .map(|place| (place.order, place.focus_id.clone()));
+        let initial = match (first_target, first_input) {
+            (Some(a), Some(b)) => Some(if a.0 <= b.0 { a.1 } else { b.1 }),
+            (Some(a), None) => Some(a.1),
+            (None, Some(b)) => Some(b.1),
+            (None, None) => None,
+        };
         let opener = self
             .overlay_trigger_focus
             .get(key)
             .cloned()
             .or_else(|| self.focus.focused().cloned());
         crate::overlays_wiring::OverlayFocusHint { opener, initial }
+    }
+
+    /// Toast 动作/关闭按钮的绘制状态（hover/pressed 来自运行时指针跟踪；focused/focus_visible 来自焦点模型）。
+    /// 供适配层绘制按钮状态层与窗口级焦点环（焦点暂停计时仍由 sync_toast_focus_targets/set_toast_focused 管）。
+    pub(crate) fn toast_paint_state(&self, info: &ToastInfo) -> ToastPaintState {
+        let hovered = self.toast_hover;
+        let pressed = self.toast_pressed;
+        let focused = self.focus.focused();
+        let focus_visible = self.focus.focus_visible();
+        let state = |hit: ToastHit, focus_id: FocusId| ToastButtonState {
+            hovered: hovered == Some(hit),
+            pressed: pressed == Some(hit),
+            focused: focused == Some(&focus_id),
+            focus_visible: focus_visible && focused == Some(&focus_id),
+        };
+        ToastPaintState {
+            action: info
+                .action_label
+                .as_ref()
+                .map(|_| state(ToastHit::Action(info.id), toast_action_focus_id(info.id))),
+            close: info
+                .dismissible
+                .then(|| state(ToastHit::Close(info.id), toast_close_focus_id(info.id))),
+        }
     }
 
     /// 同步 Toast 可交互按钮为焦点目标：每条可见且可交互 Toast 依次登记动作（有动作时）与关闭（可关闭时）
@@ -3451,9 +3597,32 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             .find(|place| &place.pointer_id == target)
     }
 
-    /// 窗口 dp 点换算为文本输入内容坐标（相对内容区原点）。
-    fn text_input_point(place: &ActiveTextInput, position: Point) -> Point {
-        Point::new(position.x - place.origin.x, position.y - place.origin.y)
+    /// 文本输入内容区原点在窗口坐标的位置：基础树直接用布局结果；浮层内容树按宿主浮层窗口矩形 +
+    /// 表面内边距 + 内容局部原点换算（宿主尚未定位时退回局部原点，不用于命中）。
+    fn text_input_window_origin(&self, place: &ActiveTextInput) -> Point {
+        let Some(key) = place.tree.as_ref() else {
+            return place.origin;
+        };
+        let padding = self.theme.snapshot().get(tokens::SPACE_4).dp();
+        let Some(rect) = self.overlays.host().info(key).and_then(|info| {
+            matches!(
+                info.state,
+                OverlayState::Opening | OverlayState::Open | OverlayState::Closing
+            )
+            .then_some(info.position.rect)
+        }) else {
+            return place.origin;
+        };
+        Point::new(
+            rect.origin.x + padding + place.origin.x,
+            rect.origin.y + padding + place.origin.y,
+        )
+    }
+
+    /// 窗口 dp 点换算为文本输入内容坐标（相对内容区原点；浮层内容输入用窗口坐标原点换算）。
+    fn text_input_point(&self, place: &ActiveTextInput, position: Point) -> Point {
+        let origin = self.text_input_window_origin(place);
+        Point::new(position.x - origin.x, position.y - origin.y)
     }
 
     /// 用给定环境（或空宿主）执行一次文本输入操作：按槽位属性构造 `TextInputLayoutHost`/`NullTextInputHost`。
@@ -3569,6 +3738,10 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         }) else {
             return false;
         };
+        // 浮层内容里的文本输入：不参与基础树滚动区域的焦点滚入（内容内滚动链的滚入见记录遗留）。
+        if place.tree.is_some() {
+            return false;
+        }
         let Some(env) = env else {
             return false;
         };
@@ -3621,6 +3794,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             .iter()
             .enumerate()
             .filter(|(_, frame)| {
+                if frame.overlay {
+                    return false;
+                }
                 let mut content = frame.box_path.clone();
                 content.push(0);
                 place.box_path.len() >= content.len() && place.box_path.starts_with(&content)
@@ -3758,7 +3934,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             multiline: slot.state.is_multiline(),
             role: slot.text_role,
             tone: slot.tone,
-            origin: place.origin,
+            origin: self.text_input_window_origin(place),
             content_width: place.content_width,
         })
     }
@@ -3971,12 +4147,28 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         Some(f(node))
     }
 
-    /// 解析本帧活动的文本输入：按 Adaptive 选择过滤 lowering 收集的 sightings，同步句柄绑定/owner 与控制器，
-    /// 并取内容区几何与裁剪（命中/焦点/场景/事件路由共用）。
+    /// 解析本帧活动的文本输入：按 Adaptive 选择过滤 lowering 收集的 sightings（基础树 + 浮层内容树），
+    /// 同步句柄绑定/owner 与控制器，并取内容区几何与裁剪（命中/焦点/场景/事件路由共用）。
+    ///
+    /// 基础树输入的 origin/clip 是窗口坐标；浮层内容输入的 origin/clip 是内容 laid 树局部坐标，
+    /// 窗口坐标在 [`Self::text_input_window_origin`] 查询时按宿主浮层矩形 + 表面内边距换算。
     #[allow(clippy::type_complexity)]
-    fn resolve_text_inputs(&mut self, laid: &LaidOutBox) -> Result<(), UiError> {
+    fn resolve_text_inputs(
+        &mut self,
+        laid: &LaidOutBox,
+        overlay_builds: &mut [OverlayContentBuild<M>],
+    ) -> Result<(), UiError> {
+        struct ActiveInput<M: Clone + 'static> {
+            record: InputSighting<M>,
+            tree: Option<OverlayKey>,
+            laid_path: Vec<usize>,
+            origin: Point,
+            content_width: f64,
+            content: Rect,
+            clip: Rect,
+        }
         let records = std::mem::take(&mut self.mount.input_sightings);
-        let mut active: Vec<(InputSighting<M>, Vec<usize>, Rect, Point, f64, Rect)> = Vec::new();
+        let mut active: Vec<ActiveInput<M>> = Vec::new();
         for record in records {
             let Some(laid_path) = translate_path(&record.box_path, &self.mount.adaptives) else {
                 continue;
@@ -3986,42 +4178,59 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             };
             let content = node.geometry.content_box;
             let clip = clip_rect(content, node.geometry.effective_clip);
-            active.push((
+            active.push(ActiveInput {
                 record,
+                tree: None,
                 laid_path,
-                clip,
-                content.origin,
-                content.size.width,
+                origin: content.origin,
+                content_width: content.size.width,
                 content,
-            ));
+                clip,
+            });
+        }
+        for build in overlay_builds.iter_mut() {
+            let key = build.key.clone();
+            for input in std::mem::take(&mut build.inputs) {
+                active.push(ActiveInput {
+                    record: input.record,
+                    tree: Some(key.clone()),
+                    laid_path: input.laid_path,
+                    origin: input.origin,
+                    content_width: input.content_width,
+                    content: input.content,
+                    clip: input.clip,
+                });
+            }
         }
         let sightings: Vec<TextInputSighting<M>> = active
             .iter()
-            .map(|(record, ..)| record.sighting.clone())
+            .map(|input| input.record.sighting.clone())
             .collect();
         self.mount.text_inputs.sync(sightings)?;
         let mut places = Vec::with_capacity(active.len());
-        for ((record, laid_path, clip, origin, content_width, content), slot) in active
+        for (input, slot) in active
             .into_iter()
             .zip(self.mount.text_inputs.slots().iter())
         {
-            let key = record.key.clone();
+            let key = input.record.key.clone();
             let focus_id = text_input_focus_id(slot.owner);
             let pointer_id = text_input_pointer_id(&key);
             places.push(ActiveTextInput {
                 key,
-                box_path: record.box_path.clone(),
-                laid_path,
+                box_path: input.record.box_path.clone(),
+                laid_path: input.laid_path,
                 owner: slot.owner,
                 focus_id,
                 pointer_id,
                 disabled: slot.attributes.disabled,
-                parent_focus: record.parent_focus.clone(),
-                scope: record.scope.clone(),
-                origin,
-                content_width,
-                content,
-                clip,
+                parent_focus: input.record.parent_focus.clone(),
+                scope: input.record.scope.clone(),
+                tree: input.tree,
+                order: input.record.order,
+                origin: input.origin,
+                content_width: input.content_width,
+                content: input.content,
+                clip: input.clip,
             });
         }
         self.mount.text_input_widths = places
@@ -4220,8 +4429,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 scope.active = exists;
             }
         }
-        // 2.5) 文本输入：按 Adaptive 选择过滤活动节点，同步句柄绑定/owner 并取内容区几何与裁剪。
-        self.resolve_text_inputs(&laid)?;
+        // 2.5) 文本输入延后到浮层内容布局之后统一解析（基础树 + 浮层内容树合并为一次 sync）。
         // 3) SplitPane：布局后求几何、锚定第一窗格尺寸、登记分隔条目标，并报告最小和溢出诊断。
         let candidates = std::mem::take(&mut self.mount.split_candidates);
         let mut splits = Vec::new();
@@ -4276,6 +4484,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             &scroll_mounts,
             &laid,
             &self.mount.adaptives,
+            None,
             &self.theme,
             &self.scroll_tokens,
             self.reduced_motion,
@@ -4290,10 +4499,11 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         //      基础树文本之后（evaluate_live 同序收集）。
         let base_text_count = content_paths.len();
         let OverlayContentLayout {
-            builds: overlay_builds,
+            builds: mut overlay_builds,
             sizes: overlay_content_sizes,
             nested_anchors: overlay_nested_anchors,
-        } = self.layout_overlay_contents(viewport_dp, text_leaf, base_text_count)?;
+            icon_semantics,
+        } = self.layout_overlay_contents(viewport_dp, text_leaf, base_text_count, now)?;
         // 4.6) 虚拟列表：布局后按占位盒实测回填视口与每个实现项的实测高度（前缀偏移/锚定/待修正由
         //      `VirtualListState` 处理），总高度/偏移/视口变化或待修正请求完成时再跑一轮求值→布局。
         //      浮层内容里的虚拟列表不在本帧回填范围（lowering 已拒绝浮层内 VirtualList）。
@@ -4334,6 +4544,84 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         self.mount
             .virtual_lists
             .retain(|origin, _| virtual_origins.iter().any(|seen| seen == origin));
+        // 4.6b) 活动文本输入：基础树 + 浮层内容树合并为一次 sync（owner/焦点目标顺序 = 基础树在前、
+        //      内容在后）；内容输入的 origin/clip 是内容局部坐标，窗口坐标查询时按宿主矩形换算。
+        self.resolve_text_inputs(&laid, &mut overlay_builds)?;
+        // 4.7) 浮层内容内图像叶的 Stage 项：仅当宿主已定位（Opening/Open/Closing）时按宿主矩形 + 内边距
+        //      换算成窗口坐标并入本帧 image_items（解码/回调/绘制在适配层 ImageStage；绘制时按内容键集合
+        //      过滤，随浮层层序绘制）；裁剪已与内容内矩形相交。
+        let padding = self.theme.snapshot().get(tokens::SPACE_4).dp();
+        let mut overlay_stage_images: Vec<FrameImageItem<M>> = Vec::new();
+        for build in &overlay_builds {
+            if build.images.is_empty() {
+                continue;
+            }
+            let host_rect = self.overlays.host().info(&build.key).and_then(|info| {
+                matches!(
+                    info.state,
+                    OverlayState::Opening | OverlayState::Open | OverlayState::Closing
+                )
+                .then_some(info.position.rect)
+            });
+            let Some(host_rect) = host_rect else {
+                continue;
+            };
+            let shift = Point::new(host_rect.origin.x + padding, host_rect.origin.y + padding);
+            for image in &build.images {
+                overlay_stage_images.push(FrameImageItem {
+                    key: image.key.clone(),
+                    node: image.node.clone(),
+                    border_box: Rect::new(
+                        shift.x + image.rect.origin.x,
+                        shift.y + image.rect.origin.y,
+                        image.rect.size.width,
+                        image.rect.size.height,
+                    ),
+                    clip: image.clip.map(|clip| {
+                        Rect::new(
+                            shift.x + clip.origin.x,
+                            shift.y + clip.origin.y,
+                            clip.size.width,
+                            clip.size.height,
+                        )
+                    }),
+                });
+            }
+        }
+        self.image_items.extend(overlay_stage_images);
+        // 4.8) 浮层内容内 ScrollArea：宿主已定位（Opening/Open/Closing）时把局部滚动帧/挂载换算为窗口
+        //      坐标并入本帧滚动帧表（预序排在基础树之后 → 滚轮/指针链最内层优先）；宿主未定位时本帧不
+        //      挂载（打开后下一帧挂上）。滚动条绘制数据随内容场景在浮层层序里绘制。
+        let mut content_scroll_frames: Vec<ScrollAreaFrame> = Vec::new();
+        let mut content_scroll_mounts: Vec<ScrollMount<M>> = Vec::new();
+        for build in &mut overlay_builds {
+            if build.scroll_frames.is_empty() && build.scroll_mounts.is_empty() {
+                continue;
+            }
+            let host_rect = self.overlays.host().info(&build.key).and_then(|info| {
+                matches!(
+                    info.state,
+                    OverlayState::Opening | OverlayState::Open | OverlayState::Closing
+                )
+                .then_some(info.position.rect)
+            });
+            let Some(host_rect) = host_rect else {
+                build.scroll_frames.clear();
+                build.scroll_bars_local.clear();
+                build.scroll_mounts.clear();
+                continue;
+            };
+            let shift = Point::new(host_rect.origin.x + padding, host_rect.origin.y + padding);
+            for frame in std::mem::take(&mut build.scroll_frames) {
+                content_scroll_frames.push(shift_scroll_frame(&frame, shift));
+            }
+            content_scroll_mounts.extend(std::mem::take(&mut build.scroll_mounts));
+        }
+        if !content_scroll_frames.is_empty() {
+            self.scroll_frames.extend(content_scroll_frames);
+            self.scroll_mounts.extend(content_scroll_mounts);
+            self.scroll.sync_areas(&self.scroll_frames);
+        }
         // 5) 焦点/作用域同步、清理失效目标、语义记录（含浮层内容内目标/作用域）。
         let all_targets = self.mount.seen_targets.clone();
         let all_scopes = self.mount.seen_scopes.clone();
@@ -4358,7 +4646,8 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             .map(|build| (build.key.clone(), self.build_overlay_scene(build)))
             .collect();
         // 6.6) 低层图标：布局后取最终 border box/有效裁剪与 tone 颜色，生成绘制项与信息性图标语义记录。
-        let (icon_items, icon_semantic_records) = self.resolve_icons(&laid);
+        let (icon_items, mut icon_semantic_records) = self.resolve_icons(&laid);
+        icon_semantic_records.extend(icon_semantics);
         self.mount.icon_semantic_records = icon_semantic_records;
         // 7) 场景（状态层叠画、焦点环、图标项、文本项、命中映射、分隔条运行记录与滚动条绘制数据）。
         let scene = self.build_scene(
@@ -4392,11 +4681,13 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         viewport_dp: Size,
         text_leaf: Option<&TextLeafFactory>,
         base_text_count: usize,
-    ) -> Result<OverlayContentLayout, UiError> {
-        let mut builds: Vec<OverlayContentBuild> = Vec::new();
+        now: Duration,
+    ) -> Result<OverlayContentLayout<M>, UiError> {
+        let mut builds: Vec<OverlayContentBuild<M>> = Vec::new();
         let mut sizes: BTreeMap<OverlayKey, Size> = BTreeMap::new();
         let mut nested_anchors: BTreeMap<OverlayKey, (OverlayKey, Rect)> = BTreeMap::new();
         let mut nested_triggers: Vec<(OverlayKey, FocusId)> = Vec::new();
+        let mut icon_semantics: Vec<IconSemanticRecord> = Vec::new();
         let keys = match self.current.as_ref() {
             Some(current) => overlay_content_keys(current),
             None => Vec::new(),
@@ -4434,10 +4725,16 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             let scope_start = self.mount.seen_scopes.len();
             let adaptive_start = self.mount.adaptives.len();
             let image_start = self.mount.images.len();
+            let icon_start = self.mount.icons.len();
             let input_start = self.mount.input_sightings.len();
+            let scroll_start = self.mount.scroll_mounts.len();
+            let mut scroll_frames: Vec<ScrollAreaFrame> = Vec::new();
+            let mut scroll_bars_local: Vec<ScrollBarLayer> = Vec::new();
+            let mut scroll_mounts: Vec<ScrollMount<M>> = Vec::new();
             // 每个浮层内容树单独包装文本工厂：记录本树 Text 叶的换行上界（不留到下一棵浮层内容树）。
             let overlay_recorder = TextWrapRecorder::new(text_leaf.cloned());
             let overlay_factory = overlay_recorder.factory();
+
             let prefix = format!("overlay:{}", key.as_str());
             let scope_id = overlay_scope_id(&key);
             let (root_box, local_probes, nested_focus) = {
@@ -4547,7 +4844,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 resolved.push(record);
             }
             self.mount.adaptives.extend(resolved);
-            // 浮层内容内的交互目标只在父层声明打开或宿主条目处于 Opening/Open 时激活（未打开的浮层
+            // 浮层内容内的交互目标/输入只在父层声明打开或宿主条目处于 Opening/Open 时激活（未打开的浮层
             // 内容不进入焦点顺序/命中/状态层；Closing 或关闭后由 close_scope 归还焦点，不再交互）。
             let live = declared.get(&key).copied().unwrap_or(false)
                 || self.overlays.declaration_open(&key)
@@ -4555,6 +4852,146 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                     self.overlays.host().state(&key),
                     OverlayState::Opening | OverlayState::Open
                 );
+            // 内容内矩形（浮层表面内区）：内容内图像/图标/输入的裁剪先与它相交，避免越出表面内边距绘制。
+            let inner_bounds = Rect::new(0.0, 0.0, inner_size.width, inner_size.height);
+            // 内容内 ScrollArea：本轮 lowering 收集的滚动挂载点按内容 laid 树解析为局部滚动帧/滚动条
+            // （布局已由占位盒的 ScrollViewportLayout 完成：内容按偏移排布并裁到视口）；窗口坐标在布局帧
+            // 宿主已定位时换算并并入全局滚动帧（滚轮/滚动条/键盘/on_scroll 共用同一滚动运行时）。
+            let content_scroll_mounts: Vec<ScrollMount<M>> =
+                self.mount.scroll_mounts.drain(scroll_start..).collect();
+            if !content_scroll_mounts.is_empty() {
+                let (frames_local, bars_local) = resolve_scroll_frames(
+                    &content_scroll_mounts,
+                    &laid,
+                    &self.mount.adaptives,
+                    Some(&key),
+                    theme,
+                    &self.scroll_tokens,
+                    self.reduced_motion,
+                    now,
+                );
+                let resolved_mounts: Vec<ScrollMount<M>> = content_scroll_mounts
+                    .into_iter()
+                    .filter(|mount| {
+                        translate_path_in(&mount.box_path, &self.mount.adaptives, Some(&key))
+                            .and_then(|path| laid_node_at(&laid, &path).map(|_| ()))
+                            .is_some()
+                    })
+                    .collect();
+                scroll_frames = frames_local;
+                scroll_bars_local = bars_local;
+                scroll_mounts = resolved_mounts;
+            }
+            // 文本输入叶与图像叶不是文本项：在 drain 之前按本轮记录取下其 Box 路径集合，供 content_paths
+            // 剔除（过滤后内容文本路径与 live_texts / overlay_text_slots 下标对齐）。
+            let overlay_input_paths: BTreeSet<Vec<usize>> = self.mount.input_sightings
+                [input_start..]
+                .iter()
+                .map(|sighting| sighting.box_path.clone())
+                .collect();
+            let overlay_image_paths: BTreeSet<Vec<usize>> = self.mount.images[image_start..]
+                .iter()
+                .map(|record| record.box_path.clone())
+                .collect();
+            // 浮层内容里的图像叶：只收集本轮该内容 lowering 产生的记录，按内容 laid 树翻译（未选中方案
+            // 跳过）；裁剪 = 有效裁剪 ∩ 内容内矩形。
+            let raw_images: Vec<ImageLeafRecord<M>> =
+                self.mount.images.drain(image_start..).collect();
+            let mut images = Vec::new();
+            for record in raw_images {
+                let Some(laid_path) =
+                    translate_path_overlay(&record.box_path, &self.mount.adaptives, &key)
+                else {
+                    continue;
+                };
+                let Some(node) = laid_node_at(&laid, &laid_path) else {
+                    continue;
+                };
+                let clip = clip_rect(
+                    node.geometry.effective_clip.unwrap_or(inner_bounds),
+                    Some(inner_bounds),
+                );
+                images.push(OverlayContentImage {
+                    key: record.key,
+                    node: record.node,
+                    rect: node.geometry.border_box,
+                    clip: Some(clip),
+                });
+            }
+            // 浮层内容里的低层图标：解析为绘制项（内容局部坐标/裁剪；随 Pressable 状态闭包重求值后的 tone）
+            // 与信息性图标语义记录（键带 overlay 前缀、box/laid 路径相对内容 laid 树、rect 为内容局部坐标；
+            // 映射进语义树由 runtime-uia 侧完成）。
+            let raw_icons: Vec<IconRecord> = self.mount.icons.drain(icon_start..).collect();
+            let snapshot = self.theme.snapshot();
+            let mut icons = Vec::new();
+            for record in raw_icons {
+                let Some(laid_path) =
+                    translate_path_overlay(&record.box_path, &self.mount.adaptives, &key)
+                else {
+                    continue;
+                };
+                let Some(node) = laid_node_at(&laid, &laid_path) else {
+                    continue;
+                };
+                let rect = node.geometry.border_box;
+                if rect.size.width <= 0.0 || rect.size.height <= 0.0 {
+                    continue;
+                }
+                let clip = clip_rect(
+                    node.geometry.effective_clip.unwrap_or(inner_bounds),
+                    Some(inner_bounds),
+                );
+                icons.push(IconPaintItem {
+                    key: record.key.clone(),
+                    icon: record.icon,
+                    rect,
+                    color: crate::color::resolve(snapshot, record.tone.color_token()),
+                    clip: Some(clip),
+                });
+                if !record.decorative
+                    && let Some(name) = &record.name
+                {
+                    icon_semantics.push(IconSemanticRecord {
+                        key: record.key.clone(),
+                        role: Role::Image,
+                        name: name.clone(),
+                        attrs: record.attrs.clone(),
+                        box_path: record.box_path.clone(),
+                        laid_path: Some(laid_path),
+                        rect,
+                    });
+                }
+            }
+            // 浮层内容里的文本输入：只在浮层内容激活（live）时解析为活动记录（相对内容 laid 树的路径 +
+            // 内容局部内容区/裁剪）；owner/句柄同步、焦点目标与场景项由 resolve_text_inputs 统一处理。
+            let raw_inputs: Vec<InputSighting<M>> =
+                self.mount.input_sightings.drain(input_start..).collect();
+            let mut inputs = Vec::new();
+            if live {
+                for record in raw_inputs {
+                    let Some(laid_path) =
+                        translate_path_overlay(&record.box_path, &self.mount.adaptives, &key)
+                    else {
+                        continue;
+                    };
+                    let Some(node) = laid_node_at(&laid, &laid_path) else {
+                        continue;
+                    };
+                    let content = node.geometry.content_box;
+                    let clip = clip_rect(
+                        clip_rect(content, node.geometry.effective_clip),
+                        Some(inner_bounds),
+                    );
+                    inputs.push(OverlayInputRecord {
+                        record,
+                        laid_path,
+                        origin: content.origin,
+                        content_width: content.size.width,
+                        content,
+                        clip,
+                    });
+                }
+            }
             let new_targets: Vec<String> = self.mount.seen_targets[target_start..].to_vec();
             for target_key in &new_targets {
                 let Some(entry) = self.mount.targets.get(target_key) else {
@@ -4591,16 +5028,8 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             // 文本项：与 evaluate_live 同序切出本内容树的文本（内容路径先序 = 文本顺序）。
             let mut content_paths = Vec::new();
             collect_content_paths(&root_box, &mut Vec::new(), &mut content_paths);
-            // 文本输入叶与图像叶不是文本项：与基础树一样剔除，过滤后路径与文本记录槽/文本顺序对齐。
-            let overlay_input_paths: BTreeSet<Vec<usize>> = self.mount.input_sightings
-                [input_start..]
-                .iter()
-                .map(|sighting| sighting.box_path.clone())
-                .collect();
-            let overlay_image_paths: BTreeSet<Vec<usize>> = self.mount.images[image_start..]
-                .iter()
-                .map(|record| record.box_path.clone())
-                .collect();
+            // 文本输入叶与图像叶不是文本项：与基础树一样剔除（集合已在 drain 前取下），过滤后路径与
+            // 文本记录槽/文本顺序对齐。
             content_paths.retain(|path| {
                 !overlay_input_paths.contains(path) && !overlay_image_paths.contains(path)
             });
@@ -4632,6 +5061,121 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                     clip: node.geometry.effective_clip,
                 });
             }
+            // 内容几何读回（供 ViewGeometry.overlays 内容元素身份路径/几何）：元素树身份路径与
+            // runtime_semantics 的 origin 编码一致（浮层内容子项下标：Popup=1、Modal=0）；矩形为内容局部坐标。
+            let mut geometry: Vec<(String, Rect)> = Vec::new();
+            let element_path = overlay_element_path(&key);
+            let content_path = if element_path == "/" {
+                format!("/{}", content_index.get(&key).copied().unwrap_or(0))
+            } else {
+                format!(
+                    "{}/{}",
+                    element_path,
+                    content_index.get(&key).copied().unwrap_or(0)
+                )
+            };
+            let content_prefix = format!("overlay:{}", key.as_str());
+            let inner_element_path = |identity: &str| -> Option<String> {
+                let inner = identity.strip_prefix(&content_prefix)?;
+                if inner.is_empty() {
+                    None
+                } else if inner == "/" {
+                    Some(content_path.clone())
+                } else {
+                    Some(format!("{content_path}{inner}"))
+                }
+            };
+            let mut push_geometry = |path: String, rect: Rect| {
+                if rect.size.width > 0.0
+                    && rect.size.height > 0.0
+                    && !geometry.iter().any(|(existing, _)| existing == &path)
+                {
+                    geometry.push((path, rect));
+                }
+            };
+            push_geometry(content_path.clone(), laid.geometry.border_box);
+            for target_key in &new_targets {
+                let Some(entry) = self.mount.targets.get(target_key) else {
+                    continue;
+                };
+                if !entry.active || entry.kind != TargetKind::Pressable {
+                    continue;
+                }
+                let Some(inner) = inner_element_path(&entry.key) else {
+                    continue;
+                };
+                let Some(laid_path) = &entry.laid_path else {
+                    continue;
+                };
+                let Some(node) = laid_node_at(&laid, laid_path) else {
+                    continue;
+                };
+                push_geometry(inner, node.geometry.border_box);
+            }
+            for scope_key in &new_scopes {
+                let Some(scope) = self.mount.scopes.get(scope_key) else {
+                    continue;
+                };
+                if !scope.active {
+                    continue;
+                }
+                let Some(inner) = inner_element_path(&scope.key) else {
+                    continue;
+                };
+                let Some(path) =
+                    translate_path_overlay(&scope.box_path, &self.mount.adaptives, &key)
+                else {
+                    continue;
+                };
+                let Some(node) = laid_node_at(&laid, &path) else {
+                    continue;
+                };
+                push_geometry(inner, node.geometry.border_box);
+            }
+            for input in &inputs {
+                let Some(inner) = inner_element_path(&input.record.key) else {
+                    continue;
+                };
+                let Some(node) = laid_node_at(&laid, &input.laid_path) else {
+                    continue;
+                };
+                push_geometry(inner, node.geometry.border_box);
+            }
+            for icon in &icons {
+                let Some(inner) = inner_element_path(&icon.key) else {
+                    continue;
+                };
+                push_geometry(inner, icon.rect);
+            }
+            for image in &images {
+                let Some(inner) = inner_element_path(&image.key) else {
+                    continue;
+                };
+                push_geometry(inner, image.rect);
+            }
+            for (mount, frame) in scroll_mounts.iter().zip(scroll_frames.iter()) {
+                let Some(inner) = inner_element_path(&mount.key) else {
+                    continue;
+                };
+                push_geometry(inner, frame.geometry.viewport);
+            }
+            for (index, text_path) in content_paths.iter().enumerate() {
+                let Some(text_key) = self.live_text_keys.get(next_text + index) else {
+                    continue;
+                };
+                let Some(inner) = inner_element_path(text_key) else {
+                    continue;
+                };
+                let Some(laid_path) =
+                    translate_path_overlay(text_path, &self.mount.adaptives, &key)
+                else {
+                    continue;
+                };
+                let Some(node) = laid_node_at(&laid, &laid_path) else {
+                    continue;
+                };
+                push_geometry(inner, node.geometry.border_box);
+            }
             next_text += content_paths.len();
             // 命中映射只含本浮层内容树里活动的 Pressable 目标（状态层叠画/焦点环在 reconcile_layers
             // 之后由 build_overlay_scene 按最新状态层权重构建，避免一帧滞后）。
@@ -4647,6 +5191,13 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                     hit_targets.insert(laid_path.clone(), entry.pointer_id.clone());
                 }
             }
+            // 文本输入在命中映射里同样可命中（指针按下聚焦/定位光标；禁用时返回 disabled）。
+            for input in &inputs {
+                hit_targets.insert(
+                    input.laid_path.clone(),
+                    text_input_pointer_id(&input.record.key),
+                );
+            }
             builds.push(OverlayContentBuild {
                 key: key.clone(),
                 laid,
@@ -4654,6 +5205,13 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 text_items,
                 hit_targets,
                 inner_size,
+                images,
+                icons,
+                inputs,
+                geometry,
+                scroll_frames,
+                scroll_bars_local,
+                scroll_mounts,
             });
             sizes.insert(key, total);
         }
@@ -4662,19 +5220,28 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             builds,
             sizes,
             nested_anchors,
+            icon_semantics,
         })
     }
 
     /// 由布局中间结果构建单个浮层内容场景：按当前状态层权重生成状态层叠画、焦点环与命中映射
     /// （在 sync_focus/reconcile_layers 之后调用，内容内目标获得焦点时本帧即可绘制焦点环）。
-    fn build_overlay_scene(&self, build: OverlayContentBuild) -> OverlayContentScene {
+    #[allow(clippy::too_many_lines)] // 场景由状态层叠画/焦点环/文本输入/滚动条/空几何按固定顺序完整展开。
+    fn build_overlay_scene(&self, build: OverlayContentBuild<M>) -> OverlayContentScene {
         let OverlayContentBuild {
-            key: _key,
+            key,
             laid,
             targets,
             text_items,
             hit_targets,
             inner_size,
+            images,
+            icons,
+            inputs: _inputs,
+            geometry,
+            scroll_frames: _scroll_frames,
+            scroll_bars_local,
+            scroll_mounts: _scroll_mounts,
         } = build;
         let ctx = LayoutContext::new(&self.theme, inner_size);
         let snapshot = self.theme.snapshot();
@@ -4737,12 +5304,44 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 });
             }
         }
+        // 内容内文本输入场景项（局部坐标；适配层按浮层内矩形平移后排版文本/叠画光标选区）。
+        let mut text_inputs = Vec::new();
+        for place in &self.mount.text_input_places {
+            if place.tree.as_ref() != Some(&key) {
+                continue;
+            }
+            let Some(slot) = self.mount.text_inputs.slot(place.owner) else {
+                continue;
+            };
+            text_inputs.push(TextInputPlacement {
+                origin: place.origin,
+                content_width: place.content_width,
+                clip: place.clip,
+                role: slot.text_role,
+                tone: slot.tone,
+                multiline: slot.state.is_multiline(),
+                placeholder: slot.placeholder.clone(),
+                display: slot.state.display(),
+                committed_empty: slot.state.text().is_empty(),
+                focused: self.mount.text_inputs.is_focused(place.owner) && !place.disabled,
+                disabled: place.disabled,
+            });
+        }
         OverlayContentScene {
             laid,
             overlays,
             focus_ring,
             text_items,
             hit_targets,
+            icons,
+            image_keys: images.into_iter().map(|image| image.key).collect(),
+            text_inputs,
+            geometry,
+            scroll_bars: content_scroll_bars(
+                &self.theme,
+                self.overlays.host().info(&key),
+                &scroll_bars_local,
+            ),
             inner_size,
         }
     }
@@ -5361,9 +5960,24 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         }
         // 3.5) 布局内 Image 叶：alt/装饰性与最终布局几何（border box 按有效裁剪与视口裁掉）。
         for item in &self.image_items {
-            let box_path = self.virtual_box_path(&item.key);
-            let laid_path = translate_path(&box_path, &self.mount.adaptives);
-            let rect = semantic_visible_rect(item.border_box, item.clip, viewport);
+            // 浮层内容里的图像叶：键带 overlay 前缀、border box 是窗口坐标（按宿主位置换算）；
+            // 不按基础树 origin 映射几何（语义树侧按 overlay 前缀与键约定映射），这里只保留记录。
+            let overlay_image = item.key.starts_with("overlay:");
+            let box_path = if overlay_image {
+                Vec::new()
+            } else {
+                self.virtual_box_path(&item.key)
+            };
+            let laid_path = if overlay_image {
+                None
+            } else {
+                translate_path(&box_path, &self.mount.adaptives)
+            };
+            let rect = if overlay_image {
+                None
+            } else {
+                semantic_visible_rect(item.border_box, item.clip, viewport)
+            };
             records.push(SemanticRecord {
                 key: item.key.clone(),
                 kind: SemanticRecordKind::Image {
@@ -5399,13 +6013,19 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                         .map(|slot| slot.semantic_attrs.clone())
                 })
                 .unwrap_or_default();
-            let rect = laid_node_at(laid, &place.laid_path).and_then(|node| {
-                semantic_visible_rect(
-                    node.geometry.border_box,
-                    node.geometry.effective_clip,
-                    viewport,
-                )
-            });
+            // 浮层内容里的文本输入：laid_path 相对内容 laid 树，不能拿基础 laid 树查矩形；
+            // 保留带 overlay 前缀的记录与相对路径，几何（窗口坐标）由语义树侧按 overlay 前缀映射。
+            let rect = if place.tree.is_some() {
+                None
+            } else {
+                laid_node_at(laid, &place.laid_path).and_then(|node| {
+                    semantic_visible_rect(
+                        node.geometry.border_box,
+                        node.geometry.effective_clip,
+                        viewport,
+                    )
+                })
+            };
             records.push(SemanticRecord {
                 key: place.key.clone(),
                 kind: SemanticRecordKind::TextInput(semantics),
@@ -5484,6 +6104,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             }
             let color = crate::color::resolve(snapshot, record.tone.color_token());
             items.push(IconPaintItem {
+                key: record.key.clone(),
                 icon: record.icon,
                 rect,
                 color,
@@ -5638,6 +6259,10 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         // 文本输入：命中目标（laid 路径 → 指针目标）与场景项（显示文本快照、内容几何、裁剪、焦点/只读/禁用）。
         let mut text_inputs = Vec::new();
         for place in &self.mount.text_input_places {
+            // 浮层内容里的文本输入在各自内容场景里（OverlayContentScene::text_inputs）；基础场景只含基础树。
+            if place.tree.is_some() {
+                continue;
+            }
             hit_targets.insert(place.laid_path.clone(), place.pointer_id.clone());
             let Some(slot) = self.mount.text_inputs.slot(place.owner) else {
                 continue;
@@ -5714,6 +6339,21 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 let Some(pointer_id) = content.hit_targets.get(&path[..len]) else {
                     continue;
                 };
+                // 浮层内容里的文本输入：按下聚焦并定位光标（只读允许选择/复制；禁用按未命中处理）。
+                if let Some(place) = self.text_input_place_by_pointer(pointer_id) {
+                    let target = pointer_id.clone();
+                    if place.disabled {
+                        return Some(PointerHit::disabled(target));
+                    }
+                    return Some(PointerHit {
+                        target,
+                        accepts_pointer: true,
+                        focusable: true,
+                        style: PointerStyle::TextInput,
+                        draggable: false,
+                        activation: false,
+                    });
+                }
                 let Some(entry) = self
                     .mount
                     .targets
@@ -6419,7 +7059,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                         }
                         // 文本输入按下：定位光标/Shift 扩展/确认组字，并记录拖动选区。
                         if let Some(place) = self.text_input_place_by_pointer(&target).cloned() {
-                            let point = Self::text_input_point(&place, position);
+                            let point = self.text_input_point(&place, position);
                             let shift = self.pointer_shift;
                             let owner = place.owner;
                             let outcome = self.run_text_input(
@@ -6513,7 +7153,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             && let Some(owner) = self.mount.text_input_drag
             && let Some(place) = self.text_input_place(owner).cloned()
         {
-            let point = Self::text_input_point(&place, position);
+            let point = self.text_input_point(&place, position);
             let outcome =
                 self.run_text_input(owner, now, reborrow_env(&mut env), |runtime, host| {
                     runtime.pointer_move(owner, point, host)
@@ -6566,6 +7206,16 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         press_sequence: u64,
         now: Duration,
     ) -> OverlayPointerDown {
+        // Toast 按钮的按下视觉：按下命中按钮时记录 pressed（松开/离开/失焦清除）；命中的按钮同时作为悬停。
+        let hit = self.overlays.toast_hit(point);
+        self.toast_hover = match hit {
+            Some(button @ (ToastHit::Action(_) | ToastHit::Close(_))) => Some(button),
+            _ => None,
+        };
+        self.toast_pressed = match hit {
+            Some(button @ (ToastHit::Action(_) | ToastHit::Close(_))) => Some(button),
+            _ => None,
+        };
         let route = {
             let (wiring, focus) = (&mut self.overlays, &mut self.focus);
             wiring.outside_press(point, press_sequence, focus, now)
@@ -6605,6 +7255,17 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         point: Option<Point>,
         now: Duration,
     ) -> bool {
+        // 指针移动先把 Toast 按钮悬停状态结清到事件时刻，再交接线（表面悬停计时/锚点切换）。
+        let hover = point.and_then(|point| self.overlays.toast_hit(point));
+        let button_hover = match hover {
+            Some(button @ (ToastHit::Action(_) | ToastHit::Close(_))) => Some(button),
+            _ => None,
+        };
+        let hover_changed = self.toast_hover != button_hover;
+        self.toast_hover = button_hover;
+        if hover.is_none() {
+            self.toast_pressed = None;
+        }
         let (changed, messages) = {
             let (wiring, focus) = (&mut self.overlays, &mut self.focus);
             wiring.pointer_hover_at(now, point, focus)
@@ -6612,13 +7273,20 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         for message in messages {
             self.sender.send(message);
         }
-        changed
+        changed || hover_changed
+    }
+
+    /// 指针释放：清除 Toast 按钮的 pressed 视觉（按键激活在按下时已发生；释放只影响状态层）。返回是否重绘。
+    pub(crate) fn handle_overlay_pointer_up(&mut self) -> bool {
+        self.toast_pressed.take().is_some()
     }
 
     /// 窗口失焦：清指针 hover/pressed/capture（`PointerModel::WindowBlur`）并返回是否请求帧。
     pub(crate) fn handle_window_blur(&mut self) -> bool {
         self.window_blurred = true;
         self.key_pressed = None;
+        let toast_changed =
+            self.toast_hover.take().is_some() || self.toast_pressed.take().is_some();
         self.mount.split_drag = None;
         self.mount.last_divider_press = None;
         // 滚动接线：清悬停状态并结束滚动条拖动（窗口内离开轨道/窗口失焦都释放捕获）。
@@ -6629,7 +7297,8 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         }
         let outcome = self.pointer.handle(PointerEvent::WindowBlur);
         let layer_changed = self.reconcile_layers();
-        let changed = !outcome.events.is_empty() || layer_changed || scroll_changed;
+        let changed =
+            !outcome.events.is_empty() || layer_changed || scroll_changed || toast_changed;
         if changed {
             self.mark_semantics_dirty();
         }
@@ -6641,9 +7310,12 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     pub(crate) fn handle_pointer_leave(&mut self) -> bool {
         let now = self.clock.now();
         let scroll_changed = self.scroll_blur(now);
+        let toast_changed =
+            self.toast_hover.take().is_some() || self.toast_pressed.take().is_some();
         let outcome = self.pointer.handle(PointerEvent::Leave);
         let layer_changed = self.reconcile_layers();
-        let changed = !outcome.events.is_empty() || layer_changed || scroll_changed;
+        let changed =
+            !outcome.events.is_empty() || layer_changed || scroll_changed || toast_changed;
         if changed {
             self.mark_semantics_dirty();
         }
@@ -7192,11 +7864,80 @@ fn scroll_focus_id(handle: usize) -> FocusId {
 /// `effective_clip`（祖先裁剪 ∩ 自身 clip，缺省取视口）；几何由 `geometry_for_state` 从共享句柄与视口
 /// 矩形算出（视口/内容已由占位盒 `ScrollViewportLayout` 在排布时写回），presence 按注入时钟/主题 token/
 /// 减少动态效果计算。
+/// 把内容局部坐标的滚动几何平移为窗口坐标（宿主浮层矩形 + 表面内边距）。
+fn shift_scroll_rect(rect: Rect, shift: Point) -> Rect {
+    Rect::new(
+        rect.origin.x + shift.x,
+        rect.origin.y + shift.y,
+        rect.size.width,
+        rect.size.height,
+    )
+}
+
+/// 平移滚动几何（视口/边框/滚动条轨道与 thumb；内容尺寸与偏移不变）。
+fn shift_scroll_geometry(geometry: &ScrollGeometry, shift: Point) -> ScrollGeometry {
+    let shift_bar = |bar: Option<ScrollBarGeometry>| {
+        bar.map(|bar| ScrollBarGeometry {
+            track: shift_scroll_rect(bar.track, shift),
+            thumb: shift_scroll_rect(bar.thumb, shift),
+            ..bar
+        })
+    };
+    ScrollGeometry {
+        border_box: shift_scroll_rect(geometry.border_box, shift),
+        viewport: shift_scroll_rect(geometry.viewport, shift),
+        vertical_bar: shift_bar(geometry.vertical_bar),
+        horizontal_bar: shift_bar(geometry.horizontal_bar),
+        ..geometry.clone()
+    }
+}
+
+/// 平移一个内容内 ScrollArea 帧到窗口坐标（有效可见区域 = 与内容内矩形相交后的本地可见区域平移）。
+fn shift_scroll_frame(frame: &ScrollAreaFrame, shift: Point) -> ScrollAreaFrame {
+    ScrollAreaFrame::new(
+        frame.state.clone(),
+        shift_scroll_geometry(&frame.geometry, shift),
+        frame.visibility,
+    )
+    .with_visible_rect(shift_scroll_rect(frame.visible_rect, shift))
+    .with_box_path(frame.box_path.clone())
+    .with_overlay(frame.overlay)
+}
+
+/// 内容内滚动条层：宿主已定位（Opening/Open/Closing）时平移到窗口坐标；否则本帧不绘制。
+fn content_scroll_bars(
+    theme: &Theme,
+    host: Option<OverlayInfo>,
+    bars: &[ScrollBarLayer],
+) -> Vec<ScrollBarLayer> {
+    let Some(rect) = host
+        .filter(|info| {
+            matches!(
+                info.state,
+                OverlayState::Opening | OverlayState::Open | OverlayState::Closing
+            )
+        })
+        .map(|info| info.position.rect)
+    else {
+        return Vec::new();
+    };
+    let padding = theme.snapshot().get(tokens::SPACE_4).dp();
+    let shift = Point::new(rect.origin.x + padding, rect.origin.y + padding);
+    bars.iter()
+        .map(|bar| ScrollBarLayer {
+            clip_rect: shift_scroll_rect(bar.clip_rect, shift),
+            geometry: shift_scroll_geometry(&bar.geometry, shift),
+            presence: bar.presence,
+        })
+        .collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn resolve_scroll_frames<M: Clone + 'static>(
     mounts: &[ScrollMount<M>],
     laid: &LaidOutBox,
     adaptives: &[AdaptiveRecord],
+    tree: Option<&OverlayKey>,
     theme: &Theme,
     tokens: &TransitionTokens,
     reduced_motion: ReducedMotion,
@@ -7206,7 +7947,7 @@ fn resolve_scroll_frames<M: Clone + 'static>(
     let mut frames = Vec::with_capacity(mounts.len());
     let mut bars = Vec::with_capacity(mounts.len());
     for mount in mounts {
-        let Some(laid_path) = translate_path(&mount.box_path, adaptives) else {
+        let Some(laid_path) = translate_path_in(&mount.box_path, adaptives, tree) else {
             continue;
         };
         let Some(node) = laid_node_at(laid, &laid_path) else {
@@ -7217,7 +7958,8 @@ fn resolve_scroll_frames<M: Clone + 'static>(
         let geometry = geometry_for_state(&mount.state, viewport_rect, &overlay);
         let frame = ScrollAreaFrame::new(mount.state.clone(), geometry.clone(), mount.scrollbar)
             .with_visible_rect(clip_rect)
-            .with_box_path(mount.box_path.clone());
+            .with_box_path(mount.box_path.clone())
+            .with_overlay(tree.is_some());
         let presence = frame.presence(now, tokens, reduced_motion);
         frames.push(frame);
         bars.push(ScrollBarLayer {
@@ -10919,5 +11661,350 @@ mod tests {
             paths.iter().any(|path| path == "/0/7"),
             "末项几何存在：{paths:?}"
         );
+    }
+
+    /// 浮层内容收尾 CPU 测试：内容内 TextInput / IconGlyph / ImageView / ScrollArea 经同一 RuntimeHook 解析；
+    /// 宿主定位后图像 Stage 项与滚动帧换算成窗口坐标、滚动条进入内容场景；焦点提示按 lowering 顺序取首个
+    /// 可聚焦项（内容文本输入）；内容文本输入可点击命中/键入并产生 on_change 消息；内容几何读回与带
+    /// overlay 前缀的语义记录（图标 laid 路径、文本输入/图像记录不按基础树误配几何）齐备。
+    #[test]
+    #[allow(clippy::too_many_lines)] // 内容媒体/输入/滚动/几何/语义在同一打开场景里顺序断言。
+    fn overlay_content_cpu_resolves_media_input_scroll_geometry_and_semantics() {
+        use crate::icons::{IconGlyph, IconSize};
+        use crate::image::ImageView;
+        use crate::layout::VStack;
+        use crate::overlays::{Modal, OpenTrigger};
+        use crate::scroll::{ScrollArea, ScrollAxis, ScrollState};
+        use crate::typography::TextTone;
+
+        #[derive(Clone)]
+        struct App {
+            input: TextInputState,
+            scroll: ScrollState,
+            log: Vec<&'static str>,
+        }
+        fn view(app: &App) -> Element<&'static str> {
+            let input: Element<&'static str> = TextInput::new(app.input.clone())
+                .placeholder("输入")
+                .on_change("change")
+                .on_submit("submit")
+                .on_focus("focus")
+                .on_blur("blur")
+                .into();
+            let icon: Element<&'static str> = Element::from(
+                IconGlyph::new(Icon::Info)
+                    .size(IconSize::Md)
+                    .tone(TextTone::Primary)
+                    .accessible_name("提示"),
+            );
+            let image: Element<&'static str> = Element::from(
+                ImageView::new(
+                    image_source_for_tests("overlay-cpu-20", 8, 8, Some((20.0, 20.0))),
+                    "示例图",
+                )
+                .width(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_6))
+                .height(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_6)),
+            );
+            let scroll_content = VStack::<&'static str>::new()
+                .child(
+                    GelvBox::new()
+                        .width(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_10))
+                        .height(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_8)),
+                )
+                .child(
+                    GelvBox::new()
+                        .width(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_10))
+                        .height(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_8)),
+                );
+            let scroll: Element<&'static str> = ScrollArea::new(app.scroll.clone())
+                .axis(ScrollAxis::Vertical)
+                .width(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_10))
+                .height(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_8))
+                .child(scroll_content)
+                .into();
+            let content = VStack::<&'static str>::new()
+                .child(input)
+                .child(icon)
+                .child(image)
+                .child(scroll);
+            let modal = Modal::<&'static str>::new("标题", content)
+                .open(true)
+                .dismiss_on_escape(true)
+                .dismiss_on_outside_press(false)
+                .on_open_change(|_| "open")
+                .on_dismiss(|_| "dismiss");
+            Element::from(
+                crate::layout::Frame::<&'static str>::column()
+                    .width(crate::box_model::SizeRule::fill(
+                        crate::box_model::FillWeight::ONE,
+                    ))
+                    .height(crate::box_model::SizeRule::fill(
+                        crate::box_model::FillWeight::ONE,
+                    ))
+                    .background(crate::tokens::BG_CANVAS)
+                    .child(modal),
+            )
+        }
+        fn update(app: &mut App, message: &'static str, _sender: &MessageSender<&'static str>) {
+            app.log.push(message);
+        }
+        let scroll = ScrollState::new();
+        let scroll_id = scroll.handle_id();
+        let app = App {
+            input: TextInputState::single_line(),
+            scroll: scroll.clone(),
+            log: Vec::new(),
+        };
+        let sender = MessageSender::new();
+        let initial = view(&app);
+        initial.validate().expect("初始视图合法");
+        check_mountable(&initial).expect("根可挂载");
+        let parts = ViewHostParts {
+            theme: test_theme(),
+            state: app,
+            view: Box::new(view),
+            update: Box::new(update),
+            app_scale: 1.0,
+            reduced_motion: ReducedMotion::Full,
+            clock: Arc::new(SystemClock::new()),
+            initial,
+            sender,
+        };
+        let mut core = RuntimeCore::new(parts);
+        let mut io = InputIo::new();
+        let now = Duration::ZERO;
+        let viewport = GeometrySize::new(400.0, 300.0);
+        let drive = |core: &mut RuntimeCore<App, &'static str>, io: &mut InputIo| {
+            for _ in 0..MAX_MOUNT_PASSES {
+                core.evaluate_live(now);
+                let theme = core.theme.clone();
+                let factory = io.factory(&theme);
+                let mut env = io.env();
+                let needs = core
+                    .layout_frame_with(viewport, Some(&factory), now, Some(&mut env))
+                    .expect("布局帧成功");
+                if !needs {
+                    break;
+                }
+            }
+        };
+        drive(&mut core, &mut io);
+        // 打开 Modal（与适配层同一顺序：声明同步 → 打开请求测量/定位/焦点提示/complete_open → 对账）。
+        let declarations = {
+            let current = core.current().expect("当前根");
+            crate::overlays_wiring::collect_overlay_declarations(current)
+        };
+        let anchors = core.overlay_anchors.clone();
+        let messages = {
+            let (wiring, focus) = (&mut core.overlays, &mut core.focus);
+            wiring.sync_declarations(declarations, &anchors, focus)
+        };
+        for message in messages {
+            core.sender.send(message);
+        }
+        let open_requests = core.overlays.open_requests();
+        assert_eq!(open_requests.len(), 1, "未打开的 Modal 发出打开请求");
+        let key = open_requests[0].clone();
+        let size = core
+            .frame()
+            .and_then(|frame| frame.overlay_content_sizes.get(&key).copied())
+            .expect("内容尺寸已测");
+        let position = core
+            .overlays
+            .position_for(&key, size, viewport)
+            .expect("Modal 安全区居中可定位");
+        let hint = core.overlay_focus_hint(&key);
+        assert!(
+            hint.initial.is_some(),
+            "内容首个可聚焦项（文本输入）作为初始焦点"
+        );
+        core.overlays.set_focus_hint(&key, hint);
+        {
+            let (wiring, focus) = (&mut core.overlays, &mut core.focus);
+            assert!(wiring.complete_open(&key, position, OpenTrigger::Programmatic, focus, now));
+        }
+        core.reconcile_after_overlay();
+        drive(&mut core, &mut io);
+
+        let host_rect = core
+            .overlays
+            .host()
+            .info(&key)
+            .expect("Modal 条目已登记")
+            .position
+            .rect;
+        let padding = core.theme.snapshot().get(tokens::SPACE_4).dp();
+        let scene = core.frame().expect("场景");
+        let content = scene.overlay_contents.get(&key).expect("内容场景已构建");
+        assert_eq!(content.text_inputs.len(), 1, "内容文本输入场景项");
+        assert_eq!(content.icons.len(), 1, "内容图标绘制项已解析");
+        assert_eq!(content.image_keys.len(), 1, "内容图像键已收集");
+        assert_eq!(
+            content.scroll_bars.len(),
+            1,
+            "内容滚动条层（宿主定位后平移）"
+        );
+        assert!(
+            content.scroll_bars[0].geometry.viewport.origin.x > host_rect.origin.x,
+            "滚动条几何按宿主矩形 + 表面内边距换算为窗口坐标"
+        );
+        let icon_key = format!("overlay:{}/1", key.as_str());
+        assert_eq!(content.icons[0].key, icon_key, "内容图标键带 overlay 前缀");
+        assert_eq!(
+            content.icons[0].color,
+            crate::color::resolve(core.theme.snapshot(), tokens::TEXT_PRIMARY),
+            "图标 tone 与文字同口径解析"
+        );
+        let content_root_path = "/0/0";
+        let icon_path = "/0/0/1";
+        assert!(
+            content
+                .geometry
+                .iter()
+                .any(|(path, _)| path == content_root_path),
+            "内容根几何读回：{:?}",
+            content.geometry
+        );
+        assert!(
+            content.geometry.iter().any(|(path, _)| path == icon_path),
+            "内容内图标元素身份路径几何：{:?}",
+            content.geometry
+        );
+        assert!(
+            content
+                .hit_targets
+                .values()
+                .any(|id| format!("{id:?}").contains("input-pointer:overlay:")),
+            "内容命中映射包含文本输入指针目标"
+        );
+        // 初始焦点 = 内容里 lowering 顺序最靠前的可聚焦项（文本输入先于 Pressable）。
+        let place = core
+            .mount
+            .text_input_places
+            .iter()
+            .find(|place| place.tree.as_ref() == Some(&key))
+            .cloned()
+            .expect("内容文本输入已成为活动挂载");
+        assert_eq!(place.key, format!("overlay:{}/0", key.as_str()));
+        assert_eq!(
+            core.focus_model().focused(),
+            Some(&place.focus_id),
+            "Modal 打开后初始焦点进入内容文本输入"
+        );
+        assert!(
+            core.frame().expect("场景").text_inputs.is_empty(),
+            "基础场景不含内容输入"
+        );
+        // 内容文本输入的窗口几何 = 宿主矩形 + 表面内边距 + 内容局部原点。
+        let local = content.text_inputs[0].origin;
+        let window_origin = Point::new(
+            host_rect.origin.x + padding + local.x,
+            host_rect.origin.y + padding + local.y,
+        );
+        let focused_input = core.focused_text_input().expect("聚焦输入快照");
+        assert!((focused_input.origin.x - window_origin.x).abs() < 0.001);
+        assert!((focused_input.origin.y - window_origin.y).abs() < 0.001);
+        // 点击内容文本输入 → 命中 TextInput；键入字符 → on_change 消息 → update 记录。
+        let click_at = Point::new(window_origin.x + 6.0, window_origin.y + 10.0);
+        let down_hit = core.pointer_hit_at(click_at).expect("内容文本输入命中");
+        assert_eq!(down_hit.style, PointerStyle::TextInput);
+        let mut env = io.env();
+        let _ = core.handle_pointer_with(
+            PointerEvent::Down {
+                position: click_at,
+                button: PointerButton::Primary,
+                hit: Some(down_hit),
+            },
+            now,
+            Some(&mut env),
+        );
+        let up_hit = core.pointer_hit_at(click_at);
+        let mut env = io.env();
+        let _ = core.handle_pointer_with(
+            PointerEvent::Up {
+                position: click_at,
+                button: PointerButton::Primary,
+                hit: up_hit,
+            },
+            now,
+            Some(&mut env),
+        );
+        drive(&mut core, &mut io);
+        {
+            let mut env = io.env();
+            let _ = core.handle_key_with(KeyEvent::press(Key::Character('a')), now, Some(&mut env));
+        }
+        let _ = core.step(now).expect("消息批处理成功");
+        drive(&mut core, &mut io);
+        assert_eq!(core.state().expect("状态").input.text(), "a");
+        assert!(
+            core.state().expect("状态").log.contains(&"change"),
+            "on_change 消息入队并由 update 记录：{:?}",
+            core.state().expect("状态").log
+        );
+        // 内容内图像叶已换成窗口坐标的 Stage 项（宿主定位后）。
+        let stage_image = core
+            .image_items()
+            .iter()
+            .find(|item| item.key.starts_with("overlay:"))
+            .expect("内容图像 Stage 项");
+        assert_eq!(stage_image.key, format!("overlay:{}/2", key.as_str()));
+        assert!(
+            stage_image.border_box.origin.x >= host_rect.origin.x + padding,
+            "内容图像盒按宿主矩形 + 内边距换算为窗口坐标"
+        );
+        // 内容滚动帧并入全局滚动帧（排在基础树之后），滚轮在该区域滚动。
+        let frame = core
+            .scroll_frames
+            .iter()
+            .find(|frame| frame.state.handle_id() == scroll_id)
+            .expect("内容滚动帧");
+        let wheel_point = Point::new(
+            frame.visible_rect.origin.x + frame.visible_rect.size.width / 2.0,
+            frame.visible_rect.origin.y + frame.visible_rect.size.height / 2.0,
+        );
+        assert!(
+            core.scroll_wheel(wheel_point, Point::new(0.0, 40.0), 1.0, now),
+            "内容滚动区域消费滚轮"
+        );
+        assert!(
+            scroll.offset().y > 0.0,
+            "内容滚动偏移更新：{:?}",
+            scroll.offset()
+        );
+        // 语义记录：内容文本输入/图像带 overlay 前缀且不按基础树误配几何；内容图标记录带相对 laid 路径。
+        let records = core.semantic_records();
+        let input_record = records
+            .iter()
+            .find(|record| {
+                matches!(record.kind, SemanticRecordKind::TextInput(_))
+                    && record.key.starts_with("overlay:")
+            })
+            .expect("内容文本输入语义记录");
+        assert!(
+            input_record.rect.is_none(),
+            "内容文本输入几何由语义树侧映射"
+        );
+        assert_eq!(input_record.key, format!("overlay:{}/0", key.as_str()));
+        let image_record = records
+            .iter()
+            .find(|record| {
+                matches!(record.kind, SemanticRecordKind::Image { .. })
+                    && record.key.starts_with("overlay:")
+            })
+            .expect("内容图像语义记录");
+        assert!(image_record.rect.is_none());
+        let icon_records = core.icon_semantic_records();
+        let icon_record = icon_records
+            .iter()
+            .find(|record| record.key.starts_with("overlay:"))
+            .expect("内容信息性图标语义记录");
+        assert_eq!(icon_record.key, icon_key);
+        assert_eq!(icon_record.name, "提示");
+        assert!(
+            icon_record.laid_path.is_some(),
+            "记录布局后的相对 laid 路径"
+        );
+        assert!(icon_record.rect.size.width > 0.0);
     }
 }
