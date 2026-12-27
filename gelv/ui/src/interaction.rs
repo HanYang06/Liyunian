@@ -662,7 +662,7 @@ impl<M: Clone + 'static> PressableNode<M> {
     }
 
     /// 语义角色；未设角色时为 None（不产生语义节点）。
-    fn role(&self) -> Option<Role> {
+    pub(crate) fn role(&self) -> Option<Role> {
         self.role
     }
 
@@ -745,7 +745,10 @@ impl<M: Clone + 'static> PressableNode<M> {
     }
 
     /// 语义描述（供运行时/`m4-uia` 建 `semantics::Node` 与分发动作）；`transient` 只影响状态字段。
-    fn semantics(&self, transient: &state_layer::InteractionState) -> InteractiveSemantics {
+    pub(crate) fn semantics(
+        &self,
+        transient: &state_layer::InteractionState,
+    ) -> InteractiveSemantics {
         let state = self.target_state(transient);
         InteractiveSemantics {
             role: self.role,
@@ -1079,7 +1082,7 @@ impl<M: Clone + 'static> FocusScopeNode<M> {
 
     /// 组语义描述（只读）：`modal = trap`、`live` 来自语义附着；动作按 `Role::allows` 推导：
     /// `Focus`（RadioGroup/List/TabList/Menu/ListBox）与 `Dismiss`（Dialog/Menu/ListBox），按 `Action::ALL` 顺序。
-    fn semantics(&self) -> ScopeSemantics {
+    pub(crate) fn semantics(&self) -> ScopeSemantics {
         ScopeSemantics {
             role: self.role,
             name: self.name.clone(),
