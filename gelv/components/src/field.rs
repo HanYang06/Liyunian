@@ -17,6 +17,17 @@ use gelv_ui::{
 
 use crate::ControlSize;
 
+/// 字段标签点击的焦点去向：不委托、交给绑定文本输入，或交给同一容器内之后的下一个启用可聚焦控件
+/// （Select 触发控件）。标签包装成无角色 `Pressable`（`focusable(false)`：不进 Tab 顺序与语义节点）。
+pub(crate) enum LabelFocus {
+    /// 标签不委托焦点（RadioGroup 等）。
+    None,
+    /// 点击标签把焦点交给绑定的文本输入句柄（TextField/TextArea）。
+    TextInput(TextInputState),
+    /// 点击标签把焦点移到同一容器内之后的下一个启用可聚焦目标（Select 触发控件；不打开列表）。
+    NextControl,
+}
+
 /// 字段纵向各段间距（label→control、control→message 均为 `space.2`）。
 pub(crate) const FIELD_GAP: Token<Length> = tokens::SPACE_2;
 /// 消息区错误图标与错误文本的间距（`space.1`）。
@@ -105,19 +116,25 @@ pub(crate) fn label_row<M: Clone + 'static>(
     label: &str,
     required: bool,
     disabled: bool,
-    focus: Option<TextInputState>,
+    focus: LabelFocus,
 ) -> Element<M> {
     let label = label.to_owned();
     match focus {
         // 标签点击只聚焦控件：无角色的 Pressable（不进入 Tab 顺序、不产生语义节点与消息），
         // 按下释放激活时按文本输入句柄把焦点交给控件；hover/按下不改变标签外观。
-        Some(state) => {
+        LabelFocus::TextInput(state) => {
             Pressable::<M>::new(move |_state| label_row_inner(label.clone(), required, disabled))
                 .focusable(false)
                 .focus_text_input(state)
                 .into()
         }
-        None => label_row_inner(label, required, disabled),
+        LabelFocus::NextControl => {
+            Pressable::<M>::new(move |_state| label_row_inner(label.clone(), required, disabled))
+                .focusable(false)
+                .focus_next(true)
+                .into()
+        }
+        LabelFocus::None => label_row_inner(label, required, disabled),
     }
 }
 
@@ -177,7 +194,7 @@ pub(crate) fn message_region<M: Clone + 'static>(props: &FieldProps) -> Element<
 pub(crate) fn field_root<M: Clone + 'static>(
     props: &FieldProps,
     control: Element<M>,
-    label_focus: Option<TextInputState>,
+    label_focus: LabelFocus,
 ) -> Element<M> {
     let mut stack = VStack::<M>::new()
         .gap(FIELD_GAP)

@@ -35,9 +35,10 @@ use crate::contract::{LayoutContext, TextSceneItem};
 use crate::element::Element;
 use crate::error::UiError;
 use crate::focus::{
-    FocusCause, FocusId, FocusModel, FocusRole, FocusTarget, ImeDisposition, Key, KeyCommand,
-    KeyDispatcher, KeyEnvironment, KeyEvent, KeyPhase, PointerEvent, PointerEventOut, PointerHit,
-    PointerModel, PointerStyle, PointerTargetId, RovingFocus, ScopeId,
+    ExpandStep, FocusCause, FocusId, FocusModel, FocusRole, FocusTarget, ImeDisposition, Key,
+    KeyCommand, KeyDispatcher, KeyEnvironment, KeyEvent, KeyPhase, PointerEvent, PointerEventOut,
+    PointerHit, PointerModel, PointerStyle, PointerTargetId, RovingFocus, ScopeId,
+    TYPEAHEAD_WINDOW, TypeaheadBuffer,
 };
 use crate::geometry::{Point, Rect, Size};
 use crate::icons::Icon;
@@ -590,6 +591,7 @@ struct ScopeEntry {
     parent: Option<ScopeId>,
     roving: Option<RovingFocus>,
     trap: bool,
+    focus_ring: Option<Token<Length>>,
     role: Option<Role>,
     name: Option<String>,
     description: Option<String>,
@@ -886,6 +888,8 @@ struct OverlayContentLayout<M: Clone + 'static> {
     sizes: BTreeMap<OverlayKey, Size>,
     nested_anchors: BTreeMap<OverlayKey, (OverlayKey, Rect)>,
     icon_semantics: Vec<IconSemanticRecord>,
+    /// 浮层内容里的虚拟列表布局后是否需要再跑一轮「求值 → 布局」（视口/高度/待修正请求变化）。
+    virtual_reeval: bool,
 }
 
 /// 浮层内容布局中间结果（目标已解析；状态层/焦点环在 reconcile_layers 之后按最新权重构建）。
@@ -1216,6 +1220,31 @@ fn pressable_focus_id(key: &str) -> FocusId {
 /// `Pressable` 的稳定指针目标 ID。
 fn pressable_pointer_id(key: &str) -> PointerTargetId {
     PointerTargetId::new(format!("pointer:{key}"))
+}
+
+/// 指针聚焦目标的来源：`Role::ListBox` 作用域内的活动项成员用 `Keyboard` 来源（焦点可见与容器焦点环/
+/// 活动轮廓保持，指针悬停与按下不吞掉列表高亮）；其余目标照常 `Pointer`（不显示焦点环）。
+fn pointer_focus_cause<M: Clone + 'static>(
+    mount: &MountState<M>,
+    focus_id: &FocusId,
+) -> FocusCause {
+    let in_listbox = mount
+        .targets
+        .values()
+        .filter(|entry| entry.active && &entry.focus_id == focus_id)
+        .any(|entry| {
+            entry.scope.as_ref().is_some_and(|scope_id| {
+                mount
+                    .scopes
+                    .values()
+                    .any(|scope| &scope.id == scope_id && scope.role == Some(Role::ListBox))
+            })
+        });
+    if in_listbox {
+        FocusCause::Keyboard
+    } else {
+        FocusCause::Pointer
+    }
 }
 
 /// `FocusScope` 的稳定作用域 ID。
@@ -2016,6 +2045,7 @@ impl<M: Clone + 'static> LowerHook<M> for RuntimeHook<'_, M> {
                         parent: None,
                         roving: None,
                         trap: false,
+                        focus_ring: None,
                         role: None,
                         name: None,
                         description: None,
@@ -2030,6 +2060,7 @@ impl<M: Clone + 'static> LowerHook<M> for RuntimeHook<'_, M> {
                 entry.parent = parent;
                 entry.roving = scope.roving();
                 entry.trap = scope.is_trap();
+                entry.focus_ring = scope.focus_ring();
                 entry.role = scope.role();
                 entry.name = scope.name().map(str::to_owned);
                 entry.description = scope.description().map(str::to_owned);
@@ -2115,12 +2146,9 @@ impl<M: Clone + 'static> LowerHook<M> for RuntimeHook<'_, M> {
             // （`evaluate_live` 已求值并缓存在节点上；缓存为空且逻辑项非空时才在此求值一次，避免同帧重复
             // 调用 `item` 闭包）。子项占用占位盒 laid 子项下标 `position`（按实现升序）、身份路径追加稳定段
             // `ItemId(id)`（`/@<id>`）；布局时由占位盒的 `VirtualListLayout` 按前缀偏移定位并平移裁剪。
-            if self.overlay_key.is_some() {
-                return Err(UiError::new(format!(
-                    "浮层内容内暂不支持 VirtualList（身份路径 {key}）；虚拟列表先放在基础树"
-                )));
-            }
-            let origin = access_key(access);
+            // 虚拟列表身份键与 evaluate_live 的 `eval_walk` 同一规则（基础树为元素路径；浮层内容带
+            // `overlay:<key>` 前缀），内核跨帧保留在挂载表里；浮层内容内的虚拟列表与基础树同一管线。
+            let origin = format!("{}{}", self.target_prefix, access_key(access));
             let kernel = self
                 .mount
                 .virtual_lists
@@ -2134,9 +2162,9 @@ impl<M: Clone + 'static> LowerHook<M> for RuntimeHook<'_, M> {
                 kernel.set_box_path(box_path);
             }
             let items = ops.cached_items();
-            let (tops, offset_y) = match self.mount.virtual_lists.get(&origin) {
+            let (tops, offset_y, total_height) = match self.mount.virtual_lists.get(&origin) {
                 Some(kernel) => kernel.layout_snapshot(),
-                None => (Vec::new(), 0.0),
+                None => (Vec::new(), 0.0, 0.0),
             };
             let positions = items
                 .iter()
@@ -2185,7 +2213,11 @@ impl<M: Clone + 'static> LowerHook<M> for RuntimeHook<'_, M> {
                 .width(ops.width())
                 .height(ops.height())
                 .clip(true);
-            placeholder.layout = Some(std::sync::Arc::new(VirtualListLayout::new(tops, offset_y)));
+            placeholder.layout = Some(std::sync::Arc::new(VirtualListLayout::new(
+                tops,
+                offset_y,
+                total_height,
+            )));
             placeholder.children = children;
             return Ok(Some(placeholder));
         }
@@ -2740,6 +2772,12 @@ pub(crate) struct RuntimeCore<S: 'static, M: Clone + 'static> {
     overlay_announcements: Vec<ToastAnnouncement>,
     /// 最近一次被语义树消费的公告（live region 节点来源；新公告到达时整体替换，避免每次重建丢失）。
     semantic_announcements: Vec<ToastAnnouncement>,
+    /// 组合框关闭态 Up/Down 的待展开步进（触发控件焦点 id, 步进）：打开后的下一帧在列表里前进一步。
+    pending_expand: Option<(FocusId, ExpandStep)>,
+    /// 虚拟列表 typeahead 缓冲（只对带惰性标签来源的列表生效；非字符键/指针按下/浮层开关清空）。
+    virtual_typeahead: TypeaheadBuffer,
+    /// 上一次观察到的打开中浮层键集合（浮层打开/关闭转变时清空键盘与虚拟列表 typeahead 缓冲）。
+    open_overlays_snapshot: BTreeSet<OverlayKey>,
 }
 
 /// 收集当前帧的元素几何索引（按元素身份路径先序；只含已挂载/选中节点）。
@@ -3047,6 +3085,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             toast_layers: BTreeMap::new(),
             overlay_announcements: Vec::new(),
             semantic_announcements: Vec::new(),
+            pending_expand: None,
+            virtual_typeahead: TypeaheadBuffer::default(),
+            open_overlays_snapshot: BTreeSet::new(),
         }
     }
 
@@ -3126,17 +3167,52 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     /// 焦点环与状态过渡从本帧时钟开始计时（否则冻结时钟下要等下一帧才启动过渡，环会延迟可见）。
     pub(crate) fn reconcile_after_overlay(&mut self, now: Duration) {
         self.sync_toast_layers(now);
+        self.sync_overlay_transitions();
         let _ = self.reconcile_layers();
+    }
+
+    /// 浮层打开/关闭转变时清空键盘与虚拟列表的 typeahead 缓冲（listbox.md §5：列表关闭与再次打开都清空）。
+    /// 以宿主里处于 Opening/Open 的浮层键集合为转变依据（页面写回 `open` 或接线 dismiss 都会在宿主状态体现）。
+    pub(crate) fn sync_overlay_transitions(&mut self) {
+        let host = self.overlays.host();
+        let current: BTreeSet<OverlayKey> = host
+            .effective_order()
+            .into_iter()
+            .filter(|key| matches!(host.state(key), OverlayState::Opening | OverlayState::Open))
+            .collect();
+        if current != self.open_overlays_snapshot {
+            self.open_overlays_snapshot = current;
+            self.keys.reset_typeahead();
+            self.virtual_typeahead.clear();
+        }
     }
 
     /// 浮层打开时的焦点提示（适配层在 complete_open 前写入接线）：opener = 触发者子树内首个焦点目标
     /// （Popup/Tooltip 触发者；Modal 无触发者时取当前焦点目标——即刚激活打开它的控件）；initial = 内容里
-    /// 首个可启用可聚焦目标（按挂载顺序；没有则 None，由 FocusModel 决定首个成员）。
+    /// 首个可启用可聚焦目标（按挂载顺序；没有则 None，由 FocusModel 决定首个成员）。内容含虚拟列表时优先取
+    /// 该列表当前活动项（Select 列表：选中且启用项优先，否则首个启用项；无启用项时退回首焦点目标/焦点槽）。
     pub(crate) fn overlay_focus_hint(
         &self,
         key: &OverlayKey,
     ) -> crate::overlays_wiring::OverlayFocusHint {
         let prefix = format!("overlay:{}/", key.as_str());
+        // 虚拟列表活动项：内核按「选中优先否则首个启用项」解析并作为固定项实现；取它的行根目标作初始焦点。
+        let virtual_active = self
+            .mount
+            .virtual_lists
+            .iter()
+            .filter_map(|(origin, kernel)| {
+                let id = kernel.active_id()?;
+                let entry = self.mount.targets.get(&format!("{origin}/@{id}"))?;
+                (entry.active
+                    && entry.tree.as_ref() == Some(key)
+                    && entry.kind == TargetKind::Pressable
+                    && entry.focusable
+                    && !entry.parent.disabled
+                    && !entry.parent.loading)
+                    .then(|| (entry.order, entry.focus_id.clone()))
+            })
+            .min_by_key(|(order, _)| *order);
         // 初始焦点 = 内容里 lowering 顺序最靠前的可聚焦项（Pressable 目标与文本输入共用顺序号；
         // 注册/Tab 顺序仍是 Pressable 先、文本输入后，与基础树同一约定）。
         let first_target = self
@@ -3161,11 +3237,12 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             .filter(|place| place.key.starts_with(&prefix) && !place.disabled)
             .min_by_key(|place| place.order)
             .map(|place| (place.order, place.focus_id.clone()));
-        let initial = match (first_target, first_input) {
-            (Some(a), Some(b)) => Some(if a.0 <= b.0 { a.1 } else { b.1 }),
-            (Some(a), None) => Some(a.1),
-            (None, Some(b)) => Some(b.1),
-            (None, None) => None,
+        let initial = match (virtual_active, first_target, first_input) {
+            (Some(active), _, _) => Some(active.1),
+            (None, Some(a), Some(b)) => Some(if a.0 <= b.0 { a.1 } else { b.1 }),
+            (None, Some(a), None) => Some(a.1),
+            (None, None, Some(b)) => Some(b.1),
+            (None, None, None) => None,
         };
         let opener = self
             .overlay_trigger_focus
@@ -3173,6 +3250,31 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             .cloned()
             .or_else(|| self.focus.focused().cloned());
         crate::overlays_wiring::OverlayFocusHint { opener, initial }
+    }
+
+    /// 配置了容器焦点环的 FocusScope（`focus_ring`）：焦点在其作用域内且焦点可见时返回（作用域身份键, 圆角 token）；
+    /// 优先取最近的匹配 laid 树的作用域。返回 Some 时焦点目标的自身焦点环不再重复绘制。
+    fn focused_scope_ring(&self, tree: Option<&OverlayKey>) -> Option<(String, Token<Length>)> {
+        if !self.focus.focus_visible() {
+            return None;
+        }
+        let focused = self.focus.focused()?;
+        let target = self.focus.target(focused)?;
+        let scope_id = target.scope_id()?;
+        for id in self.focus.scope_chain(scope_id) {
+            let Some(scope) = self
+                .mount
+                .scopes
+                .values()
+                .find(|scope| scope.id == id && scope.active && scope.tree.as_ref() == tree)
+            else {
+                continue;
+            };
+            if let Some(radius) = scope.focus_ring {
+                return Some((scope.key.clone(), radius));
+            }
+        }
+        None
     }
 
     /// Toast 动作/关闭按钮的绘制状态（hover/pressed 来自运行时指针跟踪；focused/focus_visible 来自焦点模型）。
@@ -3762,11 +3864,36 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         for record in &self.mount.icon_semantic_records {
             frame.node_rects.insert(record.key.clone(), record.rect);
         }
-        // 虚拟列表集合语义：List 容器（FocusScope 身份路径）带 Collection::container(total)，每个实现项带
-        // Collection::item(total, index)（总数是逻辑项数，未实现项照常计数）。
+        // 虚拟列表集合语义：容器（最近的外层 FocusScope 语义节点，如 List/ListBox）带
+        // Collection::container(total)，每个实现项带 Collection::item(total, index)（总数是逻辑项数，
+        // 未实现项照常计数）。浮层内容里的虚拟列表键带 `overlay:<key>` 前缀，映射回元素身份路径。
         for kernel in self.mount.virtual_lists.values() {
             for (origin, collection) in kernel.collection_extras() {
-                frame.extras.entry(origin).or_default().collection = Some(collection);
+                let runtime_key = if collection.index.is_none() {
+                    // 容器：VirtualListNode 自身不建语义节点，集合信息落在最近的活动 FocusScope 节点上
+                    // （默认自动作用域的 VirtualList 是 List；Select 的 ListBox 是外层 Role::ListBox 作用域）。
+                    self.mount
+                        .scopes
+                        .values()
+                        .filter(|scope| {
+                            scope.active
+                                && (origin == scope.key
+                                    || (scope.key.ends_with('/') && origin.starts_with(&scope.key))
+                                    || origin
+                                        .strip_prefix(&scope.key)
+                                        .is_some_and(|rest| rest.starts_with('/')))
+                        })
+                        .max_by_key(|scope| scope.key.len())
+                        .map_or(origin, |scope| scope.key.clone())
+                } else {
+                    origin
+                };
+                let Some(semantic) =
+                    runtime_semantics::semantic_origin_for_runtime_key(&overlay_keys, &runtime_key)
+                else {
+                    continue;
+                };
+                frame.extras.entry(semantic).or_default().collection = Some(collection);
             }
         }
         if self.viewport_dp.width > 0.0 && self.viewport_dp.height > 0.0 {
@@ -4600,6 +4727,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         self.live_texts.clear();
         self.live_text_keys.clear();
         self.mount.virtual_error = None;
+        // 组合框关闭态 Up/Down 的待展开步进：浮层已打开且焦点在列表里时，在求值实现集合之前移动活动项，
+        // 让本轮 `eval_walk` 按新活动项实现/布局（下一帧 `sync_virtual_focus` 把焦点落到新活动项）。
+        self.apply_pending_expand();
         let viewport_dp = self.viewport_dp;
         let Self {
             current,
@@ -5140,6 +5270,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             sizes: overlay_content_sizes,
             nested_anchors: overlay_nested_anchors,
             icon_semantics,
+            virtual_reeval: overlay_virtual_reeval,
         } = self.layout_overlay_contents(viewport_dp, text_leaf, base_text_count, now)?;
         // 浮层内容内 SplitPane 的运行记录并入场景分隔条表（带 tree 标记：基础树命中/几何按 tree 过滤，
         // 浮层内容分隔条由内容命中路径与场景统一查找）；基础树记录在前、内容记录按声明顺序在后。
@@ -5285,6 +5416,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             || focus_changed
             || reveal_changed
             || virtual_reeval
+            || overlay_virtual_reeval
             || focus_revealed
             || virtual_focus_changed;
         // 6.5) 浮层内容场景（状态层叠画/焦点环/命中映射）按对账后的最新权重构建。
@@ -5351,6 +5483,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         let mut nested_anchors: BTreeMap<OverlayKey, (OverlayKey, Rect)> = BTreeMap::new();
         let mut nested_triggers: Vec<(OverlayKey, FocusId)> = Vec::new();
         let mut icon_semantics: Vec<IconSemanticRecord> = Vec::new();
+        let mut virtual_reeval = false;
         let keys = match self.current.as_ref() {
             Some(current) => overlay_content_keys(current),
             None => Vec::new(),
@@ -5401,6 +5534,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             let input_start = self.mount.input_sightings.len();
             let scroll_start = self.mount.scroll_mounts.len();
             let split_start = self.mount.split_candidates.len();
+            let virtual_start = self.mount.seen_virtual.len();
             let mut scroll_frames: Vec<ScrollAreaFrame> = Vec::new();
             let mut scroll_bars_local: Vec<ScrollBarLayer> = Vec::new();
             let mut scroll_mounts: Vec<ScrollMount<M>> = Vec::new();
@@ -5485,6 +5619,43 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 (measured.size.height + padding * 2.0).min(safe.height),
             );
             let laid = crate::box_model::layout(&root_box, &LayoutContext::new(theme, inner_size));
+            // 浮层内容里的虚拟列表：布局后按占位盒实测回填视口与每个实现项的实测高度（与基础树同一口径；
+            // 占位盒的 laid 子项 = 本帧实现项，高度取实际排布后的 border box）。
+            let content_virtual: Vec<String> = self.mount.seen_virtual[virtual_start..].to_vec();
+            for origin in &content_virtual {
+                let Some(box_path) = self
+                    .mount
+                    .virtual_lists
+                    .get(origin)
+                    .and_then(|kernel| kernel.box_path())
+                else {
+                    continue;
+                };
+                let Some(laid_path) =
+                    translate_path_overlay(&box_path, &self.mount.adaptives, &key)
+                else {
+                    continue;
+                };
+                let Some(node) = laid_node_at(&laid, &laid_path) else {
+                    continue;
+                };
+                let viewport = Size::new(
+                    node.geometry.border_box.size.width.max(0.0),
+                    node.geometry.border_box.size.height.max(0.0),
+                );
+                let Some(kernel) = self.mount.virtual_lists.get_mut(origin) else {
+                    continue;
+                };
+                let heights: Vec<(usize, f64)> = kernel
+                    .current_ids()
+                    .into_iter()
+                    .zip(node.children.iter())
+                    .map(|(id, child)| (id, child.geometry.border_box.size.height.max(0.0)))
+                    .collect();
+                if kernel.finish_layout(viewport, &heights) {
+                    virtual_reeval = true;
+                }
+            }
             // 嵌套浮层的触发者局部锚点（内容局部坐标；适配层按父浮层矩形 + 内边距换算成窗口坐标）。
             for (nested_key, rect) in collect_overlay_anchors(&local_probes) {
                 nested_anchors.insert(nested_key, (key.clone(), rect));
@@ -5983,6 +6154,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             sizes,
             nested_anchors,
             icon_semantics,
+            virtual_reeval,
         })
     }
 
@@ -6014,6 +6186,8 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         let snapshot = self.theme.snapshot();
         let mut overlays = Vec::new();
         let mut focus_ring = None;
+        let ring_scope = self.focused_scope_ring(Some(&key));
+        let focused_now = self.focus.focused().cloned();
         for target_key in &targets {
             let Some(entry) = self.mount.targets.get(target_key) else {
                 continue;
@@ -6058,6 +6232,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 }
             }
             if let Some(color) = paint.focus_ring {
+                if ring_scope.is_some() && focused_now.as_ref() == Some(&entry.focus_id) {
+                    continue;
+                }
                 let radius_dp = entry
                     .focus_radius
                     .or(entry.radius)
@@ -6098,6 +6275,22 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                     gap_dp: ctx.length_dp(FOCUS_RING_GAP),
                 });
             }
+        }
+        // 内容内配置了容器焦点环的 FocusScope（如 Select 的 Listbox）：环画在容器边缘（内容局部坐标，
+        // 适配层按表面内边距平移后于窗口级绘制，不被滚动裁剪吞掉）。
+        if let Some((scope_key, radius)) = &ring_scope
+            && let Some(scope) = self.mount.scopes.get(scope_key)
+            && let Some(laid_path) =
+                translate_path_overlay(&scope.box_path, &self.mount.adaptives, &key)
+            && let Some(node) = laid_node_at(&laid, &laid_path)
+        {
+            focus_ring = Some(FocusRingPaint {
+                rect: node.geometry.border_box,
+                radius_dp: ctx.length_dp(*radius),
+                color: crate::color::resolve(snapshot, tokens::FOCUS_RING),
+                width_dp: ctx.length_dp(FOCUS_RING_WIDTH),
+                gap_dp: ctx.length_dp(FOCUS_RING_GAP),
+            });
         }
         // 内容内文本输入场景项（局部坐标；适配层按浮层内矩形平移后排版文本/叠画光标选区）。
         let mut text_inputs = Vec::new();
@@ -6581,17 +6774,73 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         self.sync_virtual_active_from_focus_excluding(&[])
     }
 
-    /// 虚拟列表键盘：焦点在某个实现项内时按方向键/Home/End/PageUp/PageDown 移动活动项（clamp 首尾、Page 按
-    /// 可见行数、跳过当前实现窗口内禁用的行根目标）、最小滚入视野并请求下一帧把焦点落到新活动行；返回
-    /// `Some(是否改变)`（`None` 表示焦点不在任何虚拟列表项内、不拦截）。只改活动项，不发消息。
-    fn handle_virtual_list_key(&mut self, key: Key) -> Option<bool> {
-        let focused = self.focus.focused().cloned()?;
-        let (origin, _id) = self
+    /// 指针悬停把活动项设为悬停项（只对 `Role::ListBox` roving 作用域内的启用成员）：焦点移到悬停项
+    /// （`Keyboard` 来源，指针移出后焦点/活动项保留，不重置）；禁用项、列表留白与滚动条不改变活动项。
+    fn sync_listbox_hover_active(&mut self) -> bool {
+        let Some(hovered) = self.pointer.hovered().cloned() else {
+            return false;
+        };
+        let Some(entry) = self
             .mount
             .targets
             .values()
-            .find(|entry| entry.active && entry.focus_id == focused)
-            .and_then(|entry| virtual_item_at_key(&self.mount.virtual_lists, &entry.key))?;
+            .find(|entry| entry.active && entry.pointer_id == hovered)
+        else {
+            return false;
+        };
+        if !entry.focusable || entry.parent.disabled || entry.parent.loading {
+            return false;
+        }
+        let in_listbox = entry.scope.as_ref().is_some_and(|scope_id| {
+            self.mount
+                .scopes
+                .values()
+                .any(|scope| &scope.id == scope_id && scope.role == Some(Role::ListBox))
+        });
+        if !in_listbox {
+            return false;
+        }
+        let focus_id = entry.focus_id.clone();
+        if self.focus.focused() == Some(&focus_id) {
+            return false;
+        }
+        self.focus
+            .focus(&focus_id, FocusCause::Keyboard)
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
+    /// 虚拟列表键盘：焦点在某个实现项内时按方向键/Home/End/PageUp/PageDown 移动活动项（默认 clamp 首尾、
+    /// Page 按可见行数、跳过当前实现窗口内禁用的行根目标；`Role::ListBox` 作用域内：PageUp/PageDown 不绑定
+    /// 活动项移动、按 roving 配置环绕、带惰性标签来源时跨全量逻辑项跳过禁用项）、最小滚入视野并请求下一帧
+    /// 把焦点落到新活动行；返回 `Some(是否改变)`（`None` 表示焦点不在任何虚拟列表项内、不拦截）。只改活动项，不发消息。
+    #[allow(clippy::too_many_lines)] // 方向键/Home/End/Page 与 Listbox 环绕/跨全量跳过禁用项的分支完整展开便于对照契约。
+    fn handle_virtual_list_key(&mut self, key: Key) -> Option<bool> {
+        let focused = self.focus.focused().cloned()?;
+        let (origin, is_listbox, wrap) = {
+            let entry = self
+                .mount
+                .targets
+                .values()
+                .find(|entry| entry.active && entry.focus_id == focused)?;
+            let (origin, _id) = virtual_item_at_key(&self.mount.virtual_lists, &entry.key)?;
+            let scope = entry.scope.as_ref().and_then(|scope_id| {
+                self.mount
+                    .scopes
+                    .values()
+                    .find(|scope| &scope.id == scope_id)
+            });
+            (
+                origin,
+                scope.is_some_and(|scope| scope.role == Some(Role::ListBox)),
+                scope.is_some_and(|scope| scope.roving.is_some_and(|roving| roving.wraps())),
+            )
+        };
+        // Listbox 契约：PageUp/PageDown 在 v0 不绑定为活动项移动键（翻页由滚轮/滚动条/程序化滚动承担）。
+        if is_listbox && matches!(key, Key::PageUp | Key::PageDown) {
+            return None;
+        }
         let (count, active, rows) = {
             let kernel = self.mount.virtual_lists.get(&origin)?;
             (
@@ -6606,57 +6855,72 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         let last = count - 1;
         // 焦点所在项就是活动项（指针/Tab 已同步）；活动项缺失时从首项开始。
         let current = active.map_or(0, |index| index.min(last));
-        // 步进方向/幅度：方向键 ±1、Page ±可见行数、Home/End 从首/尾向内侧（跳过禁用项）。
-        let (start, forward, magnitude, from_edge) = match key {
-            Key::ArrowUp => (current, false, 1usize, false),
-            Key::ArrowDown => (current, true, 1, false),
-            Key::PageUp => (current, false, rows.max(1), false),
-            Key::PageDown => (current, true, rows.max(1), false),
-            Key::Home => (0, true, 1, true),
-            Key::End => (last, false, 1, true),
-            _ => return None,
-        };
-        let step_target = |candidate: usize| -> Option<usize> {
-            if forward {
-                let next = candidate.saturating_add(magnitude).min(last);
-                (next != candidate).then_some(next)
-            } else {
-                candidate.checked_sub(magnitude)
-            }
-        };
-        let mut candidate = if from_edge {
-            start
-        } else {
-            match step_target(current) {
-                Some(next) => next,
-                None => return Some(false),
-            }
-        };
-        // 当前实现窗口内的禁用行（行根 Pressable 目标父层 disabled）不进活动项；未实现的行按启用处理
-        // （移动到它后下一帧作为固定项实现，届时禁用目标会让焦点不动）。
-        let disabled = |core: &Self, index: usize| -> bool {
+        // 可进入活动项的判定：带标签来源的列表按标签（None = 禁用/不参与）跨全量逻辑项跳过；否则沿用
+        // 当前实现窗口内禁用行根目标的检查（未实现的行按启用处理）。
+        let selectable = |core: &Self, index: usize| -> bool {
             let Some(kernel) = core.mount.virtual_lists.get(&origin) else {
                 return false;
             };
+            if kernel.has_labels() {
+                return kernel.label_at(index).is_some();
+            }
             let Some(id) = kernel.id_for_index(index) else {
-                return false;
+                return true;
             };
             let item_origin = format!("{origin}/@{id}");
-            core.mount
+            !core
+                .mount
                 .targets
                 .get(&item_origin)
                 .is_some_and(|entry| entry.active && entry.parent.disabled)
         };
-        let mut chosen = None;
-        for _ in 0..=count {
-            if !disabled(self, candidate) {
-                chosen = Some(candidate);
-                break;
+        let step_once = |position: usize, forward: bool| -> Option<usize> {
+            if forward {
+                if position + 1 < count {
+                    Some(position + 1)
+                } else if wrap {
+                    Some(0)
+                } else {
+                    None
+                }
+            } else if position > 0 {
+                Some(position - 1)
+            } else if wrap {
+                Some(last)
+            } else {
+                None
             }
-            let Some(next) = step_target(candidate) else {
-                break;
-            };
-            candidate = next;
+        };
+        let mut chosen = None;
+        match key {
+            Key::Home => {
+                chosen = (0..count).find(|index| selectable(self, *index));
+            }
+            Key::End => {
+                chosen = (0..count).rev().find(|index| selectable(self, *index));
+            }
+            Key::ArrowUp | Key::ArrowDown | Key::PageUp | Key::PageDown => {
+                let forward = matches!(key, Key::ArrowDown | Key::PageDown);
+                let magnitude = match key {
+                    Key::PageUp | Key::PageDown => rows.max(1),
+                    _ => 1,
+                };
+                let mut candidate = current;
+                for _ in 0..count {
+                    for _ in 0..magnitude {
+                        match step_once(candidate, forward) {
+                            Some(next) => candidate = next,
+                            // 非环绕到边界：停在该端（与旧 clamp 语义一致，Page 也会落到首/尾项）。
+                            None => break,
+                        }
+                    }
+                    if selectable(self, candidate) {
+                        chosen = Some(candidate);
+                        break;
+                    }
+                }
+            }
+            _ => return None,
         }
         let Some(target) = chosen else {
             return Some(false);
@@ -6673,6 +6937,144 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         kernel.reveal_active();
         kernel.request_focus();
         Some(true)
+    }
+
+    /// 虚拟列表 typeahead：焦点在带惰性标签来源的列表项内时，字符进入共享缓冲（1 秒窗口、忽略大小写前缀、
+    /// 同字符循环、禁用/无标签项跳过、环绕），只移动活动项并最小滚入、请求下一帧落焦点；返回
+    /// `Some(是否改变)`（`None` 表示当前焦点不在带标签来源的虚拟列表项内，不拦截）。
+    fn handle_virtual_list_typeahead(&mut self, ch: char, now: Duration) -> Option<bool> {
+        let focused = self.focus.focused().cloned()?;
+        let origin = self
+            .mount
+            .targets
+            .values()
+            .find(|entry| entry.active && entry.focus_id == focused)
+            .and_then(|entry| virtual_item_at_key(&self.mount.virtual_lists, &entry.key))
+            .map(|(origin, _id)| origin)?;
+        let current_index = {
+            let kernel = self.mount.virtual_lists.get(&origin)?;
+            if !kernel.has_labels() {
+                return None;
+            }
+            kernel.active_index()
+        };
+        self.virtual_typeahead.push(ch, now, TYPEAHEAD_WINDOW);
+        let buffer = self.virtual_typeahead.text().to_owned();
+        let next = self
+            .mount
+            .virtual_lists
+            .get(&origin)
+            .and_then(|kernel| kernel.typeahead_match(&buffer, current_index));
+        let mut changed = false;
+        if let Some(target) = next
+            && Some(target) != current_index
+            && let Some(kernel) = self.mount.virtual_lists.get_mut(&origin)
+            && kernel.set_active_index(target)
+        {
+            kernel.reveal_active();
+            kernel.request_focus();
+            changed = true;
+        }
+        Some(changed)
+    }
+
+    /// 应用组合框关闭态 Up/Down 的待展开步进：浮层已打开（宿主 Opening/Open）且焦点已进入内容后，在
+    /// 该浮层内容的虚拟列表里按方向步进一个可进入项（跳过禁用项、按作用域 roving 的环绕配置），
+    /// 最小滚入并请求落焦点；随后清掉待展开记录。浮层尚未打开时保留到下一帧。
+    #[allow(clippy::too_many_lines)] // 触发者匹配/浮层状态/内核活动项步进按顺序完整展开便于审查。
+    fn apply_pending_expand(&mut self) {
+        let Some((trigger, step)) = self.pending_expand.clone() else {
+            return;
+        };
+        let Some(current) = self.current.as_ref() else {
+            return;
+        };
+        let keys = overlay_content_keys(current);
+        let mut chosen: Option<(OverlayKey, String)> = None;
+        for key in keys {
+            if self.overlay_trigger_focus.get(&key) != Some(&trigger) {
+                continue;
+            }
+            if !matches!(
+                self.overlays.host().state(&key),
+                OverlayState::Opening | OverlayState::Open
+            ) {
+                continue;
+            }
+            let prefix = format!("overlay:{}", key.as_str());
+            let origin = self
+                .mount
+                .virtual_lists
+                .iter()
+                .find_map(|(origin, kernel)| {
+                    if !origin.starts_with(&prefix) || !kernel.has_labels() {
+                        return None;
+                    }
+                    let id = kernel.active_id()?;
+                    let entry = self.mount.targets.get(&format!("{origin}/@{id}"))?;
+                    (entry.tree.as_ref() == Some(&key)).then(|| origin.clone())
+                });
+            if let Some(origin) = origin {
+                chosen = Some((key.clone(), origin));
+                break;
+            }
+        }
+        let Some((key, origin)) = chosen else {
+            return;
+        };
+        self.pending_expand = None;
+        self.virtual_typeahead.clear();
+        let wrap = self.mount.scopes.values().any(|scope| {
+            scope.active
+                && scope.tree.as_ref() == Some(&key)
+                && scope.roving.is_some_and(|roving| roving.wraps())
+        });
+        let forward = step == ExpandStep::Next;
+        let target = {
+            let Some(kernel) = self.mount.virtual_lists.get(&origin) else {
+                return;
+            };
+            let count = kernel.item_count();
+            if count == 0 {
+                return;
+            }
+            let Some(current) = kernel.active_index() else {
+                return;
+            };
+            let mut candidate = current;
+            let mut found = None;
+            for _ in 0..count {
+                if forward {
+                    if candidate + 1 < count {
+                        candidate += 1;
+                    } else if wrap {
+                        candidate = 0;
+                    } else {
+                        break;
+                    }
+                } else if candidate > 0 {
+                    candidate -= 1;
+                } else if wrap {
+                    candidate = count - 1;
+                } else {
+                    break;
+                }
+                if kernel.label_at(candidate).is_some() {
+                    found = Some(candidate);
+                    break;
+                }
+            }
+            match found {
+                Some(target) if target != current => target,
+                _ => return,
+            }
+        };
+        if let Some(kernel) = self.mount.virtual_lists.get_mut(&origin)
+            && kernel.set_active_index(target)
+        {
+            kernel.reveal_active();
+            kernel.request_focus();
+        }
     }
 
     /// 元素身份路径 → lowered Box 路径（含虚拟列表 `/@id` 段按本帧实现位置还原）。
@@ -7004,6 +7406,8 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         let mut hit_targets = HashMap::new();
         let mut overlays = Vec::new();
         let mut focus_ring = None;
+        let ring_scope = self.focused_scope_ring(None);
+        let focused_now = self.focus.focused().cloned();
         for entry in self.mount.targets.values() {
             if !entry.active || entry.kind != TargetKind::Pressable || entry.tree.is_some() {
                 continue;
@@ -7046,6 +7450,10 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 }
             }
             if let Some(color) = paint.focus_ring {
+                // 覆盖式容器焦点环（`FocusScope::focus_ring`）生效时，聚焦成员自身不再画环（环在容器边缘）。
+                if ring_scope.is_some() && focused_now.as_ref() == Some(&entry.focus_id) {
+                    continue;
+                }
                 let radius_dp = entry
                     .focus_radius
                     .or(entry.radius)
@@ -7085,6 +7493,19 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                     gap_dp: ctx.length_dp(FOCUS_RING_GAP),
                 });
             }
+        }
+        if let Some((scope_key, radius)) = &ring_scope
+            && let Some(scope) = self.mount.scopes.get(scope_key)
+            && let Some(laid_path) = translate_path(&scope.box_path, &self.mount.adaptives)
+            && let Some(node) = laid_node_at(&laid, &laid_path)
+        {
+            focus_ring = Some(FocusRingPaint {
+                rect: node.geometry.border_box,
+                radius_dp: ctx.length_dp(*radius),
+                color: crate::color::resolve(snapshot, tokens::FOCUS_RING),
+                width_dp: ctx.length_dp(FOCUS_RING_WIDTH),
+                gap_dp: ctx.length_dp(FOCUS_RING_GAP),
+            });
         }
         let mut text_items = Vec::new();
         for (index, path) in content_paths.iter().enumerate() {
@@ -7401,9 +7822,13 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         else {
             return false;
         };
-        let Some((activation, focus_request)) =
+        let Some((activation, focus_request, focus_next)) =
             self.with_pressable(tree.as_ref(), &access, |node| {
-                (node.activate(), node.focus_text_input().cloned())
+                (
+                    node.activate(),
+                    node.focus_text_input().cloned(),
+                    node.focus_next(),
+                )
             })
         else {
             return false;
@@ -7435,10 +7860,55 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                     let _ = self.reconcile_layers();
                 }
             }
+            // 字段标签点击聚焦非文本控件（Select 触发控件）：把焦点移到同一容器内之后的下一个启用可聚焦目标。
+            if focus_next && self.focus_next_in_container(key) {
+                let _ = self.reconcile_layers();
+            }
             true
         } else {
             false
         }
+    }
+
+    /// 把焦点移到同一容器（身份路径的父前缀）内、当前目标之后的下一个启用可聚焦目标（标签点击聚焦控件）；
+    /// 不跨容器、不产生消息、不改变业务值。返回是否移动了焦点。
+    fn focus_next_in_container(&mut self, key: &str) -> bool {
+        let parent = key.rfind('/').map_or("", |position| &key[..position]);
+        let Some(entry) = self.mount.targets.get(key) else {
+            return false;
+        };
+        let tree = entry.tree.clone();
+        let Some(position) = self
+            .mount
+            .seen_targets
+            .iter()
+            .position(|candidate| candidate == key)
+        else {
+            return false;
+        };
+        let next = self.mount.seen_targets[position + 1..]
+            .iter()
+            .find_map(|candidate| {
+                if !candidate.starts_with(parent) || !candidate[parent.len()..].starts_with('/') {
+                    return None;
+                }
+                let entry = self.mount.targets.get(candidate)?;
+                (entry.active
+                    && entry.kind == TargetKind::Pressable
+                    && entry.focusable
+                    && !entry.parent.disabled
+                    && !entry.parent.loading
+                    && entry.tree == tree)
+                    .then(|| entry.focus_id.clone())
+            });
+        let Some(focus_id) = next else {
+            return false;
+        };
+        self.focus
+            .focus(&focus_id, FocusCause::Pointer)
+            .ok()
+            .flatten()
+            .is_some()
     }
 
     /// 查找活动分隔条目标对应的运行记录。
@@ -7710,6 +8180,26 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         mut env: Option<&mut TextInputEnv<'_>>,
     ) -> bool {
         self.window_blurred = false;
+        if event.phase == KeyPhase::Press {
+            // 任何按键都作废上一次尚未消费的待展开步进（新的 Up/Down 会在命令处理里重新登记）；
+            // 非字符键清空虚拟列表 typeahead 缓冲（listbox.md §5：方向键/Home/End/Enter/Space/Esc/Tab 清空）。
+            self.pending_expand = None;
+            if !matches!(event.key, Key::Character(_)) {
+                self.virtual_typeahead.clear();
+            }
+        }
+        // 虚拟列表 typeahead（带惰性标签来源的列表项聚焦时）：字符键先于焦点模型分派被拦截，只移动活动项。
+        if event.phase == KeyPhase::Press
+            && !event.modifiers.primary()
+            && !event.modifiers.alt()
+            && let Key::Character(ch) = event.key
+            && let Some(changed) = self.handle_virtual_list_typeahead(ch, now)
+        {
+            if changed {
+                self.mark_semantics_dirty();
+            }
+            return changed;
+        }
         // 虚拟列表：方向键/Home/End/PageUp/PageDown 先于焦点模型分派被拦截——只移动列表内部的活动项（稳定 key
         // 记录在 `VirtualListState`、clamp 首尾、Page 按可见行数、跳过实现窗口内禁用行、最小滚入视野、不发消息），
         // 可跨越只实现的窗口；Enter/Space 仍交 `FocusModel` 的 `RovingConfirm` 调焦点行自己的 `on_press`。
@@ -7788,6 +8278,13 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                             .dismiss_scope(&scope, reason, &mut self.focus, now);
                     for message in messages {
                         self.sender.send(message);
+                    }
+                    changed = true;
+                }
+                KeyCommand::Expand { target, step } => {
+                    // 组合框关闭态 Up/Down：激活触发控件（发打开请求消息），并登记打开后前进一步的待办。
+                    if self.activate_focus_target(&target, now) {
+                        self.pending_expand = Some((target, step));
                     }
                     changed = true;
                 }
@@ -7888,6 +8385,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         if self.reconcile_layers() {
             changed = true;
         }
+        self.sync_overlay_transitions();
         if changed {
             self.mark_semantics_dirty();
         }
@@ -7925,6 +8423,8 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         self.window_blurred = false;
         if matches!(event, PointerEvent::Down { .. }) {
             self.key_pressed = None;
+            self.virtual_typeahead.clear();
+            self.pending_expand = None;
         }
         let position = match &event {
             PointerEvent::Move { position, .. }
@@ -7976,13 +8476,12 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                             self.text_input_place_by_pointer(&target)
                                 .map(|place| place.focus_id.clone())
                         });
+                    let cause = focus_id
+                        .as_ref()
+                        .map(|focus_id| pointer_focus_cause(&self.mount, focus_id));
                     if let Some(focus_id) = focus_id
-                        && self
-                            .focus
-                            .focus(&focus_id, FocusCause::Pointer)
-                            .ok()
-                            .flatten()
-                            .is_some()
+                        && let Some(cause) = cause
+                        && self.focus.focus(&focus_id, cause).ok().flatten().is_some()
                     {
                         changed = true;
                     }
@@ -8050,6 +8549,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         if is_up && let Some(owner) = self.mount.text_input_drag.take() {
             let _ = self.mount.text_inputs.pointer_up(owner);
         }
+        if self.sync_listbox_hover_active() {
+            changed = true;
+        }
         // 指针点击列表行（或行内可交互子元素）后，把活动项同步到焦点所在行的逻辑索引。
         if self.sync_virtual_active_from_focus() {
             changed = true;
@@ -8060,6 +8562,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         if self.reconcile_layers() {
             changed = true;
         }
+        self.sync_overlay_transitions();
         if changed {
             self.mark_semantics_dirty();
         }

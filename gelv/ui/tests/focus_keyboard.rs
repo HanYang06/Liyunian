@@ -722,3 +722,56 @@ fn modal_blocks_background_context_and_global_shortcuts_but_keeps_modal_scoped_s
         })
     );
 }
+#[test]
+fn combobox_role_enter_activates_and_arrows_emit_expand_step() {
+    let (mut focus, target) = focus_one(FocusRole::ComboBox);
+    let mut keys = KeyDispatcher::new();
+    // Enter 激活（打开请求）不变。
+    let enter = keys.dispatch(&mut focus, KeyEvent::press(Key::Enter), &env());
+    assert_eq!(enter.source, Some(KeySource::Control));
+    assert_eq!(
+        enter.command,
+        Some(KeyCommand::Activate {
+            target: target.clone(),
+            key: ActivationKey::Enter,
+        }),
+        "ComboBox Enter 仍是普通激活"
+    );
+    // 关闭态 Down/Up 产生 Expand 命令（打开并前进一步/后退一步）。
+    let down = keys.dispatch(&mut focus, KeyEvent::press(Key::ArrowDown), &env());
+    assert_eq!(
+        down.command,
+        Some(KeyCommand::Expand {
+            target: target.clone(),
+            step: gelv_ui::focus::ExpandStep::Next,
+        }),
+        "ArrowDown → Expand Next"
+    );
+    let up = keys.dispatch(&mut focus, KeyEvent::press(Key::ArrowUp), &env());
+    assert_eq!(
+        up.command,
+        Some(KeyCommand::Expand {
+            target: target.clone(),
+            step: gelv_ui::focus::ExpandStep::Previous,
+        }),
+        "ArrowUp → Expand Previous"
+    );
+    // 重复按键不重复产生展开命令（仍消费）。
+    let repeat = keys.dispatch(
+        &mut focus,
+        KeyEvent {
+            repeat: true,
+            ..KeyEvent::press(Key::ArrowDown)
+        },
+        &env(),
+    );
+    assert!(
+        repeat.consumed && repeat.command.is_none(),
+        "重复 Down 不重复展开"
+    );
+    // 普通按钮的 Down 不属于控件本地键（落到未处理）。
+    let (mut button_focus, _) = focus_one(FocusRole::Button);
+    let mut other = KeyDispatcher::new();
+    let outcome = other.dispatch(&mut button_focus, KeyEvent::press(Key::ArrowDown), &env());
+    assert!(outcome.command.is_none(), "Button 不产生 Expand");
+}

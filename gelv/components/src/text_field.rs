@@ -9,7 +9,8 @@ use gelv_ui::{
 };
 
 use crate::field::{
-    FieldProps, field_control_colors, field_control_padding_x, field_icon_tone, field_root,
+    FieldProps, LabelFocus, field_control_colors, field_control_padding_x, field_icon_tone,
+    field_root,
 };
 use crate::palette::CONTROL_RADIUS;
 use crate::{ControlSize, IconName};
@@ -301,6 +302,10 @@ impl<M: Clone + 'static> Into<Element<M>> for TextField<M> {
         if let Some(icon) = self.trailing_icon {
             control = control.child(field_icon(icon, self.size, self.disabled));
         }
-        field_root(&props, control.into(), Some(self.state.clone()))
+        field_root(
+            &props,
+            control.into(),
+            LabelFocus::TextInput(self.state.clone()),
+        )
     }
 }
