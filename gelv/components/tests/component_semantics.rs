@@ -743,7 +743,6 @@ fn component_semantic_snapshots_cover_all_m5_components_and_key_states() {
         session.state().log
     );
 
-    eprintln!("[sem] actions ok");
     // ===== 2) TextField / TextArea：角色、值、状态、标签/描述/错误关系与 live =====
     session.sender().send(Msg::Show(Scene::Fields));
     let cap = capture(&mut session);
@@ -796,7 +795,6 @@ fn component_semantic_snapshots_cover_all_m5_components_and_key_states() {
     assert!(readonly.states.read_only && !readonly.states.disabled);
     assert_eq!(readonly.value.as_deref(), Some("只读内容"));
 
-    eprintln!("[sem] fields ok");
     // ===== 3) RadioGroup / RadioOption、Tabs / TabItem：集合位置、选中、禁用、roving 焦点与关联 =====
     session.sender().send(Msg::Show(Scene::Choices));
     let cap = capture(&mut session);
@@ -942,7 +940,6 @@ fn component_semantic_snapshots_cover_all_m5_components_and_key_states() {
             .any(|node| node.name.as_deref() == Some("常规面板"))
     );
 
-    eprintln!("[sem] choices ok");
     // ===== 4) ListRow / VirtualList：ListItem selected/disabled、静态行无 ListItem、List 集合总数与实现项索引 =====
     session.sender().send(Msg::Show(Scene::Lists));
     let cap = capture(&mut session);
@@ -1017,7 +1014,6 @@ fn component_semantic_snapshots_cover_all_m5_components_and_key_states() {
         "实现窗口连续：{realized:?}"
     );
 
-    eprintln!("[sem] lists ok");
     // ===== 5) Menu / MenuItem：Popup 触发者 expanded+controls、Menu 集合、菜单项集合/禁用/语义 Invoke =====
     session.sender().send(Msg::Show(Scene::Menu));
     let cap = capture(&mut session);
@@ -1084,7 +1080,6 @@ fn component_semantic_snapshots_cover_all_m5_components_and_key_states() {
     );
     assert!(trigger.controls.is_empty(), "关闭后不建悬空 controls 关系");
 
-    eprintln!("[sem] menu ok");
     // ===== 6) Popover：触发者 expanded/controls 指向 Pane 内容根、内容节点与语义 Invoke =====
     session.sender().send(Msg::Show(Scene::Popover));
     let cap = capture(&mut session);
@@ -1129,7 +1124,6 @@ fn component_semantic_snapshots_cover_all_m5_components_and_key_states() {
         Some("press")
     );
 
-    eprintln!("[sem] popover ok");
     // ===== 7) Dialog：Dialog 角色/名称/描述/模态/Dismiss、背景 inert、关闭按钮、初始焦点与语义 Dismiss =====
     session.sender().send(Msg::Show(Scene::Dialog));
     let cap = capture(&mut session);
@@ -1183,9 +1177,7 @@ fn component_semantic_snapshots_cover_all_m5_components_and_key_states() {
     );
     assert!(by_name(&snap, Role::Text, "后台文本").accessible);
 
-    eprintln!("[sem] dialog ok");
     // ===== 8) Spinner / Progress / Badge / Divider / Image / Icon：range、名称、静态文本、装饰隐藏与失败描述 =====
-    eprintln!("[sem] feedback show");
     session.sender().send(Msg::Show(Scene::Feedback));
     let snap = capture_until(
         &mut session,
@@ -1247,11 +1239,9 @@ fn component_semantic_snapshots_cover_all_m5_components_and_key_states() {
     assert_eq!(failed.description.as_deref(), Some("无法加载图片"));
     assert!(session.state().log.contains(&"image-failed".to_owned()));
 
-    eprintln!("[sem] feedback ok");
     // ===== 9) Toast：live 公告 Polite/Assertive、动作/关闭按钮名称+bounds、Toast 焦点与语义 Invoke =====
     session.sender().send(Msg::Show(Scene::Toast));
     let _ = capture(&mut session);
-    eprintln!("[sem] toast push");
     session.sender().send(Msg::ToastPush);
     let snap = capture_until(
         &mut session,
@@ -1321,7 +1311,6 @@ fn component_semantic_snapshots_cover_all_m5_components_and_key_states() {
     );
     let _ = capture(&mut session);
 
-    eprintln!("[sem] toast ok");
     // ===== 10) Select（闭合态）：ComboBox 角色/名称/值/expanded/required/关系；展开态受内容内 ScrollArea 限制记录缺口 =====
     // 同一 ViewSession 切换场景（一个测试二进制只启动一次 GPUI 应用）。
     session.sender().send(Msg::Show(Scene::SelectClosed));

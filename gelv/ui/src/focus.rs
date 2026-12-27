@@ -937,8 +937,6 @@ impl FocusModel {
                 {
                     next = Some(init);
                 }
-                    next = Some(init);
-                }
             }
         }
         if next.is_none() && self.scope(&scope_id).is_some_and(|s| s.roving.is_some()) {
