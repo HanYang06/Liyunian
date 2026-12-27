@@ -115,6 +115,9 @@ impl<M: Clone + 'static> Pressable<M> {
     /// 激活时只把焦点交给绑定 `TextInputState` 的文本输入（字段标签点击聚焦）：不产生消息、不改文本；
     /// 标签同时设 `focusable(false)` 使自己不进入 Tab 顺序。
     pub fn focus_text_input(self, state: TextInputState) -> Self;
+    /// 激活时把焦点移到同一容器（身份路径父前缀）内之后的下一个启用可聚焦目标（非文本控件标签点击聚焦
+    /// 控件用：不产生消息、不进语义树；标签同时设 `focusable(false)`）。
+    pub fn focus_next(self, focus_next: bool) -> Self;
     /// 语义状态与值：`required`/`read_only` 写入语义状态（`read_only` 允许 `Role::ComboBox`），
     /// `value` 成为语义节点值（`Select` 触发控件的当前标签）。它们不改变激活键或指针行为。
     pub fn required(self, required: bool) -> Self;
@@ -134,7 +137,7 @@ impl<M: Clone + 'static> Pressable<M> {
 - 激活键按语义角色：`Button`/`Link` 为 Enter 立即激活、Space 在内部释放时激活；`CheckBox`/`Switch`/`RadioButton` 为 Space；`ListItem`/`MenuItem`/`Option` 为 Enter 或 Space；不显示可按压反馈的节点不绑定激活键。指针在命中区内按下并在内部释放才激活，拖出取消；disabled/loading 不进入激活、不产生任何回调。
 - 状态层与动效：`InteractionState` 是状态源；状态层叠画、颜色过渡与减少动态效果遵循 color-surfaces 与 motion 文档，由原语/状态层子系统实现，组件闭包只负责选择基础语义句柄。
 - 语义状态由同一份 `Pressable` 属性换算：`disabled`/`loading`/`selected`/`invalid`/`checked`/`expanded`/`required`/`read_only` 写入语义节点状态，`value` 写入节点值；展开状态与值不改变激活路径。没有 `on_press` 绑定的 `Pressable` 不产生激活消息（受控组件在父层不接受变更时保持原值）。
-- `focus_text_input` 只用于字段标签等“点击只移交焦点”的激活：运行时按 `TextInputState` 句柄身份找到其挂载的输入控件并请求焦点，不产生消息、不进入语义树（标签 `Pressable` 无 role 且 `focusable(false)`）。
+- `focus_text_input` 只用于字段标签等“点击只移交焦点”的激活：运行时按 `TextInputState` 句柄身份找到其挂载的输入控件并请求焦点，不产生消息、不进入语义树（标签 `Pressable` 无 role 且 `focusable(false)`）。`focus_next` 用于非文本控件的字段标签（`Select`）：激活后在 lowering 顺序里找同一容器父前缀内之后的下一个启用可聚焦目标并请求焦点（`Pointer` 来源，不产生消息、不打开/提交控件）。
 
 ### 3.2 焦点原语 `FocusScope<M>` 与 roving
 
@@ -148,6 +151,9 @@ impl<M: Clone + 'static> FocusScope<M> {
     pub fn roving(self, config: RovingFocus) -> Self;
     /// 模态焦点陷阱；关闭/卸载时把焦点归还给打开者（若仍存在）。
     pub fn trap(self, trap: bool) -> Self;
+    /// 容器焦点环（圆角 token；默认不绘制）：焦点位于本作用域（含子作用域）内且焦点可见时在容器边缘画环，
+    /// 域内聚焦成员不再各自重复画环（Select 的 Listbox 用）。
+    pub fn focus_ring(self, radius: Token<Length>) -> Self;
     /// 组级语义状态：只写入语义节点状态，不改变焦点、roving 或键盘行为（组内各项禁用仍由
     /// 各 `Pressable` 的 `disabled`/`focusable(false)` 负责）。
     pub fn required(self, required: bool) -> Self;
@@ -179,7 +185,7 @@ impl RovingFocus {
 ```
 
 - roving 组的键盘、typeahead 与活动项规则以 `radio-group.md`、`listbox.md`、`kernel-components.md` 的对应组件为准；`FocusScope` 只提供组语义、单一 Tab 停靠点、方向键/Home/End/typeahead 的移动、激活方式与焦点环/活动高亮所需的状态。组内选项仍是 `Pressable`（或列表行），活动项不进入业务值。
-- 逻辑焦点与真实焦点：组内实际焦点停在组容器上，活动项通过活动后代关系暴露给辅助技术；选项不是 Tab 停靠点。焦点离开再进入时，停靠点按当前选中项优先（`FollowFocus` 组）或首个启用项计算。
+- 逻辑焦点与真实焦点：设计上组内实际焦点停在组容器上、活动项通过活动后代关系暴露给辅助技术；当前运行时的 roving 组把焦点目标建在成员 `Pressable` 上（活动项即聚焦成员，语义树把它作为焦点节点暴露，不是 Tab 停靠点），`FocusScope::focus_ring` 让焦点环画在容器边缘；`Role::ListBox` roving 作用域内指针悬停把启用成员设为活动项（焦点可见来源，移出保留）、指针按下聚焦成员也用可见来源以保持活动高亮与容器环。焦点离开再进入时，停靠点按当前选中项优先（`FollowFocus` 组）或首个启用项计算。
 - `trap(true)` 只用于模态（`Dialog`）；陷阱内的 Tab 循环、Esc 关闭与关闭后焦点归还由浮层原语与焦点子系统共同实现；非模态浮层（Menu、Popover、Select）不做焦点陷阱，关闭后焦点回到触发者。
 - 组级 `required`/`invalid`/`disabled` 写入组语义节点的状态：`RadioGroup` 用 `invalid` 与 `error_message("error")` 成对成立（字段错误存在且未禁用），`required` 对应字段必填，`disabled` 对应整组禁用；`trap` 同时映射为语义模态状态。
 
@@ -226,7 +232,7 @@ impl<M: Clone + 'static> TextInput<M> {
 - 触发者与浮层内容成对出现：浮层节点携带触发者、内容子树、首选位置与避让要求；运行时把浮层登记到每窗口唯一的浮层宿主，按层 token、打开顺序与父链决定绘制/命中顺序。浮层声明键按整棵元素树路径派生（如 `root/3`；嵌套浮层如 `root/3/0/0`）。
 - 打开状态是父层 `bool` 属性；原语只报告关闭请求：关闭请求生成 `DismissReason`，设有 `on_dismiss` 时只发 `on_dismiss(reason)`，否则发 `on_open_change(false)`，同一次关闭请求只调用一次回调；打开请求 `on_open_change(true)` 由页面/组件在用户激活触发者时发出，原语不改业务 `open`。父层仍是 `open` 的所有者并把它传回组件。
 - 浮层内容内的身份带 `overlay:<key>` 前缀：交互目标/焦点键为 `focus:`/`pointer:` + `overlay:<key>/<元素路径>`，内容内 `FocusScope` 作用域为 `scope:` + 同上，内容根的作用域 id 为 `overlay:<key>`（与 `OverlayFocusPolicy::scope_for` 一致）；内容语义记录的 origin 映射回元素树路径（`Popup` 内容子项下标 1、`Modal` 为 0；`Tooltip` 不建独立节点，文本并入触发者 description）。
-- 模态（`Dialog`/`Modal`）设置遮罩、焦点陷阱与背景 inert；`initial` 取内容里 lowering 顺序最靠前的启用可聚焦目标（可以是 `Pressable`、焦点作用域成员或 `TextInput`），有触发者时 `opener` 取触发者子树首个焦点目标，否则回退打开瞬间的当前焦点目标；关闭后经 `FocusModel::close_scope` 把焦点归还 `opener`（仍存在时），否则按焦点回退规则。内容内 `ScrollArea` 的 `scroll:<handle>` 与可拖拽 `SplitPane` 分隔条目标带浮层作用域并参与陷阱的 Tab 循环。`Popup` 的 `focus_content(true)`（`Menu`/`Select`）同样在打开时把初始焦点移入内容；`focus_content(false)` 只登记焦点作用域、不移动焦点。
+- 模态（`Dialog`/`Modal`）设置遮罩、焦点陷阱与背景 inert；`initial` 取内容里 lowering 顺序最靠前的启用可聚焦目标（可以是 `Pressable`、焦点作用域成员或 `TextInput`；内容含虚拟列表时优先取其当前活动项行根目标），有触发者时 `opener` 取触发者子树首个焦点目标，否则回退打开瞬间的当前焦点目标；关闭后经 `FocusModel::close_scope` 把焦点归还 `opener`（仍存在时），否则按焦点回退规则。内容内 `ScrollArea` 的 `scroll:<handle>` 与可拖拽 `SplitPane` 分隔条目标带浮层作用域并参与陷阱的 Tab 循环。`Popup` 的 `focus_content(true)`（`Menu`/`Select`）同样在打开时把初始焦点移入内容；`focus_content(false)` 只登记焦点作用域、不移动焦点。
 - 嵌套浮层：子浮层锚点取父浮层内容里的局部矩形，再按父宿主窗口矩形 + 表面内边距（`space.4` = 12dp）换算到窗口坐标；父浮层已处于 Opening/Open/Closing 时子浮层才打开。父链使子浮层的有效层级不低于父链最大层值并总排在祖先之上；关闭父浮层时先以 `Programmatic` 关闭全部后代（各自唯一关闭消息）再关父浮层；外部点击只关闭最上层相关浮层并把焦点归还其触发者。
 - `ToastHost` 以节点形式出现在视图树中，运行时把它提升到 `layer.toast` 区域；`ToastHostState<M>` 是父层克隆共享的投递句柄（`push`/`clear` 只入队，宿主在下一次 `tick` 按顺序处理），`ToastHostModel<M>` 拥有可见堆叠（≤3）、等待队列（FIFO ≤16）、模态暂缓区（≤3）、计时/暂停、关闭与事件；计时与暂停使用注入的 `Clock`，`next_deadline` 参与帧调度。`ToastHost` 的 `on_remove` 按 `Removed(id, reason)` 映射消息，`Action` 事件直接发动作消息，`Announce` 事件按 `Role::Text` + `states.live` 进入语义树。
 - Toast 的运行时接线：每条可见且可交互的 Toast 把动作按钮与关闭按钮登记为窗口焦点目标（焦点 id 为 `toast-action:<id>`、`toast-close:<id>`，顺序先动作后「关闭通知」，追加在普通焦点顺序末尾）；焦点进入、指针悬停在该条或窗口失活都暂停其计时；指针在 Toast 表面按命中区域激活动作/关闭（按下即生效一次），键盘 Enter/Space 走同一激活入口，焦点在 Toast 按钮上按 Esc 关闭该条（`Dismissed`）；模态存在时可见可交互 Toast 退回暂缓区，不可交互信息型仍显示并播报。
@@ -467,8 +473,8 @@ impl ViewGeometry {
 
 - `ScrollArea<M>` 与 `VirtualList<K, M>` 在 lowering 阶段都降为开启 `clip` 的滚动占位盒（`ScrollArea` 的内容作子项；`VirtualList` 的子项只含本帧实现项，由 `VirtualListLayout` 按项前缀顶部快照 + 偏移定位并裁剪）。滚动布局由占位盒 `ChildLayout` 写回共享 `ScrollState` 的 viewport/content 尺寸与夹取后的偏移；滚动条 overlay 不占内容布局。
 - 运行时把滚轮/触控板增量、键盘滚动命令、滚动条轨道/thumb 指针拖动与程序化滚动统一交给滚动运行时：滚动链最内层先、轴独立、边界传外层不反弹；滚动条自动显隐由 `note_scrollbar_activity` 与淡出 `next_deadline` 驱动；每次偏移实际变化后 `on_scroll` 经每区域 `ScrollNotifier` 节流，**帧末** `take_scroll_messages` 把至多一条消息克隆进消息队列（随后触发唤醒/下一帧批处理），最终 `offset()` 准确。纯布局夹取导致的偏移收敛不触发 `on_scroll`。
-- `VirtualList` 复用同一 `ScrollState` 与滚动占位盒：每帧只对 `realized()`（可见 ± overscan + 固定项：活动项、焦点/IME 项、浮层锚点项）调用 `key_at`/`item`，未实现项只保留逻辑元数据与估计高度；布局后按实测 border box 回填项高度并对总高度/偏移/待修正变化做一轮收敛。稳定 key 身份段为 `/@<id>`（id 按“逻辑索引 + 同一 key”复用），回收后重新实现身份不变；活动/选中按稳定 key 保留，单个 `FocusScope`（`Role::List`，纵向 `OnConfirm`、`wrap=false`、`home_end=false`、`typeahead=false`）承载 roving，方向键/Home/End/PageUp/PageDown 只移动活动项并最小必要滚入，Enter/Space 激活行自身 `Pressable` 的 `on_press`；列表与实现项向语义层提供 `Collection`（总数是逻辑项数，未实现项照常计数）。重复 key 只在两个重复项同时落入实现窗口时以 `UiError`「VirtualList key 重复：index i 与 index j」诊断（不做 10k 全量 `key_at` 扫描）。
-- 边界与限制：VirtualList 只支持纵向虚拟化，不支持横向；无滚动条 builder（滚动条固定 `Auto`），无列表级 `on_scroll`/列表级激活事件（行自身 `Pressable` 的 `on_press` 是消息来源）；可变高度在 `Estimated` 模式按实测回填并锚定，`Fixed` 模式忽略回填；项需自身可聚焦（如带 `on_press` 的 `ListRow`）才能成为活动焦点落点，纯静态项不建焦点目标；`selected_key` 变化时惰性模式做一次 O(n) `key_at` 扫描（不设置/不变时 0 次）；`VirtualListState` 保持 `Send`，惰性 key 闭包按线程登记（跨线程配置/解析/销毁不受支持）；行内 typeahead 不做，禁用行跳过只对当前实现窗口内已实现的行生效。
+- `VirtualList` 复用同一 `ScrollState` 与滚动占位盒：每帧只对 `realized()`（可见 ± overscan + 固定项：活动项、焦点/IME 项、浮层锚点项）调用 `key_at`/`item`，未实现项只保留逻辑元数据与估计高度；布局后按实测 border box 回填项高度并对总高度/偏移/待修正变化做一轮收敛。稳定 key 身份段为 `/@<id>`（id 按“逻辑索引 + 同一 key”复用），回收后重新实现身份不变；活动/选中按稳定 key 保留，默认单个 `FocusScope`（`Role::List`）承载 roving（`auto_scope(false)` 时由调用方自带作用域，如 Select 的 ListBox），方向键/Home/End/PageUp/PageDown 只移动活动项并最小必要滚入，Enter/Space 激活行自身 `Pressable` 的 `on_press`；列表与实现项向语义层提供 `Collection`（容器信息落在最近的活动 `FocusScope` 节点；总数是逻辑项数，未实现项照常计数；浮层内容内的虚拟列表键经 overlay 映射回元素身份路径）。`height(Hug)` 时占位盒测量按内容总高度夹到可用高度；`typeahead(标签来源)` 启用字符键 1 秒缓冲 typeahead 与按标签跳过禁用项（`None`），`Role::ListBox` 作用域内 PageUp/PageDown 不绑定、按 roving 配置环绕；`reveal_initial_active(true)` 让 `selected_key` 初始活动项首帧最小滚入。虚拟列表在浮层内容（Popup/Modal 内容树）内与基础树同一管线工作。重复 key 只在两个重复项同时落入实现窗口时以 `UiError`「VirtualList key 重复：index i 与 index j」诊断（不做 10k 全量 `key_at` 扫描）。
+- 边界与限制：VirtualList 只支持纵向虚拟化，不支持横向；无滚动条 builder（滚动条固定 `Auto`），无列表级 `on_scroll`/列表级激活事件（行自身 `Pressable` 的 `on_press` 是消息来源）；可变高度在 `Estimated` 模式按实测回填并锚定，`Fixed` 模式忽略回填；项需自身可聚焦（如带 `on_press` 的 `ListRow`）才能成为活动焦点落点，纯静态项不建焦点目标；`selected_key` 变化时惰性模式做一次 O(n) `key_at` 扫描（不设置/不变时 0 次）；`VirtualListState` 保持 `Send`，惰性 key 闭包按线程登记（跨线程配置/解析/销毁不受支持）；行内 typeahead 默认不做（仅设置 `typeahead(标签来源)` 时按可见标签匹配）；未设置标签来源时禁用行跳过只对当前实现窗口内已实现的行生效。
 - 滚动条淡出、平滑滚动与焦点环过渡由动效运行时驱动；只有活动过渡/滚动/计时器到期才请求帧。
 
 ### 6.4 浮层与 Toast

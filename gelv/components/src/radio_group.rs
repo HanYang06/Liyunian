@@ -12,7 +12,7 @@ use gelv_ui::{
 };
 
 use crate::ControlSize;
-use crate::field::{FieldProps, field_root};
+use crate::field::{FieldProps, LabelFocus, field_root};
 use crate::palette::CONTROL_RADIUS;
 
 /// 空组标签的静态诊断。
@@ -371,6 +371,6 @@ impl<V: Clone + PartialEq + 'static, M: Clone + 'static> Into<Element<M>> for Ra
             group = group.error_message("error");
         }
         let _ = invalid;
-        field_root(&props, group.into(), None)
+        field_root(&props, group.into(), LabelFocus::None)
     }
 }

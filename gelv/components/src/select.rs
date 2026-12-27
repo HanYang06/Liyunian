@@ -4,34 +4,49 @@
 //! `Select::new(label, value, options)` + `placeholder/description/error/required/read_only/disabled/size/show_label/open/on_change/on_open_change`。
 //! 字段框架复用 `field.rs`：label/description/error/required/消息区、`invalid` 语义与错误关系（错误非空且未禁用即 invalid；
 //! 禁用抑制错误）；控件按 `size.control.*` 高、`space.*` 内边距、`radius.3`、`bg.surface`/`border.default`（invalid 用
-//! danger.default、禁用 bg.disabled/border.subtle），Select 的 label 是可见标签与可访问名称来源。
+//! danger.default、禁用 bg.disabled/border.subtle），Select 的 label 是可见标签与可访问名称来源。标签行包成无角色
+//! 的 `Pressable`（`focusable(false)` + `focus_next(true)`）：点击标签只把焦点移到同一容器内之后的触发控件，不打开
+//! 列表、不产生消息。
 //!
-//! 触发控件：`Pressable`（`Role::ComboBox`，Enter/Space 激活即请求打开，点击同理；触发器带 `expanded(open)`、
-//! `required/read_only/disabled/invalid`、`value(选中标签)` 与 `labelled_by("label")`/`described_by("description")`/
-//! `error_message("error")`）；内容为当前值标签或 placeholder + 装饰 chevron。关闭状态 Enter/Space/点击经
-//! `on_open_change(true)` 请求打开（父层写回 `open`）；打开时点击触发按钮由浮层 `TriggerActivated` 关闭请求走
-//! `on_open_change(false)`（Select 不提供 `on_dismiss`，一律 `on_open_change`）。`read_only` 可聚焦但触发控件不注册
-//! 打开请求、强制不展开；`disabled` 不聚焦、不请求打开、不显示错误（字段框架抑制）、不产生事件。
+//! 触发控件：`Pressable`（`Role::ComboBox` → `FocusRole::ComboBox`：Enter/Space/点击激活即请求打开；关闭态
+//! Up/Down 由焦点模型的 `KeyCommand::Expand` 走同一打开请求并在列表打开后从初始活动项前进一步；触发器带
+//! `expanded(open)`、`required/read_only/disabled/invalid`、`value(选中标签)`、`labelled_by("label")`、有效说明时
+//! `described_by("description")`、错误时 `error_message("error")`，展开时 `controls("listbox")`）。内容为当前值标签或
+//! placeholder + 装饰 chevron。关闭状态 Enter/Space/点击经 `on_open_change(true)` 请求打开（父层写回 `open`）；
+//! 打开时点击触发按钮由浮层 `TriggerActivated` 关闭请求走 `on_open_change(false)`（Select 不提供 `on_dismiss`，一律
+//! `on_open_change`）。`read_only` 可聚焦但触发控件不注册打开请求、强制不展开；`disabled` 不聚焦、不请求打开、
+//! 不显示错误（字段框架抑制）、不产生事件。
 //!
-//! 展开内容（`Popup` 浮层，默认 Bottom/Start、外部点击关闭、`focus_content(true)`）：用 `FocusScope`（`Role::ListBox`、
+//! 展开内容（`Popup` 浮层，默认 Bottom/Start、外部点击关闭、`focus_content(true)`）：`FocusScope`（`Role::ListBox`、
 //! 名称=字段标签、`semantic_id("listbox")`、`roving(RovingFocus::new(Vertical, OnConfirm).wrap(true).home_end(true).typeahead(true))`、
-//! `trap(false)`）包住 `ScrollArea`（垂直、Auto 滚动条）内的选项列；每个选项是 `Pressable`（`Role::ListBoxOption`、
-//! 名称=完整标签、`selected`=已提交值、`disabled`、`focusable(!disabled)`、`focus_radius(radius.2)`）：行首固定
-//! `size.icon.sm` 标记槽（选中放装饰 `IconGlyph::Check`，未选中留空），`Text::body` 单行不换行 + 省略号（可访问名称
-//! 保留完整标签），行高 ≥ `size.control.*`；选中用 `state.selected` 底色，悬停/按下用共享状态层 token，活动项（焦点
-//! 成员）加 `accent.default` 轮廓；禁用项不接收活动/按下/提交、不参与 typeahead。
-//! roving 方向键/Home/End/typeahead 与 Enter/Space 确认由 `FocusModel` 的 `RovingFocus(OnConfirm)` 处理：方向键只移动
-//! 活动项（焦点）不提交；Enter/Space 激活焦点项 → 选项 Pressable 的激活消息。typeahead 匹配用 `FocusTarget` 的
-//! `label_text`（= Pressable name=完整标签），忽略大小写前缀、跳过开头空白、跳过禁用项，1 秒缓冲与规则见 listbox.md `5。
+//! `trap(false)`、`focus_ring(radius.3)` 容器焦点环）包一列：`VirtualList`（`auto_scope(false)`、固定行高
+//! `size.control.*`、高度 `Hug` 按内容收缩并受浮层安全区约束、`overscan` 默认 4、`typeahead` 按逻辑索引给完整可见
+//! 标签（禁用的索引返回 `None`）、`selected_key` = 选中且启用项优先否则首个启用项、`reveal_initial_active(true)`）
+//! 加（全部选项禁用时）一个零尺寸无角色可聚焦焦点槽。每个选项是 `Pressable`（`Role::ListBoxOption`、名称=完整
+//! 标签、`selected`=已提交值、`disabled`、`focusable(!disabled)`、`focus_radius(radius.2)`）：行首固定 `size.icon.sm`
+//! 标记槽（选中放装饰 `IconGlyph::Check`，未选中留空），`Text::body` 单行不换行 + 省略号（可访问名称保留完整
+//! 标签），行高 = `size.control.*`、宽 Fill（命中区覆盖整行）；选中用 `state.selected` 底色，悬停/按下用共享
+//! 状态层 token，活动项（焦点成员）加 `accent.default` 轮廓；禁用项不接收活动/按下/提交、不参与 typeahead。
+//!
+//! 键盘/指针由运行时虚拟列表接线承担：方向键/Home/End 在 `FocusScope` roving 的环绕配置下跨全量逻辑项移动活动项
+//! （跳过禁用项；PageUp/PageDown 在 Listbox 不绑定），字符键按可见标签做 1 秒缓冲 typeahead（列表关闭/再次打开、
+//! 非字符键、指针按下清空），活动项移动最小滚入视野（共享 `VirtualListState`/`ScrollState`）；`Role::ListBox` roving
+//! 作用域内指针悬停把活动项设为悬停项并保留（指针移出不复位），按下/释放提交、拖出取消由 `Pressable` 指针模型完成。
+//! `FocusScope::focus_ring` 使焦点环画在列表容器边缘（不被滚动裁剪吞掉），活动项另有 `accent.default` 轮廓。
+//! 初始活动项=当前选中且启用项，否则首个启用项；打开前最小滚入视野；无启用项时没有活动项（焦点槽承接焦点，
+//! Enter/Space 无效，Esc/Tab 仍关闭）。
 //!
 //! 提交/关闭取舍（单次激活只能产生一条页面消息）：选中项被激活时，若值不同于当前值且设了 `on_change` → 发
 //! `on_change(V)`，页面 `update` 应同时把 `open` 置 false（与 Menu `on_select` 同型；否则列表保持打开）；若未设
-//! `on_change` 或提交的是当前同值 → 无 `on_change`，组件发 `on_open_change(false)` 请求关闭。Esc/外部点击/Tab 离开
-//! 由浮层运行时按关闭协议发 `on_open_change(false)`；焦点归还触发者/列表初始焦点/typeahead 在浮层关闭时清空等依赖
-//! m4-overlays-content 的内容子树交互挂载（尚未合入；见 README/notes 缺口），Component CPU 侧已完整构造并静态校验。
-//! 大选项集：当前全部选项一次实现（`ScrollArea` 包列、行高固定）；`VirtualList` 组件壳/运行时惰性实现在批 3b
-//! 合入后可按需要替换，当前未接（记录缺口）。
+//! `on_change` 或提交的是当前同值 → 无 `on_change`，组件发 `on_open_change(false)` 请求关闭。Esc/外部点击/Tab 离开/
+//! 再次点击触发控件由浮层运行时按关闭协议各发一次 `on_open_change(false)`。
+//!
+//! 集合语义：`Role::ListBox` 容器（名称=字段标签）带 `Collection::container(选项数)`，每个实现项 `Role::ListBoxOption`
+//! 带完整标签名称、`selected`/`disabled` 与 `Collection::item(总数, 逻辑索引)`（虚拟化只实现视口 ± overscan 附近项，
+//! 总数与序号不丢）；活动项是聚焦的选项目标，未实现项不建语义节点。`ScrollState` 随每次构建重建：页面重建或重开
+//! 时列表从选中项（否则首个启用项）重新开始并滚入视野；打开期间的滚动/键盘/悬停不重建页面所以状态保持。
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gelv_ui::icons::IconGlyph;
@@ -39,13 +54,14 @@ use gelv_ui::semantics::{Collection, Role};
 use gelv_ui::{
     CrossAxis, Element, FocusScope, Frame, Icon, IconSize, InteractionState, MainAxis,
     OverlayAlign, OverlayPlacement, OverlaySide, Popup as UiPopup, Pressable, RovingActivation,
-    RovingAxis, RovingFocus, ScrollArea, ScrollAxis, ScrollBarVisibility, ScrollState, SizeRule,
-    Spacer, Text, TextOverflow, TextTone, TextWrap, tokens,
+    RovingAxis, RovingFocus, SizeRule, Spacer, Text, TextOverflow, TextTone, TextWrap,
+    VirtualItemHeight, VirtualList, VirtualListState, tokens,
 };
 
 use crate::ControlSize;
 use crate::field::{
-    FieldProps, field_control_colors, field_control_padding_x, field_icon_tone, field_root,
+    FieldProps, LabelFocus, field_control_colors, field_control_padding_x, field_icon_tone,
+    field_root,
 };
 use crate::palette::CONTROL_RADIUS;
 
@@ -177,7 +193,7 @@ impl<V: Clone + PartialEq + 'static, M: Clone + 'static> Select<V, M> {
         self
     }
 
-    /// 控件尺寸档（默认 Md；触发控件高 `size.control.*`、选项行最小高同档、内边距随档）。
+    /// 控件尺寸档（默认 Md；触发控件高 `size.control.*`、选项行高同档、内边距随档）。
     #[must_use]
     pub fn size(mut self, size: ControlSize) -> Self {
         self.size = size;
@@ -272,15 +288,16 @@ struct OptionSpec {
     size: ControlSize,
 }
 
-/// 选项行内容：固定标记槽（选中放装饰 check；未选中留空）+ 单行不换行省略标签；行高不小于 `size.control.*`。
-/// 选中用 `state.selected` 底色（禁用时保留选中线索）；悬停/按下用共享状态层 token；活动项（键盘焦点）加
-/// `accent.default` 轮廓；禁用项不绘制悬停/按下/活动高亮，文字与标记用禁用语义色。
+/// 选项行内容：固定标记槽（选中放装饰 check；未选中留空）+ 单行不换行省略标签；行高 = `size.control.*`、宽 Fill。
+/// 选中用 `state.selected` 底色（禁用时保留选中线索）；悬停/按下用共享状态层 token；活动项（键盘/指针活动项，
+/// focus_visible）加 `accent.default` 轮廓；禁用项不绘制悬停/按下/活动高亮，文字与标记用禁用语义色。
 fn option_content<M: Clone + 'static>(spec: &OptionSpec, state: &InteractionState) -> Element<M> {
     let disabled = spec.disabled || state.disabled();
     let selected = spec.selected;
     let active = state.focus_visible() && !disabled;
     let mut row = Frame::<M>::row()
-        .min_height(spec.size.token())
+        .width(SizeRule::fill(gelv_ui::box_model::FillWeight::ONE))
+        .height(SizeRule::fixed(spec.size.token()))
         .gap(tokens::SPACE_2)
         .align(CrossAxis::Center)
         .padding_x(field_control_padding_x(spec.size))
@@ -358,17 +375,30 @@ impl<V: Clone + PartialEq + 'static, M: Clone + 'static> Into<Element<M>> for Se
                 }
             }
         }
-        for (i, left) in self.options.iter().enumerate() {
-            for (j, right) in self.options.iter().enumerate().skip(i + 1) {
-                if left.label.trim() == right.label.trim() {
-                    return Element::diagnostic(format!(
-                        "Select 选项标签重复：第 {} 项与第 {} 项（{}）",
-                        i + 1,
-                        j + 1,
-                        left.label.trim()
-                    ));
+        // 标签重复按去空白后比较（哈希分组 O(n) 收集，再按 (i, j) 字典序取第一对，诊断口径与原双循环一致）。
+        let duplicate: Option<(usize, usize)> = {
+            let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
+            for (index, option) in self.options.iter().enumerate() {
+                groups.entry(option.label.trim()).or_default().push(index);
+            }
+            let mut duplicate: Option<(usize, usize)> = None;
+            for indices in groups.values() {
+                if indices.len() > 1 {
+                    let pair = (indices[0], indices[1]);
+                    if duplicate.is_none_or(|known| pair < known) {
+                        duplicate = Some(pair);
+                    }
                 }
             }
+            duplicate
+        };
+        if let Some((i, j)) = duplicate {
+            return Element::diagnostic(format!(
+                "Select 选项标签重复：第 {} 项与第 {} 项（{}）",
+                i + 1,
+                j + 1,
+                self.options[i].label.trim()
+            ));
         }
         let props = FieldProps::new(
             self.label.clone(),
@@ -397,6 +427,10 @@ impl<V: Clone + PartialEq + 'static, M: Clone + 'static> Into<Element<M>> for Se
             (None, Some(placeholder)) => (placeholder.clone(), true),
             (None, None) => (String::new(), true),
         };
+        // 初始活动项：当前选中且启用项优先；否则首个启用项；没有启用项时没有活动项（焦点槽承接焦点）。
+        let initial_active = selected_index
+            .filter(|index| !self.options[*index].disabled)
+            .or_else(|| self.options.iter().position(|option| !option.disabled));
         // ---- 触发控件 ----
         let trigger_spec = TriggerSpec {
             display,
@@ -432,12 +466,14 @@ impl<V: Clone + PartialEq + 'static, M: Clone + 'static> Into<Element<M>> for Se
         if invalid {
             trigger = trigger.error_message("error");
         }
-        // 展开且列表可见时触发者 controls 指向 listbox（关闭时列表不在语义树中，不建悬空关系）。
+        // 受控列表关系：列表节点只在展开时可访问（关闭的浮层内容按可见性隐藏出语义树），因此仅在展开时挂
+        // controls("listbox")（关闭时不产生指向隐藏节点的悬空关系）。
         if open {
             trigger = trigger.controls("listbox");
         }
         // 触发控件只负责“请求打开”：Enter/Space 激活与点击同走 on_open_change(true)；打开时点击触发按钮由
-        // 浮层 TriggerActivated 关闭请求走 on_open_change(false)。禁用/只读不注册打开请求。
+        // 浮层 TriggerActivated 关闭请求走 on_open_change(false)；关闭态 Up/Down 由焦点模型的 Expand 命令走
+        // 同一激活回调并在打开后前进一步。禁用/只读不注册打开请求。
         if !disabled
             && !read_only
             && !open
@@ -446,11 +482,23 @@ impl<V: Clone + PartialEq + 'static, M: Clone + 'static> Into<Element<M>> for Se
             trigger = trigger.on_press_with(move || map(true));
         }
         // ---- Listbox 内容（Popup 浮层内）----
+        let options: Rc<Vec<SelectOption<V>>> = Rc::new(self.options);
+        let option_count = options.len();
         let on_change = self.on_change.clone();
         let on_open_change = self.on_open_change.clone();
         let current_value = self.value.clone();
-        let mut column = Frame::<M>::column().gap(tokens::SPACE_1);
-        for (index, option) in self.options.into_iter().enumerate() {
+        let list_state = VirtualListState::<String>::new();
+        let keys_source = Rc::clone(&options);
+        let labels_source = Rc::clone(&options);
+        let item_options = Rc::clone(&options);
+        let item_change = on_change.clone();
+        let item_open_change = on_open_change.clone();
+        let item_value = current_value.clone();
+        let list = VirtualList::<String, M>::new(option_count, move |index| {
+            keys_source[index].label.clone()
+        })
+        .item(move |index| {
+            let option = &item_options[index];
             let is_selected = selected_index == Some(index);
             let label = option.label.clone();
             let spec = OptionSpec {
@@ -468,36 +516,59 @@ impl<V: Clone + PartialEq + 'static, M: Clone + 'static> Into<Element<M>> for Se
                 .collection(Collection::item(total_options, index))
                 .focus_radius(tokens::RADIUS_2);
             if !option.disabled {
-                let differs = current_value.as_ref() != Some(&option.value);
+                let differs = item_value.as_ref() != Some(&option.value);
                 if differs {
-                    if let Some(map) = &on_change {
+                    if let Some(map) = &item_change {
                         let map = Rc::clone(map);
                         let value = option.value.clone();
                         row = row.on_press_with(move || map(value.clone()));
-                    } else if let Some(map) = &on_open_change {
+                    } else if let Some(map) = &item_open_change {
                         row = row.on_press(map(false));
                     }
-                } else if let Some(map) = &on_open_change {
+                } else if let Some(map) = &item_open_change {
                     row = row.on_press(map(false));
                 }
             }
-            column = column.child(row);
+            row.into()
+        })
+        .state(list_state)
+        .item_height(VirtualItemHeight::fixed(size.token()))
+        .selected_key(initial_active.map(|index| options[index].label.clone()))
+        .width(SizeRule::fill(gelv_ui::box_model::FillWeight::ONE))
+        .height(SizeRule::Hug)
+        .auto_scope(false)
+        .typeahead(move |index| {
+            let option = &labels_source[index];
+            (!option.disabled).then(|| option.label.clone())
+        })
+        .reveal_initial_active(true);
+        let mut column =
+            Frame::<M>::column().width(SizeRule::fill(gelv_ui::box_model::FillWeight::ONE));
+        column = column.child(list);
+        if initial_active.is_none() {
+            // 全部选项禁用：列表没有活动项；零尺寸、无角色的可聚焦槽让焦点进入列表作用域，使 Esc/Tab 仍由
+            // 浮层关闭协议处理，Enter/Space 没有可提交目标（不建语义节点、不可见、不进入 Tab 顺序）。
+            let sink = Pressable::<M>::new(|_| {
+                gelv_ui::Box::new()
+                    .width(SizeRule::fixed(tokens::SPACE_0))
+                    .height(SizeRule::fixed(tokens::SPACE_0))
+                    .into()
+            })
+            .focusable(true);
+            column = column.child(sink);
         }
-        let options_list = ScrollArea::new(ScrollState::new())
-            .axis(ScrollAxis::Vertical)
-            .scrollbar(ScrollBarVisibility::Auto)
-            .child(column);
         let roving = RovingFocus::new(RovingAxis::Vertical, RovingActivation::OnConfirm)
             .wrap(true)
             .home_end(true)
             .typeahead(true);
-        let listbox: Element<M> = FocusScope::new(options_list)
+        let listbox: Element<M> = FocusScope::new(column)
             .role(Role::ListBox)
             .name(self.label.clone())
             .roving(roving)
             .trap(false)
             .collection(Collection::container(total_options))
             .semantic_id("listbox")
+            .focus_ring(tokens::RADIUS_3)
             .into();
         let mut popup = UiPopup::new(trigger)
             .open(open)
@@ -511,6 +582,6 @@ impl<V: Clone + PartialEq + 'static, M: Clone + 'static> Into<Element<M>> for Se
         if let Some(map) = self.on_open_change {
             popup = popup.on_open_change(move |request| map(request));
         }
-        field_root(&props, popup.into(), None)
+        field_root(&props, popup.into(), LabelFocus::NextControl)
     }
 }

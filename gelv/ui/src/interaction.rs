@@ -448,6 +448,8 @@ pub struct Pressable<M: Clone + 'static> {
     on_press_with: Option<Box<dyn Fn() -> M>>,
     /// 激活时把焦点交给该文本输入（标签点击聚焦控件；不产生消息）。
     focus_text_input: Option<TextInputState>,
+    /// 激活时把焦点移到同一容器内之后的下一个启用可聚焦目标（非文本控件标签点击聚焦控件；不产生消息）。
+    focus_next: bool,
     attrs: SemanticAttrs,
 }
 
@@ -475,6 +477,7 @@ impl<M: Clone + 'static> Pressable<M> {
             on_press: None,
             on_press_with: None,
             focus_text_input: None,
+            focus_next: false,
             attrs: SemanticAttrs::default(),
         }
     }
@@ -576,6 +579,14 @@ impl<M: Clone + 'static> Pressable<M> {
     #[must_use]
     pub fn focus_text_input(mut self, state: TextInputState) -> Self {
         self.focus_text_input = Some(state);
+        self
+    }
+
+    /// 激活时把焦点移到同一容器内之后的下一个启用可聚焦目标（字段标签点击聚焦控件用：不产生消息、
+    /// 不打开/提交控件；配合 `focusable(false)` 使用，标签不进入 Tab 顺序与语义节点）。
+    #[must_use]
+    pub fn focus_next(mut self, focus_next: bool) -> Self {
+        self.focus_next = focus_next;
         self
     }
 
@@ -705,6 +716,7 @@ impl<M: Clone + 'static> From<Pressable<M>> for Element<M> {
             on_press: pressable.on_press,
             on_press_with: pressable.on_press_with,
             focus_text_input: pressable.focus_text_input,
+            focus_next: pressable.focus_next,
             attrs: pressable.attrs,
             baseline,
         })
@@ -734,6 +746,8 @@ pub(crate) struct PressableNode<M: Clone + 'static> {
     on_press_with: Option<Box<dyn Fn() -> M>>,
     /// 激活时移交焦点的文本输入句柄（标签点击聚焦；不产生消息）。
     focus_text_input: Option<TextInputState>,
+    /// 激活时是否把焦点移到同一容器内之后的下一个启用可聚焦目标（标签点击聚焦控件）。
+    focus_next: bool,
     attrs: SemanticAttrs,
     /// 创建节点时以“Default + 父层属性”求值的内容基线（静态校验与遍历用；运行时用 `evaluate_for` 实时求值）。
     baseline: Element<M>,
@@ -778,6 +792,11 @@ impl<M: Clone + 'static> PressableNode<M> {
     /// 激活时要移交焦点的文本输入句柄（标签点击聚焦控件；`None` 表示普通激活）。
     pub(crate) fn focus_text_input(&self) -> Option<&TextInputState> {
         self.focus_text_input.as_ref()
+    }
+
+    /// 激活时是否把焦点移到同一容器内之后的下一个启用可聚焦目标（标签点击聚焦控件）。
+    pub(crate) fn focus_next(&self) -> bool {
+        self.focus_next
     }
 
     /// 父层声明的禁用状态。
@@ -970,7 +989,8 @@ pub(crate) struct InteractiveSemantics {
 #[allow(dead_code)] // 运行时/焦点接线随后续任务消费；当前切片由单元测试覆盖。
 pub(crate) fn focus_role_for(role: Role) -> Option<FocusRole> {
     match role {
-        Role::Button | Role::ComboBox => Some(FocusRole::Button),
+        Role::Button => Some(FocusRole::Button),
+        Role::ComboBox => Some(FocusRole::ComboBox),
         Role::CheckBox => Some(FocusRole::CheckBox),
         Role::Switch => Some(FocusRole::Switch),
         Role::RadioButton => Some(FocusRole::RadioButton),
@@ -1017,6 +1037,7 @@ pub struct FocusScope<M: Clone + 'static> {
     content: Element<M>,
     roving: Option<RovingFocus>,
     trap: bool,
+    focus_ring: Option<Token<Length>>,
     role: Option<Role>,
     name: Option<String>,
     description: Option<String>,
@@ -1035,6 +1056,7 @@ impl<M: Clone + 'static> FocusScope<M> {
             content: content.into(),
             roving: None,
             trap: false,
+            focus_ring: None,
             role: None,
             name: None,
             description: None,
@@ -1058,6 +1080,14 @@ impl<M: Clone + 'static> FocusScope<M> {
     #[must_use]
     pub fn trap(mut self, trap: bool) -> Self {
         self.trap = trap;
+        self
+    }
+
+    /// 容器焦点环：焦点位于本作用域（含其子作用域）内时在容器边缘绘制焦点环（圆角 token；默认不绘制）。
+    /// 启用后域内成员不再各自重复绘制焦点环（如 Select 的 Listbox：环在列表容器边缘，活动项另有轮廓）。
+    #[must_use]
+    pub fn focus_ring(mut self, radius: Token<Length>) -> Self {
+        self.focus_ring = Some(radius);
         self
     }
 
@@ -1163,6 +1193,7 @@ impl<M: Clone + 'static> From<FocusScope<M>> for Element<M> {
             content: scope.content,
             roving: scope.roving,
             trap: scope.trap,
+            focus_ring: scope.focus_ring,
             role: scope.role,
             name: scope.name,
             description: scope.description,
@@ -1181,6 +1212,7 @@ pub(crate) struct FocusScopeNode<M: Clone + 'static> {
     content: Element<M>,
     roving: Option<RovingFocus>,
     trap: bool,
+    focus_ring: Option<Token<Length>>,
     role: Option<Role>,
     name: Option<String>,
     description: Option<String>,
@@ -1220,6 +1252,11 @@ impl<M: Clone + 'static> FocusScopeNode<M> {
     /// 是否模态焦点陷阱。
     pub(crate) fn is_trap(&self) -> bool {
         self.trap
+    }
+
+    /// 容器焦点环圆角 token（`None` 表示不在容器边缘绘制焦点环）。
+    pub(crate) fn focus_ring(&self) -> Option<Token<Length>> {
+        self.focus_ring
     }
 
     /// 被包装的内容元素（作用域内成员）。
@@ -1989,7 +2026,7 @@ mod tests {
     fn focus_role_mapping_matches_key_dispatcher_activation_keys() {
         let cases: [(Role, Option<FocusRole>, bool, bool); 12] = [
             (Role::Button, Some(FocusRole::Button), true, true),
-            (Role::ComboBox, Some(FocusRole::Button), true, true),
+            (Role::ComboBox, Some(FocusRole::ComboBox), true, true),
             (Role::CheckBox, Some(FocusRole::CheckBox), false, true),
             (Role::Switch, Some(FocusRole::Switch), false, true),
             (Role::RadioButton, Some(FocusRole::RadioButton), false, true),

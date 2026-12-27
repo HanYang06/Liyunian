@@ -4,7 +4,9 @@ use gelv_ui::box_model::FillWeight;
 use gelv_ui::{CrossAxis, Element, Frame, SizeRule, TextInput, TextInputState, TextTone, tokens};
 
 use crate::ControlSize;
-use crate::field::{FieldProps, field_control_colors, field_control_padding_x, field_root};
+use crate::field::{
+    FieldProps, LabelFocus, field_control_colors, field_control_padding_x, field_root,
+};
 use crate::palette::CONTROL_RADIUS;
 
 /// 空标签的静态诊断（沿用字段错误表格式；契约示例为 TextField）。
@@ -299,7 +301,7 @@ impl<M: Clone + 'static> Into<Element<M>> for TextArea<M> {
             .border(border, tokens::BORDER_1)
             .child(input)
             .into();
-        field_root(&props, control, Some(self.state.clone()))
+        field_root(&props, control, LabelFocus::TextInput(self.state.clone()))
     }
 }
 

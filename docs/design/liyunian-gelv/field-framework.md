@@ -20,7 +20,7 @@ gap                space.2
 message region     说明或错误，常驻至少一行高
 ~~~
 
-标签在上，与控件起始边对齐，文字使用 `type.label` 角色；说明与错误在控件下方，使用 `type.caption` 角色。实现上字段根是 `VStack`（宽 Fill、gap `space.2`、`semantic_scope()`），结构为 [可选标签行（`Text::label`，`semantic_id("label")`，必填时为标签后 4dp 圆点：danger，禁用时 border.subtle）→ 控件 → 消息区]；标签行在 `TextField`/`TextArea` 中包成无角色 `Pressable`（`focusable(false)` + `focus_text_input(state)`），点击只把焦点交给绑定输入，不进 Tab 顺序、不建语义节点、不发消息；`Select` 与 `RadioGroup` 的字段标签不委托输入句柄（`field_root(..., None)`）。控件占据字段的内容宽度，字段根默认随父布局 Fill 或 Hug；标签、控件与消息区共享同一内容宽度，长标签、长说明与长错误都在这个宽度内换行，不使用省略号截断。标签与错误是必须完整可读的信息，说明也完整呈现。
+标签在上，与控件起始边对齐，文字使用 `type.label` 角色；说明与错误在控件下方，使用 `type.caption` 角色。实现上字段根是 `VStack`（宽 Fill、gap `space.2`、`semantic_scope()`），结构为 [可选标签行（`Text::label`，`semantic_id("label")`，必填时为标签后 4dp 圆点：danger，禁用时 border.subtle）→ 控件 → 消息区]；标签行在 `TextField`/`TextArea` 中包成无角色 `Pressable`（`focusable(false)` + `focus_text_input(state)`），点击只把焦点交给绑定输入，不进 Tab 顺序、不建语义节点、不发消息；`Select` 的字段标签也是无角色 `Pressable`（`focusable(false)` + `focus_next(true)`）：点击只把焦点移到同一容器内之后的启用可聚焦控件（触发控件），不打开列表、不产生消息；`RadioGroup` 的字段标签不委托焦点（`LabelFocus::None`）。控件占据字段的内容宽度，字段根默认随父布局 Fill 或 Hug；标签、控件与消息区共享同一内容宽度，长标签、长说明与长错误都在这个宽度内换行，不使用省略号截断。标签与错误是必须完整可读的信息，说明也完整呈现。
 
 ## 3. 消息区与布局稳定
 
@@ -59,11 +59,11 @@ message region     说明或错误，常驻至少一行高
 - **invalid**：由非空 error 触发；控件暴露 invalid 并关联错误文本；错误用 danger 语义色与文字表达，配错误图标与状态层，不只靠颜色；错误出现与变化的播报规则见下一节。
 - **required**：不是交互状态，可与上述状态叠加；必填指示始终可见（标签隐藏时由外层可见标签承担），语义层始终暴露 required。
 
-点击标签把焦点移到控件，不提交、不打开 Select 的列表。`TextField`/`TextArea` 的标签点击通过无角色 `Pressable::focus_text_input` 委托给绑定输入，不产生消息、不进 Tab 顺序；`Select` 的字段标签当前不委托焦点（`field_root` 传 `None`，是已知实现边界）；`RadioGroup` 组标签点击不聚焦任何选项（与 radio-group.md 一致）。展开与选择属于 Select 自己的键盘行为和浮层生命周期。字段框架没有自己的输入键位与手势：文本编辑、Enter 提交、选择展开与指针选择都属于控件，框架只负责标签点击聚焦、焦点环与消息区的呈现，不抢占键。
+点击标签把焦点移到控件，不提交、不打开 Select 的列表。`TextField`/`TextArea` 的标签点击通过无角色 `Pressable::focus_text_input` 委托给绑定输入，不产生消息、不进 Tab 顺序；`Select` 的字段标签经 `LabelFocus::NextControl`（`Pressable::focus_next(true)`）把焦点移到触发控件而不打开列表；`RadioGroup` 组标签点击不聚焦任何选项（与 radio-group.md 一致）。展开与选择属于 Select 自己的键盘行为和浮层生命周期。字段框架没有自己的输入键位与手势：文本编辑、Enter 提交、选择展开与指针选择都属于控件，框架只负责标签点击聚焦、焦点环与消息区的呈现，不抢占键。
 
 ## 5. 无障碍关联与播报
 
-控件的可访问名称来自 label；invalid、required、readOnly 与 disabled 状态直接暴露在控件节点上。说明文本在无错误时作为控件的描述；错误模式下说明让位，错误文本成为控件的错误描述，同时控件带 invalid 状态。名称、控件值与状态来自控件本身，字段框架只建立关系。实现上：`TextField`/`TextArea` 把 label 写入 `TextInput::name(label)`；`show_label(true)` 时同时设 `labelled_by("label")`，`show_label(false)` 时省略标签节点且不设悬空关系但名称仍保留；`TextInput` 暴露 `Role::TextInput`/`Role::MultilineTextInput`、`required`/`read_only`/`invalid`/`disabled` 状态、已提交文本值、`SetValue`/`Focus` 动作与 `error_message("error")`（错误且未禁用时）；`Select` 触发控件以 `Role::ComboBox` 暴露 `required`/`read_only`/`disabled`/`invalid` 与 `error_message`；`RadioGroup` 以组级 `FocusScope` 状态暴露 `required`/`invalid`/`disabled`、`error_message("error")` 与 `description`；关系目标缺失/自指或 `error_message` 目标未 invalid 是挂载期诊断。控件值与状态来自控件本身，字段框架只建立关系。
+控件的可访问名称来自 label；invalid、required、readOnly 与 disabled 状态直接暴露在控件节点上。说明文本在无错误时作为控件的描述；错误模式下说明让位，错误文本成为控件的错误描述，同时控件带 invalid 状态。名称、控件值与状态来自控件本身，字段框架只建立关系。实现上：`TextField`/`TextArea` 把 label 写入 `TextInput::name(label)`；`show_label(true)` 时同时设 `labelled_by("label")`，`show_label(false)` 时省略标签节点且不设悬空关系但名称仍保留；`TextInput` 暴露 `Role::TextInput`/`Role::MultilineTextInput`、`required`/`read_only`/`invalid`/`disabled` 状态、已提交文本值、`SetValue`/`Focus` 动作与 `error_message("error")`（错误且未禁用时）；`Select` 触发控件以 `Role::ComboBox` 暴露 `required`/`read_only`/`disabled`/`invalid`、`expanded`、当前值文本、`error_message` 与展开时指向 listbox 的 `controls`；`RadioGroup` 以组级 `FocusScope` 状态暴露 `required`/`invalid`/`disabled`、`error_message("error")` 与 `description`；关系目标缺失/自指或 `error_message` 目标未 invalid 是挂载期诊断。控件值与状态来自控件本身，字段框架只建立关系。
 
 错误消息是校验结果唯一的 live 播报者，使用 polite 的 live 语义，在错误文字首次出现或文本实际变化时播报一次；同一文案的重复渲染、属性对象重建、悬停或焦点变化都不重复播报；错误清除不播报。控件从有效变为 invalid 的状态变化不额外触发第二条播报，避免同一错误被读两遍。错误出现在焦点之外时由错误消息播报；用户重新聚焦控件时，读屏通过名称、角色、值、invalid 状态与错误描述读出完整结果。
 
@@ -90,7 +90,7 @@ message region     说明或错误，常驻至少一行高
 
 表单布局、字段之间的间距、提交按钮与操作区不属于字段框架。校验时机与异步校验结果由应用决定；字段本身没有 validating、loading 或 success 状态。字符计数、剩余字数、格式示例等辅助内容不属于 v0 字段框架，需要时由页面放在字段之外，不插入消息区。错误摘要、滚动到错误、聚焦首个无效字段是表单级行为。错误与说明只接受纯文本，不包含链接、按钮或富文本。Tooltip 不能替代说明文字；placeholder 不能替代标签。字段框架不定义成组选择的组语义，也不定义数据表格内的行编辑布局。
 
- - 当前实现边界：`Select` 标签点击不聚焦触发控件；`Select` 的标签/列表关系、`RadioGroup` 的位置计数语义与 Select 的 `controls` 关系尚未接线；`Progress` 等非字段控件的值/范围语义不在字段框架范围。
+- 当前实现边界：`Select` 标签点击聚焦触发控件、标签/列表关系、`controls` 关系与 `RadioGroup` 的位置计数语义已接线（`m5-select-polish`、`m4-uia-semantics`）；`TextArea` 自动增高超过最大行数后的内部滚动已接（`m5-motion-feedback`）；`Progress` 等非字段控件的值/范围语义不在字段框架范围。
 
 ## 9. 验收
 

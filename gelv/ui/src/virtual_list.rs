@@ -100,6 +100,12 @@ pub struct VirtualList<K, M: Clone + 'static> {
     width: SizeRule,
     // 视口高度规则（默认 Fill(1)）。
     height: SizeRule,
+    // 是否自动包一层 `FocusScope(Role::List)`（默认 true；Select 的 ListBox 自带作用域时设 false）。
+    auto_scope: bool,
+    // 惰性可见标签来源（typeahead 匹配与跳过禁用项）：返回 None 的索引不参与匹配/活动项（默认无）。
+    labels: Option<Rc<dyn Fn(usize) -> Option<String>>>,
+    // 初始活动项（无活动项时由 selected_key 解析）是否在首帧最小滚入视野（默认 false；Select 列表用）。
+    reveal_initial_active: bool,
 }
 
 impl<K: Clone + Eq + 'static, M: Clone + 'static> VirtualList<K, M> {
@@ -118,6 +124,9 @@ impl<K: Clone + Eq + 'static, M: Clone + 'static> VirtualList<K, M> {
             overscan: VIRTUAL_LIST_DEFAULT_OVERSCAN,
             width: SizeRule::fill(FillWeight::ONE),
             height: SizeRule::fill(FillWeight::ONE),
+            auto_scope: true,
+            labels: None,
+            reveal_initial_active: false,
         }
     }
 
@@ -174,6 +183,31 @@ impl<K: Clone + Eq + 'static, M: Clone + 'static> VirtualList<K, M> {
         self
     }
 
+    /// 是否自动包一层 `FocusScope`（`Role::List` 的 roving 组；默认 true）。`false` 时直接产出虚拟列表节点，
+    /// 由调用方自带 `FocusScope`（如 Select 的 ListBox：`Role::ListBox` + 名称 + 容器焦点环）。
+    #[must_use]
+    pub fn auto_scope(mut self, auto_scope: bool) -> Self {
+        self.auto_scope = auto_scope;
+        self
+    }
+
+    /// 惰性可见标签来源：按逻辑索引返回完整可见标签（`None` 表示该索引禁用/不参与匹配）。设置后字符键在
+    /// 列表项聚焦时按可见标签前缀匹配移动活动项（1 秒缓冲、环绕、同字符循环），方向键/Home/End 跨全量逻辑项
+    /// 跳过 `None` 项；未设置时不做 typeahead（行内 typeahead 仍由调用方组件负责）。
+    #[must_use]
+    pub fn typeahead(mut self, labels: impl Fn(usize) -> Option<String> + 'static) -> Self {
+        self.labels = Some(Rc::new(labels));
+        self
+    }
+
+    /// 初始活动项（无活动项时以 `selected_key` 为初始活动项）在首帧最小滚入视野（默认 false）。
+    /// 用于打开前先把选中项滚到可见处（Select 展开列表）。
+    #[must_use]
+    pub fn reveal_initial_active(mut self, reveal: bool) -> Self {
+        self.reveal_initial_active = reveal;
+        self
+    }
+
     /// crate 内：是否缺 item 构建器（诊断顺序 item → state）。
     fn missing_item(&self) -> bool {
         self.item.is_none()
@@ -205,9 +239,14 @@ impl<K: Clone + Eq + 'static, M: Clone + 'static> From<VirtualList<K, M>> for El
             overscan: list.overscan,
             width: list.width,
             height: list.height,
+            labels: list.labels.as_ref().map(Rc::clone),
+            reveal_initial_active: list.reveal_initial_active,
             cache: RefCell::new(Vec::new()),
         };
         let content = Element::from_node(node);
+        if !list.auto_scope {
+            return content;
+        }
         // 列表只有一个 roving 焦点作用域（角色 List）：Tab 进入时落在选中/活动行，行与行内可交互子元素的
         // Tab 停靠点由 roving 组统一抑制；方向键/Home/End/PageUp/PageDown 由运行时在焦点模型分派前拦截并
         // 移动虚拟活动项（可跨越只实现的窗口），Enter/Space 经 RovingConfirm 调该行 Pressable 的激活。
@@ -242,6 +281,10 @@ pub(crate) struct VirtualListNode<K, M: Clone + 'static> {
     // 视口宽高规则。
     width: SizeRule,
     height: SizeRule,
+    // 惰性可见标签来源（typeahead 匹配与跳过禁用项）。
+    labels: Option<Rc<dyn Fn(usize) -> Option<String>>>,
+    // 初始活动项是否在首帧滚入视野。
+    reveal_initial_active: bool,
     // 本帧实现项缓存（index, 稳定 id, 元素），由运行时 evaluate_live 填充、lowering/几何/语义/定位复用。
     cache: RefCell<Vec<(usize, usize, Element<M>)>>,
 }
@@ -378,6 +421,14 @@ pub(crate) trait VirtualListRuntime<M: Clone + 'static> {
     fn item_count(&self) -> usize;
     /// 当前活动项逻辑索引。
     fn active_index(&self) -> Option<usize>;
+    /// 当前活动项在本帧实现集合里的稳定 id（未实现或没有活动项为 `None`）。
+    fn active_id(&self) -> Option<usize>;
+    /// 是否提供惰性可见标签来源（typeahead 与按标签跳过禁用项）。
+    fn has_labels(&self) -> bool;
+    /// 某逻辑索引的可见标签（未提供标签来源或该索引禁用/不参与时为 `None`）。
+    fn label_at(&self, index: usize) -> Option<String>;
+    /// 按完整缓冲做 typeahead 匹配：只考虑有标签的索引，返回新的逻辑索引（规则见 listbox.md §5）。
+    fn typeahead_match(&self, buffer: &str, current_index: Option<usize>) -> Option<usize>;
     /// 某个稳定 id 是否是当前活动项或选中项（roving 落点与 `.selected` 标志用）。
     fn is_active_or_selected_id(&self, id: usize) -> bool;
     /// 焦点落在某个实现项上时把活动项同步到该 id 对应的逻辑索引；返回是否改变。
@@ -392,8 +443,8 @@ pub(crate) trait VirtualListRuntime<M: Clone + 'static> {
     fn take_pending_focus(&mut self) -> Option<usize>;
     /// 当前视口内可见的逻辑行数（PageUp/PageDown 步长；至少 1）。
     fn visible_rows(&self) -> usize;
-    /// 实现项按 laid 子项下标的纵向顶部（内容坐标 dp）与当前纵向偏移快照：lowering 时交给占位盒布局。
-    fn layout_snapshot(&self) -> (Vec<f64>, f64);
+    /// 实现项按 laid 子项下标的纵向顶部（内容坐标 dp）、当前纵向偏移与总内容高度快照：lowering 时交给占位盒布局。
+    fn layout_snapshot(&self) -> (Vec<f64>, f64, f64);
     /// 布局后回填：更新实际视口（dp）、按 (稳定 id, 实测高度 dp) 回填每项高度；返回是否需要额外一轮
     /// 「求值 → lowering → 布局」（总高度/偏移/视口变化或待修正请求刚完成）。
     fn finish_layout(&mut self, viewport: Size, heights: &[(usize, f64)]) -> bool;
@@ -426,6 +477,12 @@ struct VirtualKernel<K: Clone + Eq + 'static, M: Clone + 'static> {
     overscan: usize,
     width: SizeRule,
     height: SizeRule,
+    // 惰性可见标签来源（typeahead 匹配与跳过禁用项）。
+    labels: Option<Rc<dyn Fn(usize) -> Option<String>>>,
+    // 初始活动项是否在首帧滚入视野。
+    reveal_initial_active: bool,
+    // 初始活动项需要在首次布局后按实测视口最小滚入视野（`reveal_initial_active`；Hug 高度下窗口估计不等于实测）。
+    pending_initial_reveal: bool,
     // 逻辑索引 → (key, 稳定 id)：同一索引同一 key 复用 id（滚动回收再回来身份路径不变）；越界清理。
     ids: BTreeMap<usize, (K, usize)>,
     // 下一个待分配 id（单调递增，不复用）。
@@ -455,6 +512,9 @@ impl<K: Clone + Eq + 'static, M: Clone + 'static> VirtualKernel<K, M> {
             overscan: VIRTUAL_LIST_DEFAULT_OVERSCAN,
             width: SizeRule::fill(FillWeight::ONE),
             height: SizeRule::fill(FillWeight::ONE),
+            labels: None,
+            reveal_initial_active: false,
+            pending_initial_reveal: false,
             ids: BTreeMap::new(),
             next_id: 0,
             current: Vec::new(),
@@ -486,6 +546,8 @@ impl<K: Clone + Eq + 'static, M: Clone + 'static> VirtualKernel<K, M> {
         self.overscan = node.overscan;
         self.width = node.width;
         self.height = node.height;
+        self.labels = node.labels.as_ref().map(Rc::clone);
+        self.reveal_initial_active = node.reveal_initial_active;
         // 惰性 key 源：不物化 key 列表；相同 count 只替换 key 来源/高度配置。
         self.state
             .configure_lazy(self.count, Rc::clone(&self.key_at), self.item_height, theme);
@@ -497,6 +559,10 @@ impl<K: Clone + Eq + 'static, M: Clone + 'static> VirtualKernel<K, M> {
             && let Some(selected) = self.state.selected_index()
         {
             self.state.set_active_index(Some(selected));
+            if self.reveal_initial_active {
+                // 首次布局后再按实测视口滚入（`height(Hug)` 下窗口高度不是列表实际高度）。
+                self.pending_initial_reveal = true;
+            }
         }
         // 逻辑数据缩减后清掉越界索引的稳定 id 映射（保留仍存在索引的映射以稳定身份路径）。
         self.ids.retain(|index, _| *index < self.count);
@@ -609,6 +675,35 @@ impl<K: Clone + Eq + 'static, M: Clone + 'static> VirtualListRuntime<M> for Virt
         self.state.active_index()
     }
 
+    fn active_id(&self) -> Option<usize> {
+        self.active_id
+    }
+
+    fn has_labels(&self) -> bool {
+        self.labels.is_some()
+    }
+
+    fn label_at(&self, index: usize) -> Option<String> {
+        self.labels.as_ref().and_then(|labels| labels(index))
+    }
+
+    fn typeahead_match(&self, buffer: &str, current_index: Option<usize>) -> Option<usize> {
+        let labels = self.labels.as_ref()?;
+        let mut indices = Vec::new();
+        let mut texts: Vec<String> = Vec::new();
+        for index in 0..self.count {
+            if let Some(text) = labels(index) {
+                indices.push(index);
+                texts.push(text);
+            }
+        }
+        let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+        let current_position = current_index
+            .and_then(|active| indices.iter().position(|candidate| *candidate == active));
+        crate::focus::typeahead_match_labels(&refs, current_position, buffer)
+            .map(|position| indices[position])
+    }
+
     fn is_active_or_selected_id(&self, id: usize) -> bool {
         self.active_id == Some(id) || self.selected_id == Some(id)
     }
@@ -653,13 +748,13 @@ impl<K: Clone + Eq + 'static, M: Clone + 'static> VirtualListRuntime<M> for Virt
         visible.end.saturating_sub(visible.start).max(1)
     }
 
-    fn layout_snapshot(&self) -> (Vec<f64>, f64) {
+    fn layout_snapshot(&self) -> (Vec<f64>, f64, f64) {
         let tops = self
             .current
             .iter()
             .map(|(index, _)| self.state.item_top(*index).unwrap_or(0.0))
             .collect();
-        (tops, self.state.offset().y)
+        (tops, self.state.offset().y, self.state.total_height())
     }
 
     fn finish_layout(&mut self, viewport: Size, heights: &[(usize, f64)]) -> bool {
@@ -676,6 +771,10 @@ impl<K: Clone + Eq + 'static, M: Clone + 'static> VirtualListRuntime<M> for Virt
                 continue;
             };
             let _ = self.state.report_item_height_at(index, *height);
+        }
+        if self.pending_initial_reveal {
+            self.pending_initial_reveal = false;
+            let _ = self.state.reveal_active();
         }
         let new_total = self.state.total_height();
         let new_offset = self.state.offset();
@@ -743,7 +842,15 @@ fn estimate_viewport(
     let axis = |rule: SizeRule, available: f64, fallback: f64| -> f64 {
         let value = match rule {
             SizeRule::Fixed(token) => theme.snapshot().get(token).dp(),
-            SizeRule::Fill(_) | SizeRule::Hug => available,
+            SizeRule::Fill(_) => available,
+            // Hug：实测视口回填后按当前视口估计（避免每帧在窗口高度与实测高度之间来回抖动）；首帧沿用窗口高度。
+            SizeRule::Hug => {
+                if fallback.is_finite() && fallback > 0.0 {
+                    fallback
+                } else {
+                    available
+                }
+            }
         };
         let value = if value.is_finite() && value > 0.0 {
             value
@@ -773,13 +880,19 @@ pub(crate) struct VirtualListLayout {
     tops: Vec<f64>,
     // lowering 时的纵向滚动偏移快照（dp）。
     offset_y: f64,
+    // lowering 时的内容总高度快照（dp；`height(Hug)` 测量按它取内容高度并夹到可用高度）。
+    total_height: f64,
 }
 
 impl VirtualListLayout {
     /// 由实现项顶部快照与纵向偏移构造（lowering 时由内核 `layout_snapshot` 提供）。
     #[must_use]
-    pub(crate) fn new(tops: Vec<f64>, offset_y: f64) -> Self {
-        Self { tops, offset_y }
+    pub(crate) fn new(tops: Vec<f64>, offset_y: f64, total_height: f64) -> Self {
+        Self {
+            tops,
+            offset_y,
+            total_height,
+        }
     }
 }
 
@@ -787,10 +900,26 @@ impl crate::box_model::ChildLayout for VirtualListLayout {
     fn measure(
         &self,
         _children: &[crate::box_model::Box],
-        _content: crate::box_model::Constraints,
+        content: crate::box_model::Constraints,
         _ctx: &crate::contract::LayoutContext<'_>,
     ) -> crate::box_model::ChildMeasure {
-        crate::box_model::ChildMeasure::default()
+        // 高度规则为 Hug 时用内容总高度（可见 ± overscan 的估计/固定高度之和，由模型维护）作为内容尺寸，
+        // 夹到可用/最大高度，使弹层列表能按内容高度收缩而不总是占满安全区；宽度不在这里参与 Hug 固有宽度。
+        let total = if self.total_height.is_finite() {
+            self.total_height.max(0.0)
+        } else {
+            0.0
+        };
+        let max = content.max_height.min(content.available_height);
+        let height = if max.is_finite() {
+            total.min(max.max(0.0))
+        } else {
+            total
+        };
+        crate::box_model::ChildMeasure {
+            size: Size::new(0.0, height.max(0.0)),
+            ..crate::box_model::ChildMeasure::default()
+        }
     }
 
     fn arrange(

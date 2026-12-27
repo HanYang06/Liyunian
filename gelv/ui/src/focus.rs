@@ -266,6 +266,8 @@ pub enum FocusRole {
     ListItem,
     /// 菜单项：Enter 按下立即激活、Space 释放激活（在 OnConfirm 组内由组处理）。
     MenuItem,
+    /// 组合框触发控件：Enter/Space 激活（打开请求），关闭态 Up/Down 产生 `Expand` 命令（打开并前进一步）。
+    ComboBox,
     /// 列表选项：Enter 按下立即激活、Space 释放激活（在 OnConfirm 组内由组处理）。
     Option,
     /// 文本输入（TextField/TextArea）：编辑/导航键交给 TextInput 接线；总有可见光标。
@@ -280,7 +282,12 @@ impl FocusRole {
     pub fn enter_activates(self) -> bool {
         matches!(
             self,
-            Self::Button | Self::Link | Self::ListItem | Self::MenuItem | Self::Option
+            Self::Button
+                | Self::Link
+                | Self::ListItem
+                | Self::MenuItem
+                | Self::Option
+                | Self::ComboBox
         )
     }
 
@@ -297,6 +304,7 @@ impl FocusRole {
                 | Self::ListItem
                 | Self::MenuItem
                 | Self::Option
+                | Self::ComboBox
         )
     }
 
@@ -1990,6 +1998,15 @@ pub enum ActivationKey {
     Space,
 }
 
+/// 组合框关闭态方向键展开时的前进方向（`KeyCommand::Expand` 用）：Up 为上一项、Down 为下一项。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExpandStep {
+    /// 上一项（ArrowUp）。
+    Previous,
+    /// 下一项（ArrowDown）。
+    Next,
+}
+
 /// 被消费的键产生的命令（运行时把它映射为组件回调/消息；同一用户动作至多一条命令）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyCommand {
@@ -2018,6 +2035,13 @@ pub enum KeyCommand {
     TextInput(KeyEvent),
     /// 焦点控件在滚动上下文消费的滚动命令。
     Scroll(ScrollCommand),
+    /// 组合框关闭态方向键展开意图：打开列表并从初始活动项前进一步（`Up`/`Down`）。
+    Expand {
+        /// 被激活的触发控件。
+        target: FocusId,
+        /// 打开后相对初始活动项的前进方向。
+        step: ExpandStep,
+    },
     /// 请求关闭最顶层浮层/模态（Esc 或 Tab 离开非模态浮层）。
     DismissOverlay {
         /// 要关闭的作用域。
@@ -2118,20 +2142,20 @@ pub struct KeyDispatcher {
 
 /// typeahead 缓冲（连续字符在 [`TYPEAHEAD_WINDOW`] 内合并；由分发器在非字符键/焦点变化/指针按下时清空）。
 #[derive(Clone, Debug, Default)]
-struct TypeaheadBuffer {
+pub(crate) struct TypeaheadBuffer {
     buffer: String,
     last: Option<Duration>,
 }
 
 impl TypeaheadBuffer {
     /// 清空缓冲（非字符键、焦点变化、指针按下、列表关闭/重开）。
-    fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.buffer.clear();
         self.last = None;
     }
 
     /// 追加一个字符；距离上次超过窗口时先清空。
-    fn push(&mut self, ch: char, now: Duration, window: Duration) {
+    pub(crate) fn push(&mut self, ch: char, now: Duration, window: Duration) {
         if let Some(last) = self.last {
             if now.saturating_sub(last) > window {
                 self.buffer.clear();
@@ -2142,7 +2166,7 @@ impl TypeaheadBuffer {
     }
 
     /// 当前缓冲文本。
-    fn text(&self) -> &str {
+    pub(crate) fn text(&self) -> &str {
         &self.buffer
     }
 }
@@ -2428,6 +2452,30 @@ impl KeyDispatcher {
         }
         if plain && !in_roving {
             match event.key {
+                // 组合框（Select 触发控件）关闭态 Up/Down：打开请求 + 打开后从初始活动项前进一步；
+                // Enter/Space 仍走下面的激活键（打开且不移动）。重复按下不重复产生展开命令。
+                Key::ArrowUp | Key::ArrowDown if target.role_value() == FocusRole::ComboBox => {
+                    self.typeahead.clear();
+                    let command = if event.repeat {
+                        None
+                    } else {
+                        Some(KeyCommand::Expand {
+                            target: current.clone(),
+                            step: if event.key == Key::ArrowUp {
+                                ExpandStep::Previous
+                            } else {
+                                ExpandStep::Next
+                            },
+                        })
+                    };
+                    return Some(KeyOutcome {
+                        event,
+                        consumed: true,
+                        source: Some(KeySource::Control),
+                        command,
+                        focus_change: None,
+                    });
+                }
                 Key::Enter if target.role_value().enter_activates() => {
                     let command = if event.repeat {
                         None
@@ -2688,13 +2736,23 @@ fn typeahead_match(
     current: Option<usize>,
     buffer: &str,
 ) -> Option<usize> {
+    let texts: Vec<&str> = labels.iter().map(|(_, label)| *label).collect();
+    typeahead_match_labels(&texts, current, buffer)
+}
+
+/// 按可见标签列表做 typeahead 查找（与 [`typeahead_match`] 同一算法；虚拟列表只物化启用项标签时复用）。
+pub(crate) fn typeahead_match_labels(
+    labels: &[&str],
+    current: Option<usize>,
+    buffer: &str,
+) -> Option<usize> {
     let count = labels.len();
     if count == 0 {
         return None;
     }
     let normalized: Vec<String> = labels
         .iter()
-        .map(|(_, label)| label.trim_start().to_lowercase())
+        .map(|label| label.trim_start().to_lowercase())
         .collect();
     let query = buffer.to_lowercase();
     if let Some(index) = current {
