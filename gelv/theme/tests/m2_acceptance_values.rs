@@ -56,7 +56,10 @@ fn documented_scalar_metrics_match_base_css_snapshot_and_manifest() {
             "layer",
             fenced_block(&overlays, "### 3.1 层 token", "~~~text"),
         ),
-        ("layout", fenced_block(&layout, "### 8.2 尺寸类", "~~~text")),
+        (
+            "layout",
+            fenced_block(&layout, "### 10.1 尺寸类", "~~~text"),
+        ),
     ];
     let mut documented = BTreeMap::new();
     for (category, block) in blocks {

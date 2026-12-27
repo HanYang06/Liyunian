@@ -115,15 +115,15 @@ Windows 的 DirectWrite 回退只查询系统字体集合，经 `add_fonts` 注�
 
 字体角色（`font.ui`、`font.mono`、`font.emoji`）是 `FontStack` token；角色按用途命名，不按字体或字号命名。七个排版角色与它们的 token、用途、主题初值如下：
 
-| 角色 token | `TextRole` 变体 | 用途 | 初值（字号/行高/字重，字体栈） |
-| --- | --- | --- | --- |
-| type.heading | `Heading` | 页面或大区标题 | 22 / 32 / 600，UI |
-| type.title | `Title` | 面板、区块标题 | 16 / 24 / 600，UI |
-| type.body | `Body` | 默认正文 | 14 / 22 / 400，UI |
-| type.bodystrong | `BodyStrong` | 正文强调 | 14 / 22 / 600，UI |
-| type.label | `Label` | 控件、表单标签 | 13 / 18 / 500，UI |
-| type.caption | `Caption` | 时间、元信息、说明 | 12 / 18 / 400，UI |
-| type.code | `Code` | 代码、等宽数据 | 13 / 20 / 400，Mono |
+| 角色 token | 用途 | 初值（字号/行高/字重） |
+| --- | --- | --- |
+| type.heading | 页面或大区标题（`Heading`） | 22 / 32 / 600，UI |
+| type.title | 面板、区块标题（`Title`） | 16 / 24 / 600，UI |
+| type.body | 默认正文（`Body`） | 14 / 22 / 400，UI |
+| type.bodystrong | 正文强调（`BodyStrong`） | 14 / 22 / 600，UI |
+| type.label | 控件、表单标签（`Label`） | 13 / 18 / 500，UI |
+| type.caption | 时间、元信息、说明（`Caption`） | 12 / 18 / 400，UI |
+| type.code | 代码、等宽数据（`Code`） | 13 / 20 / 400，Mono |
 
 `TextRole` 是七个角色的闭集枚举，`TextRole::token()` 返回对应的 `Token<TextStyle>` 句柄，`TextRole::all()` 按上表顺序返回全部七个角色。初值是 token 数据，可以随视觉调整而变；角色名是语义契约。页面里没有裸字号、裸字距或临时的 `TextStyle`；新角色以在主题里增加 token 的形式出现。
 

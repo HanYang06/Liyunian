@@ -4,6 +4,8 @@
 
 本 crate 的 26 个内核组件——Text、Icon、Image、Surface、Divider、Badge、Button、IconButton、TextField、TextArea、Checkbox、Switch、RadioGroup、Select、ListRow、Tabs、ScrollArea、SplitPane、VirtualList、Tooltip、Popover、Menu、Dialog、Toast、Spinner、Progress——只通过 `gelv_ui` 的公开原语构造 `Element<M>` 并实现 `Into<Element<M>>`：不扩展节点种类、不接触 GPUI 类型、不接受裸颜色/裸尺寸/裸圆角/裸 padding；颜色、尺寸、间距、圆角、阴影只来自语义 token 或闭集。所有模块私有，只经根 `pub use` 暴露名字；根导出快照共 80 个名字，`ScrollArea`、`SplitPane`、`VirtualList` 与 `Text` 家族是 `gelv_ui` 同一类型的重导出，不是第二套壳。
 
+公开根导出共 80 个：`AccessibleName`、`Adaptive`、`Badge`、`Box`、`box_model`、`Button`、`Checkbox`、`ControlSize`、`CrossAxis`、`Dialog`、`DialogSize`、`DismissReason`、`Divider`、`Element`、`Grid`、`GridTrack`、`HStack`、`Icon`、`IconButton`、`IconName`、`IconSize`、`Image`、`ImageFit`、`ImageSource`、`ListRow`、`MainAxis`、`Menu`、`MenuEntry`、`MenuItem`、`OverlayAlign`、`OverlayPlacement`、`OverlaySide`、`Popover`、`Progress`、`RadioGroup`、`RadioGroupDirection`、`RadioOption`、`ScrollAlign`、`ScrollArea`、`ScrollAxis`、`ScrollBarVisibility`、`ScrollState`、`Select`、`SelectOption`、`SizeClass`、`SizeRule`、`Spacer`、`Spinner`、`SplitDirection`、`SplitPane`、`SplitRatio`、`SplitState`、`StatusTone`、`Surface`、`Switch`、`TabItem`、`Tabs`、`Text`、`TextAlign`、`TextArea`、`TextAreaHeight`、`TextField`、`TextInputState`、`TextOverflow`、`TextRole`、`TextTone`、`TextWrap`、`Toast`、`ToastEndReason`、`ToastHost`、`ToastHostState`、`ToastId`、`ToastTone`、`tokens`、`Tooltip`、`UiError`、`VirtualItemHeight`、`VirtualList`、`VirtualListState`、`VStack`。
+
 ## 展示与操作组件
 
 | 组件 / 名字 | 位置 | 规格与限制 |

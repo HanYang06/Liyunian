@@ -166,6 +166,15 @@ SplitPane 也可以放在浮层内容中：窗格、分隔条与命中矩形按�
 
 ## 10. 响应式与尺寸类
 
+### 10.1 尺寸类
+
+以 token 文件里的断点为源，初值：
+
+~~~text
+layout.breakpoint.compact = 640dp
+layout.breakpoint.expanded = 1024dp
+~~~
+
 响应式是对可用空间作出反应，不猜测设备类型。主要手段是内在可伸缩：Fill、Hug、min/max、文字换行与 gap；窗口或容器变大变小，内在可伸缩的布局无需额外分支即可成立。结构需要更换（例如三栏变单栏）时，Adaptive 在三个完整、始终合法的布局方案之间选择；组件内部不堆叠零散的宽度 if 判断。
 
 断点以所在容器的可用内联尺寸为准，不固定看窗口宽度。应用外壳可以自己提供窗口级断点；普通组件以自身容器的内容宽度为输入，例如放进 96dp 宽 HStack 的 Adaptive 按 96dp 落在 Compact，即使窗口宽到足以落在 Expanded。尺寸类只有三个取值：`SizeClass::Compact`、`Medium`、`Expanded`，判定由 `layout.breakpoint.compact` 与 `layout.breakpoint.expanded` 两个主题 token 决定。

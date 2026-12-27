@@ -55,7 +55,7 @@ Toast 使用 `elevation.overlay` 的阴影但进入更高的层；是否模态�
 
 配方中的两个层按「接触层 → 环境层」排列：contact 紧贴表面定出轮廓，ambient 更软更宽给出距离感；接触层在前、环境层在后，列表顺序就是绘制顺序（后列出的层叠在上面）。等级几何按倍数关系组织：overlay 是 raised 的 2 倍、modal 是 raised 的 4 倍；偏移只在垂直方向，模糊约为对应偏移的 3 倍，环境层用负 spread 收住扩散边缘。明暗与高对比差异只由各 profile 的 `color.shadow.*` alpha 承担，几何不随 profile 改变（light 的 contact 为 `#1f1c1666`、ambient 为 `#1f1c1424`；dark 为 `#00000080`、`#0000002e`；light-high 为 `#0000004d`、`#0000001a`；dark-high 为 `#00000059`、`#0000001f`）。
 
-主题里的规范形态（与上表数值一致）：
+主题里的规范写法（示意，不是最终数值）：与上表数值一致。
 
 ~~~css
 :root {
