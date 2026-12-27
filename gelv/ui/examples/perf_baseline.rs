@@ -550,6 +550,7 @@ enum TypingViewMsg {
 /// TextInput 真实视图：顶部 28dp 留空，输入行从 (12,28) 起（左 12dp 垫盒）；输入框 96×48dp 以上区域可点击聚焦。
 fn typing_view(state: &TypingViewState) -> Element<TypingViewMsg> {
     let input: TextInput<TypingViewMsg> = TextInput::new(state.input.clone())
+        .name("输入内容")
         .placeholder("输入")
         .on_change(TypingViewMsg::Change)
         .on_submit(TypingViewMsg::Submit);

@@ -97,6 +97,10 @@ fn run_window<S: 'static, M: Clone + Send + 'static>(
     let sender_for_close = sender.clone();
     let frames = Rc::new(Cell::new(0u64));
     let frames_in_run = Rc::clone(&frames);
+    // 运行时致命错误槽在 `ViewRoot::fail`/`drive_async` 里写入；`cx.quit()` 可能早于任务写回 outcome，
+    // 这里保留一份外部句柄，事件循环退出后优先返回真实运行时错误（而不是笼统的「没有产出结果」）。
+    let runtime_error_out: RuntimeErrorSlot = Rc::new(RefCell::new(None));
+    let runtime_error_in_run = Rc::clone(&runtime_error_out);
     application()
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
@@ -143,8 +147,7 @@ fn run_window<S: 'static, M: Clone + Send + 'static>(
                 initial,
                 sender: sender_in_run.clone(),
             };
-            let runtime_error: Rc<RefCell<Option<Result<(), UiError>>>> =
-                Rc::new(RefCell::new(None));
+            let runtime_error = Rc::clone(&runtime_error_in_run);
             let runtime_error_in_open = Rc::clone(&runtime_error);
             let frames_in_open = Rc::clone(&frames_in_run);
             let options = window_options(cx, "格律 — 视图性能窗口");
@@ -190,7 +193,10 @@ fn run_window<S: 'static, M: Clone + Send + 'static>(
     sender_for_close.close();
     match outcome.borrow_mut().take() {
         Some(result) => result,
-        None => Err(UiError::new("事件循环退出但没有产出视图性能结果")),
+        None => Err(match runtime_error_out.borrow_mut().take() {
+            Some(Err(error)) => error,
+            _ => UiError::new("事件循环退出但没有产出视图性能结果"),
+        }),
     }
 }
 
