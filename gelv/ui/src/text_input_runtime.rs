@@ -65,15 +65,15 @@ impl<M: Clone + 'static> TextInputSlot<M> {
     /// 按一次接线结果生成消息：`on_change` 仅在已提交文本变化时、`on_submit` 仅在单行 Enter 提交时各一条。
     fn apply_messages(&self, apply: &TextInputApply) -> Vec<M> {
         let mut messages = Vec::new();
-        if apply.text_changed {
-            if let Some(message) = &self.on_change {
-                messages.push(message.clone());
-            }
+        if apply.text_changed
+            && let Some(message) = &self.on_change
+        {
+            messages.push(message.clone());
         }
-        if apply.submitted {
-            if let Some(message) = &self.on_submit {
-                messages.push(message.clone());
-            }
+        if apply.submitted
+            && let Some(message) = &self.on_submit
+        {
+            messages.push(message.clone());
         }
         messages
     }
@@ -204,9 +204,7 @@ impl<M: Clone + 'static> TextInputRuntime<M> {
             controller.reset();
         }
         for slot in &slots {
-            self.controllers
-                .entry(slot.owner)
-                .or_insert_with(TextInputController::new);
+            self.controllers.entry(slot.owner).or_default();
         }
         self.bound = slots
             .iter()
@@ -504,10 +502,10 @@ pub(crate) struct TextInputLayoutHost<'a> {
 
 impl TextInputHost for TextInputLayoutHost<'_> {
     fn geometry(&mut self, display_text: &str) -> Option<TextInputGeometry> {
-        if let Some((text, geometry)) = &self.cache {
-            if text == display_text {
-                return Some(geometry.clone());
-            }
+        if let Some((text, geometry)) = &self.cache
+            && text == display_text
+        {
+            return Some(geometry.clone());
         }
         let wrap = if self.multiline {
             TextWrap::Word
