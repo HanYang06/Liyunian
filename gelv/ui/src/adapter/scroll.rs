@@ -253,6 +253,7 @@ mod tests {
             &ScrollBarOverlaySpec::from_theme(theme),
         );
         ScrollBarLayer {
+            key: String::new(),
             clip_rect,
             geometry,
             presence,
@@ -400,6 +401,7 @@ mod tests {
         short.set_axis(ScrollAxis::Vertical);
         short.set_metrics(Size::new(300.0, 100.0), Size::new(300.0, 40.0));
         let short_layer = ScrollBarLayer {
+            key: String::new(),
             clip_rect: viewport_rect,
             geometry: geometry_for_state(
                 &short,

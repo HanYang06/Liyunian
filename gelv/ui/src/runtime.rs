@@ -681,6 +681,12 @@ pub(crate) enum GeometryNodeKind {
     Text,
     /// `SplitPane` 的合成视觉分隔条（非元素子项）。
     Divider,
+    /// `ImageView` 图像叶（lowering 后的图像盒；`ViewNodeKind::Image`）。
+    Image,
+    /// `IconGlyph` 图标字形节点（lowering 后的图标盒；`ViewNodeKind::Icon`）。
+    Icon,
+    /// `ScrollArea` 滚动区域占位盒（`ViewNodeKind::Scroll`；内容子树按 laid 子项 0 继续）。
+    Scroll,
 }
 
 /// 一个低层图标元素的绘制项（platform 无关）：图标、最终布局盒（dp）、解析后的 tone 颜色与有效裁剪。
@@ -2721,6 +2727,20 @@ fn geometry_element<M: Clone + 'static>(
             geometry_push(access, box_path, GeometryNodeKind::Box, adaptives, nodes);
         }
         "text" => geometry_push(access, box_path, GeometryNodeKind::Text, adaptives, nodes),
+        "image" => geometry_push(access, box_path, GeometryNodeKind::Image, adaptives, nodes),
+        "icon-glyph" => geometry_push(access, box_path, GeometryNodeKind::Icon, adaptives, nodes),
+        "scroll" => {
+            // 滚动区域：占位盒为本节点（laid 路径 = 本槽位），内容 lowering 为占位盒子项 0（与
+            // `ScrollMount`/`geometry_element` 的 `Child(0)`/子项序号约定一致）。
+            geometry_push(access, box_path, GeometryNodeKind::Scroll, adaptives, nodes);
+            if let Some(content) = element.node().children().first() {
+                access.push(LowerStep::Child(0));
+                box_path.push(0);
+                geometry_element(content, access, box_path, mount, adaptives, splits, nodes);
+                box_path.pop();
+                access.pop();
+            }
+        }
         "adaptive" => {
             geometry_push(access, box_path, GeometryNodeKind::Box, adaptives, nodes);
             let selected = adaptives
@@ -8288,6 +8308,7 @@ fn content_scroll_bars(
     let shift = Point::new(rect.origin.x + padding, rect.origin.y + padding);
     bars.iter()
         .map(|bar| ScrollBarLayer {
+            key: bar.key.clone(),
             clip_rect: shift_scroll_rect(bar.clip_rect, shift),
             geometry: shift_scroll_geometry(&bar.geometry, shift),
             presence: bar.presence,
@@ -8327,6 +8348,7 @@ fn resolve_scroll_frames<M: Clone + 'static>(
         let presence = frame.presence(now, tokens, reduced_motion);
         frames.push(frame);
         bars.push(ScrollBarLayer {
+            key: mount.key.clone(),
             clip_rect,
             geometry,
             presence,

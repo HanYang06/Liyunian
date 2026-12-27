@@ -207,6 +207,11 @@ struct TextNode {
 }
 
 impl<M: Clone + 'static> ElementNode<M> for TextNode {
+    /// 静态诊断：`Text::max_lines(0)` 是非法值（契约错误表：`Text 的 max_lines 必须 ≥ 1`）。
+    fn diagnostic(&self) -> Option<String> {
+        (self.text.raw_max_lines() == Some(0)).then(|| "Text 的 max_lines 必须 ≥ 1".to_owned())
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }

@@ -17,17 +17,16 @@ use std::time::Duration;
 
 use futures::channel::mpsc;
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, DispatchPhase, Div, ElementInputHandler,
-    EntityInputHandler, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Render, Styled as _,
-    Subscription, UTF16Selection, Window, canvas, div, point, prelude::*, px, size,
+    AnyElement, App, AppContext as _, Bounds, Context, CursorStyle, DispatchPhase, Div, ElementInputHandler, EntityInputHandler, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Render,
+    Styled as _, Subscription, UTF16Selection, Window, canvas, div, point, prelude::*, px, size,
 };
 use gpui_platform::application;
 
 use crate::UiError;
 use crate::contract::{RenderContext, TextScene, TextSceneItem};
 use crate::focus::{
-    Key, KeyEvent, KeyPhase, Modifiers as FocusModifiers, PointerButton, PointerEvent,
+    Key, KeyEvent, KeyPhase, Modifiers as FocusModifiers, PointerButton, PointerEvent, PointerStyle,
 };
 use crate::geometry::{Point, Rect};
 use crate::overlays::{OpenTrigger, OverlayKey, OverlayState, ToastId, ToastInfo};
@@ -105,8 +104,9 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
         window.focus(&focus_handle, cx);
         // 语义 bounds 的 dp → 物理像素换算与绘制同一 UiScale（窗口打开时确定）。
         core.borrow_mut().set_ui_scale(ui_scale);
-        // 窗口失焦：清指针 hover/pressed/capture（不产生消息；有状态变化才请求帧）。
-        // 窗口激活/失焦：失活暂停浮层计时并清指针状态；恢复后从剩余时长继续（有变化才请求帧）。
+        // 窗口激活/失焦：失活暂停浮层计时并清指针状态（`handle_window_activation` 清 hover/pressed/capture，
+        // 不产生消息；有状态变化才请求帧）；恢复后从剩余时长继续。光标样式由下一帧渲染期统一读取
+        // 指针模型重算（失焦清指针后自然回到默认箭头）。
         let activation = {
             let core = Rc::clone(&core);
             let clock = Arc::clone(&clock);
@@ -306,6 +306,38 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
             f64::from(position.x.as_f32()) / scale,
             f64::from(position.y.as_f32()) / scale,
         )
+    }
+
+    /// 当前应设置的整窗系统光标样式（渲染期读取运行时指针模型）。
+    ///
+    /// 滚动条拖动中强制 `Drag`；否则取 `PointerModel::pointer_style()`。映射见 [`cursor_style_for`]：
+    /// Clickable → PointingHand；TextInput → IBeam；Drag（拖拽事务/滚动条拖动）→ ClosedHand；
+    /// Disabled 与 Default → Arrow（禁用目标不接收指针并回到默认箭头，不显示不可用光标：
+    /// 契约只区分默认/可点击/文本/拖动/禁用五种角色，禁用不是系统级“禁止”语义）。
+    /// GPUI 的 `Window::set_window_cursor_style` 只能在绘制期调用，因此由 `render` 末尾的 canvas
+    /// 绘制回调设置（事件处理里只更新指针模型并请求帧，不在事件回调里直接设光标）。
+    fn cursor_style(&self) -> CursorStyle {
+        let core = self.core.borrow();
+        let style = if core.scroll_drag_active() {
+            PointerStyle::Drag
+        } else {
+            core.pointer_model().pointer_style()
+        };
+        cursor_style_for(style)
+    }
+
+    /// 指针离开窗口（`MouseExitEvent`）：清 hover（`PointerEvent::Leave`）并清理浮层悬停/滚动条/Toast 悬停与
+    /// 拖动；指针捕获在 `Leave` 下保持（`WindowBlur` 才取消事务），拖动出窗仍可在释放时结算。
+    fn on_mouse_exit(
+        &mut self,
+        _event: &MouseExitEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let changed = self.core.borrow_mut().handle_pointer_leave();
+        if changed {
+            cx.notify();
+        }
     }
 
     /// 指针按下（左键）：先经浮层接线路由（外部点击/锚点切换/遮罩消费、Toast 按钮、浮层内容、模态遮挡），
@@ -949,6 +981,9 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
         // 并由 ViewRoot 的 EntityInputHandler 归一化为 ImeEvent 交给运行时。
         let view = cx.entity();
         let focus_handle = self.focus_handle.clone();
+        // 系统光标样式在本帧绘制期设置：`set_window_cursor_style` 只允许在 paint 阶段调用（GPUI
+        // `Debug` 断言），整窗生效并优先于元素级 `set_cursor_style`；事件处理只更新指针模型并请求帧。
+        let cursor_style = self.cursor_style();
         root = root.child(
             canvas(
                 |_, _, _| {},
@@ -958,6 +993,7 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
                         ElementInputHandler::new(bounds, view.clone()),
                         cx,
                     );
+                    window.set_window_cursor_style(cursor_style);
                 },
             )
             .absolute()
@@ -969,6 +1005,7 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_exit(cx.listener(Self::on_mouse_exit))
             .on_scroll(cx.listener(Self::on_scroll))
     }
 }
@@ -2032,4 +2069,37 @@ fn paint_overlay_elements_for_frame<S: 'static, M: Clone + 'static>(
     };
     core.borrow_mut().push_overlay_announcements(announced);
     Ok(painted)
+}
+
+/// 运行时指针角色 → GPUI 系统光标（`Default`/`Disabled` 都回到默认箭头）。
+fn cursor_style_for(style: PointerStyle) -> CursorStyle {
+    match style {
+        PointerStyle::Clickable => CursorStyle::PointingHand,
+        PointerStyle::TextInput => CursorStyle::IBeam,
+        PointerStyle::Drag => CursorStyle::ClosedHand,
+        PointerStyle::Default | PointerStyle::Disabled => CursorStyle::Arrow,
+    }
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::{CursorStyle, PointerStyle, cursor_style_for};
+
+    #[test]
+    fn pointer_style_maps_to_system_cursor() {
+        assert_eq!(cursor_style_for(PointerStyle::Default), CursorStyle::Arrow);
+        assert_eq!(
+            cursor_style_for(PointerStyle::Clickable),
+            CursorStyle::PointingHand
+        );
+        assert_eq!(
+            cursor_style_for(PointerStyle::TextInput),
+            CursorStyle::IBeam
+        );
+        assert_eq!(
+            cursor_style_for(PointerStyle::Drag),
+            CursorStyle::ClosedHand
+        );
+        assert_eq!(cursor_style_for(PointerStyle::Disabled), CursorStyle::Arrow);
+    }
 }

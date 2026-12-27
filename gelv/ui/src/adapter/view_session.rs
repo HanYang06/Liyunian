@@ -37,7 +37,7 @@ use crate::runtime::{GeometryNode, GeometryNodeKind, MessageSender, RuntimeCore,
 use crate::semantics::{ActionOutcome, ActionRequest};
 use crate::testing::{
     CapturedImage, InputScript, ViewCapture, ViewGeometry, ViewNodeGeometry, ViewNodeKind,
-    ViewOverlayGeometry, ViewScriptReport, ViewStepReport,
+    ViewOverlayGeometry, ViewScriptReport, ViewScrollbarGeometry, ViewStepReport,
 };
 use crate::theme::Theme;
 use crate::time::{Clock, ManualClock};
@@ -653,9 +653,10 @@ fn capture_on_ui<S: Clone + Send + 'static, M: Clone + Send + 'static>(
             }
             // 浮层区域几何：宿主条目矩形（Popup/Modal/Tooltip，按绘制顺序）与 Toast 堆叠矩形
             // （可见 + 关闭中，退场沿用旧矩形）；`toast` 区域与 `toast-item:*` 交互镜像条目不重复报告。
-            let overlays = {
+            let (overlays, scrollbars) = {
                 let core_rc = core_slot.borrow().as_ref().map(Rc::clone);
                 let mut out: Vec<ViewOverlayGeometry> = Vec::new();
+                let mut bars: Vec<ViewScrollbarGeometry> = Vec::new();
                 if let Some(core_rc) = core_rc {
                     let core = core_rc.borrow();
                     let wiring = core.overlays();
@@ -718,9 +719,32 @@ fn capture_on_ui<S: Clone + Send + 'static, M: Clone + Send + 'static>(
                                 });
                             }
                         }
+                        // 滚动条几何（基础树滚动区域；浮层内容内滚动条按 overlay 前缀的键跳过，
+                        // 由浮层内容几何/绘制层负责）：纵向在前、横向在后，路径 `<area>#scrollbar-v/h`。
+                        for layer in &frame.scroll_bars {
+                            if layer.key.starts_with("overlay:") {
+                                continue;
+                            }
+                            for bar in layer.bars() {
+                                let suffix = match bar.orientation {
+                                    crate::scroll::ScrollBarOrientation::Vertical => "v",
+                                    _ => "h",
+                                };
+                                bars.push(ViewScrollbarGeometry {
+                                    path: format!("{}#scrollbar-{suffix}", layer.key),
+                                    area: layer.key.clone(),
+                                    orientation: bar.orientation,
+                                    track: bar.track,
+                                    thumb: bar.thumb,
+                                    clip_rect: layer.clip_rect,
+                                    visible: layer.presence.visible,
+                                    opacity: layer.presence.opacity,
+                                });
+                            }
+                        }
                     }
                 }
-                out
+                (out, bars)
             };
             let geometry = ViewGeometry {
                 profile: theme.profile().name().to_owned(),
@@ -730,6 +754,7 @@ fn capture_on_ui<S: Clone + Send + 'static, M: Clone + Send + 'static>(
                 image_size: (image.width(), image.height()),
                 nodes,
                 overlays,
+                scrollbars,
             };
             Ok(ViewCapture {
                 image: CapturedImage::from_image(image),
@@ -760,6 +785,9 @@ fn collect_core_geometry(
                 GeometryNodeKind::Box => ViewNodeKind::Box,
                 GeometryNodeKind::Text => ViewNodeKind::Text,
                 GeometryNodeKind::Divider => ViewNodeKind::Divider,
+                GeometryNodeKind::Image => ViewNodeKind::Image,
+                GeometryNodeKind::Icon => ViewNodeKind::Icon,
+                GeometryNodeKind::Scroll => ViewNodeKind::Scroll,
             },
             border_box: node.geometry.border_box,
             padding_box: node.geometry.padding_box,

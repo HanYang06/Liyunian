@@ -915,3 +915,24 @@ fn text_layout_through_real_theme_is_non_empty_for_emoji_and_cjk() {
     assert!(families.contains(&"Twemoji Mozilla"));
     assert!(families.contains(&"Noto Emoji"));
 }
+#[test]
+fn text_max_lines_zero_is_static_diagnostic_but_request_clamps() {
+    let element: gelv_ui::Element<()> = gelv_ui::Text::body("x").max_lines(0).into();
+    let error = element
+        .validate()
+        .expect_err("max_lines(0) 必须按契约静态校验失败");
+    assert_eq!(error.message(), "Text 的 max_lines 必须 ≥ 1");
+    // 直接 request（未经 Element 校验）仍把 0 按 1 行处理，非法值不进入行截断算法。
+    assert_eq!(
+        gelv_ui::Text::body("x")
+            .max_lines(0)
+            .request(None)
+            .max_lines,
+        Some(1)
+    );
+    assert!(
+        gelv_ui::Element::<()>::from(gelv_ui::Text::body("x").max_lines(1))
+            .validate()
+            .is_ok()
+    );
+}
