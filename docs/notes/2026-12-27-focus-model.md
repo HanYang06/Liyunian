@@ -1,6 +1,6 @@
 # 焦点/键盘/指针平台无关模型实现记录（2026-12-27）
 
-任务：M4 第 5 步「焦点、键盘与指针」的平台无关模型部分（task-38，Timeline tree=tree-d6410adbbe657be9，tasks=m4-focus）。分支 `task/m4-focus-model`，工作树 `D:/Project/Liyunian-worktrees/m4-focus-model`，从 main `6b6b05a` 切出；任务暂停时保存为检查点 `0e61194`（focus.rs、tests/focus.rs、tests/focus_keyboard.rs、lib.rs）；恢复后 main 前进到 `3ba563d`，按分支治理新规用 `git rebase main`（不 merge）把分支整理为线性历史（`f5d376a` 原检查点内容 + `bd0bbde` 指针测试，之后的本任务提交都线性在 main 之上）。写作用域：`gelv/ui/src/focus.rs`（新）、`gelv/ui/tests/focus*.rs`、`gelv/ui/src/lib.rs`、`gelv/ui/tests/api_surface.rs`、`gelv/ui/README.md`、`docs/notes/`。没有改 `adapter`/`contract`/`paint`、根 `Cargo.toml`、`AGENTS.md`、`docs/roadmap.md`、`docs/todo.md` 或设计文档；没有新增依赖（`Cargo.lock` 不变）。
+任务：M4 第 5 步「焦点、键盘与指针」的平台无关模型部分（task-38，Timeline tree=tree-d6410adbbe657be9，tasks=m4-focus）。分支 `task/m4-focus-model`，工作树 `D:/Project/Liyunian-worktrees/m4-focus-model`，从 main `6b6b05a` 切出；任务暂停时保存为检查点 `0e61194`（focus.rs、tests/focus.rs、tests/focus_keyboard.rs、lib.rs）；恢复后 main 前进到 `3ba563d` 再 `f1e0757`（合入 task/m4-element），按分支治理新规用 `git rebase main`（不 merge）两次把分支整理为线性历史：最终为 `4fc7d0f`（原检查点内容）+ `9348011`（指针测试）+ `3149765`（模型/守卫/README/记录）+ 后续长度与记录修正提交，全部线性在 main `f1e0757` 之上。写作用域：`gelv/ui/src/focus.rs`（新）、`gelv/ui/tests/focus*.rs`、`gelv/ui/src/lib.rs`、`gelv/ui/tests/api_surface.rs`、`gelv/ui/README.md`、`docs/notes/`。没有改 `adapter`/`contract`/`paint`、根 `Cargo.toml`、`AGENTS.md`、`docs/roadmap.md`、`docs/todo.md` 或设计文档；没有新增依赖（`Cargo.lock` 不变）。
 
 ## 1. 交付范围与边界
 
@@ -121,14 +121,14 @@
 
 ## 5. 测试与检查结果
 
-在 worktree 根目录、Rust 1.101.0 下执行（分支已 `git rebase main` 线性落在 main `3ba563d` 上，无 merge 节点）：
+在 worktree 根目录、Rust 1.101.0 下执行。最终结果取自第二次 `git rebase main` 之后的树：分支线性落在 main `f1e0757`（task/m4-element 合入后的 main）上，无 merge 节点。
 
-- `git rebase main`：重放 `0e61194` 时只有 `gelv/ui/src/lib.rs` 冲突（main 新增的 `semantics`/`text_input` 模块文档条目 vs 本任务的 `focus` 条目）；按最新 main 保留三条并加入 `pub mod focus;`，其余文件自动合并；分支历史为线性（`f5d376a` 检查点内容 + `bd0bbde` 指针测试 + 后续提交）。
-- `cargo fmt --all -- --check` → 退出码 0（`cargo fmt --all` 已先执行一次）。
+- 分支历史整理：恢复后第一次 `git rebase main`（落到 `3ba563d`）：只 `lib.rs` 冲突（main 的 `semantics`/`text_input` 模块文档条目 vs `focus` 条目），保留三条并加 `pub mod focus;`，得到检查点 `4fc7d0f` + 指针测试 `9348011` + 功能/文档提交。提交后 main 前进到 `f1e0757`（合入 task/m4-element），第二次 `git rebase main`：冲突为 `lib.rs`（`pub mod element;` vs `pub mod focus;`，保留两者）、`README.md`（3 处：§1 还没做、§3 计划清单、§10 限制——以 main 的元素树文案为底叠加 focus 条目与措辞）、`tests/api_surface.rs`（`expected_modules` 的 `element` 与 `focus` 保留两者）；另有一处语义合并问题：`PUBLIC_FILES` 被自动合并为 16 项但长度仍是 15（element 任务 +1、本任务 +1 都改了长度），在 rebase 后改为 `[&str; 16]`（本文件后续提交）。最终分支：`4fc7d0f`（原检查点内容）、`9348011`（指针测试）、`3149765`（模型/守卫/README/记录）、后续 `fix(api-surface)/docs` 提交（长度 16 与本节结果）。
+- `cargo fmt --all -- --check` → 退出码 0。
 - `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` → 退出码 0、无警告。本任务仅对 `focus.rs` 加了模块级 allow：既有 `too_many_lines`/`module_name_repetitions`/`must_use_candidate`/`return_self_not_must_use`/`missing_errors_doc`/`missing_panics_doc`/`struct_excessive_bools`/`similar_names`/`doc_markdown`，以及为保持设计规则逐条可读而保留的 `collapsible_if`（21 处）、`question_mark`、`manual_contains`、`map_unwrap_or`、`match_same_arms`、`option_as_ref_cloned`、`semicolon_if_nothing_returned`、`assigning_clones`、`assert_is_empty`；测试文件 `tests/focus*.rs` 顶部加 `doc_markdown`/`assert_is_empty`/`float_cmp`/`too_many_lines`/`items_after_statements`/`borrow_as_ptr` 等显式 allow（与既有测试做法一致）。没有改动其他模块去绕过 lint。
-- `cargo test --workspace --locked` → 退出码 0，全部通过：gelv-ui lib 111（含 `focus::tests` 6 个单元测试）、api_surface 9、focus 13、focus_keyboard 7、focus_pointer 6、focus_pointer_box 2、compile_fail 1（15 个 trybuild 样例）、box_core 10、color_blending 1、elevation 2、input_script 1、metrics_scale 5、motion 14、public_api 4、screenshots 2、semantics 19、semantics_snapshot 5、text_draw 1、text_errors 1、text_input 9、text_input_history 10、text_input_ime 10、text_input_properties 3、text_shape 2、typography 13、typography_layout 13；doc-tests gelv-ui 5、gelv-theme 2、gelv-token 1；gelv-token / gelv-theme 既有套件全部通过。
+- `cargo test --workspace --locked` → 退出码 0，全部通过（main `f1e0757` + 本分支）：gelv-ui lib 115（含 `focus::tests` 6 个单元测试）、api_surface 11、element 6、focus 13、focus_keyboard 7、focus_pointer 6、focus_pointer_box 2、compile_fail 1（trybuild 全部样例）、box_core 10、color_blending 1、elevation 2、input_script 1、metrics_scale 5、motion 14、public_api 4、screenshots 2、semantics 19、semantics_snapshot 5、text_draw 1、text_errors 1、text_input 9、text_input_history 10、text_input_ime 10、text_input_properties 3、text_shape 2、typography 13、typography_layout 13；doc-tests gelv-ui 5、gelv-theme 2、gelv-token 1；gelv-token / gelv-theme 既有套件全部通过。
 - `cargo deny check` → `advisories ok, bans ok, licenses ok, sources ok`，退出码 0；本任务未新增依赖（`Cargo.lock` 无改动）。
-- 本任务测试单跑：`cargo test -p gelv-ui --test focus --test focus_keyboard --test focus_pointer --test focus_pointer_box` → 13 + 7 + 6 + 2 通过；`cargo test -p gelv-ui --lib focus` → 15 通过（其中 `focus::tests` 6 个，其余为 state 模块名含 focus 的既有测试）；`cargo test -p gelv-ui --test api_surface` → 9 通过（新增 focus 模块纳入导出快照与公共文件扫描）。
+- 本任务测试单跑：`cargo test -p gelv-ui --test focus --test focus_keyboard --test focus_pointer --test focus_pointer_box` → 13 + 7 + 6 + 2 通过；`cargo test -p gelv-ui --lib focus` → 15 通过（其中 `focus::tests` 6 个，其余为 state 模块名含 focus 的既有测试）；`cargo test -p gelv-ui --test api_surface` → 11 通过（含 element 任务新增守卫；focus 模块纳入导出快照、公共文件与公共代码扫描）。
 
 ## 6. 残余风险、未验证项与集成余项
 
@@ -140,4 +140,4 @@
 - **回退语义**：目标丢失/禁用时的回退顺序（roving 入口 → 最近祖先 → 打开者 → 顶层模态首项 → 窗口默认 → 首个停靠点）在模型文档与测试中固定；运行时若未声明 `parent`（可聚焦祖先）或 `window_default`，回退可能更快落到首个停靠点。非模态浮层打开作用域时焦点进入初始项且 `focus_visible=true`（即使是点击触发）；指针打开浮层时是否显示环由接线任务按组件规则决定（可随后用 `FocusCause::Pointer` 重新聚焦或由组件状态层覆盖）。
 - **快捷键**：只做精确键组合匹配（不处理长短按/组合序列/作用域优先级以外的平台差异）；系统保留键不拦截（由适配层不发送）；冲突只在注册时返回 `ShortcutConflict` 并记录，调试输出由运行时/适配层负责。
 - **与 design 文档**：实现未发现需要修正的设计冲突；非模态浮层 Tab 的 v0 简化（见上）若 lead 希望更完整的 Popover 语义，可后续在 focus/overlay 接线任务里加策略字段并在 design 文档补条款。
-- **分支历史**：任务中途曾按旧规则 `git merge main` 产生 `Merge branch 'main'` 节点；恢复后按新规 `git rebase main`（不 merge）整理为线性分支（`f5d376a` 原检查点 + `bd0bbde` 指针测试 + 后续本任务提交），不再 merge main；最终由 lead 审查后用 `git merge --no-ff` 合入 main 并清理 worktree、保留分支。
+- **分支历史**：任务中途曾按旧规则 `git merge main` 产生 `Merge branch 'main'` 节点；恢复后按新规 `git rebase main`（不 merge）整理为线性分支（最终 `4fc7d0f` 原检查点 + `9348011` 指针测试 + `3149765` 模型/守卫/README/记录 + 后续修正提交），不再 merge main；最终由 lead 审查后用 `git merge --no-ff` 合入 main 并清理 worktree、保留分支。
