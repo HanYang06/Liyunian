@@ -1,0 +1,17 @@
+error[E0061]: this function takes 2 arguments but 1 argument was supplied
+ --> tests/ui/fail_icon_button_missing_name.rs:5:13
+  |
+5 |     let _ = IconButton::<()>::new(Icon::Close);
+  |             ^^^^^^^^^^^^^^^^^^^^^------------- argument #2 is missing
+  |
+note: associated function defined here
+ --> src/icon_button.rs
+  |
+  | impl<M: Clone + 'static> IconButton<M> {
+...
+  |     pub fn new(icon: IconName, name: impl Into<AccessibleName>) -> Self {
+  |            ^^^
+help: provide the argument
+  |
+5 |     let _ = IconButton::<()>::new(Icon::Close, /* name */);
+  |                                              ++++++++++++

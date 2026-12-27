@@ -1,0 +1,119 @@
+error[E0599]: no method named `padding` found for struct `Button<M>` in the current scope
+ --> tests/ui/fail_batch1_raw_style.rs:5:41
+  |
+5 |     let _ = Button::<()>::primary("保存").padding(8.0);
+  |                                           ^^^^^^^ method not found in `Button<()>`
+
+error[E0599]: no method named `background` found for struct `Button<M>` in the current scope
+ --> tests/ui/fail_batch1_raw_style.rs:6:41
+  |
+6 |     let _ = Button::<()>::primary("保存").background("#fff");
+  |                                           ^^^^^^^^^^ method not found in `Button<()>`
+
+error[E0599]: no method named `round` found for struct `Button<M>` in the current scope
+ --> tests/ui/fail_batch1_raw_style.rs:7:41
+  |
+7 |     let _ = Button::<()>::primary("保存").round();
+  |                                           ^^^^^ method not found in `Button<()>`
+
+error[E0599]: no method named `on_click` found for struct `Button<M>` in the current scope
+ --> tests/ui/fail_batch1_raw_style.rs:8:41
+  |
+8 |     let _ = Button::<()>::primary("保存").on_click(());
+  |                                           ^^^^^^^^ method not found in `Button<()>`
+
+error[E0308]: mismatched types
+ --> tests/ui/fail_batch1_raw_style.rs:9:45
+  |
+9 |     let _ = Icon::new(IconName::Close).tone("#ff0000");
+  |                                        ---- ^^^^^^^^^ expected `TextTone`, found `&str`
+  |                                        |
+  |                                        arguments to this method are incorrect
+  |
+note: method defined here
+ --> src/icon.rs
+  |
+  | impl Icon {
+...
+  |     pub fn tone(mut self, tone: TextTone) -> Self {
+  |            ^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail_batch1_raw_style.rs:10:45
+   |
+10 |     let _ = Icon::new(IconName::Close).size(16.0);
+   |                                        ---- ^^^^ expected `IconSize`, found floating-point number
+   |                                        |
+   |                                        arguments to this method are incorrect
+   |
+note: method defined here
+  --> src/icon.rs
+   |
+   | impl Icon {
+...
+   |     pub fn size(mut self, size: IconSize) -> Self {
+   |            ^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/fail_batch1_raw_style.rs:11:43
+   |
+11 |     let _ = Surface::<()>::flat().padding(8.0);
+   |                                   ------- ^^^ expected `Token<Length>`, found floating-point number
+   |                                   |
+   |                                   arguments to this method are incorrect
+   |
+   = note: expected struct `gelv_token::token::Token<gelv_token::value::Length>`
+                found type `{float}`
+note: method defined here
+  --> src/surface.rs
+   |
+   | impl<M: Clone + 'static> Surface<M> {
+...
+   |     pub fn padding(mut self, space: Token<Length>) -> Self {
+   |            ^^^^^^^
+
+error[E0599]: no method named `radius` found for struct `Surface<M>` in the current scope
+  --> tests/ui/fail_batch1_raw_style.rs:12:35
+   |
+12 |     let _ = Surface::<()>::flat().radius(4.0);
+   |                                   ^^^^^^ method not found in `Surface<()>`
+
+error[E0308]: mismatched types
+  --> tests/ui/fail_batch1_raw_style.rs:13:41
+   |
+13 |     let _ = Divider::horizontal().inset(4.0);
+   |                                   ----- ^^^ expected `Token<Length>`, found floating-point number
+   |                                   |
+   |                                   arguments to this method are incorrect
+   |
+   = note: expected struct `gelv_token::token::Token<gelv_token::value::Length>`
+                found type `{float}`
+note: method defined here
+  --> src/divider.rs
+   |
+   | impl Divider {
+...
+   |     pub fn inset(mut self, inset: Token<Length>) -> Self {
+   |            ^^^^^
+
+error[E0599]: no method named `background` found for struct `Badge` in the current scope
+  --> tests/ui/fail_batch1_raw_style.rs:14:33
+   |
+14 |     let _ = Badge::neutral("新").background("#fff");
+   |                                  ^^^^^^^^^^ method not found in `Badge`
+
+error[E0308]: mismatched types
+  --> tests/ui/fail_batch1_raw_style.rs:15:34
+   |
+15 |     let _ = Text::body("x").tone("blue");
+   |                             ---- ^^^^^^ expected `TextTone`, found `&str`
+   |                             |
+   |                             arguments to this method are incorrect
+   |
+note: method defined here
+  --> $WORKSPACE/gelv/ui/src/typography.rs
+   |
+   | impl Text {
+...
+   |     pub fn tone(mut self, tone: TextTone) -> Self {
+   |            ^^^^

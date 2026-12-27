@@ -470,7 +470,7 @@ fn export_list_matches_frozen_snapshot() {
         "pub use host::Host;",
         "pub use icons::{Icon, IconSize};",
         "pub use interaction::{FocusScope, InteractionState, Pressable};",
-        "pub use layout::{Adaptive, CrossAxis, Grid, GridTrack, HStack, MainAxis};",
+        "pub use layout::{Adaptive, CrossAxis, Frame, Grid, GridTrack, HStack, MainAxis};",
         "pub use layout::{SizeClass, Spacer, SplitDirection, SplitPane, SplitRatio, SplitState, VStack};",
         "pub use metrics::UiScale;",
         "pub use motion::{CompletedTransition, DurationRole, EasingCurve, EasingRole, Interpolate};",
@@ -1609,5 +1609,35 @@ fn icons_module_is_public_and_generation_stays_build_time() {
     assert!(
         !adapter.contains("resvg") && !adapter.contains("tiny_skia"),
         "图标绘制走 GPUI 路径绘制，不预栅格化"
+    );
+    // 低层图标元素原语：公开 IconGlyph（闭集/尺寸/tone/装饰性/可访问名称），节点与属性读取保持 crate 内。
+    let icons = read_public_file("icons.rs");
+    for needle in [
+        "pub struct IconGlyph",
+        "impl<M: Clone + 'static> From<IconGlyph> for Element<M>",
+        "pub(crate) fn icon_glyph_of",
+        "\"icon-glyph\"",
+    ] {
+        assert!(icons.contains(needle), "icons.rs 应包含 {needle}");
+    }
+    let glyph_code = strip_non_code(&icons);
+    let start = glyph_code
+        .find("impl IconGlyph {")
+        .expect("icons.rs 应有 impl IconGlyph 块");
+    let rest = &glyph_code[start..];
+    let end = rest.find("\n}\n").map_or(rest.len(), |offset| offset + 3);
+    let glyph_impl = &rest[..end];
+    for needle in [
+        "pub fn new(",
+        "pub fn size(",
+        "pub fn tone(",
+        "pub fn decorative(",
+        "pub fn accessible_name(",
+    ] {
+        assert!(glyph_impl.contains(needle), "IconGlyph 构造器缺少 {needle}");
+    }
+    assert!(
+        !glyph_impl.contains("Color") && !glyph_impl.contains("f64") && !glyph_impl.contains("u32"),
+        "IconGlyph 不接受裸颜色/裸像素（只接 IconSize/TextTone/AccessibleName 与 bool）"
     );
 }

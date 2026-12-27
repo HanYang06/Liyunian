@@ -22,7 +22,7 @@
 //! - [`typography`]：平台无关的排版核心——字体目录与覆盖、字体选择与 emoji 呈现路由、断行/测量/省略算法与 [`Text`] 原语；
 //! - [`element`]：页面元素树 [`Element`]（不透明拥有型元素、`validate`/`diagnostic`、`From<Box>`/`From<Text>` 与 crate 内可扩展节点协议）；
 //! - [`scroll`]：滚动与虚拟化的平台无关纯模型、公开句柄 [`ScrollState`]（滚动链、锚定、滚动条几何/交互/显隐）、[`VirtualListState`]（稳定 key、可变高度、实现/回收、按 key/index 定位与集合语义）与滚动视口原语 [`ScrollArea`]（`Element<M>` 元素节点，`kind = "scroll"`）；布局/几何/输入/`on_scroll`/虚拟化运行协议在 crate 私有 `scroll_wiring`，运行时挂载、GPUI 事件接入与滚动条绘制由后续任务补；
-//! - [`layout`]：布局原语 [`HStack`]、[`VStack`]、[`Grid`]、[`Spacer`]、[`Adaptive`] 与 [`SplitPane`]，共享闭集/句柄 [`MainAxis`]、[`CrossAxis`]、[`SizeClass`]、[`GridTrack`]、[`SplitDirection`]、[`SplitRatio`]、[`SplitState`]；
+//! - [`layout`]：布局原语 [`HStack`]、[`VStack`]、[`Grid`]、[`Spacer`]、[`Adaptive`] 与 [`SplitPane`]，带表面样式的行/列容器 [`Frame`]（背景/边框/圆角/阴影/padding/裁剪/子元素，供 M5 `Surface`/`Button`/`IconButton`/`Badge` 等组件组合；不产生语义节点），共享闭集/句柄 [`MainAxis`]、[`CrossAxis`]、[`SizeClass`]、[`GridTrack`]、[`SplitDirection`]、[`SplitRatio`]、[`SplitState`]；
 //! - [`AccessibleName`]：非空可访问名称（空/仅空白在构造期拒绝；模块私有、从根重导出）；
 //! - [`interaction`]：交互原语——[`InteractionState`]（组件内容闭包的只读状态快照）、[`Pressable`]（可激活原语：语义角色/名称/状态/语义关系、`on_press`/`on_press_with`、`focus_radius` token 与按状态求值的视觉闭包）与 [`FocusScope`]（roving 配置/模态陷阱/组语义）；以及任意 [`Element`] 上的语义附着（`semantic_id`/`semantic_scope`/关系/`semantic_live`，相对 [`SemanticId`]）；
 //! - [`overlays`]：浮层、锚定与层级——关闭原因/位置闭集（[`DismissReason`]、[`OverlayPlacement`]）、定位数学（`place_overlay`）、窗口级浮层宿主（`OverlayHost`）、Tooltip 显示模型（`TooltipState`）与 Toast 宿主模型（`ToastHostState`/`ToastHostModel`），以及冻结的公开原语 [`Popup`]/[`Modal`]/[`Tooltip`]/[`ToastHost`]；
@@ -140,7 +140,7 @@ pub use focus::{RovingActivation, RovingAxis, RovingFocus};
 pub use host::Host;
 pub use icons::{Icon, IconSize};
 pub use interaction::{FocusScope, InteractionState, Pressable};
-pub use layout::{Adaptive, CrossAxis, Grid, GridTrack, HStack, MainAxis};
+pub use layout::{Adaptive, CrossAxis, Frame, Grid, GridTrack, HStack, MainAxis};
 pub use layout::{SizeClass, Spacer, SplitDirection, SplitPane, SplitRatio, SplitState, VStack};
 pub use metrics::UiScale;
 pub use motion::{CompletedTransition, DurationRole, EasingCurve, EasingRole, Interpolate};

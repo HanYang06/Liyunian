@@ -1,0 +1,10 @@
+#![allow(clippy::doc_markdown)]
+//! 批 1 组件编译面守卫（trybuild）：反面样例拒绝裸颜色/裸尺寸/裸样式入口/缺名称；
+//! 正面样例只用 gelv_components 公开名字构造并 validate 批 1 视图。
+#[test]
+fn batch1_component_compile_surface() {
+    let t = trybuild::TestCases::new();
+    t.compile_fail("tests/ui/fail_batch1_raw_style.rs");
+    t.compile_fail("tests/ui/fail_icon_button_missing_name.rs");
+    t.pass("tests/ui/pass_batch1_public_api.rs");
+}
