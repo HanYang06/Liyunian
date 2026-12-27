@@ -58,8 +58,8 @@ use crate::overlays::{
 };
 use crate::overlays_wiring::{
     OverlayKind, OverlayWiring, ToastAnnouncement, ToastHit, collect_overlay_anchors,
-    collect_overlay_declarations, overlay_content, overlay_placeholder_box, overlay_scope_id,
-    wrap_overlay_anchor,
+    collect_overlay_declarations, nested_overlay_keys, overlay_content, overlay_content_keys,
+    overlay_placeholder_box, overlay_scope_id, wrap_overlay_anchor,
 };
 use crate::runtime_scroll::{
     ScrollAreaFrame, ScrollBarLayer, ScrollMount, ScrollRuntime, sanitize_viewport,
@@ -787,6 +787,14 @@ pub(crate) struct FocusedTextInput {
     pub(crate) content_width: f64,
 }
 
+/// 浮层内容布局结果：内容构建中间项、总尺寸（含表面内边距）与嵌套浮层的局部锚点（声明键 → (父浮层键,
+/// 父浮层内容局部坐标矩形)）。
+struct OverlayContentLayout {
+    builds: Vec<OverlayContentBuild>,
+    sizes: BTreeMap<OverlayKey, Size>,
+    nested_anchors: BTreeMap<OverlayKey, (OverlayKey, Rect)>,
+}
+
 /// 浮层内容布局中间结果（目标已解析；状态层/焦点环在 reconcile_layers 之后按最新权重构建）。
 struct OverlayContentBuild {
     key: OverlayKey,
@@ -832,6 +840,9 @@ pub(crate) struct FrameScene {
     pub(crate) overlay_contents: BTreeMap<OverlayKey, OverlayContentScene>,
     /// 浮层内容总尺寸（内容 + 表面内边距；position_for 的测定尺寸）。
     pub(crate) overlay_content_sizes: BTreeMap<OverlayKey, Size>,
+    /// 嵌套在浮层内容里的浮层触发者局部锚点：嵌套声明键 → (父浮层键, 父内容局部坐标矩形)。
+    /// 适配层按父浮层在宿主里的窗口矩形 + 表面内边距把它换算成窗口坐标后并入 sync_declarations 的锚点表。
+    pub(crate) overlay_nested_anchors: BTreeMap<OverlayKey, (OverlayKey, Rect)>,
 }
 
 /// 布局内图像叶的每帧场景项：身份路径、节点快照（来源/适合/圆角/回调/alt/装饰）与布局确定的盒子。
@@ -1633,7 +1644,6 @@ impl<M: Clone + 'static> LowerHook<M> for RuntimeHook<'_, M> {
             let target_start = self.mount.seen_targets.len();
             let child = self.lower_overlay_trigger(node.trigger(), box_path, access)?;
             if let Some(key) = key.as_ref()
-                && self.overlay_key.is_none()
                 && let Some(trigger) = self.mount.seen_targets[target_start..]
                     .iter()
                     .find_map(|target_key| self.mount.targets.get(target_key))
@@ -2339,6 +2349,12 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         }
     }
 
+    /// 适配层在浮层打开/焦点提示写入/Toast 焦点目标同步之后调用：立即把焦点/悬停变化对账进状态层，使
+    /// 焦点环与状态过渡从本帧时钟开始计时（否则冻结时钟下要等下一帧才启动过渡，环会延迟可见）。
+    pub(crate) fn reconcile_after_overlay(&mut self) {
+        let _ = self.reconcile_layers();
+    }
+
     /// 浮层打开时的焦点提示（适配层在 complete_open 前写入接线）：opener = 触发者子树内首个焦点目标
     /// （Popup/Tooltip 触发者；Modal 无触发者时取当前焦点目标——即刚激活打开它的控件）；initial = 内容里
     /// 首个可启用可聚焦目标（按挂载顺序；没有则 None，由 FocusModel 决定首个成员）。
@@ -3034,7 +3050,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             );
             // 2) 顶层浮层内容（Popup/Modal）：与 layout_frame 的浮层内容 lowering 同一顺序、身份前缀
             //    overlay:<key>，其文本追加在基础树文本之后（布局时按同一顺序切片）。
-            for key in crate::overlays_wiring::top_level_overlay_content_keys(current) {
+            for key in overlay_content_keys(current) {
                 let Some(content) = crate::overlays_wiring::overlay_content(current, &key) else {
                     continue;
                 };
@@ -3455,8 +3471,11 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         //      overlay:<key>、目标作用域 = overlay:<key>），产出逐浮层内容场景与命中映射；其文本追加在
         //      基础树文本之后（evaluate_live 同序收集）。
         let base_text_count = content_paths.len();
-        let (overlay_builds, overlay_content_sizes) =
-            self.layout_overlay_contents(viewport_dp, text_leaf, base_text_count)?;
+        let OverlayContentLayout {
+            builds: overlay_builds,
+            sizes: overlay_content_sizes,
+            nested_anchors: overlay_nested_anchors,
+        } = self.layout_overlay_contents(viewport_dp, text_leaf, base_text_count)?;
         // 5) 焦点/作用域同步、清理失效目标、语义记录（含浮层内容内目标/作用域）。
         let all_targets = self.mount.seen_targets.clone();
         let all_scopes = self.mount.seen_scopes.clone();
@@ -3482,6 +3501,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             icon_items,
             overlay_contents,
             overlay_content_sizes,
+            overlay_nested_anchors,
         );
         self.scene = Some(scene);
         let scroll_bars = std::mem::take(&mut self.scroll_bars);
@@ -3503,27 +3523,36 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         viewport_dp: Size,
         text_leaf: Option<&TextLeafFactory>,
         base_text_count: usize,
-    ) -> Result<(Vec<OverlayContentBuild>, BTreeMap<OverlayKey, Size>), UiError> {
+    ) -> Result<OverlayContentLayout, UiError> {
         let mut builds: Vec<OverlayContentBuild> = Vec::new();
         let mut sizes: BTreeMap<OverlayKey, Size> = BTreeMap::new();
+        let mut nested_anchors: BTreeMap<OverlayKey, (OverlayKey, Rect)> = BTreeMap::new();
+        let mut nested_triggers: Vec<(OverlayKey, FocusId)> = Vec::new();
         let keys = match self.current.as_ref() {
-            Some(current) => crate::overlays_wiring::top_level_overlay_content_keys(current),
+            Some(current) => overlay_content_keys(current),
             None => Vec::new(),
         };
         // 当前元素树声明里的 open 值（本帧刚重建后的新值；接线槽里的 declared_open 要到本帧更晚的
         // sync_declarations 才更新）：内容内交互目标按它提前激活，打开首帧即可注册目标并计算 initial。
-        let declared: BTreeMap<OverlayKey, bool> = match self.current.as_ref() {
-            Some(current) => collect_overlay_declarations(current)
-                .into_iter()
-                .filter_map(|declaration| match declaration.kind {
-                    OverlayKind::Popup { open, .. } | OverlayKind::Modal { open, .. } => {
-                        Some((declaration.key, open))
+        // 同时记录各浮层的内容子项下标（Popup 内容为 children[1]、Modal 内容为 children[0]），用于把内容树
+        // 里的嵌套浮层键换算成整棵元素树的声明键。
+        let mut declared: BTreeMap<OverlayKey, bool> = BTreeMap::new();
+        let mut content_index: BTreeMap<OverlayKey, usize> = BTreeMap::new();
+        if let Some(current) = self.current.as_ref() {
+            for declaration in collect_overlay_declarations(current) {
+                match declaration.kind {
+                    OverlayKind::Popup { open, .. } => {
+                        declared.insert(declaration.key.clone(), open);
+                        content_index.insert(declaration.key, 1);
                     }
-                    _ => None,
-                })
-                .collect(),
-            None => BTreeMap::new(),
-        };
+                    OverlayKind::Modal { open, .. } => {
+                        declared.insert(declaration.key.clone(), open);
+                        content_index.insert(declaration.key, 0);
+                    }
+                    _ => {}
+                }
+            }
+        }
         let padding = self.theme.snapshot().get(tokens::SPACE_4).dp();
         let safe = self.overlays.safe_size(viewport_dp);
         let inner_max = Size::new(
@@ -3537,13 +3566,21 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             let adaptive_start = self.mount.adaptives.len();
             let prefix = format!("overlay:{}", key.as_str());
             let scope_id = overlay_scope_id(&key);
-            let root_box = {
+            let (root_box, local_probes, nested_focus) = {
                 let Some(current) = self.current.as_ref() else {
                     continue;
                 };
                 let Some(content) = overlay_content(current, &key) else {
                     continue;
                 };
+                // 内容树里嵌套的浮层（Popup/Tooltip/Modal/ToastHost）按整棵元素树的声明键入队：
+                // Popup/Tooltip 触发者由内容 lowering 内联降低并用 AnchorProbe 记录内容局部锚点，
+                // 同时记录触发者焦点目标作嵌套浮层打开时的 opener。
+                let nested_keys = nested_overlay_keys(
+                    &key,
+                    content_index.get(&key).copied().unwrap_or(0),
+                    content,
+                );
                 let mut hook = RuntimeHook {
                     mount: &mut self.mount,
                     theme: &self.theme,
@@ -3553,14 +3590,17 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                     text_leaf: text_leaf.cloned(),
                     pressable_stack: Vec::new(),
                     scope_stack: vec![scope_id],
-                    overlay_keys: VecDeque::new(),
+                    overlay_keys: nested_keys,
                     overlay_anchors: BTreeMap::new(),
                     overlay_key: Some(key.clone()),
                     target_prefix: prefix.clone(),
                     trigger_focus: BTreeMap::new(),
                     image_intrinsics: &self.image_intrinsics,
                 };
-                layout::lower_element_at(content, text_leaf, &[], &[], &mut hook)?
+                let lowered = layout::lower_element_at(content, text_leaf, &[], &[], &mut hook)?;
+                let probes = std::mem::take(&mut hook.overlay_anchors);
+                let focus = std::mem::take(&mut hook.trigger_focus);
+                (lowered, probes, focus)
             };
             let mut root_box = root_box;
             if root_box.width.is_none() {
@@ -3592,6 +3632,11 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 (measured.size.height + padding * 2.0).min(safe.height),
             );
             let laid = crate::box_model::layout(&root_box, &LayoutContext::new(theme, inner_size));
+            // 嵌套浮层的触发者局部锚点（内容局部坐标；适配层按父浮层矩形 + 内边距换算成窗口坐标）。
+            for (nested_key, rect) in collect_overlay_anchors(&local_probes) {
+                nested_anchors.insert(nested_key, (key.clone(), rect));
+            }
+            nested_triggers.extend(nested_focus);
             // 内容树里的 Adaptive 记录：按选中方案改写 laid 路径（只处理本轮该浮层内容 lowering 产生的记录）。
             let raw_records: Vec<AdaptiveRecord> =
                 self.mount.adaptives.drain(adaptive_start..).collect();
@@ -3708,7 +3753,12 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             });
             sizes.insert(key, total);
         }
-        Ok((builds, sizes))
+        self.overlay_trigger_focus.extend(nested_triggers);
+        Ok(OverlayContentLayout {
+            builds,
+            sizes,
+            nested_anchors,
+        })
     }
 
     /// 由布局中间结果构建单个浮层内容场景：按当前状态层权重生成状态层叠画、焦点环与命中映射
@@ -4272,7 +4322,12 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     }
 
     /// 构建一帧的挂载结果：命中映射、状态层叠画、窗口级焦点环、图标项与文本项。
-    #[allow(clippy::too_many_lines, clippy::too_many_arguments)] // 场景由命中映射、叠画、焦点环、图标与文本项多段组成，顺序完整展开便于审查绘制层。
+    #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+    // 场景由命中映射、叠画、焦点环、图标与文本项多段组成，顺序完整展开便于审查绘制层。
+    /// 构建一帧的挂载结果：命中映射、状态层叠画、窗口级焦点环与文本项。
+    #[allow(clippy::too_many_lines)]
+    // 场景由命中映射、叠画、焦点环与文本项四段组成，顺序完整展开便于审查绘制层。
+    #[allow(clippy::too_many_arguments)] // 场景输入（laid/文本路径/视口/分隔条/浮层内容场景与尺寸/嵌套锚点）都来自布局帧局部。
     fn build_scene(
         &self,
         laid: LaidOutBox,
@@ -4282,6 +4337,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         icon_items: Vec<IconPaintItem>,
         overlay_contents: BTreeMap<OverlayKey, OverlayContentScene>,
         overlay_content_sizes: BTreeMap<OverlayKey, Size>,
+        overlay_nested_anchors: BTreeMap<OverlayKey, (OverlayKey, Rect)>,
     ) -> FrameScene {
         let ctx = LayoutContext::new(&self.theme, viewport_dp);
         let snapshot = self.theme.snapshot();
@@ -4426,6 +4482,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             scroll_bars: Vec::new(),
             overlay_contents,
             overlay_content_sizes,
+            overlay_nested_anchors,
         }
     }
 
@@ -5264,13 +5321,12 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             let (wiring, focus) = (&mut self.overlays, &mut self.focus);
             wiring.outside_press(point, press_sequence, focus, now)
         };
-        if route.consumed {
+        let control = if route.consumed {
             for message in route.messages {
                 self.sender.send(message);
             }
-            return OverlayPointerDown::Consumed;
-        }
-        if self.overlays.host().pointer_target(point).is_some() {
+            OverlayPointerDown::Consumed
+        } else if self.overlays.host().pointer_target(point).is_some() {
             let messages = match self.overlays.toast_hit(point) {
                 Some(ToastHit::Action(id)) => self.overlays.activate_toast_action(id, now),
                 Some(ToastHit::Close(id)) => self.overlays.dismiss_toast(id, now),
@@ -5279,12 +5335,18 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             for message in messages {
                 self.sender.send(message);
             }
-            return OverlayPointerDown::Overlay;
+            OverlayPointerDown::Overlay
+        } else if self.overlays.host().background_inert() {
+            OverlayPointerDown::Background
+        } else {
+            OverlayPointerDown::Free
+        };
+        if control != OverlayPointerDown::Free {
+            // 外部点击/关闭意图可能让 close_scope 归还焦点：立即把焦点变化对账进状态层，使焦点环
+            // 过渡从本事件时钟开始计时（冻结时钟的测试推进后即可见，不依赖下一帧先启动过渡）。
+            let _ = self.reconcile_layers();
         }
-        if self.overlays.host().background_inert() {
-            return OverlayPointerDown::Background;
-        }
-        OverlayPointerDown::Free
+        control
     }
 
     /// 指针移动/离开：先在旧悬停状态下把浮层计时结清到 `now`，再更新 Tooltip 悬停与 Toast 悬停（暂停计时）；

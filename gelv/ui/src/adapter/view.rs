@@ -1576,12 +1576,59 @@ fn overlay_elements_for_frame<S: 'static, M: Clone + 'static>(
     let viewport = render.viewport_dp();
     // 本帧是否打开了浮层（作用域/焦点变更发生在绘制前，需要预约下一帧做状态层对账与焦点环绘制）。
     let mut opened_any = false;
+    // 嵌套在浮层内容里的浮层：触发者锚点记录在父内容局部坐标里（运行时 laid 内容树），这里按父浮层在
+    // 宿主里的窗口矩形 + 表面内边距换算成窗口坐标（父浮层已登记且处于 Opening/Open/Closing 时；多层嵌套
+    // 由外向内迭代直到不再有新增）。基础树锚点（anchors）保持不变。
+    let mut effective_anchors = anchors.clone();
+    let nested_anchors = {
+        let core = core.borrow();
+        match core.frame() {
+            Some(frame) => frame.overlay_nested_anchors.clone(),
+            None => BTreeMap::new(),
+        }
+    };
+    if !nested_anchors.is_empty() {
+        let padding_dp = theme.snapshot().get(crate::tokens::SPACE_4).dp();
+        for _ in 0..=nested_anchors.len() {
+            let mut progressed = false;
+            for (key, (parent, local)) in &nested_anchors {
+                if effective_anchors.contains_key(key) {
+                    continue;
+                }
+                let parent_rect = {
+                    let core = core.borrow();
+                    core.overlays().host().info(parent).and_then(|info| {
+                        matches!(
+                            info.state,
+                            OverlayState::Opening | OverlayState::Open | OverlayState::Closing
+                        )
+                        .then_some(info.position.rect)
+                    })
+                };
+                if let Some(rect) = parent_rect {
+                    effective_anchors.insert(
+                        key.clone(),
+                        Rect::new(
+                            rect.origin.x + padding_dp + local.origin.x,
+                            rect.origin.y + padding_dp + local.origin.y,
+                            local.size.width,
+                            local.size.height,
+                        ),
+                    );
+                    progressed = true;
+                }
+            }
+            if !progressed {
+                break;
+            }
+        }
+    }
     // 1) 声明同步（登记/更新/移除、父层关闭连带、锚点变化回退）与每帧推进（进场/退场过渡、Closing
     //    移除、Tooltip 延迟/焦点、Toast 计时与事件）；返回的消息统一经发送句柄入队。
     let messages = {
         let mut core = core.borrow_mut();
         let (wiring, focus) = core.overlays_and_focus();
-        let mut messages = wiring.sync_declarations(declarations, anchors, focus);
+        let mut messages = wiring.sync_declarations(declarations, &effective_anchors, focus);
         messages.extend(wiring.tick(now, focus));
         messages
     };
@@ -1671,6 +1718,9 @@ fn overlay_elements_for_frame<S: 'static, M: Clone + 'static>(
     if focus_before != focus_after {
         opened_any = true;
     }
+    // 浮层打开（open_scope 移入初始焦点/焦点陷阱）与 Toast 焦点目标增删可能改变焦点：立即对账一次，
+    // 让焦点状态层过渡从本帧时钟开始计时（下一帧/时钟到期即可绘制焦点环）。
+    core.borrow_mut().reconcile_after_overlay();
     // 5) 按宿主有效顺序组装绘制项：非 Toast 浮层（Tooltip 文本或 Popup/Modal 内容）按条目状态绘制，
     //    Toast 条目以堆叠矩形单独画在最后（`toast` 区域与 `toast-item:*` 条目只用于输入/语义，不直接绘制）。
     let order = core.borrow().overlays().host().effective_order();

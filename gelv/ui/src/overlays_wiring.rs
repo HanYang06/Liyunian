@@ -247,9 +247,44 @@ fn collect_walk<M: Clone + 'static>(
     }
 }
 
+/// 全部浮层内容声明键（Popup 有 content / Modal；含嵌套在其它浮层内容里的；按声明收集顺序）。
+/// 运行时按此顺序求值/布局每个内容树（evaluate_live 与 layout_overlay_contents 同序）。
+#[must_use]
+pub(crate) fn overlay_content_keys<M: Clone + 'static>(root: &Element<M>) -> Vec<OverlayKey> {
+    collect_overlay_declarations(root)
+        .into_iter()
+        .filter_map(|declaration| overlay_content(root, &declaration.key).map(|_| declaration.key))
+        .collect()
+}
+
+/// 浮层内容树里的嵌套浮层声明键（换算成整棵元素树的声明键）：`parent_key` 是该声明键，`content_index` 是
+/// 内容元素在浮层节点 `children()` 里的下标（Popup = 1、Modal = 0）；回调按 `base_overlay_keys` 的访问顺序
+/// 给出相对内容根的键（`root`、`root/0`…），换算为 `parent_key/content_index/...` 与 `collect_overlay_declarations`
+/// 的元素树路径一致，供内容 lowering 的 anchor 观测/trigger_focus 记录按同一键入表。
+#[must_use]
+pub(crate) fn nested_overlay_keys<M: Clone + 'static>(
+    parent_key: &OverlayKey,
+    content_index: usize,
+    content: &Element<M>,
+) -> VecDeque<OverlayKey> {
+    let mut out = VecDeque::new();
+    for relative in base_overlay_keys(content) {
+        let text = relative.as_str();
+        let rest = text.strip_prefix("root").unwrap_or(text);
+        out.push_back(OverlayKey::new(format!(
+            "{}/{}{}",
+            parent_key.as_str(),
+            content_index,
+            rest
+        )));
+    }
+    out
+}
+
 /// 基础树（不嵌入在其它浮层内容子树里）的浮层内容声明键（Popup 有 content / Modal；按基础 lowering 会
 /// 遇到它们的顺序）。嵌套在浮层内容里的浮层内容不在此列（其内容暂不挂载/布局，声明本身仍由
 /// [collect_overlay_declarations] 收集以支持父链层级与关闭连带）。
+#[allow(dead_code)] // 顶层内容键（不含嵌套内容）：保留查询；运行时现用 overlay_content_keys。
 #[must_use]
 pub(crate) fn top_level_overlay_content_keys<M: Clone + 'static>(
     root: &Element<M>,
