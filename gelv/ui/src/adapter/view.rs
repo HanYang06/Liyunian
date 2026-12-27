@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use futures::channel::mpsc;
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Div, ElementInputHandler,
+    AnyElement, App, AppContext as _, Bounds, Context, DispatchPhase, Div, ElementInputHandler,
     EntityInputHandler, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Render, Styled as _,
     Subscription, UTF16Selection, Window, canvas, div, point, prelude::*, px, size,
@@ -893,6 +893,30 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
                 }
             });
         }
+        // 窗口外指针捕获：根元素的 `on_mouse_move`/`on_mouse_up` 由 GPUI 按命中盒悬停过滤，指针拖出窗口后
+        // 不再命中（而平台在按下时持有鼠标捕获，仍继续投递 move/up）。用窗口级监听在指针位于视口外时转发给
+        // 同一处理入口：滚动条 thumb 拖动继续按位置映射（夹到两端）、窗外松手结束捕获；分割条/文本输入选区
+        // 拖动与按钮按下取消同样走 `PointerModel` 的捕获路径。指针在窗口内时不重复处理（根监听已覆盖）。
+        {
+            let weak = cx.weak_entity();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, app| {
+                if phase == DispatchPhase::Capture
+                    && pointer_outside_window(event.position, window)
+                    && let Some(view) = weak.upgrade()
+                {
+                    let _ = view.update(app, |this, cx| this.on_mouse_move(event, window, cx));
+                }
+            });
+            let weak = cx.weak_entity();
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, app| {
+                if phase == DispatchPhase::Capture
+                    && pointer_outside_window(event.position, window)
+                    && let Some(view) = weak.upgrade()
+                {
+                    let _ = view.update(app, |this, cx| this.on_mouse_up(event, window, cx));
+                }
+            });
+        }
         // 活动过渡的早截止时间驱动的定时帧（注入时钟口径）；空闲不预约。
         // 只预约“未来”的截止时间：等于/早于当前注入时刻的截止时间由推进时钟的一侧（或本次已发出的
         // 刷新）负责，若在这里立即唤醒会与返回「结束当刻」的滚动条淡出截止时间形成自重绘循环。
@@ -1566,6 +1590,14 @@ fn map_modifiers(modifiers: gpui::Modifiers) -> FocusModifiers {
         out = out.with_alt();
     }
     out
+}
+
+/// 指针逻辑位置是否在窗口视口外（窗口级鼠标监听据此补足根元素命中盒过滤掉的窗外 move/up）。
+fn pointer_outside_window(position: gpui::Point<gpui::Pixels>, window: &Window) -> bool {
+    let viewport = window.viewport_size();
+    let x = position.x.as_f32();
+    let y = position.y.as_f32();
+    x < 0.0 || y < 0.0 || x > viewport.width.as_f32() || y > viewport.height.as_f32()
 }
 
 /// 视图宿主交互入口：注册打包字体、打开真实窗口、安装消息唤醒泵，运行事件循环直到窗口关闭

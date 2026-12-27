@@ -2049,12 +2049,15 @@ impl<M: Clone + 'static> LowerHook<M> for RuntimeHook<'_, M> {
                 .virtual_lists
                 .get(&origin)
                 .map_or_else(ScrollState::new, |kernel| kernel.scroll_state());
-            self.mount.scroll_mounts.push(ScrollMount::from_parts(
-                scroll_state,
-                crate::scroll::ScrollBarVisibility::Auto,
-                None,
-                box_path,
-            ));
+            self.mount.scroll_mounts.push(
+                ScrollMount::from_parts(
+                    scroll_state,
+                    crate::scroll::ScrollBarVisibility::Auto,
+                    None,
+                    box_path,
+                )
+                .with_key(&origin),
+            );
             let mut children = Vec::with_capacity(items.len());
             for (position, (_, id, item)) in items.iter().enumerate() {
                 let mut child_box_path = box_path.to_vec();
@@ -3396,6 +3399,36 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 frame
                     .scope_origins
                     .insert(info.focus_scope.clone(), entry.element_path.clone());
+            }
+        }
+        // 滚动区域：焦点目标（`scroll:<handle>`）→ 语义 origin；滚动范围（竖直：min=0、max=最大偏移、
+        // value=当前偏移）经节点级 extras.range 写入 ScrollView 语义节点；水平滚动偏移未建模。
+        for scroll in &self.scroll_frames {
+            if scroll.key.is_empty() {
+                continue;
+            }
+            let Some(origin) =
+                runtime_semantics::semantic_origin_for_runtime_key(&overlay_keys, &scroll.key)
+            else {
+                continue;
+            };
+            frame
+                .focus_origins
+                .insert(scroll_focus_id(scroll.state.handle_id()), origin.clone());
+            let max = scroll.state.max_offset();
+            if max.y > 0.0 {
+                frame.extras.insert(
+                    origin,
+                    crate::semantics_runtime::SemanticNodeExtras {
+                        range: Some(crate::semantics::RangeValue {
+                            value: Some(scroll.state.offset().y),
+                            min: 0.0,
+                            max: max.y,
+                            step: None,
+                        }),
+                        ..crate::semantics_runtime::SemanticNodeExtras::default()
+                    },
+                );
             }
         }
         // 记录几何：基础树记录直接取 rect；浮层内容记录由宿主浮层矩形 + 内容 laid 树合成窗口 dp 矩形。
@@ -8289,6 +8322,7 @@ fn resolve_scroll_frames<M: Clone + 'static>(
         let frame = ScrollAreaFrame::new(mount.state.clone(), geometry.clone(), mount.scrollbar)
             .with_visible_rect(clip_rect)
             .with_box_path(mount.box_path.clone())
+            .with_key(&mount.key)
             .with_overlay(tree.is_some());
         let presence = frame.presence(now, tokens, reduced_motion);
         frames.push(frame);
@@ -12338,7 +12372,6 @@ mod tests {
         );
         assert!(icon_record.rect.size.width > 0.0);
     }
-
     /// 浮层内容内 ScrollArea 焦点目标：带浮层作用域、参与 Modal 陷阱 Tab 循环与顺序；内容内 Pressable 焦点变化
     /// 按 reveal_rect 最小滚入；宿主首帧定位后的单次布局即挂载内容图像窗口项与内容滚动帧/目标。
     #[test]
@@ -12895,6 +12928,143 @@ mod tests {
                 >= 2,
             "键盘与拖拽各产生 on_resize：{:?}",
             core.state().expect("状态").log
+        );
+    }
+
+    /// 滚动语义/UIA（c）：ScrollArea 建 `Role::ScrollView` 节点（名称「滚动区域」、动作 `Focus`）；
+    /// 运行时经 extras.range 给竖直滚动范围与当前偏移（随滚动更新）；滚动区域焦点目标映射到该节点。
+    #[test]
+    fn scroll_area_semantics_expose_scroll_range_offset_and_focus() {
+        use crate::box_model::{Box as LayoutBox, FillWeight, SizeRule};
+        use crate::scroll::{ScrollArea, ScrollAxis, ScrollBarVisibility, ScrollState};
+        use crate::semantics::{Action, RangeValue, Role};
+        let now = Duration::ZERO;
+        let scroll = ScrollState::new();
+        let scroll_view = scroll.clone();
+        let row = || {
+            LayoutBox::new()
+                .width(SizeRule::fill(FillWeight::ONE))
+                .height(SizeRule::fixed(tokens::SPACE_6))
+        };
+        let view = move |_state: &u8| -> Element<u8> {
+            let content: Element<u8> = crate::layout::VStack::<u8>::new()
+                .child(row())
+                .child(row())
+                .child(row())
+                .child(row())
+                .into();
+            ScrollArea::new(scroll_view.clone())
+                .axis(ScrollAxis::Vertical)
+                .scrollbar(ScrollBarVisibility::Always)
+                .width(SizeRule::fixed(tokens::SPACE_10))
+                .height(SizeRule::fixed(tokens::SPACE_9))
+                .child(content)
+                .into()
+        };
+        let (mut core, _sender) = core_with(0_u8, view, |_state, _message, _sender| {});
+        let viewport = GeometrySize::new(400.0, 320.0);
+        let drive = |core: &mut RuntimeCore<u8, u8>| {
+            for _ in 0..MAX_MOUNT_PASSES {
+                core.set_viewport_dp(viewport);
+                core.evaluate_live(now);
+                let needs = core.layout_frame(viewport, None, now).expect("布局帧成功");
+                if !needs {
+                    break;
+                }
+            }
+            core.refresh_semantics().expect("语义树");
+        };
+        drive(&mut core);
+        let max = scroll.max_offset().y;
+        assert!(max > 0.0, "4×24dp 内容高于 64dp 视口（max={max}）");
+        let snapshot = core.semantics_snapshot().expect("语义快照").clone();
+        let scroll_node = snapshot
+            .nodes()
+            .iter()
+            .find(|node| node.role == Role::ScrollView)
+            .expect("ScrollArea 的 ScrollView 语义节点");
+        assert_eq!(scroll_node.name.as_deref(), Some("滚动区域"));
+        assert_eq!(scroll_node.actions, vec![Action::Focus]);
+        assert_eq!(
+            scroll_node.range,
+            Some(RangeValue {
+                value: Some(0.0),
+                min: 0.0,
+                max,
+                step: None,
+            }),
+            "初始偏移 0、范围 [0, max]"
+        );
+        // 滚动后语义刷新：range.value 跟随当前偏移。
+        scroll.scroll_to(Point::new(0.0, 12.0));
+        drive(&mut core);
+        let snapshot = core.semantics_snapshot().expect("语义快照").clone();
+        let scroll_node = snapshot
+            .nodes()
+            .iter()
+            .find(|node| node.role == Role::ScrollView)
+            .expect("ScrollView 语义节点");
+        assert_eq!(
+            scroll_node.range.expect("range").value,
+            Some(12.0),
+            "range.value 跟随当前滚动偏移"
+        );
+        // 滚动区域焦点目标（scroll:<handle>）映射到 ScrollView 节点。
+        assert!(core.focus_for_tests(
+            &scroll_focus_id(scroll.handle_id()),
+            crate::focus::FocusCause::Keyboard
+        ));
+        drive(&mut core);
+        let snapshot = core.semantics_snapshot().expect("语义快照").clone();
+        let scroll_node = snapshot
+            .nodes()
+            .iter()
+            .find(|node| node.role == Role::ScrollView)
+            .expect("ScrollView 语义节点");
+        assert!(
+            scroll_node.states.focused,
+            "滚动区域焦点映射到 ScrollView 节点"
+        );
+        assert!(snapshot.node(scroll_node.id.as_str()).is_some());
+    }
+
+    /// 虚拟列表的滚动区域语义：`VirtualList` 自带滚动区域建 `ScrollView` 节点并带竖直滚动范围；
+    /// `List` 容器与实现项的 `Collection` 语义不受影响。
+    #[test]
+    fn virtual_list_scroll_area_semantics_expose_scroll_range() {
+        use crate::scroll::VirtualListState;
+        use crate::semantics::{Collection, Role};
+        let state: VirtualListState<u32> = VirtualListState::new();
+        let calls = Rc::new(Cell::new(0));
+        let key_calls = Rc::new(Cell::new(0));
+        let state_view = state.clone();
+        let calls_view = Rc::clone(&calls);
+        let keys_view = Rc::clone(&key_calls);
+        let (mut core, _sender) = core_with(
+            0_u8,
+            move |_state: &u8| virtual_list_view(&state_view, &calls_view, &keys_view, Some(5000)),
+            |_state, _message, _sender| {},
+        );
+        let viewport = GeometrySize::new(400.0, 320.0);
+        let snapshot = drive_semantics(&mut core, viewport, Duration::ZERO);
+        let scroll_node = snapshot
+            .nodes()
+            .iter()
+            .find(|node| node.role == Role::ScrollView)
+            .expect("VirtualList 滚动区域的 ScrollView 节点");
+        assert_eq!(scroll_node.name.as_deref(), Some("滚动区域"));
+        let range = scroll_node.range.expect("虚拟列表滚动范围");
+        assert!(range.max > 0.0 && range.min == 0.0 && range.value.is_some());
+        assert!(
+            range
+                .value
+                .is_some_and(|value| value >= 0.0 && value <= range.max),
+            "当前偏移落在 [min,max] 内：{range:?}"
+        );
+        assert!(
+            snapshot.nodes().iter().any(|node| node.role == Role::List
+                && node.collection == Some(Collection::container(10_000))),
+            "List 容器集合语义保留"
         );
     }
 }

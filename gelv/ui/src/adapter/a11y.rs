@@ -73,7 +73,7 @@ pub(crate) fn accesskit_node_id(node: &NodeId) -> AkNodeId {
     AkNodeId(A11Y_ID_DOMAIN | (fnv1a64(node.as_str().as_bytes()) & !A11Y_ID_DOMAIN))
 }
 
-/// 语义角色 → AccessKit 角色（28 个角色全部覆盖）。
+/// 语义角色 → AccessKit 角色（29 个角色全部覆盖）。
 #[must_use]
 pub(crate) fn accesskit_role(role: Role) -> AkRole {
     match role {
@@ -105,6 +105,7 @@ pub(crate) fn accesskit_role(role: Role) -> AkRole {
         Role::Image => AkRole::Image,
         Role::Text => AkRole::Label,
         Role::Heading => AkRole::Heading,
+        Role::ScrollView => AkRole::ScrollView,
     }
 }
 
@@ -228,6 +229,18 @@ fn map_node(node: &NodeSnapshot, accessible: &BTreeSet<&NodeId>) -> AkNode {
         out.set_max_numeric_value(range.max);
         if let Some(step) = range.step {
             out.set_numeric_value_step(step);
+        }
+        // 可滚动区域：`range` 是竖直滚动偏移范围（value=当前偏移、min=0、max=最大偏移），同时写 AccessKit 的
+        // scroll_y 属性（UIA ScrollPattern 数据）；水平轴未建模，写 0 范围表示不可横向滚动。
+        if node.role == Role::ScrollView {
+            if let Some(value) = range.value {
+                out.set_scroll_y(value);
+            }
+            out.set_scroll_y_min(range.min);
+            out.set_scroll_y_max(range.max);
+            out.set_scroll_x(0.0);
+            out.set_scroll_x_min(0.0);
+            out.set_scroll_x_max(0.0);
         }
     }
     if let Some(level) = node.level {
@@ -613,7 +626,7 @@ mod tests {
 
     #[test]
     fn accesskit_role_mapping_covers_all_28_roles() {
-        let table: [(Role, AkRole); 28] = [
+        let table: [(Role, AkRole); 29] = [
             (Role::Window, AkRole::Window),
             (Role::Dialog, AkRole::Dialog),
             (Role::Pane, AkRole::Pane),
@@ -642,8 +655,9 @@ mod tests {
             (Role::Image, AkRole::Image),
             (Role::Text, AkRole::Label),
             (Role::Heading, AkRole::Heading),
+            (Role::ScrollView, AkRole::ScrollView),
         ];
-        assert_eq!(Role::ALL.len(), 28);
+        assert_eq!(Role::ALL.len(), 29);
         for (role, expected) in table {
             assert_eq!(accesskit_role(role), expected, "{role:?}");
         }
@@ -933,5 +947,29 @@ mod tests {
         assert_ne!(a, c);
         assert_eq!(a.0 & A11Y_ID_DOMAIN, A11Y_ID_DOMAIN, "最高位域标记");
         assert_ne!(accesskit_node_id(&NodeId::new("window")), AkNodeId(0));
+    }
+    /// 可滚动区域：`Role::ScrollView` + `range` 同时映射为 AccessKit 的 scroll_x/y 属性（竖直范围与当前偏移）。
+    #[test]
+    fn scroll_view_range_maps_to_accesskit_scroll_properties() {
+        let snapshot = TreeBuilder::new()
+            .add(Node::new("window", Role::Window).name("窗口"))
+            .add(
+                Node::new("window/scroll", Role::ScrollView)
+                    .parent("window")
+                    .name("滚动区域")
+                    .action(Action::Focus)
+                    .range(RangeValue::new(30.0, 0.0, 120.0)),
+            )
+            .build()
+            .expect("语义树")
+            .snapshot();
+        let update = accesskit_tree_update(&snapshot);
+        let node = find(&update, "window/scroll");
+        assert_eq!(node.role(), AkRole::ScrollView);
+        assert_eq!(node.scroll_y(), Some(30.0), "当前竖直偏移");
+        assert_eq!(node.scroll_y_min(), Some(0.0));
+        assert_eq!(node.scroll_y_max(), Some(120.0));
+        assert_eq!(node.scroll_x(), Some(0.0));
+        assert!(node.supports_action(AkAction::Focus));
     }
 }

@@ -657,8 +657,13 @@ impl<M: Clone + 'static> Walker<'_, M> {
                 let Some(ops) = element.node().as_virtual_list() else {
                     return Err(UiError::new("语义构建内部错误：virtual_list 节点无法读取"));
                 };
-                for (_, id, item) in ops.cached_items() {
-                    self.walk(&item, parent, scope, &format!("{path}/@{id}"))?;
+                // 虚拟列表自带滚动区域：在列表项之上建 ScrollView 节点（与运行时 ScrollMount/滚动范围对齐），
+                // 实现项作为其子节点（身份路径 `{path}/@{id}`，与 lowering 的 ItemId 段一致）。
+                let Some(scroll_id) = self.push_scroll_node(&attrs, parent, scope, path)? else {
+                    return Ok(());
+                };
+                for (_, item_id, item) in ops.cached_items() {
+                    self.walk(&item, &scroll_id, scope, &format!("{path}/@{item_id}"))?;
                 }
                 Ok(())
             }
@@ -668,6 +673,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             "tooltip" => self.emit_tooltip(element, &attrs, parent, scope, path),
             "modal" => self.emit_modal(element, &attrs, parent, scope, path),
             "text-input" => self.emit_text_input(element, &attrs, parent, scope, path),
+            "scroll" => self.emit_scroll(element, &attrs, parent, scope, path),
             _ => {
                 if has_semantic_marks(&attrs) {
                     self.emit_group(element, &attrs, parent, scope, path, false)
@@ -824,6 +830,65 @@ impl<M: Clone + 'static> Walker<'_, M> {
         });
         // 激活原语的内容是展示子树：不再产生子语义节点（原子语义）。
         Ok(())
+    }
+
+    /// `ScrollArea` 滚动区域（`ScrollNode`）：`Role::ScrollView` 节点（名称默认「滚动区域」，可由外层语义附着
+    /// 显式命名），动作 `Focus`（对应运行时滚动区域焦点目标）；当前滚动偏移/范围由运行时经
+    /// `SemanticBuildInput::extras.range` 填入。内容元素作为子节点（身份路径 `{path}/0`）。
+    fn emit_scroll(
+        &mut self,
+        element: &Element<M>,
+        attrs: &SemanticAttrs,
+        parent: &NodeId,
+        scope: &str,
+        path: &str,
+    ) -> Result<(), UiError> {
+        if element.as_scroll().is_none() {
+            return Err(UiError::new("语义构建内部错误：scroll 节点无法读取"));
+        }
+        let Some(id) = self.push_scroll_node(attrs, parent, scope, path)? else {
+            return Ok(());
+        };
+        for (index, child) in element.node().children().iter().enumerate() {
+            self.walk(child, &id, scope, &child_origin(path, index))?;
+        }
+        Ok(())
+    }
+
+    /// 建立可滚动区域语义节点（`ScrollArea` 与 `VirtualList` 共用）：分配 id、记录 origin、检查状态/动作并
+    /// push `Role::ScrollView` 节点（动作 `Focus`；隐藏子树返回 `None`）。名称取显式语义附着或默认「滚动区域」。
+    fn push_scroll_node(
+        &mut self,
+        attrs: &SemanticAttrs,
+        parent: &NodeId,
+        scope: &str,
+        path: &str,
+    ) -> Result<Option<NodeId>, UiError> {
+        let id = self.alloc_id(attrs, scope, Role::ScrollView)?;
+        self.record_origin(path, &id);
+        if self.input.hidden.contains(&id) {
+            return Ok(None);
+        }
+        let states = states_with_live(attrs, States::default());
+        let actions = vec![Action::Focus];
+        self.check_states(&id, Role::ScrollView, &states)?;
+        self.check_actions(&id, Role::ScrollView, &actions)?;
+        self.check_error_state(&id, attrs, &states)?;
+        let name = attrs.name.clone().unwrap_or_else(|| "滚动区域".to_owned());
+        self.push(RawSemanticNode {
+            id: id.clone(),
+            role: Role::ScrollView,
+            parent: Some(parent.clone()),
+            name: Some(name),
+            description: None,
+            states,
+            // 当前值/范围由运行时经 extras（scroll range）写入。
+            value: None,
+            actions,
+            attrs: attrs.clone(),
+            scope: scope.to_owned(),
+        });
+        Ok(Some(id))
     }
 
     /// 文本输入原语（`TextInputNode`）：单行 `Role::TextInput` / 多行 `Role::MultilineTextInput`。
