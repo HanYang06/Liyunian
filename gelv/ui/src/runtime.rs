@@ -37,6 +37,7 @@ use crate::focus::{
     PointerModel, PointerStyle, PointerTargetId, RovingFocus, ScopeId,
 };
 use crate::geometry::{Point, Rect, Size};
+use crate::image::{ImageIntrinsicKey, ImageNode, image_leaf_box};
 use crate::interaction::{
     FocusScopeNode, InteractionState, InteractiveSemantics, PressableNode, ScopeSemantics,
     SemanticAttrs, SemanticWrapperNode, semantic_attrs_of,
@@ -635,12 +636,38 @@ pub(crate) struct FrameScene {
     pub(crate) scroll_bars: Vec<ScrollBarLayer>,
 }
 
+/// 布局内图像叶的每帧场景项：身份路径、节点快照（来源/适合/圆角/回调/alt/装饰）与布局确定的盒子。
+///
+/// 由 `layout_frame` 在 lowering → 布局后按最终 laid 路径收集（Adaptive 只保留选中方案内的图像叶），
+/// 适配层据此用每窗口 `ImageStage` 对账、轮询并绘制；图像不参与命中/焦点/语义记录（不可聚焦、
+/// 不接收指针），alt/decorative 只随节点快照交给后续 uia 语义任务。
+#[derive(Clone)]
+pub(crate) struct FrameImageItem<M: Clone + 'static> {
+    /// 元素身份路径（`access_key`，如 `/0/c`）。
+    pub(crate) key: String,
+    /// 节点快照（含 on_load/on_error 回调消息）。
+    pub(crate) node: ImageNode<M>,
+    /// 布局确定的 border box（dp）。
+    pub(crate) border_box: Rect,
+    /// 祖先/自身有效裁剪（dp）；None 不裁剪。
+    pub(crate) clip: Option<Rect>,
+}
+
+/// lowering 收集的一条图像叶记录（布局前）：身份路径、节点快照与 lowered Box 路径。
+struct ImageLeafRecord<M: Clone + 'static> {
+    key: String,
+    node: ImageNode<M>,
+    box_path: Vec<usize>,
+}
+
 /// 交互挂载的持久状态（跨帧/跨重建按身份保留）：目标状态层、作用域、Adaptive/Split 记录与语义记录。
 struct MountState<M: Clone + 'static> {
     targets: BTreeMap<String, TargetEntry<M>>,
     scopes: BTreeMap<String, ScopeEntry>,
     adaptives: Vec<AdaptiveRecord>,
     split_candidates: Vec<SplitCandidate>,
+    /// 本轮 lowering 收集的图像叶记录（布局后翻译为 `FrameImageItem`）。
+    images: Vec<ImageLeafRecord<M>>,
     seen_targets: Vec<String>,
     seen_scopes: Vec<String>,
     /// 每帧 lowering 重新收集的「身份路径 → 合并语义属性」。
@@ -663,6 +690,7 @@ impl<M: Clone + 'static> MountState<M> {
             scopes: BTreeMap::new(),
             adaptives: Vec::new(),
             split_candidates: Vec::new(),
+            images: Vec::new(),
             seen_targets: Vec::new(),
             seen_scopes: Vec::new(),
             semantics: BTreeMap::new(),
@@ -685,6 +713,7 @@ impl<M: Clone + 'static> MountState<M> {
         }
         self.adaptives.clear();
         self.split_candidates.clear();
+        self.images.clear();
         self.seen_targets.clear();
         self.seen_scopes.clear();
         self.semantics.clear();
@@ -924,6 +953,8 @@ struct RuntimeHook<'a, M: Clone + 'static> {
     overlay_keys: VecDeque<OverlayKey>,
     /// 浮层声明键 → 触发者锚点观测槽（布局完成后由 `collect_overlay_anchors` 收集）。
     overlay_anchors: BTreeMap<OverlayKey, Arc<Mutex<Option<Rect>>>>,
+    /// 每窗口图像阶段报告的来源固有逻辑尺寸（供图像叶 lowering 取缓存元数据）。
+    image_intrinsics: &'a HashMap<ImageIntrinsicKey, Size>,
 }
 
 impl<M: Clone + 'static> RuntimeHook<'_, M> {
@@ -964,6 +995,17 @@ impl<M: Clone + 'static> LowerHook<M> for RuntimeHook<'_, M> {
     ) -> Result<Option<GelvBox>, UiError> {
         let any = element.node().as_any();
         let key = access_key(access);
+        // 图像叶：按 SizeRule/显式 dp 与固有逻辑尺寸在 lowering 时确定盒（像素不参与），并把身份路径
+        // 与节点快照记入本轮挂载；布局后由 layout_frame 翻译为 laid 路径并收集进图像项。
+        if let Some(image) = any.downcast_ref::<ImageNode<M>>() {
+            let leaf = image_leaf_box(image, self.theme, self.image_intrinsics)?;
+            self.mount.images.push(ImageLeafRecord {
+                key,
+                node: image.clone(),
+                box_path: box_path.to_vec(),
+            });
+            return Ok(Some(leaf));
+        }
         // 语义包装层透明：外层最先把合并后的语义属性记到该身份（外层优先、内层不再覆盖）。
         if let Some(wrapper) = any.downcast_ref::<SemanticWrapperNode<M>>() {
             if !self.mount.semantics.contains_key(&key) {
@@ -1406,6 +1448,10 @@ pub(crate) struct RuntimeCore<S: 'static, M: Clone + 'static> {
     scene: Option<FrameScene>,
     /// 本帧按 lowering 顺序收集的 `Text` 叶（与 `FrameScene::text_items` 对齐）。
     live_texts: Vec<Text>,
+    /// 每窗口图像阶段报告的已加载来源固有逻辑尺寸（来源 → dp）；供图像叶 lowering 取缓存元数据。
+    image_intrinsics: HashMap<ImageIntrinsicKey, Size>,
+    /// 最近一次布局帧收集的布局内图像叶（按 lowering 顺序；Adaptive 只含选中方案内的叶）。
+    image_items: Vec<FrameImageItem<M>>,
     /// 页面代次：每次重建 +1，`Pressable` 内容据此强制重新求值。
     page_generation: u64,
     /// 窗口当前是否失去激活（失焦期间状态层不再接收 hover/焦点事件，直到下一次输入）。
@@ -1618,6 +1664,8 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             mount: MountState::new(),
             scene: None,
             live_texts: Vec::new(),
+            image_intrinsics: HashMap::new(),
+            image_items: Vec::new(),
             page_generation: 1,
             window_blurred: false,
             pending_resize: BTreeMap::new(),
@@ -1753,13 +1801,14 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         self.scene.as_ref().map(|scene| scene.laid.clone())
     }
 
-    /// 根不是布局节点（Image 独立根）时清掉上一帧的布局场景、文本叶与语义挂载记录。
+    /// 根不是布局节点（Image 独立根）时清掉上一帧的布局场景、文本叶、图像叶与语义挂载记录。
     ///
     /// Image 根不参与 `layout_frame` 的 lowering/交互挂载（与 Text 根一样单独走适配层绘制路径），
-    /// 上一帧（例如从 Box 根切换过来时）的 `FrameScene`、文本叶与语义记录不能沿用到这一帧。
+    /// 上一帧（例如从 Box 根切换过来时）的 `FrameScene`、文本叶、图像叶与语义记录不能沿用到这一帧。
     pub(crate) fn clear_frame(&mut self) {
         self.scene = None;
         self.live_texts.clear();
+        self.image_items.clear();
         self.mount.semantic_records.clear();
     }
 
@@ -1768,6 +1817,16 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         self.scene
             .as_ref()
             .map(|scene| (scene.laid.clone(), scene.geometry.clone()))
+    }
+
+    /// 每窗口图像阶段报告的来源固有逻辑尺寸（来源 → 逻辑 dp 尺寸）；由适配层在轮询后写入。
+    pub(crate) fn set_image_intrinsics(&mut self, intrinsics: HashMap<ImageIntrinsicKey, Size>) {
+        self.image_intrinsics = intrinsics;
+    }
+
+    /// 最近一次布局帧收集的布局内图像叶（按 lowering 顺序；Adaptive 只含选中方案内的叶）。
+    pub(crate) fn image_items(&self) -> &[FrameImageItem<M>] {
+        &self.image_items
     }
 
     /// 最近一帧挂载导出的语义记录（供 `m4-uia` 与单元测试读回）。
@@ -1984,6 +2043,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 scope_stack: Vec::new(),
                 overlay_keys,
                 overlay_anchors: BTreeMap::new(),
+                image_intrinsics: &self.image_intrinsics,
             };
             let root_box = layout::lower_element_at(current, text_leaf, &[], &[], &mut hook)?;
             // 锚点探针在布局（arrange）时才写入矩形：把观测槽带出 lowering，布局完成后统一收集。
@@ -2031,6 +2091,24 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             resolved.push(record);
         }
         self.mount.adaptives = resolved;
+        // 1.5) 图像叶：把 lowering 记录按 Adaptive 路径翻译为 laid 路径，取最终 border box 与有效裁剪。
+        // 未选中方案内的图像叶 `translate_path` 返回 None（不收集、不挂载、不交付回调）。
+        let mut image_items = Vec::new();
+        for record in std::mem::take(&mut self.mount.images) {
+            let Some(laid_path) = translate_path(&record.box_path, &self.mount.adaptives) else {
+                continue;
+            };
+            let Some(laid_node) = laid_node_at(&laid, &laid_path) else {
+                continue;
+            };
+            image_items.push(FrameImageItem {
+                key: record.key,
+                node: record.node,
+                border_box: laid_node.geometry.border_box,
+                clip: laid_node.geometry.effective_clip,
+            });
+        }
+        self.image_items = image_items;
         // 2) 目标与作用域的 lowered 路径翻译成 laid 路径；未选中方案里的不活动。
         let seen_targets = self.mount.seen_targets.clone();
         for key in &seen_targets {
@@ -3375,6 +3453,11 @@ impl<M: Clone + 'static> LowerHook<M> for MountCheckHook {
     ) -> Result<Option<GelvBox>, UiError> {
         let any = element.node().as_any();
         let factory = Arc::clone(&self.factory);
+        if any.downcast_ref::<ImageNode<M>>().is_some() {
+            // 图像叶的可挂载性只判类别；盒子解析（SizeRule/固有尺寸/缓存元数据）在真正 layout_frame 的
+            // lowering 里进行并以可读 UiError 结束宿主（与根图像首帧 resolve_box 失败同一时机）。
+            return Ok(Some(GelvBox::new()));
+        }
         if let Some(wrapper) = any.downcast_ref::<SemanticWrapperNode<M>>() {
             let lowered =
                 layout::lower_element_at(wrapper.inner(), Some(&factory), box_path, access, self)?;
@@ -4761,5 +4844,199 @@ mod tests {
             error.message()
         );
         assert!(!core.diagnostics().is_empty(), "诊断同时记录在运行时可读表");
+    }
+
+    /// 构造一个带已解码位图的来源（可选声明逻辑尺寸）。
+    fn image_source_for_tests(
+        id: &str,
+        w: u32,
+        h: u32,
+        logical: Option<(f64, f64)>,
+    ) -> crate::image::ImageSource {
+        let bitmap =
+            crate::image::ImageBitmap::from_rgba8(w, h, vec![255_u8; (w * h * 4) as usize])
+                .expect("合法位图");
+        let source = crate::image::ImageSource::from_decoded(id, 1, bitmap, 1.0).expect("合法来源");
+        match logical {
+            Some((lw, lh)) => source
+                .with_logical_size(GeometrySize::new(lw, lh))
+                .expect("合法逻辑尺寸"),
+            None => source,
+        }
+    }
+
+    /// 把公开低层原语转成 crate 内 ImageNode（与其 Element 节点同一份数据）。
+    fn image_node_of(view: crate::image::ImageView<()>) -> ImageNode<()> {
+        let element = Element::<()>::from(view);
+        element.as_image().cloned().expect("ImageView 即 ImageNode")
+    }
+
+    /// 图像叶 lowering 的盒子规则（纯 CPU）：Hug/Fixed/Fill 与固有逻辑尺寸/显式规则/缓存元数据；
+    /// 盒子在 lowering 时确定，像素不参与；缺失或有歧义时返回统一可读错误。
+    #[test]
+    #[allow(clippy::too_many_lines)] // 盒子规则矩阵（Hug/Fixed/Fill × 固有/缓存/缺失）逐条展开便于对照。
+    fn image_leaf_box_rules_resolve_before_pixels_and_reject_missing_size() {
+        use crate::box_model::{FillWeight, SizeRule};
+        use crate::image::{ImageView, image_intrinsic_key, image_leaf_box};
+        let theme = test_theme();
+        let declared = image_source_for_tests("leaf-unit-80x40", 80, 40, Some((80.0, 40.0)));
+        let intrinsic_of = |node: &ImageNode<()>| -> GeometrySize {
+            let leaf = image_leaf_box(node, &theme, &HashMap::new()).expect("盒子可确定");
+            leaf.layout(&theme, GeometrySize::new(400.0, 300.0))
+                .geometry
+                .border_box
+                .size
+        };
+        let assert_size = |size: GeometrySize, w: f64, h: f64, what: &str| {
+            assert!(
+                (size.width - w).abs() < 0.001 && (size.height - h).abs() < 0.001,
+                "{what}：期望 {w}×{h}，实际 {}×{}",
+                size.width,
+                size.height
+            );
+        };
+        // 默认 Hug/Hug：固有逻辑尺寸 80×40。
+        let hug = image_node_of(ImageView::decorative(declared.clone()));
+        assert_size(intrinsic_of(&hug), 80.0, 40.0, "Hug/Hug 用固有逻辑尺寸");
+        // Fixed 宽 + Hug 高：高按纵横比补齐（48dp 宽 → 24dp 高）。
+        let fixed_width = image_node_of(
+            ImageView::decorative(declared.clone()).width(SizeRule::fixed(crate::tokens::SPACE_8)),
+        );
+        assert_size(
+            intrinsic_of(&fixed_width),
+            48.0,
+            24.0,
+            "Fixed 宽 + Hug 高按纵横比",
+        );
+        // Hug 宽 + Fixed 高：宽按纵横比补齐（48dp 高 → 96dp 宽）。
+        let fixed_height = image_node_of(
+            ImageView::decorative(declared.clone()).height(SizeRule::fixed(crate::tokens::SPACE_8)),
+        );
+        assert_size(
+            intrinsic_of(&fixed_height),
+            96.0,
+            48.0,
+            "Hug 宽 + Fixed 高按纵横比",
+        );
+        // Fixed 两侧：按规则尺寸，不强制纵横比。
+        let fixed_both = image_node_of(
+            ImageView::decorative(declared.clone())
+                .width(SizeRule::fixed(crate::tokens::SPACE_8))
+                .height(SizeRule::fixed(crate::tokens::SPACE_7)),
+        );
+        assert_size(
+            intrinsic_of(&fixed_both),
+            48.0,
+            32.0,
+            "Fixed/Fixed 按规则尺寸",
+        );
+        // Fill 宽 + Hug 高：在有界父约束内填充宽度，高度按实际宽度与纵横比（400 × 200）。
+        let fill_width = image_node_of(
+            ImageView::decorative(declared.clone()).width(SizeRule::fill(FillWeight::ONE)),
+        );
+        assert_size(
+            intrinsic_of(&fill_width),
+            400.0,
+            200.0,
+            "Fill 宽 + Hug 高按纵横比",
+        );
+        // Hug 宽 + Fill 高：宽度取固有宽 80dp，高度填充 300dp。
+        let fill_height = image_node_of(
+            ImageView::decorative(declared.clone()).height(SizeRule::fill(FillWeight::ONE)),
+        );
+        assert_size(intrinsic_of(&fill_height), 80.0, 300.0, "Hug 宽 + Fill 高");
+        // Fill/Fill：两轴都由父约束分配（400×300）。
+        let fill_both = image_node_of(
+            ImageView::decorative(declared.clone())
+                .width(SizeRule::fill(FillWeight::ONE))
+                .height(SizeRule::fill(FillWeight::ONE)),
+        );
+        assert_size(
+            intrinsic_of(&fill_both),
+            400.0,
+            300.0,
+            "Fill/Fill 填充父约束",
+        );
+        // 无固有尺寸：Fixed/Fixed 仍可确定盒；Hug 任一侧需要纵横比或固有尺寸 → 统一错误原文。
+        let unknown = image_source_for_tests("leaf-unit-unknown", 16, 16, None);
+        let unknown_fixed = image_node_of(
+            ImageView::decorative(unknown.clone())
+                .width(SizeRule::fixed(crate::tokens::SPACE_8))
+                .height(SizeRule::fixed(crate::tokens::SPACE_7)),
+        );
+        assert_size(
+            intrinsic_of(&unknown_fixed),
+            48.0,
+            32.0,
+            "无固有尺寸时 Fixed/Fixed 可确定",
+        );
+        let missing = "Image 无法确定布局盒子：请给 width/height 或提供带固有尺寸的来源";
+        let unknown_hug = image_node_of(ImageView::decorative(unknown.clone()));
+        let error = image_leaf_box(&unknown_hug, &theme, &HashMap::new()).expect_err("缺固有尺寸");
+        assert_eq!(error.message(), missing);
+        let unknown_ratio = image_node_of(
+            ImageView::decorative(unknown.clone()).width(SizeRule::fixed(crate::tokens::SPACE_8)),
+        );
+        let error = image_leaf_box(&unknown_ratio, &theme, &HashMap::new()).expect_err("缺纵横比");
+        assert_eq!(error.message(), missing);
+        // 已缓存元数据（每窗口图像阶段报告的固有尺寸）参与 Hug：即使来源未声明逻辑尺寸也能确定 64×32。
+        let cached_source = image_source_for_tests("leaf-unit-cached", 64, 32, None);
+        let cached = image_node_of(ImageView::decorative(cached_source.clone()));
+        let mut intrinsics = HashMap::new();
+        intrinsics.insert(
+            image_intrinsic_key(&cached_source),
+            GeometrySize::new(64.0, 32.0),
+        );
+        let leaf = image_leaf_box(&cached, &theme, &intrinsics).expect("缓存元数据可确定盒");
+        let size = leaf
+            .layout(&theme, GeometrySize::new(400.0, 300.0))
+            .geometry
+            .border_box
+            .size;
+        assert_size(size, 64.0, 32.0, "Hug/Hug 用缓存元数据逻辑尺寸");
+    }
+
+    /// 根图像（独立根路径）：ImageView 的 SizeRule 按主题/视口换算为显式 dp 后交给 resolve_box。
+    #[test]
+    fn image_root_node_converts_size_rules_to_dp_for_resolve_box() {
+        use crate::box_model::{FillWeight, SizeRule};
+        use crate::image::{ImageView, image_root_node};
+        let theme = test_theme();
+        let source = image_source_for_tests("leaf-root-80x40", 80, 40, Some((80.0, 40.0)));
+        let viewport = GeometrySize::new(400.0, 300.0);
+        // Fixed 宽（48dp）+ 默认 Hug 高 → 高按纵横比 24dp。
+        let node = image_node_of(
+            ImageView::decorative(source.clone()).width(SizeRule::Fixed(crate::tokens::SPACE_8)),
+        );
+        let resolved = image_root_node(&node, &theme, viewport);
+        let size = resolved.resolve_box(None).expect("根规则换算后可解析盒");
+        assert!(
+            (size.width - 48.0).abs() < 0.001 && (size.height - 24.0).abs() < 0.001,
+            "根 Fixed 宽 + Hug 高按纵横比：{}×{}",
+            size.width,
+            size.height
+        );
+        // Fill 宽 → 视口 dp 宽 400，高按纵横比 200。
+        let node = image_node_of(
+            ImageView::decorative(source.clone()).width(SizeRule::fill(FillWeight::ONE)),
+        );
+        let resolved = image_root_node(&node, &theme, viewport);
+        let size = resolved.resolve_box(None).expect("Fill 根规则可解析盒");
+        assert!(
+            (size.width - 400.0).abs() < 0.001 && (size.height - 200.0).abs() < 0.001,
+            "根 Fill 宽按视口宽与纵横比：{}×{}",
+            size.width,
+            size.height
+        );
+        // 默认 Hug/Hug 仍是固有逻辑尺寸；规则换算后节点不再保留规则。
+        let node = image_node_of(ImageView::decorative(source));
+        let resolved = image_root_node(&node, &theme, viewport);
+        let size = resolved.resolve_box(None).expect("根 Hug 用固有尺寸");
+        assert!(
+            (size.width - 80.0).abs() < 0.001 && (size.height - 40.0).abs() < 0.001,
+            "根 Hug/Hug 用固有尺寸：{}×{}",
+            size.width,
+            size.height
+        );
     }
 }

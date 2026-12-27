@@ -42,9 +42,16 @@ use std::time::Duration;
 use ::image::{ImageFormat as RasterFormat, ImageReader, Limits};
 use gelv_token::{Length, Token};
 
+use crate::AccessibleName;
 use crate::UiError;
+use crate::box_model::{
+    Box as GelvBox, Constraints, FillWeight, IntrinsicSize, LeafMeasure, MeasureResult, Overflow,
+    SizeRule,
+};
+use crate::contract::LayoutContext;
 use crate::element::{Element, ElementNode};
 use crate::geometry::{Point, Rect, Size};
+use crate::theme::Theme;
 
 // ---------- 公共纯值类型 ----------
 
@@ -1980,6 +1987,10 @@ pub(crate) struct ImageNode<M: Clone + 'static> {
     pub(crate) width: Option<f64>,
     /// 显式高（dp）；None 由固有逻辑尺寸决定。
     pub(crate) height: Option<f64>,
+    /// 布局叶宽度规则（公开 `ImageView::width(SizeRule)`；None 时看 legacy `width`，都无则默认 Hug）。
+    pub(crate) width_rule: Option<SizeRule>,
+    /// 布局叶高度规则（公开 `ImageView::height(SizeRule)`；None 时看 legacy `height`，都无则默认 Hug）。
+    pub(crate) height_rule: Option<SizeRule>,
     /// 信息性 alt（非空）；与 decorative 二选一。
     pub(crate) alt: Option<String>,
     /// 显式装饰性（对辅助技术隐藏）；与 alt 二选一。
@@ -2003,6 +2014,8 @@ impl<M: Clone + 'static> ImageNode<M> {
             radius: None,
             width: None,
             height: None,
+            width_rule: None,
+            height_rule: None,
             alt: None,
             decorative: false,
             on_load: None,
@@ -2019,6 +2032,8 @@ impl<M: Clone + 'static> ImageNode<M> {
             radius: None,
             width: None,
             height: None,
+            width_rule: None,
+            height_rule: None,
             alt: None,
             decorative: false,
             on_load: None,
@@ -2040,17 +2055,35 @@ impl<M: Clone + 'static> ImageNode<M> {
         self
     }
 
-    /// 设置显式宽（dp）。
+    /// 设置显式宽（dp；legacy/测试路径，清掉宽度规则）。
     #[must_use]
     pub(crate) fn width(mut self, width: f64) -> Self {
         self.width = Some(width);
+        self.width_rule = None;
         self
     }
 
-    /// 设置显式高（dp）。
+    /// 设置显式高（dp；legacy/测试路径，清掉高度规则）。
     #[must_use]
     pub(crate) fn height(mut self, height: f64) -> Self {
         self.height = Some(height);
+        self.height_rule = None;
+        self
+    }
+
+    /// 设置布局叶宽度规则（公开低层原语 `ImageView::width`；`SizeRule` 闭集，规则优先于 legacy dp）。
+    #[must_use]
+    pub(crate) fn width_rule(mut self, rule: SizeRule) -> Self {
+        self.width_rule = Some(rule);
+        self.width = None;
+        self
+    }
+
+    /// 设置布局叶高度规则（公开低层原语 `ImageView::height`）。
+    #[must_use]
+    pub(crate) fn height_rule(mut self, rule: SizeRule) -> Self {
+        self.height_rule = Some(rule);
+        self.height = None;
         self
     }
 
@@ -2174,6 +2207,333 @@ pub fn test_image_element<M: Clone + 'static>(
         node = node.on_error(message);
     }
     Element::from(node)
+}
+
+// ---------- 公开低层图像元素原语（供 M5 `Image` 组件包装） ----------
+
+/// 低层公开图像元素原语：把来源、适合模式、圆角 token、尺寸规则与回调消息组成可直接嵌入
+/// `Element<M>` 的图像叶，供 M5 `gelv_components` 的 `Image` 组件一对一转发。
+///
+/// - [`ImageView::new`]`(source, alt)` 是信息性图像（alt 经 [`AccessibleName`] 校验非空）；
+///   [`ImageView::decorative`]`(source)` 声明装饰性（语义隐藏）。未提供非空 alt 且未声明装饰性时
+///   `Element::validate()` 返回诊断「Image 必须提供非空 alt 或显式声明为装饰性」。
+/// - `fit` 默认 `Cover`；`radius` 默认 `tokens::RADIUS_3`（与 component-api `Image` 默认一致）。
+/// - `width`/`height` 接受闭集 [`SizeRule`]：默认 `Hug`（按来源固有逻辑尺寸；只在一侧为 `Fixed`/`Fill`
+///   时另一侧按固有纵横比补齐）；`Fixed(token)` 为长度 token 解析后的 dp；`Fill(weight)` 在父布局的
+///   有界约束内填充（`Fill` + 另一侧 `Hug` 时高度按实际宽度与纵横比、宽度 `Hug` + 高度 `Fill` 时取固有宽）。
+///   两侧都 `Fixed` 或都 `Fill` 时不强制纵横比，由 `fit` 裁剪/留白。像素不参与加载后布局，盒子在
+///   首帧 lowering（嵌套在布局容器内）或根挂载期确定；无法确定时返回可读 `UiError`。
+/// - `on_load`/`on_error` 是每个来源请求至多一次的消息；切换来源/重建不重复交付，卸载/切源丢弃旧事件。
+/// - 图像不可聚焦、不接收指针；`alt`/`decorative` 保存在节点属性，语义树（uia 运行时）后续消费。
+///
+/// 作为根元素与嵌套在 `HStack`/`VStack`/`Grid`/`Adaptive`/`SplitPane` 等布局容器内都受支持；
+/// `ImageView` 本身不是组件层的 `Image`，页面经 `gelv_components` 使用后者。
+#[derive(Clone)]
+pub struct ImageView<M: Clone + 'static> {
+    node: ImageNode<M>,
+}
+
+impl<M: Clone + 'static> ImageView<M> {
+    /// 信息性图像：`alt` 经 `AccessibleName` 校验非空（空/仅空白的字面量在 `From` 处 panic，动态文本
+    /// 先用 `AccessibleName::new` 拿到可读 `UiError`）；默认圆角 `tokens::RADIUS_3`、`Cover`、`Hug`。
+    #[must_use]
+    pub fn new(source: ImageSource, alt: impl Into<AccessibleName>) -> Self {
+        let alt = alt.into();
+        Self {
+            node: ImageNode::new(source)
+                .alt(alt.as_str().to_owned())
+                .radius(crate::tokens::RADIUS_3),
+        }
+    }
+
+    /// 装饰性图像（对辅助技术隐藏；同时清掉 alt）；默认圆角 `tokens::RADIUS_3`、`Cover`、`Hug`。
+    #[must_use]
+    pub fn decorative(source: ImageSource) -> Self {
+        Self {
+            node: ImageNode::new(source)
+                .decorative()
+                .radius(crate::tokens::RADIUS_3),
+        }
+    }
+
+    /// 设置适合模式（默认 `Cover`）。
+    #[must_use]
+    pub fn fit(mut self, fit: ImageFit) -> Self {
+        self.node.fit = fit;
+        self
+    }
+
+    /// 设置圆角 token（默认 `tokens::RADIUS_3`；圆角同时裁剪内容与占位表面）。
+    #[must_use]
+    pub fn radius(mut self, radius: Token<Length>) -> Self {
+        self.node.radius = Some(radius);
+        self
+    }
+
+    /// 设置宽度规则（`SizeRule` 闭集：`Hug` 默认、`Fixed(token)`、`Fill(weight)`）。
+    #[must_use]
+    pub fn width(mut self, rule: SizeRule) -> Self {
+        self.node.width = None;
+        self.node.width_rule = Some(rule);
+        self
+    }
+
+    /// 设置高度规则（`SizeRule` 闭集：`Hug` 默认、`Fixed(token)`、`Fill(weight)`）。
+    #[must_use]
+    pub fn height(mut self, rule: SizeRule) -> Self {
+        self.node.height = None;
+        self.node.height_rule = Some(rule);
+        self
+    }
+
+    /// 设置 loaded 回调消息（每个来源请求至多一次）。
+    #[must_use]
+    pub fn on_load(mut self, message: M) -> Self {
+        self.node.on_load = Some(message);
+        self
+    }
+
+    /// 设置 error 回调消息（每个来源请求至多一次）。
+    #[must_use]
+    pub fn on_error(mut self, message: M) -> Self {
+        self.node.on_error = Some(message);
+        self
+    }
+}
+
+impl<M: Clone + 'static> From<ImageView<M>> for Element<M> {
+    /// 把公开低层图像原语嵌入元素树：根位置走独立图像根路径，布局容器内由运行时 LowerHook 降为图像叶。
+    fn from(view: ImageView<M>) -> Self {
+        Element::from(view.node)
+    }
+}
+
+// ---------- 图像叶 lowering 与度量（crate 内；runtime 的 Image 分支与根图像共用同一盒子规则） ----------
+
+/// 图像节点在 lowering 时的每轴尺寸来源（legacy 显式 dp 仅来自内部/测试 builder）。
+enum ImageAxis {
+    /// `SizeRule::Fixed(token)`：由主题解析为 dp。
+    FixedToken(Token<Length>),
+    /// 显式 dp（legacy `ImageNode::width/height(f64)`）。
+    FixedDp(f64),
+    /// `SizeRule::Fill(weight)`：由父布局分配。
+    Fill(FillWeight),
+    /// `Hug`（缺省）：按固有逻辑尺寸或另一侧的纵横比补齐。
+    Hug,
+}
+
+impl ImageAxis {
+    /// 把规则或 legacy dp 归一为尺寸来源；非法 dp 返回可读错误。
+    fn resolve(rule: Option<SizeRule>, legacy: Option<f64>, label: &str) -> Result<Self, UiError> {
+        match (rule, legacy) {
+            (Some(SizeRule::Fixed(token)), _) => Ok(Self::FixedToken(token)),
+            (Some(SizeRule::Fill(weight)), _) => Ok(Self::Fill(weight)),
+            (Some(SizeRule::Hug), _) | (None, None) => Ok(Self::Hug),
+            (None, Some(dp)) => {
+                if !dp.is_finite() || dp <= 0.0 {
+                    return Err(UiError::new(format!(
+                        "Image 的显式{label}必须是有限正数，收到 {dp}"
+                    )));
+                }
+                Ok(Self::FixedDp(dp))
+            }
+        }
+    }
+}
+
+/// 已加载来源固有逻辑尺寸的键：来源 id + version + 内容哈希（与 `ImageSource` 相等性同口径）。
+pub(crate) type ImageIntrinsicKey = (String, u64, u64);
+
+/// 取来源的固有尺寸键。
+pub(crate) fn image_intrinsic_key(source: &ImageSource) -> ImageIntrinsicKey {
+    (
+        source.id().to_owned(),
+        source.version(),
+        source.content_hash(),
+    )
+}
+
+/// 图像盒子无法确定时的统一错误消息（与 `ImageNode::resolve_box` 同一原文）。
+fn image_box_missing() -> UiError {
+    UiError::new("Image 无法确定布局盒子：请给 width/height 或提供带固有尺寸的来源")
+}
+
+/// 图像叶的叶度量：把 lowering 解析出的盒子（Hug 目标尺寸、纵横比或由实际宽度派生高度）报告给 Box。
+///
+/// Box 的测量顺序是先宽后高：宽度为 `Hug` 时用 `hug_w`（由固定高度或固有宽度给出）；高度为 `Hug` 且
+/// 宽度为 `Fixed`/`Fill` 时由 `height_from_width` 按内容约束里的可用宽度（已解析的实际宽度）与纵横比
+/// 计算高度；两侧都是 `Hug` 时返回固有逻辑尺寸。`Fill` 的盒子尺寸由父布局分配，本回调只提供无界
+/// Fill 回退与固有宽度（Grid Auto 列/父 Hug 宽度消费）。
+struct ImageLeafMeasure {
+    /// 固有逻辑尺寸（来自已缓存元数据或来源声明）；缺失时 Hug 轴要求显式尺寸或纵横比不可得时报错。
+    intrinsic: Option<Size>,
+    /// 宽度 `Hug` 时的 dp 目标（由固定高度按纵横比或固有宽度得到）。
+    hug_w: Option<f64>,
+    /// 高度 `Hug` 且不按宽度派生时的 dp 目标（两侧都 Hug 的固有高度，或宽度 Hug 时的附带值）。
+    hug_h: Option<f64>,
+    /// 固有宽高比（宽 / 高）。
+    ratio: Option<f64>,
+    /// 高度 `Hug` 且宽度是 `Fixed`/`Fill`：高度 = 内容可用宽度 / 纵横比。
+    height_from_width: bool,
+}
+
+impl LeafMeasure for ImageLeafMeasure {
+    fn measure(&self, constraints: Constraints) -> MeasureResult {
+        let width = self
+            .hug_w
+            .or_else(|| self.intrinsic.map(|size| size.width))
+            .unwrap_or(0.0);
+        let height = if self.height_from_width {
+            match self.ratio {
+                Some(ratio) if ratio > 0.0 && constraints.available_width.is_finite() => {
+                    constraints.available_width / ratio
+                }
+                _ => self
+                    .hug_h
+                    .or_else(|| self.intrinsic.map(|size| size.height))
+                    .unwrap_or(0.0),
+            }
+        } else {
+            self.hug_h
+                .or_else(|| self.intrinsic.map(|size| size.height))
+                .unwrap_or(0.0)
+        };
+        let width = if width.is_finite() && width > 0.0 {
+            width
+        } else {
+            0.0
+        };
+        let height = if height.is_finite() && height > 0.0 {
+            height
+        } else {
+            0.0
+        };
+        MeasureResult {
+            size: Size::new(width, height),
+            baseline: 0.0,
+            has_baseline: false,
+            intrinsic: IntrinsicSize {
+                min_width: width,
+                max_width: width,
+            },
+            overflow: Overflow::default(),
+        }
+    }
+}
+
+/// 把 Image 节点降为布局叶 Box（crate 内；runtime 的 `RuntimeHook::lower` 对 Image 元素调用）。
+///
+/// 盒子在 lowering 时确定，像素永不参与：`width_rule`/`height_rule`（公开 `ImageView` 的 `SizeRule`）
+/// 或 legacy 显式 dp 优先；缺的一侧按固有纵横比补齐（一侧 `Fixed`/`Fill` 时另一侧 `Hug` 由纵横比给出）；
+/// 都缺时取固有逻辑尺寸（`intrinsics` 为每窗口图像阶段报告的已缓存元数据逻辑尺寸，未命中退回
+/// `ImageSource::logical_size()`）；仍缺失返回统一可读 `UiError`（「Image 无法确定布局盒子：请给
+/// width/height 或提供带固有尺寸的来源」）。`Hug` 用 Box 的 Hug 规则与叶度量；`Fixed(token)` 直接
+/// 交给 Box 的主题长度解析；`Fill(weight)` 交给父布局分配。
+///
+/// # Errors
+///
+/// 盒子无法确定（缺尺寸/纵横比/固有尺寸）或 legacy 显式 dp 非有限/非正时返回 `UiError`。
+pub(crate) fn image_leaf_box<M: Clone + 'static>(
+    node: &ImageNode<M>,
+    theme: &Theme,
+    intrinsics: &HashMap<ImageIntrinsicKey, Size>,
+) -> Result<GelvBox, UiError> {
+    let ctx = LayoutContext::new(theme, Size::new(0.0, 0.0));
+    let intrinsic = node
+        .source
+        .as_ref()
+        .and_then(|source| intrinsics.get(&image_intrinsic_key(source)).copied())
+        .or_else(|| node.source.as_ref().and_then(ImageSource::logical_size))
+        .filter(|size| size.width > 0.0 && size.height > 0.0);
+    let ratio = intrinsic.map(|size| size.width / size.height);
+    let width_axis = ImageAxis::resolve(node.width_rule, node.width, "宽")?;
+    let height_axis = ImageAxis::resolve(node.height_rule, node.height, "高")?;
+    let fixed_w = match width_axis {
+        ImageAxis::FixedToken(token) => Some(ctx.length_dp(token)),
+        ImageAxis::FixedDp(dp) => Some(dp),
+        ImageAxis::Fill(_) | ImageAxis::Hug => None,
+    };
+    let fixed_h = match height_axis {
+        ImageAxis::FixedToken(token) => Some(ctx.length_dp(token)),
+        ImageAxis::FixedDp(dp) => Some(dp),
+        ImageAxis::Fill(_) | ImageAxis::Hug => None,
+    };
+    let width_hug = matches!(width_axis, ImageAxis::Hug);
+    let height_hug = matches!(height_axis, ImageAxis::Hug);
+    let height_from_width = height_hug && !width_hug;
+    if height_from_width && ratio.is_none() {
+        return Err(image_box_missing());
+    }
+    let mut hug_w = None;
+    if width_hug {
+        let target = match fixed_h {
+            Some(height) => height * ratio.ok_or_else(image_box_missing)?,
+            None => intrinsic.ok_or_else(image_box_missing)?.width,
+        };
+        hug_w = Some(target);
+    }
+    let mut hug_h = None;
+    if height_hug {
+        if height_from_width {
+            // 宽度是 Fixed/Fill：高度由 Box 传给叶度量的实际内容宽度按纵横比给出；hug_h 仅作回退。
+            hug_h = intrinsic.map(|size| size.height);
+        } else {
+            let target = match fixed_w {
+                Some(width) => width / ratio.ok_or_else(image_box_missing)?,
+                None => intrinsic.ok_or_else(image_box_missing)?.height,
+            };
+            hug_h = Some(target);
+        }
+    }
+    let box_rule = |axis: &ImageAxis| -> SizeRule {
+        match axis {
+            ImageAxis::FixedToken(token) => SizeRule::Fixed(*token),
+            ImageAxis::Fill(weight) => SizeRule::Fill(*weight),
+            ImageAxis::FixedDp(_) | ImageAxis::Hug => SizeRule::Hug,
+        }
+    };
+    let leaf = ImageLeafMeasure {
+        intrinsic,
+        hug_w,
+        hug_h,
+        ratio,
+        height_from_width,
+    };
+    let mut root = GelvBox::new();
+    root.width = Some(box_rule(&width_axis));
+    root.height = Some(box_rule(&height_axis));
+    root.content = Some(Arc::new(leaf));
+    Ok(root)
+}
+
+/// 根图像：把 `width_rule`/`height_rule` 换算为显式 dp，再交给 [`ImageNode::resolve_box`]。
+///
+/// 根没有父布局约束：`Fixed(token)` 取主题长度 dp、`Fill(_)` 取视口对应 dp、`Hug` 不设显式边（用
+/// 固有尺寸或另一边的纵横比）；返回规则已清空的节点。布局叶不走这里（由 [`image_leaf_box`] 降为 Box）。
+pub(crate) fn image_root_node<M: Clone + 'static>(
+    node: &ImageNode<M>,
+    theme: &Theme,
+    viewport_dp: Size,
+) -> ImageNode<M> {
+    let ctx = LayoutContext::new(theme, viewport_dp);
+    let mut out = node.clone();
+    if let Some(rule) = node.width_rule {
+        out.width = match rule {
+            SizeRule::Fixed(token) => Some(ctx.length_dp(token)),
+            SizeRule::Fill(_) => Some(viewport_dp.width),
+            SizeRule::Hug => None,
+        };
+        out.width_rule = None;
+    }
+    if let Some(rule) = node.height_rule {
+        out.height = match rule {
+            SizeRule::Fixed(token) => Some(ctx.length_dp(token)),
+            SizeRule::Fill(_) => Some(viewport_dp.height),
+            SizeRule::Hug => None,
+        };
+        out.height_rule = None;
+    }
+    out
 }
 
 /// 一个已挂载 Image 的运行时接线：句柄、当前来源/选项、回调槽位与最近一次状态快照。
