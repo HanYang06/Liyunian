@@ -73,7 +73,7 @@ message region     说明或错误，常驻至少一行高
 
 三个输入组件共用同一字段框架：相同的纵向结构、标签与消息角色、最小消息行、错误让位规则、必填标记、状态叠加与无障碍关系。它们都以非空 error 文本作为 invalid 的唯一来源，都在 disabled 时抑制错误、在 readOnly 时保留可读与校验，都把 label 当作可访问名称来源。诊断文本：空标签为「<组件> 缺少标签（可访问名称来源）」；`TextField 需要 TextInputState::single_line()，收到多行状态`；`TextArea 需要 TextInputState::multiline()，收到单行状态`；`RadioGroup 缺少选项`（`RadioGroup` 复用标签与消息布局约定但不属于三个单值输入控件）。`Select` 的 `read_only` 仍可聚焦但触发控件不请求打开、列表强制不展开。
 
-控件自身的高度、内边距与尺寸档来自各自的组件规则与 `size.control.*`；尺寸档不改变 `type.label`、`type.body` 或 `type.caption` 的排版角色，字号不随控件大小缩小。TextArea 的自动增高只改变控件高度（行数经 `TextInput::min_rows/max_rows` 按真实主题 `type.body` 行高换算，超过最大行数后由内容盒裁剪、内部滚动未接），消息区始终跟随在控件下方；Select 的展开不会改变字段高度，弹出列表属于浮层。placeholder、前置与后置图标、清除动作、字数等能力属于各组件或页面组合，字段框架只约束它们不得破坏标签名称、消息区位置与布局稳定。
+ 控件自身的高度、内边距与尺寸档来自各自的组件规则与 `size.control.*`；尺寸档不改变 `type.label`、`type.body` 或 `type.caption` 的排版角色，字号不随控件大小缩小。TextArea 的自动增高只改变控件高度（行数经 `TextInput::min_rows/max_rows` 按真实主题 `type.body` 行高换算；超过最大行数后由输入内部纵向滚动承载，外框高度保持在上限行数，不在控件外继续增长；内部滚动支持滚轮、键盘光标跟随与外部 `ScrollArea` 焦点滚入），消息区始终跟随在控件下方；Select 的展开不会改变字段高度，弹出列表属于浮层。placeholder、前置与后置图标、清除动作、字数等能力属于各组件或页面组合，字段框架只约束它们不得破坏标签名称、消息区位置与布局稳定。
 
 单选组等成组控件复用字段框架的标签与消息布局约定，但组有自己的组语义与值规则，见 [radio-group.md](radio-group.md)。
 
@@ -90,7 +90,7 @@ message region     说明或错误，常驻至少一行高
 
 表单布局、字段之间的间距、提交按钮与操作区不属于字段框架。校验时机与异步校验结果由应用决定；字段本身没有 validating、loading 或 success 状态。字符计数、剩余字数、格式示例等辅助内容不属于 v0 字段框架，需要时由页面放在字段之外，不插入消息区。错误摘要、滚动到错误、聚焦首个无效字段是表单级行为。错误与说明只接受纯文本，不包含链接、按钮或富文本。Tooltip 不能替代说明文字；placeholder 不能替代标签。字段框架不定义成组选择的组语义，也不定义数据表格内的行编辑布局。
 
-- 当前实现边界：`Select` 标签点击不聚焦触发控件；`TextArea` 自动增高超过最大行数后由输入内容盒裁剪，内部滚动尚未接；`Select` 的标签/列表关系、`RadioGroup` 的位置计数语义与 Select 的 `controls` 关系尚未接线；`Progress` 等非字段控件的值/范围语义不在字段框架范围。
+ - 当前实现边界：`Select` 标签点击不聚焦触发控件；`Select` 的标签/列表关系、`RadioGroup` 的位置计数语义与 Select 的 `controls` 关系尚未接线；`Progress` 等非字段控件的值/范围语义不在字段框架范围。
 
 ## 9. 验收
 

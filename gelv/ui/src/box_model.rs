@@ -37,6 +37,7 @@ use gelv_token::{Color, Elevation, Length, Token};
 use crate::contract::LayoutContext;
 use crate::elevation;
 use crate::geometry::{Point, Rect, Size};
+use crate::motion::Activity;
 use crate::theme::Theme;
 
 /// 宽度/高度规则。
@@ -370,6 +371,7 @@ pub struct Box {
     pub(crate) out_of_flow: Option<(Token<Length>, Token<Length>)>,
     pub(crate) content: Option<Arc<dyn LeafMeasure>>,
     pub(crate) layout: Option<Arc<dyn ChildLayout>>,
+    pub(crate) activity: Option<Activity>,
     pub(crate) children: Vec<Box>,
 }
 
@@ -395,6 +397,7 @@ impl fmt::Debug for Box {
             .field("out_of_flow", &self.out_of_flow)
             .field("content", &self.content.is_some())
             .field("layout", &self.layout.is_some())
+            .field("activity", &self.activity)
             .field("children", &self.children)
             .finish()
     }
@@ -577,6 +580,16 @@ impl Box {
         self
     }
 
+    /// 声明运行时驱动的活动指示动画（[`Activity`]）：盒子在布局后成为一个动画绘制项，相位由运行时按注入
+    /// 时钟与 `ProgressLoop` token 计算，适配层据此在盒子矩形内叠加绘制；不改变布局、命中、语义或滚动范围。
+    ///
+    /// 减少动态效果下相位固定为 0（静态忙碌表达），且不请求动画帧；空闲（没有活动指示）时也不产生帧。
+    #[must_use]
+    pub fn activity(mut self, activity: Activity) -> Self {
+        self.activity = Some(activity);
+        self
+    }
+
     /// 追加一个子盒（绘制顺序：先父项背景/边框，再按加入顺序绘制子项；命中按逆序取最上层）。
     #[must_use]
     pub fn child(mut self, child: Box) -> Self {
@@ -661,6 +674,8 @@ pub(crate) struct BoxPaint {
     pub(crate) radius: f64,
     /// 解析后的语义抬升（配对表面、可选边界与阴影层）；`None` 表示未设置 elevation。
     pub(crate) elevation: Option<elevation::ResolvedElevation>,
+    /// 运行时驱动的活动指示动画声明；`None` 表示静态盒子。
+    pub(crate) activity: Option<Activity>,
 }
 
 /// 排布后的 Box 子树：几何、绘制参数与子项。
@@ -1345,6 +1360,7 @@ pub(crate) fn arrange_box(
         padding,
         radius,
         elevation: resolved_elevation,
+        activity: node.activity,
     };
     let children = if let Some(child_layout) = &node.layout {
         child_layout.arrange(&node.children, content_box, effective_clip, ctx)

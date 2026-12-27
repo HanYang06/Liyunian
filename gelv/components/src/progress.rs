@@ -2,7 +2,9 @@
 //!
 //! `new(name)` 的可访问名称必填（`AccessibleName`；空/仅空白 panic）；`label` 可选可见标签同时作为可访问
 //! 名称（覆盖 `name`）；`value(f64)` 为 `0.0..=1.0` 的归一化进度（NaN 归 0、越界夹取）；`indeterminate(true)`
-//! 进入不定模式（静态显示约 1/3 的强调段；循环动画待动效运行时接点）。高度随 `ControlSize`：
+//! 进入不定模式（运行时叠加 `Activity::Indeterminate`：以轨道底色重绘并在其上按 `ProgressLoop`
+//! `slow`+`linear` 线性滑动 1/3 宽强调段；减少动态效果下停在左端静态起点，与组件的静态分段一致）。
+//! 确定模式随数据更新直接显示填充段（不做值插值，motion.md §3「进度」）。高度随 `ControlSize`：
 //! Sm/Md/Lg = `space.1/space.2/space.3`（2/4/8dp）；轨道 `bg.subtle`，进度段用 `StatusTone` 语义色。
 //! 进度值/范围语义：`FocusScope::range(RangeValue)` 把归一化值写入语义 `range`（min=0、max=1、now=value；
 //! `indeterminate(true)` 时 `value=None` 表达不确定态；不伪造百分比）。
@@ -13,7 +15,9 @@ use gelv_token::{Length, Token};
 
 use gelv_ui::box_model::FillWeight;
 use gelv_ui::semantics::{RangeValue, Role};
-use gelv_ui::{AccessibleName, Box, Element, FocusScope, Frame, SizeRule, Text, TextTone, tokens};
+use gelv_ui::{
+    AccessibleName, Activity, Box, Element, FocusScope, Frame, SizeRule, Text, TextTone, tokens,
+};
 
 use crate::ControlSize;
 use crate::spinner::{StatusTone, tone_color};
@@ -124,6 +128,12 @@ impl<M: Clone + 'static> Into<Element<M>> for Progress {
             .height(SizeRule::fixed(height))
             .radius(tokens::RADIUS_FULL)
             .background(tokens::BG_SUBTLE);
+        if self.indeterminate {
+            // 不定模式：运行时覆盖绘制轨道底色与滑动强调段（静态分段是减少动态效果/降级路径的可见兜底）。
+            track = track.activity(Activity::Indeterminate {
+                fill: tone_color(tone),
+            });
+        }
         for (weight, filled) in segments {
             let mut segment = Box::new()
                 .width(SizeRule::fill(FillWeight::new(weight)))

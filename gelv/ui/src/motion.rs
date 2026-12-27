@@ -65,7 +65,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gelv_token::Token;
+use gelv_token::{Color, Token};
 
 use crate::theme::Theme;
 use crate::time::Clock;
@@ -465,6 +465,28 @@ impl fmt::Display for StandardTransition {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.name())
     }
+}
+
+/// 运行时驱动的活动指示动画角色（封闭枚举）：原语声明动画类型与语义色 token，相位由运行时按注入时钟与
+/// [`StandardTransition::ProgressLoop`]（`slow` + `linear`，见 motion.md §3「进度」）计算；组件不读时钟、
+/// 不自己排帧，也不写裸毫秒。减少动态效果下相位固定为 0（静态忙碌表达），不请求动画帧。
+///
+/// - `Spinner`：在所在盒子的内接圆上画一段绕中心旋转的强调弧；盒本身负责静态轨道环与中心点。
+/// - `Indeterminate`：把所在盒子当进度轨道矩形，用轨道自身背景色重绘并在其上滑动一段强调色，覆盖组件
+///   绘制的静态分段；减少动态效果时停在静态起点，与静态分段一致。
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Activity {
+    /// Spinner 旋转弧段：弧色为给出的语义色 token；弧宽与圆角取所在盒子的边框参数。
+    Spinner {
+        /// 强调弧的语义颜色 token（例如 `tokens::ACCENT_DEFAULT`）。
+        color: Token<Color>,
+    },
+    /// Progress 不定进度：填充段颜色为给定 token；轨道底色取所在盒子的背景色。
+    Indeterminate {
+        /// 不定进度段的语义颜色 token（例如 `tokens::ACCENT_DEFAULT`）。
+        fill: Token<Color>,
+    },
 }
 
 /// 过渡所作用的属性/视觉对象的稳定标识（例如 `overlay.opacity`、`state.hover.background`）。

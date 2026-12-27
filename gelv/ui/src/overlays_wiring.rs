@@ -1288,6 +1288,13 @@ impl<M: Clone + 'static> OverlayWiring<M> {
         deadline
     }
 
+    /// 是否有运行中的浮层/Tooltip/Toast 过渡（进度逐帧插值）：供运行时在过渡期间按帧节奏请求下一帧；
+    /// 纯等待类截止时间（Tooltip 延迟、Toast 超时）不算连续动画，不请求中间帧。
+    #[must_use]
+    pub(crate) fn has_running_transitions(&self) -> bool {
+        !self.transitions.is_idle()
+    }
+
     /// 确保 Toast 区域条目与当前视口同步（每帧调用；有 ToastHost 时登记 `toast` 区域条目，否则移除）。
     pub(crate) fn ensure_toast_region(&mut self, viewport: Size, focus: &mut FocusModel) {
         let key = OverlayKey::new(TOAST_REGION_KEY);

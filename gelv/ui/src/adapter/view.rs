@@ -416,7 +416,10 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
     fn on_mouse_up(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let position = self.dp_position(window, event.position);
         let now = self.clock.now();
-        let toast_pressed = self.core.borrow_mut().handle_overlay_pointer_up();
+        let toast_pressed = self
+            .core
+            .borrow_mut()
+            .handle_overlay_pointer_up(Some(position), now);
         let changed = toast_pressed
             | if self.core.borrow().scroll_drag_active() {
                 // 正在拖动滚动条 thumb：结束拖动（释放指针捕获）；否则交 `PointerModel`（内容目标）。
@@ -729,6 +732,8 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
                 // 文本之上是文本输入光标/组字下划线；焦点环最后在窗口级层。
                 root = root.child(paint::paint_scene(&scene.laid, &render));
                 root = root.children(paint::paint_state_overlays(&scene.overlays, &render));
+                // 活动指示叠加层（Spinner 弧/不定进度段）：在状态层之后、图标与文本之前绘制；相位来自运行时。
+                root = root.children(paint::paint_motion_items(&scene.motion_items, &render));
                 // 低层图标（IconGlyph）：在基础场景与状态层之后、文本之前矢量重画；尊重祖先裁剪。
                 root = root.children(icon::paint_icon_items(&scene.icon_items, &render));
                 let input_placements: Vec<TextInputPlacement> = scene.text_inputs.clone();
@@ -1915,7 +1920,7 @@ fn sync_overlay_host_for_frame<S: 'static, M: Clone + 'static>(
     }
     // 浮层打开（open_scope 移入初始焦点/焦点陷阱）与 Toast 焦点目标增删可能改变焦点：立即对账一次，
     // 让焦点状态层过渡从本帧时钟开始计时（下一帧/时钟到期即可绘制焦点环）。
-    core.borrow_mut().reconcile_after_overlay();
+    core.borrow_mut().reconcile_after_overlay(now);
     Ok(opened_any)
 }
 

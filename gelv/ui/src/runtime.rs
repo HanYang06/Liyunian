@@ -51,7 +51,7 @@ use crate::layout::{
     SplitKey, SplitNode, TextLeafFactory,
 };
 use crate::metrics::UiScale;
-use crate::motion::{ReducedMotion, TransitionTokens};
+use crate::motion::{Activity, ReducedMotion, StandardTransition, TransitionTokens};
 use crate::overlays::{
     DismissReason, ModalNode, OverlayInfo, OverlayKey, OverlayState, PopupNode, ToastHostNode,
     ToastId, ToastInfo, TooltipNode,
@@ -94,6 +94,11 @@ use crate::virtual_list::{VirtualListLayout, VirtualListRuntime};
 /// 超过上限的消息留在同一队列里，下一帧继续按 FIFO 处理；一帧内可以处理多批（每批结束重建一次），
 /// 但布局与绘制每帧只做一次（由适配层的根视图在一次 render 中完成）。
 pub(crate) const MAX_MESSAGES_PER_FRAME: usize = 256;
+
+/// 连续动画（活动指示、状态层权重过渡、浮层过渡、程序化滚动动画）的帧节奏：运行时有活动动画时每至多该
+/// 间隔预约下一帧，静止后不预约任何帧。它是显示刷新的调度量子，不是用户可见动效时长；动效相位与时长
+/// 仍只来自主题 `motion.*` token（活动指示用 `ProgressLoop` = `slow` + `linear`）。
+pub(crate) const ANIMATION_FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
 /// 消息队列的共享状态：FIFO 队列、关闭标记与唤醒回调。
 ///
@@ -650,6 +655,36 @@ pub(crate) struct StateOverlay {
     pub(crate) color: Srgb,
 }
 
+/// 运行时驱动的活动指示动画种类：由 `Box`/`Frame` 的 `Activity` 声明决定。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MotionPaintKind {
+    /// Spinner：盒内接圆上旋转的强调弧（静态轨道环/中心点由组件盒子绘制）。
+    Spinner,
+    /// Progress 不定进度：盒为轨道矩形，重绘轨道底色并滑动一段强调色（覆盖静态分段）。
+    Indeterminate,
+}
+
+/// 活动指示的绘制项（dp）：布局后由运行时从 laid 树收集（基础树为窗口坐标，浮层内容为内容局部坐标），
+/// 相位由注入时钟与 `ProgressLoop` token 计算；减少动态效果下相位固定为 0 的静态表达且不请求帧。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct MotionPaintItem {
+    pub(crate) kind: MotionPaintKind,
+    /// 所在盒子的 border box（dp）。
+    pub(crate) rect: Rect,
+    /// 有效裁剪（dp；祖先裁剪 ∩ 自身 clip）；绘制被限制在该矩形内。
+    pub(crate) clip: Option<Rect>,
+    /// 盒子夹取后的圆角（dp；不定进度轨道用）。
+    pub(crate) radius_dp: f64,
+    /// 边框线宽（dp；Spinner 弧宽取它）。
+    pub(crate) border_dp: f64,
+    /// 轨道底色（不定进度重绘轨道时用；取盒子背景色）。
+    pub(crate) track: Option<Srgb>,
+    /// 强调色（Spinner 弧 / 不定进度段）。
+    pub(crate) color: Srgb,
+    /// 0..=1 的循环相位（减少动态效果下为 0）。
+    pub(crate) phase: f64,
+}
+
 /// 窗口级焦点环（在基础树与文本之后、所有裁剪之外绘制）：矩形为控件 border box（dp）。
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FocusRingPaint {
@@ -899,6 +934,8 @@ pub(crate) struct OverlayContentScene {
     pub(crate) geometry: Vec<(String, Rect)>,
     /// 内容内 ScrollArea 的滚动条绘制层（窗口坐标；宿主已定位时在内容层序里绘制）。
     pub(crate) scroll_bars: Vec<ScrollBarLayer>,
+    /// 内容内的活动指示绘制项（内容 laid 树局部坐标；随内容内边距平移后绘制）。
+    pub(crate) motion_items: Vec<MotionPaintItem>,
     /// 内容尺寸（不含表面内边距；适配层可用于内层绘制区域校验/测试读回）。
     #[allow(dead_code)]
     pub(crate) inner_size: Size,
@@ -911,6 +948,8 @@ pub(crate) struct FrameScene {
     pub(crate) focus_ring: Option<FocusRingPaint>,
     /// 低层图标元素绘制项（在基础场景与状态层之后、文本之前绘制；尊重祖先裁剪）。
     pub(crate) icon_items: Vec<IconPaintItem>,
+    /// 活动指示绘制项（基础场景窗口坐标；在状态层之后、图标与文本之前绘制；尊重有效裁剪）。
+    pub(crate) motion_items: Vec<MotionPaintItem>,
     pub(crate) text_items: Vec<TextSceneItem>,
     /// 按元素身份路径排列的几何索引（`ViewGeometry` 读回；只含当前帧挂载/选中的节点）。
     pub(crate) geometry: Vec<GeometryNode>,
@@ -993,6 +1032,10 @@ struct MountState<M: Clone + 'static> {
     text_input_focus_ids: Vec<FocusId>,
     /// 每个文本输入 owner 的当前内容宽度（事件处理时构造几何宿主用）。
     text_input_widths: BTreeMap<u64, f64>,
+    /// 多行文本输入的内部纵向滚动句柄（按 owner；内容超过可见行上限/固定行数时承载内部滚动）。
+    text_input_scroll: BTreeMap<u64, ScrollState>,
+    /// 多行文本输入内部滚动自然内容高度缓存：owner → (显示文本, 内容宽度, 自然高度 dp)。
+    text_input_metrics: BTreeMap<u64, (String, f64, f64)>,
     /// 正在拖拽选区的文本输入 owner（按下时设置；释放/取消清除）。
     text_input_drag: Option<u64>,
     /// 虚拟列表内核表（按列表身份路径键控；跨帧保留活动/选中 key 与稳定 id 映射，帧内由 evaluate_live 求值、
@@ -1032,6 +1075,8 @@ impl<M: Clone + 'static> MountState<M> {
             text_input_places: Vec::new(),
             text_input_focus_ids: Vec::new(),
             text_input_widths: BTreeMap::new(),
+            text_input_scroll: BTreeMap::new(),
+            text_input_metrics: BTreeMap::new(),
             text_input_drag: None,
             virtual_lists: BTreeMap::new(),
             virtual_positions: BTreeMap::new(),
@@ -1353,17 +1398,20 @@ pub(crate) struct OverlayVisibility {
 }
 
 /// 一条 Toast 动作/关闭按钮的绘制状态（hover/pressed 来自运行时指针跟踪；focused/focus_visible 来自焦点模型）。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[allow(clippy::struct_excessive_bools)] // hovered/pressed/focused/focus_visible 是独立可同时成立的按钮绘制状态。
 pub(crate) struct ToastButtonState {
     pub(crate) hovered: bool,
     pub(crate) pressed: bool,
     pub(crate) focused: bool,
     pub(crate) focus_visible: bool,
+    /// 运行时状态层推进后的 hover/pressed 权重（0..=1；hover/pressed 过渡的插值结果，适配层按它着色，
+    /// 因而过渡期间不是二值跳变）。
+    pub(crate) weights: state_layer::StateWeights,
 }
 
 /// 一条 Toast 的动作/关闭按钮绘制状态（无对应按钮为 None）。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct ToastPaintState {
     pub(crate) action: Option<ToastButtonState>,
     pub(crate) close: Option<ToastButtonState>,
@@ -2649,6 +2697,8 @@ pub(crate) struct RuntimeCore<S: 'static, M: Clone + 'static> {
     page_generation: u64,
     /// 窗口当前是否失去激活（失焦期间状态层不再接收 hover/焦点事件，直到下一次输入）。
     window_blurred: bool,
+    /// 当前帧是否存在需要连续帧的活动指示（Spinner/Progress 不定循环）且未开启减少动态效果。
+    motion_active: bool,
     /// 本帧待入队的 `on_resize` 消息（每帧每个分隔条至多一条，最终值以 `SplitState` 为准）。
     pending_resize: BTreeMap<String, M>,
     /// 尚未接线命令的记录（文本输入/滚动/浮层关闭/快捷键由后续批次消费）。
@@ -2684,10 +2734,70 @@ pub(crate) struct RuntimeCore<S: 'static, M: Clone + 'static> {
     /// 指针当前悬停/按下的 Toast 按钮命中（Toast 按钮状态层绘制用；Surface/取消时清空）。
     toast_hover: Option<ToastHit>,
     toast_pressed: Option<ToastHit>,
+    /// Toast 动作/关闭按钮的状态层（按焦点目标 id；hover/pressed/focused 权重过渡与绘制共用）。
+    toast_layers: BTreeMap<FocusId, StateLayer>,
     /// 尚未被语义树/live region 取走的 Toast 公告暂存（只在模型 Announce 事件时追加，不重复播报）。
     overlay_announcements: Vec<ToastAnnouncement>,
     /// 最近一次被语义树消费的公告（live region 节点来源；新公告到达时整体替换，避免每次重建丢失）。
     semantic_announcements: Vec<ToastAnnouncement>,
+}
+
+/// 收集当前帧的元素几何索引（按元素身份路径先序；只含已挂载/选中节点）。
+/// 活动指示的循环周期（秒）：取标准过渡 `ProgressLoop` 的时长角色（`slow`，线性缓动）；非正或非有限时
+/// 返回 `None`（不循环、不请求动画帧，保持静态）。
+fn progress_period(tokens: &TransitionTokens) -> Option<f64> {
+    let period = tokens.duration(StandardTransition::ProgressLoop.timing().duration());
+    let seconds = period.as_secs_f64();
+    (seconds.is_finite() && seconds > 0.0).then_some(seconds)
+}
+
+/// 活动指示的循环相位 `0..=1`：减少动态效果下恒为 0（静态忙碌表达）；否则按注入时钟的绝对时间对
+/// `ProgressLoop` 周期取模（`linear` 缓动即恒等推进，不依赖真实 sleep 或系统时间）。
+fn progress_phase(tokens: &TransitionTokens, now: Duration, reduced_motion: ReducedMotion) -> f64 {
+    if reduced_motion.is_reduced() {
+        return 0.0;
+    }
+    progress_period(tokens).map_or(0.0, |period| {
+        let elapsed = now.as_secs_f64() % period;
+        (elapsed / period).clamp(0.0, 1.0)
+    })
+}
+
+/// 收集 laid 树里带 `Activity` 声明的活动指示绘制项（先父后子；相位由运行时统一给出）。
+///
+/// 盒子本身的背景/边框/圆角/裁剪已由基础场景绘制；这里只产出运行时叠加绘制的弧或进度段。
+fn collect_motion_items(laid: &LaidOutBox, phase: f64, theme: &Theme) -> Vec<MotionPaintItem> {
+    fn visit(node: &LaidOutBox, phase: f64, theme: &Theme, items: &mut Vec<MotionPaintItem>) {
+        if let Some(activity) = node.paint.activity {
+            let snapshot = theme.snapshot();
+            let (kind, track, color_token) = match activity {
+                Activity::Spinner { color } => (MotionPaintKind::Spinner, None, color),
+                Activity::Indeterminate { fill } => (
+                    MotionPaintKind::Indeterminate,
+                    node.paint
+                        .background
+                        .map(|token| crate::color::resolve(snapshot, token)),
+                    fill,
+                ),
+            };
+            items.push(MotionPaintItem {
+                kind,
+                rect: node.geometry.border_box,
+                clip: node.geometry.effective_clip,
+                radius_dp: node.paint.radius,
+                border_dp: node.paint.border_width,
+                track,
+                color: crate::color::resolve(snapshot, color_token),
+                phase,
+            });
+        }
+        for child in &node.children {
+            visit(child, phase, theme, items);
+        }
+    }
+    let mut items = Vec::new();
+    visit(laid, phase, theme, &mut items);
+    items
 }
 
 /// 收集当前帧的元素几何索引（按元素身份路径先序；只含已挂载/选中节点）。
@@ -2915,6 +3025,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             semantics_dirty: true,
             page_generation: 1,
             window_blurred: false,
+            motion_active: false,
             pending_resize: BTreeMap::new(),
             deferred_commands: Vec::new(),
             key_pressed: None,
@@ -2933,6 +3044,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             toast_focus_targets: Vec::new(),
             toast_hover: None,
             toast_pressed: None,
+            toast_layers: BTreeMap::new(),
             overlay_announcements: Vec::new(),
             semantic_announcements: Vec::new(),
         }
@@ -3012,7 +3124,8 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
 
     /// 适配层在浮层打开/焦点提示写入/Toast 焦点目标同步之后调用：立即把焦点/悬停变化对账进状态层，使
     /// 焦点环与状态过渡从本帧时钟开始计时（否则冻结时钟下要等下一帧才启动过渡，环会延迟可见）。
-    pub(crate) fn reconcile_after_overlay(&mut self) {
+    pub(crate) fn reconcile_after_overlay(&mut self, now: Duration) {
+        self.sync_toast_layers(now);
         let _ = self.reconcile_layers();
     }
 
@@ -3069,11 +3182,18 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         let pressed = self.toast_pressed;
         let focused = self.focus.focused();
         let focus_visible = self.focus.focus_visible();
-        let state = |hit: ToastHit, focus_id: FocusId| ToastButtonState {
-            hovered: hovered == Some(hit),
-            pressed: pressed == Some(hit),
-            focused: focused == Some(&focus_id),
-            focus_visible: focus_visible && focused == Some(&focus_id),
+        let state = |hit: ToastHit, focus_id: FocusId| {
+            let weights = self
+                .toast_layers
+                .get(&focus_id)
+                .map_or_else(state_layer::StateWeights::default, StateLayer::weights);
+            ToastButtonState {
+                hovered: hovered == Some(hit),
+                pressed: pressed == Some(hit) || self.key_pressed.as_ref() == Some(&focus_id),
+                focused: focused == Some(&focus_id),
+                focus_visible: focus_visible && focused == Some(&focus_id),
+                weights,
+            }
         };
         ToastPaintState {
             action: info
@@ -3083,6 +3203,86 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             close: info
                 .dismissible
                 .then(|| state(ToastHit::Close(info.id), toast_close_focus_id(info.id))),
+        }
+    }
+
+    /// 同步/推进 Toast 动作与关闭按钮的状态层（按焦点目标 id）：确保每个可见可交互 Toast 的按钮都有状态层，
+    /// 移除已消失按钮的层，并按当前指针悬停/按下（含键盘 Space 挂起）、焦点与窗口激活状态下发事件；`now` 用于
+    /// 推进 hover/pressed 权重过渡。Toast 按钮没有 disabled/loading 状态入口（模型未提供），始终按启用处理。
+    pub(crate) fn sync_toast_layers(&mut self, now: Duration) {
+        // 可见条目参与交互；Closing 条目仍绘制 pressed/hover 的淡出，直到宿主移除后才丢弃状态层。
+        let visible = match self.overlays.toast_model() {
+            Some(model) => {
+                let mut ids = model.visible_ids();
+                ids.extend(model.closing_ids());
+                ids
+            }
+            None => Vec::new(),
+        };
+        let mut desired: Vec<(FocusId, ToastHit)> = Vec::new();
+        for id in &visible {
+            let Some(info) = self.overlays.toast_info(*id) else {
+                continue;
+            };
+            if !info.interactive {
+                continue;
+            }
+            if info.action_label.is_some() {
+                desired.push((toast_action_focus_id(*id), ToastHit::Action(*id)));
+            }
+            if info.dismissible {
+                desired.push((toast_close_focus_id(*id), ToastHit::Close(*id)));
+            }
+        }
+        // 移除已消失按钮的状态层（丢弃未拉取的完成事件；按钮重新出现时从静止状态开始）。
+        self.toast_layers
+            .retain(|id, _| desired.iter().any(|(want, _)| want == id));
+        for (focus_id, _) in &desired {
+            if !self.toast_layers.contains_key(focus_id) {
+                self.toast_layers.insert(
+                    focus_id.clone(),
+                    StateLayer::new(&self.theme, Arc::clone(&self.clock), self.reduced_motion),
+                );
+            }
+        }
+        let focused = self.focus.focused().cloned();
+        let focus_visible = self.focus.focus_visible();
+        let blurred = self.window_blurred;
+        let hover = self.toast_hover;
+        let pressed_pointer = self.toast_pressed;
+        let key_pressed = self.key_pressed.clone();
+        for (focus_id, hit) in desired {
+            let Some(layer) = self.toast_layers.get_mut(&focus_id) else {
+                continue;
+            };
+            layer.tick(now);
+            if blurred {
+                // 窗口失焦：清悬停/按下/可见焦点（逻辑焦点保留），与挂载目标状态层同一规则。
+                let _ = layer.apply(InteractionEvent::WindowBlur);
+                continue;
+            }
+            let hovered = hover == Some(hit);
+            let pressed = pressed_pointer == Some(hit) || key_pressed.as_ref() == Some(&focus_id);
+            let focused_now = focused.as_ref() == Some(&focus_id);
+            let _ = layer.apply(if hovered {
+                InteractionEvent::PointerEnter
+            } else {
+                InteractionEvent::PointerLeave
+            });
+            let _ = layer.apply(if pressed {
+                InteractionEvent::PointerPress
+            } else {
+                InteractionEvent::PointerRelease
+            });
+            if focused_now {
+                let _ = layer.apply(InteractionEvent::FocusGained(if focus_visible {
+                    FocusSource::Keyboard
+                } else {
+                    FocusSource::Pointer
+                }));
+            } else {
+                let _ = layer.apply(InteractionEvent::FocusLost);
+            }
         }
     }
 
@@ -3247,6 +3447,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     /// 上一帧（例如从 Box 根切换过来时）的 `FrameScene`、文本叶、图像叶与语义记录不能沿用到这一帧。
     pub(crate) fn clear_frame(&mut self) {
         self.scene = None;
+        self.motion_active = false;
         self.live_texts.clear();
         self.image_items.clear();
         self.live_text_keys.clear();
@@ -3820,7 +4021,25 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     /// 窗口 dp 点换算为文本输入内容坐标（相对内容区原点；浮层内容输入用窗口坐标原点换算）。
     fn text_input_point(&self, place: &ActiveTextInput, position: Point) -> Point {
         let origin = self.text_input_window_origin(place);
-        Point::new(position.x - origin.x, position.y - origin.y)
+        // 内部滚动偏移：指针在可见区域的位置换算回逻辑内容坐标（屏幕上的内容原点随偏移上移）。
+        Point::new(
+            position.x - origin.x,
+            position.y - origin.y + self.text_input_scroll_y(place.owner),
+        )
+    }
+
+    /// 文本输入内部纵向滚动偏移（dp；无内部滚动/未溢出时为 0）。
+    fn text_input_scroll_y(&self, owner: u64) -> f64 {
+        self.mount
+            .text_input_scroll
+            .get(&owner)
+            .map_or(0.0, |state| state.offset().y)
+    }
+
+    /// 文本输入可见内容原点（窗口坐标）：内容区原点减去内部纵向滚动偏移；绘制文本/光标/选区与 IME 查询用。
+    fn text_input_visible_origin(&self, place: &ActiveTextInput) -> Point {
+        let origin = self.text_input_window_origin(place);
+        Point::new(origin.x, origin.y - self.text_input_scroll_y(place.owner))
     }
 
     /// 用给定环境（或空宿主）执行一次文本输入操作：按槽位属性构造 `TextInputLayoutHost`/`NullTextInputHost`。
@@ -3841,6 +4060,10 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 (slot.text_role, slot.tone, slot.state.is_multiline())
             });
         if let Some(env) = env {
+            // 多行输入的内部纵向滚动句柄交给接线层：按键/文本变化后的光标最小滚入直接用它；
+            // 外部注入的 env.scroll（测试/外部容器）在没有内部句柄时回退。
+            let internal_scroll = self.mount.text_input_scroll.get(&owner).cloned();
+            let scroll = internal_scroll.as_ref().or(env.scroll);
             let mut host = TextInputLayoutHost {
                 theme,
                 catalog: env.catalog,
@@ -3851,7 +4074,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 multiline,
                 now,
                 clipboard: env.clipboard,
-                scroll: env.scroll,
+                scroll,
                 page_lines: env.page_lines,
                 cache: None,
             };
@@ -3909,6 +4132,138 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         changed
     }
 
+    /// 同步多行文本输入的内部纵向滚动（按 owner 的 `ScrollState`）：用当帧塑形环境求自然内容高度，把
+    /// 「可见视口 = 输入内容盒（固定行数/AutoGrow 上限夹取后的高度）」与「内容高度 = 自然内容高度」写入
+    /// `set_metrics`（纵向轴）；输入叶/外框高度由布局的行数范围决定，不随内容增长。文本或宽度变化导致
+    /// 指标更新且该输入聚焦时，用同一份几何把光标最小滚入内部视口（不居中、已可见不滚）。无塑形环境
+    /// （CPU 无环境路径）时保留既有句柄与缓存，不清空也不写错值；卸载的 owner 清理其句柄与缓存。
+    #[allow(clippy::too_many_lines)] // 指标测量/缓存/ScrollState 更新/光标跟随即一条内部滚动协议顺序展开。
+    fn sync_text_input_scroll(&mut self, now: Duration, env: Option<&mut TextInputEnv<'_>>) {
+        struct ScrollInput {
+            owner: u64,
+            width: f64,
+            viewport: f64,
+            text: String,
+            caret: usize,
+            role: TextRole,
+            tone: TextTone,
+            focused: bool,
+        }
+        let focused = self.focus.focused().cloned();
+        let mut inputs: Vec<ScrollInput> = Vec::new();
+        for place in &self.mount.text_input_places {
+            let Some(slot) = self.mount.text_inputs.slot(place.owner) else {
+                continue;
+            };
+            if !slot.state.is_multiline() {
+                continue;
+            }
+            let display = slot.state.display();
+            inputs.push(ScrollInput {
+                owner: place.owner,
+                width: place.content_width,
+                viewport: place.content.size.height,
+                text: display.text,
+                caret: display.caret,
+                role: slot.text_role,
+                tone: slot.tone,
+                focused: focused.as_ref() == Some(&place.focus_id),
+            });
+        }
+        let active: Vec<u64> = inputs.iter().map(|input| input.owner).collect();
+        self.mount
+            .text_input_scroll
+            .retain(|owner, _| active.contains(owner));
+        self.mount
+            .text_input_metrics
+            .retain(|owner, _| active.contains(owner));
+        let Some(env) = env else {
+            return;
+        };
+        for input in inputs {
+            let cached = self.mount.text_input_metrics.get(&input.owner).cloned();
+            let need_measure = cached.as_ref().is_none_or(|(text, width, _)| {
+                text != &input.text || (*width - input.width).abs() > 1e-9
+            });
+            let measure = |env: &mut TextInputEnv<'_>, theme: &Theme| {
+                let mut host = TextInputLayoutHost {
+                    theme,
+                    catalog: env.catalog,
+                    shaper: env.shaper,
+                    available_width: Some(input.width),
+                    role: input.role,
+                    tone: input.tone,
+                    multiline: true,
+                    now,
+                    clipboard: env.clipboard,
+                    scroll: None,
+                    page_lines: env.page_lines,
+                    cache: None,
+                };
+                let shown = if input.text.is_empty() {
+                    " ".to_owned()
+                } else {
+                    input.text.clone()
+                };
+                host.geometry(&shown)
+            };
+            let mut geometry = if need_measure {
+                match measure(&mut *env, &self.theme) {
+                    Some(geometry) => {
+                        let natural = geometry.layout().size.height.max(0.0);
+                        self.mount
+                            .text_input_metrics
+                            .insert(input.owner, (input.text.clone(), input.width, natural));
+                        Some(geometry)
+                    }
+                    None => None,
+                }
+            } else {
+                None
+            };
+            let Some(natural) = self
+                .mount
+                .text_input_metrics
+                .get(&input.owner)
+                .map(|entry| entry.2)
+            else {
+                continue;
+            };
+            let state = self
+                .mount
+                .text_input_scroll
+                .entry(input.owner)
+                .or_insert_with(|| {
+                    let state = ScrollState::new();
+                    state.set_axis(crate::scroll::ScrollAxis::Vertical);
+                    state
+                });
+            let viewport_size = Size::new(input.width.max(0.0), input.viewport.max(0.0));
+            let content_size =
+                Size::new(input.width.max(0.0), natural.max(input.viewport).max(0.0));
+            let before_viewport = state.viewport();
+            let before_content = state.content_size();
+            let metrics_changed = (before_viewport.width - viewport_size.width).abs() > 1e-9
+                || (before_viewport.height - viewport_size.height).abs() > 1e-9
+                || (before_content.width - content_size.width).abs() > 1e-9
+                || (before_content.height - content_size.height).abs() > 1e-9;
+            if metrics_changed {
+                state.set_metrics(viewport_size, content_size);
+            }
+            // 文本/宽度变化（指标更新）或视口变化且输入聚焦：把光标最小滚入内部视口。
+            if input.focused && (metrics_changed || need_measure) && natural > input.viewport + 1e-9
+            {
+                if geometry.is_none() {
+                    geometry = measure(&mut *env, &self.theme);
+                }
+                if let Some(geometry) = geometry.as_ref() {
+                    let caret = geometry.caret(input.caret).rect();
+                    let _ = state.scroll_rect_into_view(caret);
+                }
+            }
+        }
+    }
+
     /// 聚焦文本输入的光标最小必要滚入（外层 `ScrollArea` 链）。
     ///
     /// 用当帧塑形环境重排聚焦输入，取光标矩形（窗口坐标，按输入内容区裁剪夹取），按「文本输入盒路径位于
@@ -3917,8 +4272,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     /// 返回是否有偏移变化：调用方据此再跑一轮布局，让内容按新偏移重排/重绘。
     ///
     /// 无塑形环境（CPU 测试不注入 `TextInputEnv`）、焦点不在文本输入、目标不在滚动区域内或光标被输入自身
-    /// 裁剪（超出 `max_rows` 的内容）时不滚动并返回 false。输入内部滚动（`TextAreaHeight` 超最大行数）的
-    /// 缺口见过程记录；这里只处理外层 `ScrollArea` 的焦点/光标滚入。
+    /// 裁剪（超出 `max_rows` 的内容）时不滚动并返回 false。输入内部滚动（`TextAreaHeight` 超最大行数）由
+    /// [sync_text_input_scroll] 维护并按内容/宽度变化做光标跟随时更新；这里只处理外层 `ScrollArea` 的
+    /// 焦点/光标滚入。
     #[allow(clippy::too_many_lines)]
     fn reveal_focused_text_input(
         &mut self,
@@ -3980,9 +4336,10 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         };
         let caret = geometry.caret(display.caret).rect();
         // 光标矩形（窗口坐标）与输入自身可见区域（内容区 ∩ 有效裁剪）相交；被输入自身裁剪时不可见，不滚。
+        let visible_origin = self.text_input_visible_origin(&place);
         let window_caret = Rect::new(
-            shift.x + place.origin.x + caret.origin.x,
-            shift.y + place.origin.y + caret.origin.y,
+            visible_origin.x + caret.origin.x,
+            visible_origin.y + caret.origin.y,
             caret.size.width.max(1.0),
             caret.size.height.max(1.0),
         );
@@ -4153,7 +4510,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             multiline: slot.state.is_multiline(),
             role: slot.text_role,
             tone: slot.tone,
-            origin: self.text_input_window_origin(place),
+            origin: self.text_input_visible_origin(place),
             content_width: place.content_width,
         })
     }
@@ -4161,12 +4518,21 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     /// 下一个截止时间：所有活动状态层过渡运行器 `next_deadline`、滚动区域（滚动条淡出、程序化动画结束、
     /// `on_scroll` 时间窗口）与浮层接线（浮层过渡/Tooltip 延迟/Toast 计时）截止时间的较早者（绝对时刻/注入
     /// 时钟 `Duration` 口径）；没有待办时为 `None`。
+    ///
+    /// 存在连续动画时（Spinner/不定进度活动指示、状态层权重过渡、浮层过渡、程序化滚动动画）把下一帧压在
+    /// `ANIMATION_FRAME_INTERVAL` 内（只预约未来时刻）；纯计时器/等待类截止时间（Toast 超时、Tooltip 延迟、
+    /// 滚动条淡出）不触发中间帧，空闲时不返回任何截止时间。
     pub(crate) fn next_deadline(&self, now: Duration) -> Option<Duration> {
         let layers = self
             .mount
             .targets
             .values()
             .filter_map(|entry| entry.layer.next_deadline())
+            .chain(
+                self.toast_layers
+                    .values()
+                    .filter_map(StateLayer::next_deadline),
+            )
             .min();
         let scroll = self.scroll.next_deadline(
             &self.scroll_frames,
@@ -4180,16 +4546,41 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
-        match (layers_scroll, overlays) {
+        let raw = match (layers_scroll, overlays) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
+        };
+        let animating = self.motion_active
+            || self
+                .mount
+                .targets
+                .values()
+                .any(|entry| !entry.layer.is_idle())
+            || self.toast_layers.values().any(|layer| !layer.is_idle())
+            || self.overlays.has_running_transitions()
+            || self
+                .scroll_frames
+                .iter()
+                .any(|frame| frame.state.is_animating());
+        if !animating {
+            return raw;
         }
+        // 只预约未来时刻：已到/过期的原始截止时间由当前帧或推进时钟的一侧负责，若用它压住动画帧会让活动
+        // 指示/过渡停止调度；连续动画在活动期间始终返回 `now + ANIMATION_FRAME_INTERVAL` 或更早的未来截止。
+        let frame = now.saturating_add(ANIMATION_FRAME_INTERVAL);
+        Some(match raw {
+            Some(deadline) if deadline > now => deadline.min(frame),
+            _ => frame,
+        })
     }
 
     /// 推进所有状态层的过渡权重到 `now`（静止状态层无操作）。
     pub(crate) fn tick_layers(&mut self, now: Duration) {
         for entry in self.mount.targets.values_mut() {
             entry.layer.tick(now);
+        }
+        for layer in self.toast_layers.values_mut() {
+            layer.tick(now);
         }
     }
 
@@ -4199,6 +4590,12 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     /// 已缓存的内容子树。
     pub(crate) fn evaluate_live(&mut self, now: Duration) {
         self.tick_layers(now);
+        // 没有 ToastHost（宿主卸载）时清掉按钮状态层与指针候选，避免残留过渡继续预约帧。
+        if self.overlays.toast_model().is_none() {
+            self.toast_layers.clear();
+            self.toast_hover = None;
+            self.toast_pressed = None;
+        }
         self.reconcile_layers();
         self.live_texts.clear();
         self.live_text_keys.clear();
@@ -4878,6 +5275,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         let focus_revealed = self.reveal_focused_target(&laid, now, &overlay_builds);
         // 5.5) 文本输入焦点：按焦点模型实际状态发 on_focus/on_blur（各至多一次）并提交/取消失焦 preedit。
         let focus_changed = self.reconcile_text_input_focus(now, reborrow_env(&mut env));
+        // 5.55) 多行文本输入内部滚动：把自然内容高度/可见视口同步到按 owner 的纵向 `ScrollState`，并在
+        //       文本或宽度变化导致指标更新时把光标最小滚入内部视口（固定行数/AutoGrow 超上限后的滚动）。
+        let _scroll_synced = self.sync_text_input_scroll(now, reborrow_env(&mut env));
         // 5.6) 聚焦文本输入的光标滚入外层滚动链（最小必要；偏移变化时请求再跑一轮布局，让内容按新偏移重排）。
         let reveal_changed = self.reveal_focused_text_input(now, reborrow_env(&mut env));
         // 6) 状态层对账（父层属性/悬停/按下/焦点/焦点可见性）；有变化或虚拟列表需收敛时请求再跑一轮求值。
@@ -4888,9 +5288,14 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             || focus_revealed
             || virtual_focus_changed;
         // 6.5) 浮层内容场景（状态层叠画/焦点环/命中映射）按对账后的最新权重构建。
+        let motion_period = progress_period(&self.scroll_tokens);
+        let motion_phase = progress_phase(&self.scroll_tokens, now, self.reduced_motion);
         let overlay_contents: BTreeMap<OverlayKey, OverlayContentScene> = overlay_builds
             .into_iter()
-            .map(|build| (build.key.clone(), self.build_overlay_scene(build)))
+            .map(|build| {
+                let key = build.key.clone();
+                (key, self.build_overlay_scene(build, motion_phase))
+            })
             .collect();
         // 6.6) 低层图标：布局后取最终 border box/有效裁剪与 tone 颜色，生成绘制项与信息性图标语义记录。
         let (icon_items, mut icon_semantic_records) = self.resolve_icons(&laid);
@@ -4901,6 +5306,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             laid,
             &content_paths,
             &base_text_slots,
+            motion_phase,
             viewport_dp,
             splits,
             icon_items,
@@ -4909,6 +5315,16 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             overlay_nested_anchors,
         );
         self.scene = Some(scene);
+        // 活动指示是否请求连续帧：存在 Spinner/不定进度声明、周期有效且未开启减少动态效果；空闲/减少时不请求。
+        let motion_present = self.scene.as_ref().is_some_and(|scene| {
+            !scene.motion_items.is_empty()
+                || scene
+                    .overlay_contents
+                    .values()
+                    .any(|content| !content.motion_items.is_empty())
+        });
+        self.motion_active =
+            motion_present && motion_period.is_some() && !self.reduced_motion.is_reduced();
         let scroll_bars = std::mem::take(&mut self.scroll_bars);
         if let Some(scene) = self.scene.as_mut() {
             scene.scroll_bars = scroll_bars;
@@ -5573,7 +5989,11 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     /// 由布局中间结果构建单个浮层内容场景：按当前状态层权重生成状态层叠画、焦点环与命中映射
     /// （在 sync_focus/reconcile_layers 之后调用，内容内目标获得焦点时本帧即可绘制焦点环）。
     #[allow(clippy::too_many_lines)] // 场景由状态层叠画/焦点环/文本输入/滚动条/空几何按固定顺序完整展开。
-    fn build_overlay_scene(&self, build: OverlayContentBuild<M>) -> OverlayContentScene {
+    fn build_overlay_scene(
+        &self,
+        build: OverlayContentBuild<M>,
+        motion_phase: f64,
+    ) -> OverlayContentScene {
         let OverlayContentBuild {
             key,
             laid,
@@ -5688,8 +6108,10 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             let Some(slot) = self.mount.text_inputs.slot(place.owner) else {
                 continue;
             };
+            let scroll_y = self.text_input_scroll_y(place.owner);
             text_inputs.push(TextInputPlacement {
-                origin: place.origin,
+                // 内容原点减去内部纵向滚动偏移：文本/占位/光标/选区都随滚动上移，裁剪仍为可见内容盒。
+                origin: Point::new(place.origin.x, place.origin.y - scroll_y),
                 content_width: place.content_width,
                 clip: place.clip,
                 role: slot.text_role,
@@ -5703,6 +6125,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             });
         }
         OverlayContentScene {
+            motion_items: collect_motion_items(&laid, motion_phase, &self.theme),
             laid,
             overlays,
             focus_ring,
@@ -6568,6 +6991,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         laid: LaidOutBox,
         content_paths: &[Vec<usize>],
         text_wrap_slots: &[TextWrapSlot],
+        motion_phase: f64,
         viewport_dp: Size,
         splits: Vec<SplitRuntime>,
         icon_items: Vec<IconPaintItem>,
@@ -6701,8 +7125,10 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             let Some(slot) = self.mount.text_inputs.slot(place.owner) else {
                 continue;
             };
+            let scroll_y = self.text_input_scroll_y(place.owner);
             text_inputs.push(TextInputPlacement {
-                origin: place.origin,
+                // 内容原点减去内部纵向滚动偏移：文本/占位/光标/选区都随滚动上移，裁剪仍为可见内容盒。
+                origin: Point::new(place.origin.x, place.origin.y - scroll_y),
                 content_width: place.content_width,
                 clip: place.clip,
                 role: slot.text_role,
@@ -6716,6 +7142,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             });
         }
         FrameScene {
+            motion_items: collect_motion_items(&laid, motion_phase, &self.theme),
             laid,
             overlays,
             focus_ring,
@@ -7659,6 +8086,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
 
     /// 指针按下先经浮层接线路由：外部点击/锚点切换/遮罩（返回唯一关闭消息并消费）、Toast 按钮（动作/关闭）、
     /// 浮层内容（交还运行时按内容子树路由，本阶段不做基础树命中）、模态遮挡（后台不接收），否则交回基础树。
+    ///
+    /// Toast 按钮按下只记录 pressed 视觉与命中候选（不激活）；激活发生在按钮命中区内的释放
+    /// （[`handle_overlay_pointer_up`](Self::handle_overlay_pointer_up)），按钮外释放或拖出即取消。
     pub(crate) fn handle_overlay_pointer_down(
         &mut self,
         point: Point,
@@ -7685,14 +8115,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             }
             OverlayPointerDown::Consumed
         } else if self.overlays.host().pointer_target(point).is_some() {
-            let messages = match self.overlays.toast_hit(point) {
-                Some(ToastHit::Action(id)) => self.overlays.activate_toast_action(id, now),
-                Some(ToastHit::Close(id)) => self.overlays.dismiss_toast(id, now),
-                Some(ToastHit::Surface(_)) | None => Vec::new(),
-            };
-            for message in messages {
-                self.sender.send(message);
-            }
+            // Toast 按钮/表面按下：不激活（释放时按命中区判定），只把控制权留作浮层消费。
             OverlayPointerDown::Overlay
         } else if self.overlays.host().background_inert() {
             OverlayPointerDown::Background
@@ -7722,7 +8145,12 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         };
         let hover_changed = self.toast_hover != button_hover;
         self.toast_hover = button_hover;
-        if hover.is_none() {
+        // 拖出取消：按下候选离开自己的按钮命中区（移到表面/其它按钮/窗口外）即清 pressed，回到按钮也不恢复
+        // （需要重新按下），与 Checkbox/RadioGroup 指针按下-命中区内释放-拖出取消的语义一致。
+        if self
+            .toast_pressed
+            .is_some_and(|pressed| Some(pressed) != hover)
+        {
             self.toast_pressed = None;
         }
         let (changed, messages) = {
@@ -7735,9 +8163,29 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         changed || hover_changed
     }
 
-    /// 指针释放：清除 Toast 按钮的 pressed 视觉（按键激活在按下时已发生；释放只影响状态层）。返回是否重绘。
-    pub(crate) fn handle_overlay_pointer_up(&mut self) -> bool {
-        self.toast_pressed.take().is_some()
+    /// 指针释放：Toast 按钮在命中区内释放才激活一次（动作消息 / Dismissed），按钮外释放或拖出取消不激活；
+    /// 无论是否激活都清除 pressed 视觉。返回是否重绘。`position` 为释放点窗口坐标（离开窗口时为 None）。
+    pub(crate) fn handle_overlay_pointer_up(
+        &mut self,
+        position: Option<Point>,
+        now: Duration,
+    ) -> bool {
+        let Some(pressed) = self.toast_pressed.take() else {
+            return false;
+        };
+        let inside = position.is_some_and(|point| self.overlays.toast_hit(point) == Some(pressed));
+        if !inside {
+            return true;
+        }
+        let messages = match pressed {
+            ToastHit::Action(id) => self.overlays.activate_toast_action(id, now),
+            ToastHit::Close(id) => self.overlays.dismiss_toast(id, now),
+            ToastHit::Surface(_) => Vec::new(),
+        };
+        for message in messages {
+            self.sender.send(message);
+        }
+        true
     }
 
     /// 窗口失焦：清指针 hover/pressed/capture（`PointerModel::WindowBlur`）并返回是否请求帧。
@@ -7791,6 +8239,31 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         app_scale: f32,
         now: Duration,
     ) -> bool {
+        let mut changed = false;
+        let mut remaining = logical_pixels;
+        // 多行文本输入内部滚动优先于外层滚动区域：指针命中文本输入且它持有内部 `ScrollState` 时先滚内部，
+        // 到边界/不溢出时的剩余量沿原逻辑像素继续交给外层滚动链（与嵌套 ScrollArea 同一「边界传外层」）。
+        let text_input = self.pointer_hit_at(point).and_then(|hit| {
+            self.text_input_place_by_pointer(&hit.target)
+                .filter(|place| !place.disabled)
+                .map(|place| place.owner)
+        });
+        if let Some(owner) = text_input
+            && let Some(state) = self.mount.text_input_scroll.get(&owner).cloned()
+        {
+            let before = state.offset();
+            let leftover_dp =
+                state.scroll_by(crate::scroll_wiring::wheel_delta_dp(remaining, app_scale));
+            if state.offset() != before {
+                changed = true;
+            }
+            let scale = if app_scale.is_finite() && app_scale > 0.0 {
+                f64::from(app_scale)
+            } else {
+                1.0
+            };
+            remaining = Point::new(leftover_dp.x * scale, leftover_dp.y * scale);
+        }
         let before: Vec<Point> = self
             .scroll_frames
             .iter()
@@ -7798,11 +8271,13 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             .collect();
         let _ = self
             .scroll
-            .wheel_at(&self.scroll_frames, point, logical_pixels, app_scale, now);
-        self.scroll_frames
-            .iter()
-            .zip(before)
-            .any(|(frame, before)| frame.state.offset() != before)
+            .wheel_at(&self.scroll_frames, point, remaining, app_scale, now);
+        changed
+            || self
+                .scroll_frames
+                .iter()
+                .zip(before)
+                .any(|(frame, before)| frame.state.offset() != before)
     }
 
     /// 滚动条指针按下（适配层在左键按下时先调用）：命中滚动条时消费指针并返回 `true`（内容不接收此
@@ -11686,6 +12161,263 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)] // 高度/最大偏移/光标跟随/滚轮/内容收敛按一条场景顺序展开。
+    fn text_input_cpu_text_area_internal_scroll_follows_caret_and_wheel() {
+        use crate::focus::Modifiers;
+        let now = Duration::ZERO;
+        let theme = test_theme();
+        let line_height =
+            crate::typography::resolve_text_style(&theme, TextRole::Body, TextTone::Primary)
+                .line_height;
+        assert!(line_height > 0.0);
+        let state = TextInputState::multiline();
+        state.set_text("一\n二\n三\n四\n五\n六");
+        #[derive(Clone)]
+        struct AreaApp {
+            state: TextInputState,
+        }
+        fn area_view(app: &AreaApp) -> Element<&'static str> {
+            TextInput::<&'static str>::new(app.state.clone())
+                .min_rows(2)
+                .max_rows(3)
+                .into()
+        }
+        fn area_update(
+            _state: &mut AreaApp,
+            _message: &'static str,
+            _sender: &MessageSender<&'static str>,
+        ) {
+        }
+        let mut io = InputIo::new();
+        let (mut core, _sender) = core_with(
+            AreaApp {
+                state: state.clone(),
+            },
+            area_view,
+            area_update,
+        );
+        settle_input(&mut core, &mut io, now);
+        let owner = core.mount.text_inputs.slots()[0].owner;
+        let clip = core.frame().expect("场景").text_inputs[0].clip;
+        assert!(
+            (clip.size.height - 3.0 * line_height).abs() < 1e-6,
+            "固定 3 行上限时输入内容盒高 = 3×行高：{}",
+            clip.size.height
+        );
+        let scroll = core
+            .mount
+            .text_input_scroll
+            .get(&owner)
+            .expect("多行输入内部滚动句柄")
+            .clone();
+        assert_eq!(scroll.axis(), crate::scroll::ScrollAxis::Vertical);
+        assert!(
+            (scroll.max_offset().y - 3.0 * line_height).abs() < 1e-6,
+            "6 行内容在 3 行视口内最大内部偏移 = 3×行高：{}",
+            scroll.max_offset().y
+        );
+        assert!(scroll.offset().y.abs() < 1e-9, "未聚焦不自动滚动");
+        assert!(
+            (scroll.viewport().height - 3.0 * line_height).abs() < 1e-6,
+            "内部滚动视口高 = 可见内容盒高"
+        );
+        // 聚焦后 Ctrl+End 到文末：光标跟随，内部偏移滚到底（最小必要，不居中）。
+        assert!(core.focus_for_tests(
+            &text_input_focus_id(owner),
+            crate::focus::FocusCause::Keyboard
+        ));
+        settle_input(&mut core, &mut io, now);
+        {
+            let mut env = io.env();
+            let _ = core.handle_key_with(
+                KeyEvent::press(Key::End).with_modifiers(Modifiers::PRIMARY),
+                now,
+                Some(&mut env),
+            );
+        }
+        settle_input(&mut core, &mut io, now);
+        let bottom = scroll.offset().y;
+        assert!(
+            (bottom - scroll.max_offset().y).abs() < 1.0,
+            "Ctrl+End 后内部偏移滚到底：{bottom} / {}",
+            scroll.max_offset().y
+        );
+        let placement = core.frame().expect("场景").text_inputs[0].clone();
+        let place_origin = core.mount.text_input_places[0].origin;
+        assert!(
+            (placement.origin.y - (place_origin.y - bottom)).abs() < 1e-9,
+            "文本放置原点减去内部滚动偏移：{} vs {}",
+            placement.origin.y,
+            place_origin.y - bottom
+        );
+        // 滚轮向上两行：内部偏移减少 2×行高（指针在输入内容区内）。
+        let point = Point::new(
+            place_origin.x + core.mount.text_input_places[0].content_width / 2.0,
+            place_origin.y + clip.size.height / 2.0,
+        );
+        let changed = core.scroll_wheel(point, Point::new(0.0, -2.0 * line_height), 1.0, now);
+        assert!(changed, "滚轮滚动内部文本输入改变偏移");
+        assert!(
+            (scroll.offset().y - (bottom - 2.0 * line_height)).abs() < 1.0,
+            "滚轮向上两行：{} -> {}",
+            bottom,
+            scroll.offset().y
+        );
+        // 继续滚到顶后夹在 0（无外层滚动区域时不产生负偏移）。
+        let _ = core.scroll_wheel(point, Point::new(0.0, -1000.0), 1.0, now);
+        assert!(scroll.offset().y.abs() < 1e-9, "滚到顶后偏移夹在 0");
+        // 内容缩短到不足 3 行：指标收敛、偏移夹回 0（外框高度不随内容增长）。
+        state.set_text("一\n二");
+        settle_input(&mut core, &mut io, now);
+        assert!(scroll.offset().y.abs() < 1e-9, "内容缩短后偏移夹回 0");
+        assert!(
+            scroll.max_offset().y.abs() < 1e-9,
+            "2 行内容不足视口时无内部可滚量：{}",
+            scroll.max_offset().y
+        );
+        assert!(
+            (core.frame().expect("场景").text_inputs[0].clip.size.height - 2.0 * line_height).abs()
+                < 1e-6,
+            "AutoGrow 内容减少后回落到最小 2 行（外框随之收缩）"
+        );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // 全动效/空闲/减少动态效果三种核心与断言顺序展开。
+    fn activity_motion_phase_drives_frames_and_reduced_motion_stays_static() {
+        let theme = test_theme();
+        let tokens = crate::motion::TransitionTokens::from_theme(&theme);
+        let slow = tokens.duration(
+            crate::motion::StandardTransition::ProgressLoop
+                .timing()
+                .duration(),
+        );
+        assert_eq!(
+            slow,
+            Duration::from_millis(240),
+            "ProgressLoop 周期取 slow token"
+        );
+        fn spinner_view(_state: &()) -> Element<()> {
+            Element::from(
+                GelvBox::new()
+                    .width(SizeRule::fill(FillWeight::ONE))
+                    .height(SizeRule::fill(FillWeight::ONE))
+                    .child(
+                        GelvBox::new()
+                            .width(SizeRule::fixed(tokens::SPACE_5))
+                            .height(SizeRule::fixed(tokens::SPACE_5))
+                            .border(tokens::BORDER_SUBTLE, tokens::BORDER_2)
+                            .activity(Activity::Spinner {
+                                color: tokens::ACCENT_DEFAULT,
+                            }),
+                    )
+                    .child(
+                        GelvBox::new()
+                            .width(SizeRule::fixed(tokens::SPACE_9))
+                            .height(SizeRule::fixed(tokens::SPACE_2))
+                            .background(tokens::BG_SUBTLE)
+                            .activity(Activity::Indeterminate {
+                                fill: tokens::ACCENT_DEFAULT,
+                            }),
+                    ),
+            )
+        }
+        fn idle_view(_state: &()) -> Element<()> {
+            Element::from(GelvBox::new().width(SizeRule::fill(FillWeight::ONE)))
+        }
+        fn make_core(
+            theme: Theme,
+            clock: Arc<crate::time::ManualClock>,
+            reduced_motion: ReducedMotion,
+            view: fn(&()) -> Element<()>,
+        ) -> RuntimeCore<(), ()> {
+            let sender = MessageSender::new();
+            let initial = view(&());
+            RuntimeCore::new(ViewHostParts {
+                theme,
+                state: (),
+                view: Box::new(view),
+                update: Box::new(|_state, _message, _sender| {}),
+                app_scale: 1.0,
+                reduced_motion,
+                clock,
+                initial,
+                sender,
+            })
+        }
+        let clock = Arc::new(crate::time::ManualClock::new());
+        let mut core = make_core(
+            theme.clone(),
+            Arc::clone(&clock),
+            ReducedMotion::Full,
+            spinner_view,
+        );
+        drive_frame(&mut core, Duration::ZERO);
+        assert!(core.motion_active, "活动指示存在时请求连续帧");
+        let scene = core.frame().expect("场景");
+        assert_eq!(scene.motion_items.len(), 2);
+        assert_eq!(scene.motion_items[0].kind, MotionPaintKind::Spinner);
+        assert_eq!(scene.motion_items[1].kind, MotionPaintKind::Indeterminate);
+        assert!(scene.motion_items[0].phase.abs() < 1e-9);
+        assert!(scene.motion_items[1].phase.abs() < 1e-9);
+        assert!(
+            scene.motion_items[1].track.is_some(),
+            "不定进度轨道底色取盒子背景"
+        );
+        assert_eq!(
+            core.next_deadline(Duration::ZERO),
+            Some(ANIMATION_FRAME_INTERVAL),
+            "活动指示期间 next_deadline 预约未来帧"
+        );
+        let clocked = Duration::from_millis(60);
+        clock.advance(clocked);
+        drive_frame(&mut core, clocked);
+        let quarter = core.frame().expect("场景").motion_items[0].phase;
+        assert!(
+            (quarter - 0.25).abs() < 1e-9,
+            "60ms / 240ms = 相位 0.25：{quarter}"
+        );
+        assert_eq!(
+            core.next_deadline(clocked),
+            Some(clocked + ANIMATION_FRAME_INTERVAL)
+        );
+        // 空闲：没有活动指示时下一帧不再预约。
+        let idle_clock = Arc::new(crate::time::ManualClock::new());
+        let mut idle = make_core(theme.clone(), idle_clock, ReducedMotion::Full, idle_view);
+        drive_frame(&mut idle, Duration::ZERO);
+        assert!(!idle.motion_active);
+        assert!(idle.frame().expect("场景").motion_items.is_empty());
+        assert_eq!(idle.next_deadline(Duration::ZERO), None, "空闲不持续渲染");
+        // 减少动态效果：相位固定为 0、不请求帧；时钟推进后仍保持静态。
+        let reduced_clock = Arc::new(crate::time::ManualClock::new());
+        let mut reduced = make_core(
+            theme,
+            Arc::clone(&reduced_clock),
+            ReducedMotion::Reduced,
+            spinner_view,
+        );
+        drive_frame(&mut reduced, Duration::ZERO);
+        assert!(!reduced.motion_active);
+        let static_scene = reduced.frame().expect("场景");
+        assert_eq!(
+            static_scene.motion_items.len(),
+            2,
+            "减少动态效果仍有静态忙碌表达"
+        );
+        assert!(static_scene.motion_items[0].phase.abs() < 1e-9);
+        assert!(static_scene.motion_items[1].phase.abs() < 1e-9);
+        assert_eq!(
+            reduced.next_deadline(Duration::ZERO),
+            None,
+            "减少动态效果不请求帧"
+        );
+        reduced_clock.advance(Duration::from_millis(60));
+        drive_frame(&mut reduced, Duration::from_millis(60));
+        assert!(reduced.frame().expect("场景").motion_items[0].phase.abs() < 1e-9);
+        assert_eq!(reduced.next_deadline(Duration::from_millis(60)), None);
+    }
+
+    #[test]
     fn text_input_cpu_new_handle_after_mode_switch_refocuses_on_click() {
         let now = Duration::ZERO;
         let (mut core, sender) = core_with(InputApp::single(""), input_view, input_update);
@@ -12396,7 +13128,7 @@ mod tests {
             let (wiring, focus) = (&mut core.overlays, &mut core.focus);
             assert!(wiring.complete_open(&key, position, OpenTrigger::Programmatic, focus, now));
         }
-        core.reconcile_after_overlay();
+        core.reconcile_after_overlay(Duration::ZERO);
         drive(&mut core, &mut io);
 
         let host_rect = core
@@ -12700,7 +13432,7 @@ mod tests {
             let (wiring, focus) = (&mut core.overlays, &mut core.focus);
             assert!(wiring.complete_open(&key, position, OpenTrigger::Programmatic, focus, now));
         }
-        core.reconcile_after_overlay();
+        core.reconcile_after_overlay(now);
         // 首帧路径：宿主定位后只补跑一次布局（适配层 render 的补跑轮），内容图像/滚动帧/滚动目标即挂载。
         core.evaluate_live(now);
         core.layout_frame(viewport, None, now)
@@ -12948,7 +13680,7 @@ mod tests {
             let (wiring, focus) = (&mut core.overlays, &mut core.focus);
             assert!(wiring.complete_open(&key, position, OpenTrigger::Programmatic, focus, now));
         }
-        core.reconcile_after_overlay();
+        core.reconcile_after_overlay(now);
         drive(&mut core);
         let content_prefix = format!("overlay:{}", key.as_str());
         let host_rect = core

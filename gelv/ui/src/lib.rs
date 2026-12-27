@@ -144,6 +144,7 @@ pub use interaction::{FocusScope, InteractionState, Pressable};
 pub use layout::{Adaptive, CrossAxis, Frame, Grid, GridTrack, HStack, MainAxis};
 pub use layout::{SizeClass, Spacer, SplitDirection, SplitPane, SplitRatio, SplitState, VStack};
 pub use metrics::UiScale;
+pub use motion::Activity;
 pub use motion::{CompletedTransition, DurationRole, EasingCurve, EasingRole, Interpolate};
 pub use motion::{ReducedMotion, StandardTransition, Track, TransitionRuntime};
 pub use motion::{TransitionStatus, TransitionTiming, TransitionTokens, TransitionView};
