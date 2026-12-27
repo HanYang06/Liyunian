@@ -578,10 +578,39 @@ pub(crate) fn check_mountable<M: Clone + 'static>(element: &Element<M>) -> Resul
     if element.as_box().is_some() || element.as_text().is_some() {
         return Ok(());
     }
-    Err(UiError::new(format!(
-        "运行时尚未接入元素节点类别 `{}`：当前可挂载 Box 与 Text（其余子系统合入后扩展）",
-        element.node().kind()
-    )))
+    // 布局原语（HStack/VStack/Grid/Spacer/Adaptive/SplitPane）已接入 lowering：用探针叶工厂试降一次，
+    // 能降成 Box 即说明类别已挂载；交互/滚动/浮层/文本输入等节点随后续批次在 layout::lower_element
+    // 与运行时挂载表上扩展。未知类别返回含节点 kind 的可读错误，不静默跳过。
+    let factory: crate::layout::TextLeafFactory =
+        Arc::new(|_text: crate::typography::Text| -> Result<Arc<dyn crate::box_model::LeafMeasure>, UiError> {
+            Ok(Arc::new(ProbeLeaf))
+        });
+    match crate::layout::lower_element(element, Some(&factory)) {
+        Ok(_) => Ok(()),
+        Err(error) => Err(UiError::new(format!(
+            "运行时尚未接入元素节点类别 `{}`：当前可挂载 Box、Text 与布局原语（HStack/VStack/Grid/Spacer/Adaptive/SplitPane）；{}（交互/滚动/文本输入/浮层节点随后续批次接入）",
+            element.node().kind(),
+            error.message()
+        ))),
+    }
+}
+
+/// 探针叶：`check_mountable` 只判断类别能否 lower，不读取测量结果（真实测量用 `TextMeasure`）。
+struct ProbeLeaf;
+
+impl crate::box_model::LeafMeasure for ProbeLeaf {
+    fn measure(
+        &self,
+        _constraints: crate::box_model::Constraints,
+    ) -> crate::box_model::MeasureResult {
+        crate::box_model::MeasureResult {
+            size: crate::geometry::Size::default(),
+            baseline: 0.0,
+            has_baseline: false,
+            intrinsic: crate::box_model::IntrinsicSize::default(),
+            overflow: crate::box_model::Overflow::default(),
+        }
+    }
 }
 
 /// 视图描述缓存（预留给后续挂载树的身份对齐）：
