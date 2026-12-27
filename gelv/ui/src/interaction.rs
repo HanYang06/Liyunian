@@ -277,9 +277,23 @@ impl SemanticAttrs {
 
 /// 语义附着包装节点：把一组语义属性包在内部元素外，`children()` 返回内部元素（静态校验与遍历继承），
 /// 属性由 [`semantic_attrs_of`] 从内到外合并读取。
-struct SemanticWrapperNode<M: Clone + 'static> {
+pub(crate) struct SemanticWrapperNode<M: Clone + 'static> {
     attrs: SemanticAttrs,
     inner: Element<M>,
+}
+
+impl<M: Clone + 'static> SemanticWrapperNode<M> {
+    /// 语义包装层合并进来的属性（运行时挂载时记录到内部元素身份，供后续语义树构建）。
+    #[allow(dead_code)] // 运行时 LowerHook 下一步消费。
+    pub(crate) fn attrs(&self) -> &SemanticAttrs {
+        &self.attrs
+    }
+
+    /// 被包装的内部元素（运行时据此继续 lowering/挂载）。
+    #[allow(dead_code)] // 运行时 LowerHook 下一步消费。
+    pub(crate) fn inner(&self) -> &Element<M> {
+        &self.inner
+    }
 }
 
 impl<M: Clone + 'static> ElementNode<M> for SemanticWrapperNode<M> {
@@ -661,7 +675,7 @@ impl<M: Clone + 'static> ElementNode<M> for PressableNode<M> {
 #[allow(dead_code)] // 运行时/语义桥随后续任务消费；当前切片由单元测试覆盖。
 impl<M: Clone + 'static> PressableNode<M> {
     /// 节点自身附着的语义属性（相对 id 原样保存）。
-    fn attrs(&self) -> &SemanticAttrs {
+    pub(crate) fn attrs(&self) -> &SemanticAttrs {
         &self.attrs
     }
 
@@ -671,43 +685,46 @@ impl<M: Clone + 'static> PressableNode<M> {
     }
 
     /// 映射到焦点子系统的激活键角色；未设或未覆盖的角色返回 None（运行时按 `FocusRole::Other` 注册）。
-    fn focus_role(&self) -> Option<FocusRole> {
+    pub(crate) fn focus_role(&self) -> Option<FocusRole> {
         self.role.and_then(focus_role_for)
     }
 
     /// 是否声明参与 Tab 焦点顺序（默认 true；禁用/加载不在这里改写，运行时用语义 `states` 决定）。
-    fn is_focusable(&self) -> bool {
+    pub(crate) fn is_focusable(&self) -> bool {
         self.focusable
     }
 
     /// 父层声明的禁用状态。
-    fn is_disabled(&self) -> bool {
+    pub(crate) fn is_disabled(&self) -> bool {
         self.disabled
     }
 
     /// 父层声明的加载状态。
-    fn is_loading(&self) -> bool {
+    pub(crate) fn is_loading(&self) -> bool {
         self.loading
     }
 
     /// 焦点环圆角的 token 句柄（未设时运行时跟随内容 `Box` 的圆角）。
-    fn focus_radius(&self) -> Option<Token<Length>> {
+    pub(crate) fn focus_radius(&self) -> Option<Token<Length>> {
         self.focus_radius
     }
 
     /// 可访问名称。
-    fn name(&self) -> Option<&str> {
+    pub(crate) fn name(&self) -> Option<&str> {
         self.name.as_deref()
     }
 
     /// 补充描述。
-    fn description(&self) -> Option<&str> {
+    pub(crate) fn description(&self) -> Option<&str> {
         self.description.as_deref()
     }
 
     /// 把 crate 私有状态机的瞬时状态与本节点父层属性（disabled/loading/selected/invalid/checked/expanded）
     /// 合成公共 [`InteractionState`]；不修改状态机本身。
-    fn target_state(&self, transient: &state_layer::InteractionState) -> InteractionState {
+    pub(crate) fn target_state(
+        &self,
+        transient: &state_layer::InteractionState,
+    ) -> InteractionState {
         let mut state =
             InteractionState::from_layer(transient, self.checked, self.expanded.unwrap_or(false));
         state.disabled |= self.disabled;
@@ -718,19 +735,19 @@ impl<M: Clone + 'static> PressableNode<M> {
     }
 
     /// 以给定公共状态重新求值内容闭包（不调用页面 `view`/`update`）。
-    fn evaluate(&self, state: &InteractionState) -> Element<M> {
+    pub(crate) fn evaluate(&self, state: &InteractionState) -> Element<M> {
         (self.content)(*state)
     }
 
     /// 从 crate 私有状态机的瞬时状态求值当前视觉子树（先换算状态再调用 [`Self::evaluate`]）。
-    fn evaluate_for(&self, transient: &state_layer::InteractionState) -> Element<M> {
+    pub(crate) fn evaluate_for(&self, transient: &state_layer::InteractionState) -> Element<M> {
         let state = self.target_state(transient);
         self.evaluate(&state)
     }
 
     /// 同步激活一次：disabled/loading 时 `accepted=false` 且不调用闭包、不发消息；否则 `on_press_with`
     /// 闭包调用一次，或给出 `on_press` 消息；都没设时 `message=None`（无消息的激活）。
-    fn activate(&self) -> Activation<M> {
+    pub(crate) fn activate(&self) -> Activation<M> {
         if self.disabled || self.loading {
             return Activation {
                 accepted: false,
@@ -1040,43 +1057,43 @@ impl<M: Clone + 'static> ElementNode<M> for FocusScopeNode<M> {
 #[allow(dead_code)] // 运行时/焦点接线随后续任务消费；当前切片由单元测试覆盖。
 impl<M: Clone + 'static> FocusScopeNode<M> {
     /// 节点自身附着的语义属性（相对 id 原样保存）。
-    fn attrs(&self) -> &SemanticAttrs {
+    pub(crate) fn attrs(&self) -> &SemanticAttrs {
         &self.attrs
     }
 
     /// roving 配置（非 roving 组为 None）。
-    fn roving(&self) -> Option<RovingFocus> {
+    pub(crate) fn roving(&self) -> Option<RovingFocus> {
         self.roving
     }
 
     /// 是否模态焦点陷阱。
-    fn is_trap(&self) -> bool {
+    pub(crate) fn is_trap(&self) -> bool {
         self.trap
     }
 
     /// 被包装的内容元素（作用域内成员）。
-    fn content(&self) -> &Element<M> {
+    pub(crate) fn content(&self) -> &Element<M> {
         &self.content
     }
 
     /// 组语义角色。
-    fn role(&self) -> Option<Role> {
+    pub(crate) fn role(&self) -> Option<Role> {
         self.role
     }
 
     /// 组名称。
-    fn name(&self) -> Option<&str> {
+    pub(crate) fn name(&self) -> Option<&str> {
         self.name.as_deref()
     }
 
     /// 组描述。
-    fn description(&self) -> Option<&str> {
+    pub(crate) fn description(&self) -> Option<&str> {
         self.description.as_deref()
     }
 
     /// 到焦点模型的挂载描述：`focus::FocusScope::new(id).trap(self.trap)` 并按配置 `.roving(config)`；
     /// `parent`/`opener`/`initial`/`dismiss_on_escape` 由运行时按浮层与焦点顺序补齐。不修改 `focus` 语义。
-    fn to_model_scope(&self, id: ScopeId) -> crate::focus::FocusScope {
+    pub(crate) fn to_model_scope(&self, id: ScopeId) -> crate::focus::FocusScope {
         let mut scope = crate::focus::FocusScope::new(id).trap(self.trap);
         if let Some(roving) = self.roving {
             scope = scope.roving(roving);

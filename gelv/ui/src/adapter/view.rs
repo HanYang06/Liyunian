@@ -12,6 +12,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::channel::mpsc;
 use gpui::{
@@ -52,6 +53,8 @@ pub(crate) struct ViewRoot<S: 'static, M: Clone + 'static> {
     /// 运行时错误（渲染/重建失败）写回给宿主任务，由宿主结束窗口并返回 `Err`。
     outcome: Rc<RefCell<Option<Result<(), UiError>>>>,
     frames: Rc<Cell<u64>>,
+    /// 定时帧任务代次：每次渲染递增，使旧的过渡/计时器唤醒任务失效。
+    timer_generation: Rc<Cell<u64>>,
     _activation: Subscription,
 }
 
@@ -91,6 +94,7 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
             focus_handle,
             outcome,
             frames,
+            timer_generation: Rc::new(Cell::new(0)),
             _activation: activation,
         }
     }
@@ -174,11 +178,18 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
         cx: &mut Context<Self>,
     ) {
         let position = self.dp_position(window, event.position);
-        let changed = self.core.borrow_mut().handle_pointer(PointerEvent::Down {
-            position,
-            button: PointerButton::Primary,
-            hit: None,
-        });
+        let now = self.clock.now();
+        let mut core = self.core.borrow_mut();
+        let hit = core.pointer_hit_at(position);
+        let changed = core.handle_pointer(
+            PointerEvent::Down {
+                position,
+                button: PointerButton::Primary,
+                hit,
+            },
+            now,
+        );
+        drop(core);
         if changed {
             cx.notify();
         }
@@ -187,11 +198,18 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
     /// 指针释放（左键）：在目标内释放时由 `PointerModel` 产生 `Activate`（当前没有目标）。
     fn on_mouse_up(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let position = self.dp_position(window, event.position);
-        let changed = self.core.borrow_mut().handle_pointer(PointerEvent::Up {
-            position,
-            button: PointerButton::Primary,
-            hit: None,
-        });
+        let now = self.clock.now();
+        let mut core = self.core.borrow_mut();
+        let hit = core.pointer_hit_at(position);
+        let changed = core.handle_pointer(
+            PointerEvent::Up {
+                position,
+                button: PointerButton::Primary,
+                hit,
+            },
+            now,
+        );
+        drop(core);
         if changed {
             cx.notify();
         }
@@ -205,10 +223,11 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
         cx: &mut Context<Self>,
     ) {
         let position = self.dp_position(window, event.position);
-        let changed = self.core.borrow_mut().handle_pointer(PointerEvent::Move {
-            position,
-            hit: None,
-        });
+        let now = self.clock.now();
+        let mut core = self.core.borrow_mut();
+        let hit = core.pointer_hit_at(position);
+        let changed = core.handle_pointer(PointerEvent::Move { position, hit }, now);
+        drop(core);
         if changed {
             cx.notify();
         }
@@ -231,8 +250,13 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut root: gpui::Stateful<Div> = div().id("gelv-runtime-root").relative().size_full();
         self.frames.set(self.frames.get() + 1);
+        // 每次渲染递增定时任务代次：旧的过渡/截止时间唤醒任务随之失效。
+        let timer_generation = self.timer_generation.get().wrapping_add(1);
+        self.timer_generation.set(timer_generation);
         // 进入一帧：帧内消息投递不重复唤醒（本帧结束时按剩余队列决定是否预约下一帧）。
         self.core.borrow().begin_frame();
+        // 上一帧末记下的 on_resize 延迟消息在本帧开头入队，由这一步的批处理消费（每帧每个分隔条至多一条）。
+        self.core.borrow_mut().flush_outgoing();
         // 1) 每帧先推进消息（多批重建在这一次 render 里完成，布局/绘制仍只做一次）。
         let now = self.clock.now();
         let stepped = self.core.borrow_mut().step(now);
@@ -240,90 +264,71 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
             self.fail(error, cx);
             return root;
         }
-        // 2) 取当前根元素：Text 根单独走文本项路径；其余（Box 或布局原语节点）降成 Box 布局树。
-        let (text_root, texts): (
-            Option<crate::typography::Text>,
-            Vec<crate::typography::Text>,
-        ) = {
-            let core = self.core.borrow();
-            match core.current() {
-                Some(element) => {
-                    if let Some(text) = element.as_text() {
-                        (Some(text.clone()), Vec::new())
-                    } else {
-                        let mut out = Vec::new();
-                        collect_text_leaves(element, &mut out);
-                        (None, out)
-                    }
-                }
-                None => (None, Vec::new()),
-            }
-        };
-        // 文本叶需要字体目录与塑形快照：在借主题之前准备（避免可变借用与渲染上下文冲突）。
-        let catalog = if text_root.is_some() || !texts.is_empty() {
-            match self.ensure_catalog() {
-                Ok(catalog) => Some(catalog),
-                Err(error) => {
-                    self.fail(error, cx);
-                    return root;
-                }
-            }
-        } else {
-            None
-        };
-        let factory: Option<crate::layout::TextLeafFactory> =
-            if text_root.is_none() && !texts.is_empty() {
-                let catalog = catalog.as_ref().expect("字体目录刚刚准备");
-                match self.build_text_factory(window, &texts, catalog) {
-                    Ok(factory) => Some(factory),
-                    Err(error) => {
-                        self.fail(error, cx);
-                        return root;
-                    }
-                }
-            } else {
-                None
-            };
-        // 非 Text 根：布局原语经 `lower_element` 降成 Box 布局树（Adaptive 选中方案在 ChildLayout 内按
-        // 容器可用内联宽度决定；交互节点等未知类别由 lower_element 返回可读错误）。
-        let lowered: Option<Result<crate::box_model::Box, UiError>> = if text_root.is_none() {
+        let viewport_dp = self.render_context(window).viewport_dp();
+        // Text 根单独走文本项路径（不做交互 lowering）；其余根走「求值 → lowering → 布局 → 对账」循环。
+        let text_root: Option<crate::typography::Text> = {
             let core = self.core.borrow();
             core.current()
-                .map(|element| crate::layout::lower_element(element, factory.as_ref()))
-        } else {
-            None
+                .and_then(|element| element.as_text().cloned())
         };
-        let render = self.render_context(window);
-        let mut text_elements: Vec<AnyElement> = Vec::new();
+        let mut catalog: Option<Arc<FontCatalog>> = None;
         let mut failure: Option<UiError> = None;
-        match lowered {
-            Some(Ok(scene)) => {
-                let laid = render.layout(&scene);
-                root = root.child(paint::paint_scene(&laid, &render));
-                // Text 叶的 Box 内容由 TextMeasure 测量；绘制在这里按 lowering 顺序把 Text 映射回 laid 盒的
-                // content_box 并作为 TextScene 项画在 Box 场景之上（Box 的 clip 由 TextSceneItem.clip 继承有效裁剪）。
-                if let Some(catalog) = catalog.as_ref()
-                    && !texts.is_empty()
-                {
-                    let mut items = Vec::new();
-                    let mut next = 0usize;
-                    collect_text_items(&scene, &laid, &texts, &mut next, &mut items);
-                    if !items.is_empty() {
-                        let scene = TextScene { items };
-                        match render_text_scene(window, &render, &self.theme, catalog, &scene) {
-                            Ok((elements, _reports)) => text_elements = elements,
-                            Err(error) => failure = Some(error),
+        if text_root.is_none() {
+            for _pass in 0..crate::runtime::MAX_MOUNT_PASSES {
+                self.core.borrow_mut().evaluate_live(now);
+                let texts: Vec<crate::typography::Text> = self.core.borrow().live_texts().to_vec();
+                let pass_catalog = if texts.is_empty() {
+                    None
+                } else {
+                    match self.ensure_catalog() {
+                        Ok(catalog) => Some(catalog),
+                        Err(error) => {
+                            failure = Some(error);
+                            break;
                         }
+                    }
+                };
+                let factory: Option<crate::layout::TextLeafFactory> = match &pass_catalog {
+                    Some(catalog) => match self.build_text_factory(window, &texts, catalog) {
+                        Ok(factory) => Some(factory),
+                        Err(error) => {
+                            failure = Some(error);
+                            break;
+                        }
+                    },
+                    None => None,
+                };
+                let layout =
+                    self.core
+                        .borrow_mut()
+                        .layout_frame(viewport_dp, factory.as_ref(), now);
+                match layout {
+                    Ok(needs_reeval) => {
+                        catalog = pass_catalog;
+                        if !needs_reeval {
+                            break;
+                        }
+                    }
+                    Err(error) => {
+                        failure = Some(error);
+                        break;
                     }
                 }
             }
-            Some(Err(error)) => failure = Some(error),
-            None => {}
+        } else if let Err(error) = self.ensure_catalog() {
+            failure = Some(error);
+        } else {
+            catalog = self.catalog.clone();
         }
-        if failure.is_none()
-            && let Some(text) = text_root
-        {
-            // 文本根：作为一个文本项从窗口原点按可用宽度排版（Box 子项文本由布局节点降为 Text 叶）。
+        if let Some(error) = failure {
+            self.fail(error, cx);
+            return root;
+        }
+        let render = self.render_context(window);
+        let mut text_elements: Vec<AnyElement> = Vec::new();
+        let mut paint_failure: Option<UiError> = None;
+        if let Some(text) = text_root {
+            // 文本根：作为一个文本项从窗口原点按可用宽度排版。
             let item = TextSceneItem {
                 text,
                 origin: Point::new(0.0, 0.0),
@@ -331,24 +336,58 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
                 clip: None,
             };
             let scene = TextScene { items: vec![item] };
-            match catalog {
+            match catalog.as_ref() {
                 Some(catalog) => {
-                    match render_text_scene(window, &render, &self.theme, &catalog, &scene) {
+                    match render_text_scene(window, &render, &self.theme, catalog, &scene) {
                         Ok((elements, _reports)) => text_elements = elements,
-                        Err(error) => failure = Some(error),
+                        Err(error) => paint_failure = Some(error),
                     }
                 }
-                None => failure = Some(UiError::new("排版字体目录尚未准备好")),
+                None => paint_failure = Some(UiError::new("排版字体目录尚未准备好")),
+            }
+        } else {
+            let core = self.core.borrow();
+            let scene = core.frame();
+            if let Some(scene) = scene {
+                // 基础层：Box 背景/边框/圆角/裁剪/阴影；其上状态层叠画；再其上是文本；焦点环最后在窗口级层。
+                root = root.child(paint::paint_scene(&scene.laid, &render));
+                root = root.children(paint::paint_state_overlays(&scene.overlays, &render));
+                if !scene.text_items.is_empty() {
+                    match catalog.as_ref() {
+                        Some(catalog) => {
+                            let text_scene = TextScene {
+                                items: scene.text_items.clone(),
+                            };
+                            match render_text_scene(
+                                window,
+                                &render,
+                                &self.theme,
+                                catalog,
+                                &text_scene,
+                            ) {
+                                Ok((elements, _reports)) => text_elements = elements,
+                                Err(error) => paint_failure = Some(error),
+                            }
+                        }
+                        None => paint_failure = Some(UiError::new("排版字体目录尚未准备好")),
+                    }
+                }
+                root = root.children(paint::paint_focus_ring(scene.focus_ring.as_ref(), &render));
             }
         }
-        if let Some(error) = failure {
+        if let Some(error) = paint_failure {
             self.fail(error, cx);
             return root;
         }
         for element in text_elements {
             root = root.child(element);
         }
-        // 3) 本帧预算用尽仍有消息（每帧最多 256 条）或帧内自投递留下消息：预约下一帧继续，直到队列为空。
+        // 活动过渡的早截止时间驱动的定时帧（注入时钟口径）；空闲不预约。
+        let deadline = self.core.borrow().next_deadline(now);
+        if let Some(deadline) = deadline {
+            self.schedule_deadline(deadline, timer_generation, cx);
+        }
+        // 2) 本帧预算用尽仍有消息（每帧最多 256 条）或帧内自投递留下消息：预约下一帧继续，直到队列为空。
         let more = self.core.borrow().end_frame();
         if more {
             window.refresh();
@@ -363,42 +402,30 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
     }
 }
 
-/// 按 lowering 顺序把 `Text` 叶映射回 `LaidOutBox` 的 content_box，生成文本项（clip 取该盒的有效裁剪）。
-fn collect_text_items(
-    box_tree: &crate::box_model::Box,
-    laid: &crate::box_model::LaidOutBox,
-    texts: &[crate::typography::Text],
-    next: &mut usize,
-    out: &mut Vec<TextSceneItem>,
-) {
-    if box_tree.content.is_some()
-        && let Some(text) = texts.get(*next)
-    {
-        *next += 1;
-        let content = laid.geometry.content_box;
-        out.push(TextSceneItem {
-            text: text.clone(),
-            origin: content.origin,
-            max_width: Some(content.size.width),
-            clip: laid.geometry.effective_clip,
-        });
-    }
-    for (child_box, child_laid) in box_tree.children.iter().zip(laid.children.iter()) {
-        collect_text_items(child_box, child_laid, texts, next, out);
-    }
-}
-
-/// 收集元素树里所有 `Text` 叶（`children()` 递归；Adaptive 的全部方案都会遍历，未选方案多记几个快照无副作用）。
-fn collect_text_leaves<M: Clone + 'static>(
-    element: &crate::element::Element<M>,
-    out: &mut Vec<crate::typography::Text>,
-) {
-    if let Some(text) = element.as_text() {
-        out.push(text.clone());
-        return;
-    }
-    for child in element.node().children() {
-        collect_text_leaves(child, out);
+impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
+    /// 按状态层过渡的最早截止时间预约一次定时唤醒：在注入时钟到达截止时间而本帧尚未刷新时请求下一帧。
+    ///
+    /// 任务在每次渲染后由 `timer_generation` 换代失效；注入时钟未推进时不请求帧（只按剩余时间的小步长
+    /// 轮询，最多 8ms 一次），窗口关闭/根视图释放后自动退出。
+    fn schedule_deadline(&self, deadline: Duration, generation: u64, cx: &mut Context<Self>) {
+        let clock = Arc::clone(&self.clock);
+        let weak = Rc::downgrade(&self.timer_generation);
+        cx.spawn(async move |_view, cx: &mut gpui::AsyncApp| {
+            while let Some(cell) = weak.upgrade() {
+                if cell.get() != generation {
+                    break;
+                }
+                let current = clock.now();
+                if current >= deadline {
+                    cx.update(gpui::App::refresh_windows);
+                    break;
+                }
+                let remaining = deadline.saturating_sub(current);
+                let sleep = remaining.min(Duration::from_millis(8));
+                cx.background_executor().timer(sleep).await;
+            }
+        })
+        .detach();
     }
 }
 

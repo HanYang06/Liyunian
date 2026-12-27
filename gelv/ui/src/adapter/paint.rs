@@ -28,6 +28,9 @@ use gpui::{
     px,
 };
 
+use crate::runtime::{FocusRingPaint, StateOverlay};
+use crate::tokens;
+
 use super::text::ShapedText;
 
 /// 把已解析的 sRGB 颜色转成 GPUI 的颜色类型。
@@ -49,6 +52,75 @@ pub(crate) fn paint_scene(root: &LaidOutBox, render: &RenderContext<'_>) -> Div 
     let mut elements: Vec<AnyElement> = Vec::new();
     append_node(&mut elements, root, render, (0, 0));
     div().relative().size_full().children(elements)
+}
+
+/// 绘制状态层叠画：在基础 Box 场景之后、文本之前，按目标内容根的 border box（裁剪到有效裁剪）
+/// 与圆角叠画 `paint_state` 合成出的背景色。焦点环与文本前景不在这里处理。
+pub(crate) fn paint_state_overlays(
+    overlays: &[StateOverlay],
+    render: &RenderContext<'_>,
+) -> Vec<AnyElement> {
+    overlays
+        .iter()
+        .map(|overlay| {
+            let rect = render.physical_rect(overlay.rect);
+            let radius_px = render.radius_px(overlay.radius_dp, rect.width, rect.height);
+            let mut element = div()
+                .absolute()
+                .left(px(render.physical_to_logical(rect.x)))
+                .top(px(render.physical_to_logical(rect.y)))
+                .w(px(render.physical_to_logical(rect.width)))
+                .h(px(render.physical_to_logical(rect.height)))
+                .bg(to_hsla(overlay.color));
+            if radius_px > 0 {
+                element = element.rounded(px(render.physical_to_logical(radius_px)));
+            }
+            element.into_any_element()
+        })
+        .collect()
+}
+
+/// 绘制窗口级焦点环：在基础树与文本之后、所有裁剪之外，按控件 border box 外扩「间隔 + 环宽」
+/// 绘制两层圆角描边——外层为 `color.focus.ring` 的环，内侧间隔以 `color.focus.ringoffset` 填充，
+/// 环宽/间隔/圆角都随应用缩放吸附到物理像素。
+pub(crate) fn paint_focus_ring(
+    ring: Option<&FocusRingPaint>,
+    render: &RenderContext<'_>,
+) -> Vec<AnyElement> {
+    let Some(ring) = ring else {
+        return Vec::new();
+    };
+    let ring_px = render.border_px(ring.width_dp);
+    let gap_px = render.border_px(ring.gap_dp);
+    // 物理像素口径：环宽与间隔各自至少 1 物理像素，外扩矩形先吸附物理网格。
+    let outer_dp = ring.width_dp + ring.gap_dp;
+    let outer = render.physical_rect(Rect::new(
+        ring.rect.origin.x - outer_dp,
+        ring.rect.origin.y - outer_dp,
+        ring.rect.size.width + 2.0 * outer_dp,
+        ring.rect.size.height + 2.0 * outer_dp,
+    ));
+    let radius_px = render.radius_px(ring.radius_dp + outer_dp, outer.width, outer.height);
+    let ring_offset = to_hsla(render.color(tokens::FOCUS_RINGOFFSET));
+    let ring_color = to_hsla(ring.color);
+    let layer = |border_px: i32, color: Hsla| -> AnyElement {
+        let mut element = div()
+            .absolute()
+            .left(px(render.physical_to_logical(outer.x)))
+            .top(px(render.physical_to_logical(outer.y)))
+            .w(px(render.physical_to_logical(outer.width)))
+            .h(px(render.physical_to_logical(outer.height)))
+            .border(px(render.physical_to_logical(border_px)))
+            .border_color(color);
+        if radius_px > 0 {
+            element = element.rounded(px(render.physical_to_logical(radius_px)));
+        }
+        element.into_any_element()
+    };
+    vec![
+        layer(ring_px + gap_px, ring_offset),
+        layer(ring_px, ring_color),
+    ]
 }
 
 /// 递归追加一个节点：先画自己的背景/边框，再按 clip 与否追加子项。

@@ -514,7 +514,7 @@ fn capture_on_ui<S: Clone + Send + 'static, M: Clone + Send + 'static>(
                 .map_err(|error| UiError::new(format!("读取视图会话画面失败: {error:#}")))?;
             let system_scale = window.scale_factor();
             let viewport_logical = logical_size(window.viewport_size());
-            let (root_box, root_text) = {
+            let (root_box, root_text, laid_from_core) = {
                 let core_rc = core_slot
                     .borrow()
                     .as_ref()
@@ -525,9 +525,12 @@ fn capture_on_ui<S: Clone + Send + 'static, M: Clone + Send + 'static>(
                 (
                     current.and_then(|element| element.as_box().cloned()),
                     current.and_then(|element| element.as_text().cloned()),
+                    // 交互/布局原语根（Pressable/FocusScope/布局原语）的当前帧布局树由运行时持有；
+                    // 本文件的测试扩展只读回它，不再自行 lowering。
+                    borrowed.frame_laid_clone(),
                 )
             };
-            if root_box.is_none() && root_text.is_none() {
+            if root_box.is_none() && root_text.is_none() && laid_from_core.is_none() {
                 return Err(UiError::new("运行时没有当前挂载元素"));
             }
             let render = RenderContext::new(theme, ui_scale, system_scale, viewport_logical);
@@ -571,6 +574,9 @@ fn capture_on_ui<S: Clone + Send + 'static, M: Clone + Send + 'static>(
                     effective_clip: None,
                     overflow: Overflow::default(),
                 });
+            } else if let Some(laid) = laid_from_core {
+                // 交互/布局原语根：读回运行时最后一帧的布局树（根 /，子项按 laid 子项索引）。
+                collect_view_geometry(&mut nodes, &laid, "/");
             }
             let geometry = ViewGeometry {
                 profile: theme.profile().name().to_owned(),
