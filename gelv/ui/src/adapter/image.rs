@@ -29,8 +29,9 @@ use crate::UiError;
 use crate::contract::{PhysicalRect, RenderContext};
 use crate::geometry::{Point, Rect, Size};
 use crate::image::{
-    ImageBitmap, ImageMetadata, ImageMount, ImageNode, ImageRequestOptions, ImageRuntime,
-    ImageRuntimeConfig, ImageScene, ImageSource, ImageState, fit_image,
+    ImageBitmap, ImageIntrinsicKey, ImageMetadata, ImageMount, ImageNode, ImageRequestOptions,
+    ImageRuntime, ImageRuntimeConfig, ImageScene, ImageSource, ImageState, fit_image,
+    image_intrinsic_key,
 };
 use crate::tokens;
 
@@ -82,6 +83,8 @@ fn render_image_from_bitmap(bitmap: &ImageBitmap) -> Result<Arc<RenderImage>, Ui
 
 /// 一个已挂载的图像项：运行时句柄 + 当前节点属性 + 盒子几何与状态历史。
 struct StageItem<M: Clone + 'static> {
+    /// 稳定身份键（独立根为 `root`，图像脚本为 `scene:{index}`，布局叶为元素身份路径如 `/0/c`）。
+    key: String,
     mount: ImageMount<M>,
     node: ImageNode<M>,
     origin: Point,
@@ -113,18 +116,32 @@ pub(crate) struct ImageStageCapture {
     pub(crate) runtime_cache_bytes: usize,
 }
 
-/// 每窗口图像阶段（泛型消息 M）：一个 ImageRuntime、按索引对账的挂载项、纹理缓存与事件消息队列。
+/// 一次对账输入：稳定身份键 + 节点 + 几何；`box_size` 为 None 时按 `resolve_box`（含缓存元数据）解析，
+/// 布局叶由运行时布局直接给出最终 border box（与布局测量一致）。
+struct StageInput<M: Clone + 'static> {
+    key: String,
+    node: ImageNode<M>,
+    origin: Point,
+    clip: Option<Rect>,
+    box_size: Option<Size>,
+}
+
+/// 每窗口图像阶段（泛型消息 M）：一个 ImageRuntime、按身份键对账的挂载项、纹理缓存与事件消息队列。
 ///
-/// 视图重建（show/show_root）时已有索引对账来源/选项/回调，多余索引卸载并释放纹理；新索引挂载。
-/// 宿主或测试驱动在每帧 render 开头调用 poll（应用后台完成、刷新状态快照、把 ImageMount::take_event
-/// 映射出的 on_load/on_error 消息收集进队列），再 drain_messages 投递、再 paint。
-/// UiRoot 图像脚本使用 ImageStage<()>（无消息）；ViewHost 运行时根使用 ImageStage<M>。
+/// 视图重建（show/show_root/show_layout）时按身份键保留已有挂载并 sync 来源/选项/回调，消失的键
+/// unmount 并释放纹理，新键挂载。宿主或测试驱动在每帧 render 调用 poll（应用后台完成、刷新状态
+/// 快照、把 ImageMount::take_event 映射出的 on_load/on_error 消息收集进队列），再 drain_messages 投递、
+/// 再 paint。UiRoot 图像脚本使用 ImageStage<()>（无消息）；ViewHost 运行时根与布局叶共用 ImageStage<M>。
+///
+/// 已加载来源的固有逻辑尺寸记在 `intrinsics`（窗口生命期内保留，随 `clear` 保留）：运行时降低尚未
+/// 挂载的布局图像叶时从这里取缓存元数据，未命中再退回 `ImageSource::logical_size()`。
 pub(crate) struct ImageStage<M: Clone + 'static> {
     runtime: ImageRuntime,
     items: Vec<StageItem<M>>,
     textures: HashMap<TextureKey, Arc<RenderImage>>,
     uploads: u64,
     messages: Vec<M>,
+    intrinsics: HashMap<ImageIntrinsicKey, Size>,
 }
 
 impl<M: Clone + 'static> ImageStage<M> {
@@ -146,6 +163,7 @@ impl<M: Clone + 'static> ImageStage<M> {
             textures: HashMap::new(),
             uploads: 0,
             messages: Vec::new(),
+            intrinsics: HashMap::new(),
         })
     }
 
@@ -161,6 +179,7 @@ impl<M: Clone + 'static> ImageStage<M> {
             textures: HashMap::new(),
             uploads: 0,
             messages: Vec::new(),
+            intrinsics: HashMap::new(),
         })
     }
 
@@ -169,7 +188,8 @@ impl<M: Clone + 'static> ImageStage<M> {
         self.runtime.set_wake(wake);
     }
 
-    /// 运行时根节点：单个 Image 节点（身份路径 "/"）挂在给定原点/祖先裁剪处，按索引 0 对账。
+    /// 运行时根节点：单个 Image 节点（身份键 `root`）挂在给定原点/祖先裁剪处；盒子由
+    /// `ImageNode::resolve_box` 按显式 dp/固有逻辑尺寸解析（`ImageView` 的 SizeRule 已由调用方换算为 dp）。
     pub(crate) fn show_root(
         &mut self,
         node: ImageNode<M>,
@@ -177,49 +197,91 @@ impl<M: Clone + 'static> ImageStage<M> {
         clip: Option<Rect>,
         density: f32,
     ) -> Result<(), UiError> {
-        self.reconcile(vec![(node, origin, clip)], density)
+        self.reconcile(
+            vec![StageInput {
+                key: "root".to_owned(),
+                node,
+                origin,
+                clip,
+                box_size: None,
+            }],
+            density,
+        )
     }
 
-    /// 先解析全部项的盒子（任何一项失败则不改动已挂载状态），再按索引对账挂载、
-    /// 来源切换、卸载与纹理清理。density 由当前有效 UiScale 给出（100% = 1.0、200% = 2.0）。
-    fn reconcile(
+    /// 布局内图像叶：每项由运行时布局给出身份键与最终 border box（dp）与有效裁剪；盒子不再由
+    /// `resolve_box` 推导（与布局测量同一结果），像素与加载状态不改变盒子。
+    pub(crate) fn show_layout(
         &mut self,
-        items: Vec<(ImageNode<M>, Point, Option<Rect>)>,
+        items: &[crate::runtime::FrameImageItem<M>],
         density: f32,
     ) -> Result<(), UiError> {
+        let inputs = items
+            .iter()
+            .map(|item| StageInput {
+                key: item.key.clone(),
+                node: item.node.clone(),
+                origin: item.border_box.origin,
+                clip: item.clip,
+                box_size: Some(item.border_box.size),
+            })
+            .collect();
+        self.reconcile(inputs, density)
+    }
+
+    /// 先解析全部项的盒子（任何一项失败则不改动已挂载状态），再按身份键对账挂载、
+    /// 来源切换、卸载与纹理清理。density 由当前有效 UiScale 给出（100% = 1.0、200% = 2.0）。
+    fn reconcile(&mut self, items: Vec<StageInput<M>>, density: f32) -> Result<(), UiError> {
         let options = ImageRequestOptions::new().with_density(density)?;
-        let mut staged: Vec<(ImageNode<M>, Point, Option<Rect>, Size)> =
-            Vec::with_capacity(items.len());
-        for (node, origin, clip) in items {
-            let cached = node
-                .source
-                .as_ref()
-                .and_then(|source| self.runtime.cached_metadata(source, options));
-            let box_size = node.resolve_box(cached)?;
-            staged.push((node, origin, clip, box_size));
+        let mut staged: Vec<StageInput<M>> = Vec::with_capacity(items.len());
+        for mut input in items {
+            if input.box_size.is_none() {
+                let cached = input
+                    .node
+                    .source
+                    .as_ref()
+                    .and_then(|source| self.runtime.cached_metadata(source, options));
+                input.box_size = Some(input.node.resolve_box(cached)?);
+            }
+            staged.push(input);
         }
         {
             let runtime = &mut self.runtime;
-            let items = &mut self.items;
-            while items.len() > staged.len() {
-                if let Some(item) = items.pop() {
-                    item.mount.unmount(runtime);
-                }
-            }
-            for (index, (node, origin, clip, box_size)) in staged.into_iter().enumerate() {
-                if let Some(existing) = items.get_mut(index) {
-                    existing.mount.sync(runtime, &node, options);
-                    existing.node = node;
-                    existing.origin = origin;
-                    existing.clip = clip;
-                    existing.box_size = box_size;
-                    if existing.mount.state() == ImageState::Loading {
-                        existing.ever_loading = true;
+            let existing: Vec<Option<StageItem<M>>> = std::mem::take(&mut self.items)
+                .into_iter()
+                .map(Some)
+                .collect();
+            let mut recycled = existing;
+            let mut next: Vec<StageItem<M>> = Vec::with_capacity(staged.len());
+            for input in staged {
+                let StageInput {
+                    key,
+                    node,
+                    origin,
+                    clip,
+                    box_size,
+                } = input;
+                let box_size = box_size.expect("盒子已在上面解析");
+                let position = recycled
+                    .iter()
+                    .position(|slot| slot.as_ref().is_some_and(|item| item.key == key));
+                if let Some(position) = position {
+                    if let Some(mut item) = recycled[position].take() {
+                        item.mount.sync(runtime, &node, options);
+                        item.node = node;
+                        item.origin = origin;
+                        item.clip = clip;
+                        item.box_size = box_size;
+                        if item.mount.state() == ImageState::Loading {
+                            item.ever_loading = true;
+                        }
+                        next.push(item);
                     }
                 } else {
                     let mount = ImageMount::mount(runtime, &node, options);
                     let ever_loading = mount.state() == ImageState::Loading;
-                    items.push(StageItem {
+                    next.push(StageItem {
+                        key,
                         mount,
                         node,
                         origin,
@@ -229,12 +291,39 @@ impl<M: Clone + 'static> ImageStage<M> {
                     });
                 }
             }
+            for leftover in recycled.into_iter().flatten() {
+                leftover.mount.unmount(runtime);
+            }
+            self.items = next;
         }
+        self.record_intrinsics();
         self.prune_textures();
         Ok(())
     }
 
+    /// 把当前项已加载来源的固有逻辑尺寸记进 `intrinsics`（窗口生命期内保留，供布局 lowering 取缓存元数据）。
+    fn record_intrinsics(&mut self) {
+        for item in &self.items {
+            let Some(handle) = item.mount.handle() else {
+                continue;
+            };
+            let Some(metadata) = self.runtime.metadata(handle) else {
+                continue;
+            };
+            if let Some(source) = item.mount.source() {
+                self.intrinsics
+                    .insert(image_intrinsic_key(source), metadata.logical_size());
+            }
+        }
+    }
+
+    /// 已记录的来源固有逻辑尺寸（来源 → 逻辑 dp 尺寸）；供运行时布局 lowering 查缓存元数据。
+    pub(crate) fn intrinsics(&self) -> &HashMap<ImageIntrinsicKey, Size> {
+        &self.intrinsics
+    }
+
     /// 清空全部图像项：卸载句柄（取消请求、释放缓存固定）、丢弃未取走的消息并释放纹理缓存。
+    /// 已加载来源的固有尺寸记录（`intrinsics`）保留到窗口结束，等同运行时已解码缓存的保留规则。
     pub(crate) fn clear(&mut self) {
         while let Some(item) = self.items.pop() {
             item.mount.unmount(&mut self.runtime);
@@ -260,6 +349,7 @@ impl<M: Clone + 'static> ImageStage<M> {
                 }
             }
         }
+        self.record_intrinsics();
         self.prune_textures();
     }
 
@@ -522,16 +612,22 @@ fn placeholder(
 }
 
 impl ImageStage<()> {
-    /// UiRoot 图像脚本入口：把 ImageScene（无消息场景）转给泛型对账逻辑。
+    /// UiRoot 图像脚本入口：把 ImageScene（无消息场景）转给泛型对账逻辑；按声明索引键（`scene:{i}`）
+    /// 对账，保持脚本按索引切换来源/卸载的语义。
     pub(crate) fn show(&mut self, scene: ImageScene, density: f32) -> Result<(), UiError> {
-        self.reconcile(
-            scene
-                .items
-                .into_iter()
-                .map(|item| (item.node, item.origin, item.clip))
-                .collect(),
-            density,
-        )
+        let inputs = scene
+            .items
+            .into_iter()
+            .enumerate()
+            .map(|(index, item)| StageInput {
+                key: format!("scene:{index}"),
+                node: item.node,
+                origin: item.origin,
+                clip: item.clip,
+                box_size: None,
+            })
+            .collect();
+        self.reconcile(inputs, density)
     }
 }
 

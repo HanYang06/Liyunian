@@ -900,6 +900,103 @@ fn scroll_area_builder_exposes_only_contract_controls() {
     );
 }
 
+/// ImageView 低层公开图像原语只暴露 contract §5.1 Image 的一对一构造器/可调项：方法名与参数/返回类型
+/// 必须是闭集语义类型（ImageSource、AccessibleName、ImageFit、Token<Length> 经 strip、SizeRule、消息 M、
+/// `impl Into<AccessibleName>`），不接受裸颜色/裸尺寸/裸字符串宽度/GPUI 类型；新方法必须同步更新本守卫。
+#[test]
+fn image_view_builder_exposes_only_contract_controls() {
+    let code = strip_non_code(&read_public_file("image.rs"));
+    let start = code
+        .find("impl<M: Clone + 'static> ImageView<M> {")
+        .expect("image.rs 应有 ImageView 的 impl 块");
+    let rest = &code[start..];
+    let bytes = rest.as_bytes();
+    let mut depth = 0i32;
+    let mut end = rest.len();
+    for (index, byte) in bytes.iter().enumerate() {
+        match byte {
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = index + 1;
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let block = &rest[..end];
+    let expected: BTreeSet<&str> = [
+        "new",
+        "decorative",
+        "fit",
+        "radius",
+        "width",
+        "height",
+        "on_load",
+        "on_error",
+    ]
+    .into_iter()
+    .collect();
+    let allowed_types: BTreeSet<&str> = [
+        "self",
+        "mut",
+        "ImageView",
+        "M",
+        "ImageSource",
+        "AccessibleName",
+        "impl",
+        "Into",
+        "ImageFit",
+        "SizeRule",
+    ]
+    .into_iter()
+    .collect();
+    let keywords: BTreeSet<&str> = ["pub", "const", "fn", "Self", "async", "move"]
+        .into_iter()
+        .collect();
+    let mut public_names = BTreeSet::new();
+    let mut violations = Vec::new();
+    for (is_public, name, signature) in fn_signatures(block) {
+        if !is_public {
+            continue;
+        }
+        public_names.insert(name.clone());
+        if !expected.contains(name.as_str()) {
+            violations.push(format!(
+                "ImageView::{name} 不是契约 §5.1 Image 的一对一入口"
+            ));
+        }
+        let stripped = strip_token_generics(&signature_type_text(&signature));
+        for identifier in identifiers(&stripped) {
+            if identifier == name || keywords.contains(identifier.as_str()) {
+                continue;
+            }
+            if !allowed_types.contains(identifier.as_str()) {
+                violations.push(format!(
+                    "ImageView::{name} 的参数/返回类型出现了非白名单标识符 [{identifier}]"
+                ));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "ImageView 只应暴露闭集语义控件（不接受裸颜色/裸尺寸/裸字符串宽度/GPUI 类型）:\n{}",
+        violations.join("\n")
+    );
+    let expected_names: BTreeSet<String> = expected.iter().map(|name| (*name).to_owned()).collect();
+    assert_eq!(
+        public_names, expected_names,
+        "ImageView 的公开方法集合必须恰好是 new/decorative/fit/radius/width/height/on_load/on_error"
+    );
+    // 公开低层原语必须可转成 Element<M>（M5 Image 组件包装依赖 From/Into）。
+    assert!(
+        code.contains("impl<M: Clone + 'static> From<ImageView<M>> for Element<M>"),
+        "ImageView 必须提供 From<ImageView<M>> for Element<M>"
+    );
+}
+
 /// `ScrollNode` 与运行协议（`scroll_wiring`）保持 crate 私有：公开面只有 `ScrollArea`；滚动条绘制与
 /// GPUI 事件接入由后续运行时任务消费 crate 内协议。
 #[test]

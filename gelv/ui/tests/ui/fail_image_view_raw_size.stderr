@@ -1,0 +1,33 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail_image_view_raw_size.rs:6:55
+  |
+6 |     let _ = ImageView::<()>::decorative(source).width(120.0).radius(4.0);
+  |                                                 ----- ^^^^^ expected `SizeRule`, found floating-point number
+  |                                                 |
+  |                                                 arguments to this method are incorrect
+  |
+note: method defined here
+ --> src/image.rs
+  |
+  | impl<M: Clone + 'static> ImageView<M> {
+...
+  |     pub fn width(mut self, rule: SizeRule) -> Self {
+  |            ^^^^^
+
+error[E0308]: mismatched types
+ --> tests/ui/fail_image_view_raw_size.rs:6:69
+  |
+6 |     let _ = ImageView::<()>::decorative(source).width(120.0).radius(4.0);
+  |                                                              ------ ^^^ expected `Token<Length>`, found floating-point number
+  |                                                              |
+  |                                                              arguments to this method are incorrect
+  |
+  = note: expected struct `gelv_token::token::Token<gelv_token::value::Length>`
+               found type `{float}`
+note: method defined here
+ --> src/image.rs
+  |
+  | impl<M: Clone + 'static> ImageView<M> {
+...
+  |     pub fn radius(mut self, radius: Token<Length>) -> Self {
+  |            ^^^^^^

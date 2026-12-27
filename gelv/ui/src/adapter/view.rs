@@ -349,11 +349,11 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
         if image_root.is_some() {
             self.core.borrow_mut().clear_frame();
         }
-        if let Err(error) = self.sync_image_root(image_root.as_ref()) {
+        let viewport_dp = self.render_context(window).viewport_dp();
+        if let Err(error) = self.sync_image_root(image_root.as_ref(), viewport_dp) {
             self.fail(error, cx);
             return root;
         }
-        let viewport_dp = self.render_context(window).viewport_dp();
         // Text 根单独走文本项路径（不做交互 lowering）；其余（布局/交互根）走「求值 → lowering → 布局 → 对账」循环；
         // Image 根走独立的图像阶段（见 1.5）。
         let text_root: Option<crate::typography::Text> = {
@@ -415,6 +415,20 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
         if let Some(error) = failure {
             self.fail(error, cx);
             return root;
+        }
+        // 1.6) 布局内图像叶（Box/布局根）：按运行时本帧收集的图像项（身份路径 + 节点快照 + 布局给出的
+        // border box/有效裁剪）与图像阶段对账并轮询；Text 根清空布局图像叶；Image 根由 1.5 的
+        // show_root 对账（键集合不含 root 时卸载根项，见 `sync_layout_images`/`show_layout`）。
+        if image_root.is_none() {
+            let layout_images = if text_root.is_none() {
+                self.core.borrow().image_items().to_vec()
+            } else {
+                Vec::new()
+            };
+            if let Err(error) = self.sync_layout_images(&layout_images) {
+                self.fail(error, cx);
+                return root;
+            }
         }
         // 浮层声明/内容需要字体目录（即使基础树没有文本叶）：有浮层声明时同样准备 catalog。
         let has_overlay_decls = {
@@ -505,6 +519,14 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
                     &scene.scroll_bars,
                     style,
                 );
+            }
+            // 布局内图像叶：在基础场景/文本之后按 lowering 顺序绘制（纹理/占位/fit/圆角；祖先有效裁剪
+            // 继承自 laid 几何）；图像不参与命中/焦点，焦点环已在上面绘制。
+            if let Some(stage) = self.image_stage.as_mut() {
+                match stage.paint(&render) {
+                    Ok(elements) => image_elements = elements,
+                    Err(error) => paint_failure = Some(error),
+                }
             }
         }
         if let Some(error) = paint_failure {
@@ -625,13 +647,36 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
     fn sync_image_root(
         &mut self,
         image: Option<&crate::image::ImageNode<M>>,
+        viewport_dp: crate::geometry::Size,
     ) -> Result<(), UiError> {
         let Some(node) = image else {
-            if let Some(stage) = self.image_stage.as_mut() {
-                stage.clear();
-            }
+            // 根不是 Image 时不在这里清空阶段：布局内图像叶由 1.6 的 `sync_layout_images` 对账，
+            // 根图像项（键 `root`）在非 Image 根的下一帧对账里因键集合不含它而被 unmount。
             return Ok(());
         };
+        self.ensure_image_stage()?;
+        // 根图像的 `ImageView::width/height(SizeRule)` 按主题与视口换算为显式 dp（`Fixed`→长度 token
+        // dp、`Fill`→视口对应 dp、`Hug`→固有尺寸/纵横比），再交由 `show_root` 的 resolve_box。
+        let node = crate::image::image_root_node(node, &self.theme, viewport_dp);
+        let density = self.ui_scale.effective();
+        let (messages, intrinsics) = {
+            let stage = self.image_stage.as_mut().expect("图像阶段刚刚创建");
+            stage.show_root(node, Point::new(0.0, 0.0), None, density)?;
+            stage.poll();
+            (stage.drain_messages(), stage.intrinsics().clone())
+        };
+        self.core.borrow_mut().set_image_intrinsics(intrinsics);
+        // 帧内 send 不唤醒（去重）；本帧结束若队列仍有消息，render 末尾统一经唤醒泵预约下一帧，
+        // step 才能处理 on_load/on_error 并触发 update/view 重建。
+        let sender = self.core.borrow().sender();
+        for message in messages {
+            sender.send(message);
+        }
+        Ok(())
+    }
+
+    /// 惰性创建每窗口图像阶段并安装解码完成唤醒（根图像与布局内图像叶共用同一运行时/纹理缓存）。
+    fn ensure_image_stage(&mut self) -> Result<(), UiError> {
         if self.image_stage.is_none() {
             let stage = ImageStage::<M>::new(crate::image::ImageRuntimeConfig::new())?;
             if let Some(wake) = self.core.borrow().sender().frame_wake() {
@@ -639,15 +684,29 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
             }
             self.image_stage = Some(stage);
         }
+        Ok(())
+    }
+
+    /// 布局内图像叶对账/轮询（与根图像共用一个 `ImageStage`）：按身份路径 sync/挂载/unmount；盒子与
+    /// 有效裁剪直接取运行时布局结果（与布局测量一致，加载状态与像素不改变盒子）；poll 把
+    /// on_load/on_error 消息经 `MessageSender` 入队，帧末由唤醒泵预约下一帧。`items` 为空时卸载全部
+    /// 布局图像叶（Text 根、无图像的布局根，以及从 Image 根切换过来时的根项）。
+    fn sync_layout_images(
+        &mut self,
+        items: &[crate::runtime::FrameImageItem<M>],
+    ) -> Result<(), UiError> {
+        if items.is_empty() && self.image_stage.is_none() {
+            return Ok(());
+        }
+        self.ensure_image_stage()?;
         let density = self.ui_scale.effective();
-        let messages = {
+        let (messages, intrinsics) = {
             let stage = self.image_stage.as_mut().expect("图像阶段刚刚创建");
-            stage.show_root(node.clone(), Point::new(0.0, 0.0), None, density)?;
+            stage.show_layout(items, density)?;
             stage.poll();
-            stage.drain_messages()
+            (stage.drain_messages(), stage.intrinsics().clone())
         };
-        // 帧内 send 不唤醒（去重）；本帧结束若队列仍有消息，render 末尾统一经唤醒泵预约下一帧，
-        // step 才能处理 on_load/on_error 并触发 update/view 重建。
+        self.core.borrow_mut().set_image_intrinsics(intrinsics);
         let sender = self.core.borrow().sender();
         for message in messages {
             sender.send(message);

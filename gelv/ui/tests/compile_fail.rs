@@ -52,4 +52,6 @@ fn api_sealing_compile_failures_hold() {
     cases.pass("tests/ui/pass_text_input_public_api.rs");
     cases.compile_fail("tests/ui/fail_icon_glyph_raw_style.rs");
     cases.pass("tests/ui/pass_icon_glyph_public_api.rs");
+    cases.compile_fail("tests/ui/fail_image_view_raw_size.rs");
+    cases.pass("tests/ui/pass_image_view_public_api.rs");
 }
