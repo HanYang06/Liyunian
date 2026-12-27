@@ -25,7 +25,8 @@ use crate::UiError;
 use crate::adapter::test_support as raw;
 use crate::adapter::text::{RenderedTextItem, ShapeTrace};
 use crate::adapter::text::{ShapedLineInfo, ShapedRunInfo, ShapedTextInfo};
-use crate::box_model::{Box as GelvBox, Constraints, LaidOutBox, MeasureResult};
+use crate::adapter::view_session as raw_session;
+use crate::box_model::{Box as GelvBox, Constraints, LaidOutBox, MeasureResult, Overflow};
 use crate::contract::{
     RenderContext, ShapeRequest, TextLineSpec, TextNode, TextRunSpec, TextScene, TextSceneItem,
 };
@@ -34,6 +35,7 @@ use crate::geometry::{Point, Rect, Size};
 use crate::metrics::UiScale;
 use crate::motion::ReducedMotion;
 use crate::runtime::MessageSender;
+use crate::semantics::Snapshot;
 use crate::theme::Theme;
 use crate::time::ManualClock;
 use crate::typography::{Text, TextLayout, TextRunPlan};
@@ -115,7 +117,7 @@ impl CapturedImage {
     }
 
     /// 从内部图像库类型构造。
-    fn from_image(image: image::RgbaImage) -> Self {
+    pub(crate) fn from_image(image: image::RgbaImage) -> Self {
         let (width, height) = image.dimensions();
         Self {
             width,
@@ -1074,6 +1076,40 @@ pub enum InputStep {
         /// 纵向滚动量（dp）。
         dy: f64,
     },
+    /// 移动指针到给定 dp 坐标（真实 MouseMove；悬停由运行时指针模型处理）。
+    MoveTo {
+        /// 横坐标（dp）。
+        x: f64,
+        /// 纵坐标（dp）。
+        y: f64,
+    },
+    /// 悬停到给定 dp 坐标（与 [`ViewSession`] 中移动指针同一真实 MouseMove 路径；可读别名）。
+    Hover {
+        /// 横坐标（dp）。
+        x: f64,
+        /// 纵坐标（dp）。
+        y: f64,
+    },
+    /// 在给定 dp 坐标按下左键（真实 MouseDown；不抬起）。
+    PointerDown {
+        /// 横坐标（dp）。
+        x: f64,
+        /// 纵坐标（dp）。
+        y: f64,
+    },
+    /// 在给定 dp 坐标释放左键（真实 MouseUp）。
+    PointerUp {
+        /// 横坐标（dp）。
+        x: f64,
+        /// 纵坐标（dp）。
+        y: f64,
+    },
+    /// IME 组字更新（preedit 文本）；运行时尚无文本输入消费者，派发为显式 no-op（handled=false）。
+    ImeSetComposition(String),
+    /// IME 提交文本；运行时尚无文本输入消费者，派发为显式 no-op（handled=false）。
+    ImeCommit(String),
+    /// IME 取消组字；运行时尚无文本输入消费者，派发为显式 no-op（handled=false）。
+    ImeCancel,
 }
 
 /// 统一输入事件脚本：一串按键、点击与滚轮步骤，交给 [`run_input_script`] 派发。
@@ -1107,6 +1143,55 @@ impl InputScript {
     #[must_use]
     pub fn scroll(mut self, x: f64, y: f64, dy: f64) -> Self {
         self.steps.push(InputStep::Scroll { x, y, dy });
+        self
+    }
+
+    /// 追加一个指针移动步骤（dp 坐标）。
+    #[must_use]
+    pub fn move_to(mut self, x: f64, y: f64) -> Self {
+        self.steps.push(InputStep::MoveTo { x, y });
+        self
+    }
+
+    /// 追加一个悬停步骤（真实 MouseMove；与 [`move_to`](Self::move_to) 同路径）。
+    #[must_use]
+    pub fn hover(mut self, x: f64, y: f64) -> Self {
+        self.steps.push(InputStep::Hover { x, y });
+        self
+    }
+
+    /// 追加一个左键按下步骤（不抬起）。
+    #[must_use]
+    pub fn pointer_down(mut self, x: f64, y: f64) -> Self {
+        self.steps.push(InputStep::PointerDown { x, y });
+        self
+    }
+
+    /// 追加一个左键释放步骤。
+    #[must_use]
+    pub fn pointer_up(mut self, x: f64, y: f64) -> Self {
+        self.steps.push(InputStep::PointerUp { x, y });
+        self
+    }
+
+    /// 追加一个 IME 组字更新步骤（纯输入表示；当前运行时为 no-op）。
+    #[must_use]
+    pub fn ime_set_composition(mut self, text: impl Into<String>) -> Self {
+        self.steps.push(InputStep::ImeSetComposition(text.into()));
+        self
+    }
+
+    /// 追加一个 IME 提交步骤（纯输入表示；当前运行时为 no-op）。
+    #[must_use]
+    pub fn ime_commit(mut self, text: impl Into<String>) -> Self {
+        self.steps.push(InputStep::ImeCommit(text.into()));
+        self
+    }
+
+    /// 追加一个 IME 取消组字步骤（纯输入表示；当前运行时为 no-op）。
+    #[must_use]
+    pub fn ime_cancel(mut self) -> Self {
+        self.steps.push(InputStep::ImeCancel);
         self
     }
 
@@ -1368,4 +1453,397 @@ pub fn run_view_script<S: 'static, M: Clone + Send + 'static>(
         captures,
         steps,
     })
+}
+// ===== ViewSession / ViewGeometry / ViewCapture（真实窗口 + 运行时最小闭环） =====
+
+/// 视图元素几何节点的类别（当前最小运行时支持 Box 与 Text 根；后续节点随运行时接入扩展）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ViewNodeKind {
+    /// Box 节点（Box 根及其子 Box 树）。
+    Box,
+    /// 文本根节点（按排版尺寸与首行基线报告）。
+    Text,
+}
+
+/// 一个视图元素的几何（逻辑 dp）：路径身份、border/padding/content box、基线、裁剪与溢出。
+///
+/// 路径约定：根为 "/"，第 i 个子 Box 为 "/i"（嵌套为 "/0/2"）；列表项稳定 key 的段在虚拟列表
+/// 节点接入后扩展。Text 根的 border/padding/content box 取 TextLayout.size，baseline 为首行基线
+///（没有首行时回退到排版框底边）；其 clip_rect/effective_clip 目前为 None。
+#[derive(Clone, Debug, PartialEq)]
+pub struct ViewNodeGeometry {
+    /// 元素身份路径（根为 /，子项按声明顺序追加 /index）。
+    pub path: String,
+    /// 节点类别。
+    pub kind: ViewNodeKind,
+    /// border box（逻辑 dp）。
+    pub border_box: Rect,
+    /// padding box（逻辑 dp）。
+    pub padding_box: Rect,
+    /// content box（逻辑 dp）。
+    pub content_box: Rect,
+    /// 基线绝对 y（dp；没有内容基线时为 border box 底边）。
+    pub baseline: f64,
+    /// 基线是否来自内容。
+    pub has_baseline: bool,
+    /// 本盒开启 clip 时的裁剪矩形（padding box）；未开启为 None。
+    pub clip_rect: Option<Rect>,
+    /// 本盒及其子树受到的有效裁剪（祖先裁剪与本盒 clip 的交集）。
+    pub effective_clip: Option<Rect>,
+    /// 测量阶段的溢出与诊断（Text 根当前为零）。
+    pub overflow: Overflow,
+}
+
+impl ViewNodeGeometry {
+    /// 导出为稳定 JSON 值（几何失败产物用）。
+    #[must_use]
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "path": self.path,
+            "kind": match self.kind {
+                ViewNodeKind::Box => "box",
+                ViewNodeKind::Text => "text",
+            },
+            "border_box": view_rect_json(self.border_box),
+            "padding_box": view_rect_json(self.padding_box),
+            "content_box": view_rect_json(self.content_box),
+            "baseline": self.baseline,
+            "has_baseline": self.has_baseline,
+            "clip_rect": self.clip_rect.map_or(serde_json::Value::Null, view_rect_json),
+            "effective_clip": self.effective_clip.map_or(serde_json::Value::Null, view_rect_json),
+            "overflow": {
+                "width": self.overflow.width,
+                "height": self.overflow.height,
+                "unbounded_fill": self.overflow.unbounded_fill,
+            },
+        })
+    }
+}
+
+/// 浮层区域几何（预留）：当前最小运行时没有浮层节点，ViewGeometry::overlays 为空。
+#[derive(Clone, Debug, PartialEq)]
+pub struct ViewOverlayGeometry {
+    /// 浮层宿主/节点的身份路径。
+    pub path: String,
+    /// 浮层在窗口中的矩形（逻辑 dp）。
+    pub rect: Rect,
+}
+
+/// 视图元素树几何报告：按元素身份路径报告 Box/Text 几何；与既有 Box 场景的 GeometryReport
+/// 完全独立，不改变其字段或 16 张基线。
+#[derive(Clone, Debug, PartialEq)]
+pub struct ViewGeometry {
+    pub(crate) profile: String,
+    pub(crate) ui_scale: f32,
+    pub(crate) system_scale: f32,
+    pub(crate) viewport_logical: Size,
+    pub(crate) image_size: (u32, u32),
+    pub(crate) nodes: Vec<ViewNodeGeometry>,
+    pub(crate) overlays: Vec<ViewOverlayGeometry>,
+}
+
+impl ViewGeometry {
+    /// 主题 profile 名（如 light）。
+    #[must_use]
+    pub fn profile(&self) -> &str {
+        &self.profile
+    }
+
+    /// 有效 UiScale。
+    #[must_use]
+    pub fn ui_scale(&self) -> f32 {
+        self.ui_scale
+    }
+
+    /// 系统 DPI 缩放（窗口 scale_factor）。
+    #[must_use]
+    pub fn system_scale(&self) -> f32 {
+        self.system_scale
+    }
+
+    /// 窗口逻辑视口（逻辑像素）。
+    #[must_use]
+    pub fn viewport_logical(&self) -> Size {
+        self.viewport_logical
+    }
+
+    /// 截图图像尺寸（物理像素）。
+    #[must_use]
+    pub fn image_size(&self) -> (u32, u32) {
+        self.image_size
+    }
+
+    /// 全部节点，按先序（根 → 子项声明顺序）排列。
+    #[must_use]
+    pub fn nodes(&self) -> &[ViewNodeGeometry] {
+        &self.nodes
+    }
+
+    /// 按身份路径查找节点。
+    #[must_use]
+    pub fn node(&self, path: &str) -> Option<&ViewNodeGeometry> {
+        self.nodes.iter().find(|node| node.path == path)
+    }
+
+    /// 浮层区域（当前为空，浮层节点接入后填入）。
+    #[must_use]
+    pub fn overlays(&self) -> &[ViewOverlayGeometry] {
+        &self.overlays
+    }
+
+    /// 导出为稳定 JSON 值（几何失败产物用）。
+    #[must_use]
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "profile": self.profile,
+            "ui_scale": self.ui_scale,
+            "system_scale": self.system_scale,
+            "viewport_logical": {
+                "width": self.viewport_logical.width,
+                "height": self.viewport_logical.height,
+            },
+            "image_size": [self.image_size.0, self.image_size.1],
+            "nodes": self.nodes.iter().map(ViewNodeGeometry::to_json).collect::<Vec<_>>(),
+            "overlays": self.overlays.iter().map(|overlay| {
+                serde_json::json!({
+                    "path": overlay.path,
+                    "rect": view_rect_json(overlay.rect),
+                })
+            }).collect::<Vec<_>>(),
+        })
+    }
+
+    /// 导出为稳定 JSON 文本（失败产物 geometry.json 用）。
+    #[must_use]
+    pub fn to_json_string(&self) -> String {
+        serde_json::to_string_pretty(&self.to_json()).unwrap_or_else(|_| "{}".to_owned())
+    }
+}
+
+/// 几何矩形的 JSON 表示（x/y/width/height，dp）。
+fn view_rect_json(rect: Rect) -> serde_json::Value {
+    serde_json::json!({
+        "x": rect.origin.x,
+        "y": rect.origin.y,
+        "width": rect.size.width,
+        "height": rect.size.height,
+    })
+}
+
+/// 一次视图捕获：当前帧图像、元素几何与语义快照（语义层接入前为 None）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct ViewCapture {
+    /// 当前帧的真实窗口截图。
+    pub image: CapturedImage,
+    /// 按元素身份路径报告的几何。
+    pub geometry: ViewGeometry,
+    /// 语义树快照；语义构造层接入前为 None。
+    pub semantics: Option<Snapshot>,
+}
+
+impl ViewCapture {
+    /// 与期望图像比较，并把失败诊断写成文件（父目录自动创建）。
+    ///
+    /// 写入：actual.png（实际图）、diff.png（差异图）、geometry.json（元素几何）、
+    /// semantics.json（语义快照；不可得时为 null）、report.txt（差异统计、几何/语义可用性
+    /// 与调用方提供的消息/事件日志）。返回 ImageDiff 供调用方断言。
+    ///
+    /// # Errors
+    ///
+    /// 目录创建、PNG 写盘或 JSON 写盘失败时返回 UiError。
+    pub fn write_failure_artifacts(
+        &self,
+        dir: impl AsRef<Path>,
+        expected: &CapturedImage,
+        log: &[String],
+    ) -> Result<ImageDiff, UiError> {
+        use std::fmt::Write as _;
+
+        let dir = dir.as_ref();
+        std::fs::create_dir_all(dir).map_err(|error| {
+            UiError::new(format!("创建失败产物目录失败 {}: {error}", dir.display()))
+        })?;
+        let diff = diff_images(expected, &self.image);
+        save_png(dir.join("actual.png"), &self.image)?;
+        save_png(dir.join("diff.png"), &diff.diff_image)?;
+        std::fs::write(dir.join("geometry.json"), self.geometry.to_json_string())
+            .map_err(|error| UiError::new(format!("写入 geometry.json 失败: {error}")))?;
+        let semantics = self
+            .semantics
+            .as_ref()
+            .map_or_else(|| "null".to_owned(), Snapshot::to_json_string);
+        std::fs::write(dir.join("semantics.json"), semantics)
+            .map_err(|error| UiError::new(format!("写入 semantics.json 失败: {error}")))?;
+        let mut report = String::new();
+        let _ = writeln!(
+            report,
+            "expected: {}x{}",
+            expected.width(),
+            expected.height()
+        );
+        let _ = writeln!(
+            report,
+            "actual: {}x{}",
+            self.image.width(),
+            self.image.height()
+        );
+        let _ = writeln!(report, "same_size: {}", diff.same_size);
+        let _ = writeln!(report, "diff_pixels: {}", diff.diff_pixels);
+        let _ = writeln!(report, "max_channel_diff: {}", diff.max_channel_diff);
+        let _ = writeln!(report, "geometry_nodes: {}", self.geometry.nodes.len());
+        let _ = writeln!(
+            report,
+            "semantics: {}",
+            if self.semantics.is_some() {
+                "present"
+            } else {
+                "unavailable"
+            }
+        );
+        let _ = writeln!(report, "log:");
+        for line in log {
+            let _ = writeln!(report, "- {line}");
+        }
+        std::fs::write(dir.join("report.txt"), report)
+            .map_err(|error| UiError::new(format!("写入 report.txt 失败: {error}")))?;
+        Ok(diff)
+    }
+}
+
+/// 视图脚本一步的报告。
+#[derive(Clone, Debug)]
+pub struct ViewStepReport {
+    /// 步骤的可读描述（如 key:a、click@24.0,32.0、ime_commit:…）。
+    pub description: String,
+    /// 真实输入是否被分发/消费（IME no-op 步骤为 false）。
+    pub handled: bool,
+    /// 该步开始前已渲染的帧数。
+    pub frames_before: u64,
+    /// 该步空闲后已渲染的帧数（差值 = 这一步触发的帧数）。
+    pub frames_after: u64,
+}
+
+/// 一次 ViewSession::run_script 的结果：逐步报告与脚本结束时总帧数。
+#[derive(Clone, Debug, Default)]
+pub struct ViewScriptReport {
+    /// 逐步报告（顺序与脚本一致）。
+    pub steps: Vec<ViewStepReport>,
+    /// 脚本结束时的总帧数（ViewRoot::render 调用次数）。
+    pub frames: u64,
+}
+
+/// 真实窗口视图会话（ViewHost 运行时最小闭环的确定性测试入口；仅 test-support）。
+///
+/// 会话在一个独立 UI 线程上运行与 ViewHost::run 相同的 RuntimeCore/ViewRoot/消息唤醒泵，
+/// 测试线程经通道驱动多次 run_script/advance_clock/capture；窗口固定 1280×800 逻辑视口，
+/// 显式注入主题、有效 UiScale、ReducedMotion 与 Arc<ManualClock>。一个测试二进制只能创建
+/// 一个会话（application().run 不重入）；多次脚本/捕获复用同一窗口。
+///
+/// 测试专用约束：因 UI 线程与测试线程分离，状态与消息需跨线程移动，S: Clone + Send + 'static、
+/// M: Clone + Send + 'static，view/update 闭包要求 Send + 'static。ViewHost/MessageSender 的
+/// 生产约束保持契约（非 Send 页面走 ViewHost，自行在同线程驱动）。state() 返回会话内最近一次
+/// 命令后的克隆快照；sender() 在 M: Send 时可交给后台线程投递消息。
+pub struct ViewSession<S: Clone + Send + 'static, M: Clone + Send + 'static> {
+    raw: raw_session::ViewSessionRaw<S, M>,
+    state: S,
+    log: Vec<String>,
+}
+
+impl<S: Clone + Send + 'static, M: Clone + Send + 'static> ViewSession<S, M> {
+    /// 创建真实窗口会话并等待首帧稳定；初始视图的 validate()/可挂载检查在开窗前完成，失败返回
+    /// UiError（不留下窗口或 UI 线程）。
+    ///
+    /// # Errors
+    ///
+    /// 字体注册、初始视图校验/挂载检查、窗口打开、首帧等待或状态读回失败时返回 UiError。
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        theme: Theme,
+        ui_scale: UiScale,
+        reduced_motion: ReducedMotion,
+        clock: Arc<ManualClock>,
+        state: S,
+        view: impl Fn(&S) -> Element<M> + Send + 'static,
+        update: impl FnMut(&mut S, M, &MessageSender<M>) + Send + 'static,
+    ) -> Result<Self, UiError> {
+        let snapshot = state.clone();
+        let raw = raw_session::ViewSessionRaw::new(
+            theme,
+            ui_scale,
+            reduced_motion,
+            clock,
+            state,
+            Box::new(view),
+            Box::new(update),
+        )?;
+        Ok(Self {
+            raw,
+            state: snapshot,
+            log: Vec::new(),
+        })
+    }
+
+    /// 消息发送句柄（克隆；M: Send 时可从后台线程投递，消息在下一帧/下一次脚本/捕获前生效）。
+    #[must_use]
+    pub fn sender(&self) -> MessageSender<M> {
+        self.raw.sender()
+    }
+
+    /// 最近一次命令后的应用状态快照（会话内克隆；不阻塞 UI 线程）。
+    #[must_use]
+    pub fn state(&self) -> &S {
+        &self.state
+    }
+
+    /// 会话的命令/脚本步骤日志（失败产物 report.txt 的消息/事件日志来源之一）。
+    #[must_use]
+    pub fn event_log(&self) -> &[String] {
+        &self.log
+    }
+
+    /// 以真实窗口输入路径派发脚本（按键/点击/滚轮/指针移动/悬停/按下/释放/IME）；每步后等待运行时
+    /// 空闲并记录帧数。IME 步骤当前为显式 no-op（handled=false，等待文本输入接线）；实际事件
+    /// 派发与既有 run_input_script 共用同一真实路径。
+    ///
+    /// # Errors
+    ///
+    /// 按键语法无效、等待空闲超时或运行时/绘制失败时返回 UiError。
+    pub fn run_script(&mut self, script: &InputScript) -> Result<ViewScriptReport, UiError> {
+        let (report, state) = self.raw.run_script(script)?;
+        self.state = state;
+        for step in &report.steps {
+            self.log.push(format!(
+                "{} handled={} frames={}->{}",
+                step.description, step.handled, step.frames_before, step.frames_after
+            ));
+        }
+        Ok(report)
+    }
+
+    /// 推进注入的 ManualClock 并让运行时处理到期工作（消息、可用时的 next_deadline）；不真实等待。
+    /// 当前最小运行时没有到期过渡/计时器（next_deadline 恒 None），因此空闲时不产生帧。
+    ///
+    /// # Errors
+    ///
+    /// 运行时/绘制失败或等待空闲超时时返回 UiError。
+    pub fn advance_clock(&mut self, by: Duration) -> Result<(), UiError> {
+        let state = self.raw.advance_clock(by)?;
+        self.state = state;
+        self.log.push(format!("advance_clock:{}ms", by.as_millis()));
+        Ok(())
+    }
+
+    /// 捕获当前帧图像、元素几何与语义快照；先等待已排队消息/帧稳定，不修改应用状态（除非有待处理消息）。
+    /// 语义树快照在运行时语义层接入前为 None。
+    ///
+    /// # Errors
+    ///
+    /// 等待空闲超时、截图失败、几何/文本测量失败或运行时报错时返回 UiError。
+    pub fn capture(&mut self) -> Result<ViewCapture, UiError> {
+        let (capture, state) = self.raw.capture()?;
+        self.state = state;
+        self.log.push("capture".to_owned());
+        Ok(capture)
+    }
 }
