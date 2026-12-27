@@ -1601,6 +1601,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gelv-samples"
+version = "0.1.0"
+dependencies = [
+ "gelv-components",
+ "gelv-theme",
+ "gelv-token",
+ "gelv-ui",
+]
+
+[[package]]
 name = "gelv-theme"
 version = "0.1.0"
 dependencies = [
