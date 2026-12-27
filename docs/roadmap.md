@@ -40,7 +40,7 @@
 
 - 任务以完整交付为完成：实现、测试、对应文档和验收结果一起到位。只完成一部分就只报一部分，不勾掉里程碑条目。
 - 同一个方向的 agent 长期复用，完成一个任务后继续接该方向的下一个任务，不因为任务结束就弃用。
-- 每个任务在从 `main` 切出的独立 worktree 与分支里做，开工前写明独占的文件或目录。worker 在自己的分支上直接提交；lead 审查 diff 与验收，通过后由 worker 用 `git merge --no-ff` 把分支合回 `main`，不 rebase、不 squash，保留分支上的分叉历史；合并后删除 worktree，分支保留。
+- 每个任务在从 `main` 切出的独立 worktree 与分支里做，开工前写明独占的文件或目录。worker 在自己的分支上直接提交；需要同步 `main` 时用 `git rebase main` 把任务提交重放到最新 `main` 之上，不把 `main` merge 进任务分支（那样每条同步都留下一个合并节点，历史很快缠成一团）。lead 审查 diff 与验收，通过后分支先 rebase 到当前 `main`（线性、无 main 同步合并提交），由 worker 用 `git merge --no-ff` 把分支合回 `main`：每个任务只留一条合并节点，不 squash、不改写 `main` 历史；合并后删除 worktree，分支保留。
 - 用工单和 Timeline 记录任务；任务就绪就派，依赖未满足的压住；前一任务的契约（语法、类型、公开接口）定下来，依赖它的任务才开工。
 - `Cargo.toml`、`AGENTS.md`、本文件与待办这类手改共享文件只有 lead 能改；worker 需要时提给 lead。`Cargo.lock` 随造成改动的分支提交，合并冲突由合并者按实际依赖解决。
 - 不做 PR：没有外部审阅者，lead 的本地审查就是审查；直接在本地合并，再把 `main` 推到 `origin`，避免远端的合并方式破坏历史。
