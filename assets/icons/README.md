@@ -1,6 +1,6 @@
 # 格律图标资产
 
-本目录是格律 v0 图标集的原创矢量源与登记表，对应设计规格 [icon-set.md](../../docs/design/liyunian-gelv/icon-set.md)。起点词表共 14 个图标，供 M5 的 Icon 与 IconButton 使用；运行用的闭集图标表由 M5 在构建期依据本目录与设计规格生成，本目录不包含运行时代码。
+本目录是格律 v0 图标集的原创矢量源与登记表，对应设计规格 [icon-set.md](../../docs/design/liyunian-gelv/icon-set.md)。起点词表共 14 个图标，供 `Icon` 与 `IconButton` 使用；运行用的闭集图标表由 `gelv-ui` 在构建期依据本目录与设计规格生成，本目录不包含运行时代码。
 
 ## 目录结构
 
@@ -66,10 +66,10 @@
 
 ## 如何检查
 
-改动图标资产后按以下规则核对。校验脚本与渲染产物属于临时工具，不进入仓库；后续 M5 可以把同一组核对纳入图标集生成与测试。
+改动图标资产后按以下规则核对。构建期生成器（`gelv/ui/icon_gen.rs`，由 `gelv/ui/build.rs` 调用）与测试（`cargo test -p gelv-ui --test icons_source --test icons_geometry --test icons_render`）执行这些核对；图标渲染探针都从主题 token 与几何期望现算。
 
 1. **登记表与文件集合一致**：`registry.json` 可解析；`icons` 与 `src/` 下的 SVG 一一对应（当前 14 项）；名字唯一且符合 `^[a-z0-9]+(-[a-z0-9]+)*$`；每项 `source` 指向存在的文件，`src/` 下没有未登记的 SVG；14 个名字与设计规格 [icon-set.md](../../docs/design/liyunian-gelv/icon-set.md) 的起点词表完全一致。
-2. **SVG 结构符合受限子集**：每个文件是格式良好的 XML；根元素为 `svg`，`viewBox="0 0 24 24"`、`width` 与 `height` 为 24；根上 `fill="none"`、`stroke="currentColor"`、`stroke-width="2"`、`stroke-linecap="round"`、`stroke-linejoin="round"`；只出现 `svg`、`path`、`circle`（新增图标也可用 `rect`）及形状、描边属性；没有 `style` 标签或属性、脚本、`on*` 事件属性、`image`、`text`、`href`/`xlink:href`、`filter`、`transform` 或外部引用；`fill`/`stroke` 的取值只有 `none` 或 `currentColor`。
+2. **SVG 结构符合受限子集**：每个文件是格式良好的 XML；根元素为 `svg`，`viewBox="0 0 24 24"`、`width` 与 `height` 为 24；根上 `fill="none"`、`stroke="currentColor"`、`stroke-width="2"`、`stroke-linecap="round"`、`stroke-linejoin="round"`；只出现 `svg`、`path`、`circle` 及形状、描边属性（生成器当前只接受这两种图元，不支持 `rect`、曲线或弧）；没有 `style` 标签或属性、脚本、`on*` 事件属性、`image`、`text`、`href`/`xlink:href`、`filter`、`transform` 或外部引用；`fill`/`stroke` 的取值只有 `none` 或 `currentColor`。
 3. **几何不越界**：对每条可描边图元取中心线或圆周的包围盒，并按描边半径 1 单位向四边扩展（圆头与圆角连接都不会超过这个扩张）；对实心点取圆心与半径。所有图元并集的墨迹包围盒落在 `[2, 22] × [2, 22]` 内。横平竖直的主干中心线使用整数坐标；实心点直径为 3–4 单位。
 4. **视觉核对**：在浅色、深色与高对比底色上，以 16、20、24dp 三档与 100%–200% 缩放查看，确认图标居中、不裁切、不模糊、相邻形不粘连；状态图标在 16dp 下仍能分辨。`info`、`success`、`error` 的圆环与内部图形之间保留可见间隙，`warning` 的感叹号位于三角形内且不触碰边线。
 5. **语义与颜色**：图标源不含标题、描述或可访问名称文本；名称由 Icon 或 IconButton 的使用处提供。图标不能是状态或动作的唯一线索，状态图标必须与文字一起出现。
@@ -86,4 +86,4 @@
 2. 在 `src/<name>.svg` 添加 24×24 矢量源，遵守上面的画布、描边、关键线、光学对齐与允许的 SVG 子集；运行时图标表由它生成，不在页面里放 SVG。
 3. 在 `registry.json` 的 `icons` 中按设计规格的顺序登记，填写 `description`、`source`、`origin`、`license`，新图标的 `aliases` 为空。已发布名字的含义与图形语义不随意改变；弃用或改名按公开 API 的弃用周期进行，过渡期用 `aliases` 记录旧名并同步设计规格。
 4. 更新本 README 的图标清单，并按“如何检查”核对；几何或命名的任何例外先在设计规格里讨论，不悄悄放宽校验。
-5. 图标资产与图标集登记一起发布；M5 生成器消费同一份登记表与源文件，生成后仍由图标集测试核对名字、几何与数量。
+5. 图标资产与图标集登记一起发布；构建期生成器消费同一份登记表与源文件，生成后由图标集测试核对名字、几何与数量。
