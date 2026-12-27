@@ -20,7 +20,7 @@ use std::rc::Rc;
 use gelv_token::{Length, Token};
 use gelv_ui::box_model::FillWeight;
 use gelv_ui::icons::IconGlyph;
-use gelv_ui::semantics::{Role, SemanticId};
+use gelv_ui::semantics::{Collection, Role, SemanticId};
 use gelv_ui::{
     AccessibleName, Box, CrossAxis, Element, FocusScope, Frame, HStack, InteractionState, MainAxis,
     Pressable, RovingActivation, RovingAxis, RovingFocus, SizeRule, Text, TextOverflow, TextTone,
@@ -279,7 +279,8 @@ impl<K: Clone + Eq + 'static, M: Clone + 'static> Into<Element<M>> for Tabs<K, M
             return Element::diagnostic(TABS_SELECTED_MISSING_PANEL);
         };
         let size = self.size;
-        let mut tab_elements: Vec<Element<M>> = Vec::with_capacity(self.items.len());
+        let total = self.items.len();
+        let mut tab_elements: Vec<Element<M>> = Vec::with_capacity(total);
         for (index, tab) in self.items.iter().enumerate() {
             let is_selected = index == selected_index;
             let name = tab.label.clone();
@@ -295,6 +296,7 @@ impl<K: Clone + Eq + 'static, M: Clone + 'static> Into<Element<M>> for Tabs<K, M
             .name(name)
             .selected(is_selected)
             .disabled(disabled)
+            .collection(Collection::item(total, index))
             .focus_radius(TAB_RADIUS)
             .semantic_id(tab_semantic_id(index));
             if is_selected {
@@ -321,7 +323,8 @@ impl<K: Clone + Eq + 'static, M: Clone + 'static> Into<Element<M>> for Tabs<K, M
                 RovingFocus::new(RovingAxis::Horizontal, RovingActivation::FollowFocus)
                     .home_end(true),
             )
-            .role(Role::TabList);
+            .role(Role::TabList)
+            .collection(Collection::container(total));
         if let Some(label) = &self.label {
             tab_list = tab_list.name(label.as_str().to_owned());
         }

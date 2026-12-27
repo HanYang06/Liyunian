@@ -1553,6 +1553,59 @@ fn semantic_visible_rect(raw: Rect, clip: Option<Rect>, viewport: Size) -> Optio
     (visible.size.width > 0.0 && visible.size.height > 0.0).then_some(visible)
 }
 
+/// 浮层声明树路径（`collect_overlay_declarations` 的 `root/...` 编码：每个 `children()` 下标都计入，包括语义包装）
+/// → 语义元素身份路径（`runtime::access_key`/语义构建同编码：`SemanticWrapper` 透明、`Pressable`/`FocusScope` 内容 `/c`、
+/// `Popup`/`Tooltip` 触发者 `/c` 而内容 `/1`、`Modal` 内容 `/0`、其余容器按子项下标）。运行时浮层记录键用声明键，
+/// 语义 origin/隐藏 origin 用语义路径；`overlay_origins` 用本映射对齐两者（否则含字段 `semantic_scope` 包装的
+/// `Select` 等浮层的内容 origin 会与语义节点 origin 错位，闭合/遮挡时内容不会被隐藏、几何也取不到）。
+fn semantic_overlay_paths<M: Clone + 'static>(root: &Element<M>) -> BTreeMap<String, String> {
+    fn content_slot(path: &str) -> String {
+        if path == "/" {
+            "/c".to_owned()
+        } else {
+            format!("{path}/c")
+        }
+    }
+    fn child_path(path: &str, index: usize) -> String {
+        if path == "/" {
+            format!("/{index}")
+        } else {
+            format!("{path}/{index}")
+        }
+    }
+    fn walk<M: Clone + 'static>(
+        element: &Element<M>,
+        decl_path: &str,
+        sem_path: &str,
+        out: &mut BTreeMap<String, String>,
+    ) {
+        out.insert(decl_path.to_owned(), sem_path.to_owned());
+        let kind = element.node().kind();
+        for (index, child) in element.node().children().iter().enumerate() {
+            let child_decl = format!("{decl_path}/{index}");
+            let child_sem = match kind {
+                // 语义包装节点透明（不消耗路径段）。
+                "semantic" => sem_path.to_owned(),
+                // 激活/焦点作用域的内容槽是 `/c`（语义 walk 对 Pressable 原子内容不建节点，但嵌套声明仍映射）。
+                "pressable" | "focus_scope" => content_slot(sem_path),
+                // Popup/Tooltip 触发者占 `/c` 槽位，Popup 内容为子项 `/1`；Modal 内容为子项 `/0`。
+                "popup" | "tooltip" => {
+                    if index == 0 {
+                        content_slot(sem_path)
+                    } else {
+                        child_path(sem_path, index)
+                    }
+                }
+                _ => child_path(sem_path, index),
+            };
+            walk(child, &child_decl, &child_sem, out);
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(root, "root", "/", &mut out);
+    out
+}
+
 /// 按元素身份路径（`/3/0`…）取元素树节点（根为 `/`）；路径无效返回 None。
 fn element_at_path<'a, M: Clone + 'static>(
     root: &'a Element<M>,
@@ -2571,6 +2624,9 @@ pub(crate) struct RuntimeCore<S: 'static, M: Clone + 'static> {
     live_texts: Vec<Text>,
     /// 每窗口图像阶段报告的已加载来源固有逻辑尺寸（来源 → dp）；供图像叶 lowering 取缓存元数据。
     image_intrinsics: HashMap<ImageIntrinsicKey, Size>,
+    /// 每窗口图像阶段报告的 Error 状态图像项（元素身份路径；根图像为 `/`）。语义节点据此给出
+    /// 「无法加载图片」描述（accessibility.md §4/§5：加载失败要可读，不只靠占位图形）。
+    image_failures: BTreeSet<String>,
     /// 最近一次布局帧收集的布局内图像叶（按 lowering 顺序；Adaptive 只含选中方案内的叶）。
     image_items: Vec<FrameImageItem<M>>,
     /// 与 `live_texts` 平行的元素身份路径（`eval_walk` 收集）。
@@ -2830,6 +2886,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             scene: None,
             live_texts: Vec::new(),
             image_intrinsics: HashMap::new(),
+            image_failures: BTreeSet::new(),
             image_items: Vec::new(),
             live_text_keys: Vec::new(),
             ui_scale: UiScale::ONE,
@@ -3191,6 +3248,15 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         self.image_intrinsics = intrinsics;
     }
 
+    /// 每窗口图像阶段报告的 Error 状态图像项（元素身份路径；根图像为 `/`）；由适配层在轮询后写入。
+    /// 集合变化时使语义树失效，使失败图像的语义节点带上可读描述「无法加载图片」。
+    pub(crate) fn set_image_failures(&mut self, failures: BTreeSet<String>) {
+        if self.image_failures != failures {
+            self.image_failures = failures;
+            self.mark_semantics_dirty();
+        }
+    }
+
     /// 最近一次布局帧收集的布局内图像叶（按 lowering 顺序；Adaptive 只含选中方案内的叶）。
     pub(crate) fn image_items(&self) -> &[FrameImageItem<M>] {
         &self.image_items
@@ -3248,6 +3314,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         let Some(current) = self.current.as_ref() else {
             return Vec::new();
         };
+        let semantic_paths = semantic_overlay_paths(current);
         overlay_content_keys(current)
             .into_iter()
             .map(|key| {
@@ -3256,14 +3323,18 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                     .strip_prefix("root")
                     .unwrap_or(&key_text)
                     .to_owned();
-                let element_path = if rest.is_empty() {
+                let decl_path = if rest.is_empty() {
                     "/".to_owned()
                 } else {
                     rest
                 };
-                let is_modal = element_at_path(current, &element_path)
+                let is_modal = element_at_path(current, &decl_path)
                     .is_some_and(|element| element.node().kind() == "modal");
-                runtime_semantics::OverlayOrigin::new(key_text, is_modal)
+                let origin = runtime_semantics::OverlayOrigin::new(key_text.clone(), is_modal);
+                match semantic_paths.get(&key_text) {
+                    Some(semantic_path) => origin.with_element_path(semantic_path.clone()),
+                    None => origin,
+                }
             })
             .collect()
     }
@@ -3448,6 +3519,11 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 );
             }
         }
+        // 图像加载失败：失败项语义节点描述为「无法加载图片」（运行时状态经 extras 覆盖描述）。
+        for origin in &self.image_failures {
+            frame.extras.entry(origin.clone()).or_default().description =
+                Some("无法加载图片".to_owned());
+        }
         for record in &self.mount.semantic_records {
             if record.key.starts_with("overlay:") {
                 let Some((origin, rect)) =
@@ -3554,6 +3630,8 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             })
             .collect();
         // Toast 可交互按钮（可见且可交互、宿主允许接收输入）：动作按钮在前、关闭按钮在后，与焦点顺序一致。
+        // 焦点落在 Toast 动作/关闭按钮上时（Tab 顺序末尾），对应合成语义节点报告 `focused`。
+        let focused_toast = frame.focus_snapshot.focused.clone();
         if let Some(model) = self.overlays.toast_model() {
             for id in model.visible_ids() {
                 let Some(info) = self.overlays.toast_info(id) else {
@@ -3571,6 +3649,12 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                         action: true,
                         name: label.clone(),
                     });
+                    if focused_toast.as_ref() == Some(&toast_action_focus_id(id)) {
+                        frame.focus_nodes.insert(
+                            toast_action_focus_id(id),
+                            NodeId::new(format!("window/toast-action-{}", id.value())),
+                        );
+                    }
                     if let Some(item_rect) = self
                         .overlays
                         .host()
@@ -3591,6 +3675,12 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                         action: false,
                         name: "关闭通知".to_owned(),
                     });
+                    if focused_toast.as_ref() == Some(&toast_close_focus_id(id)) {
+                        frame.focus_nodes.insert(
+                            toast_close_focus_id(id),
+                            NodeId::new(format!("window/toast-close-{}", id.value())),
+                        );
+                    }
                     if let Some(item_rect) = self
                         .overlays
                         .host()
@@ -4858,6 +4948,15 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         );
         let mut next_text = base_text_count;
         for key in keys {
+            // 已关闭且不在浮层宿主里的声明不 lowering 内容：未打开（或退场已结束）的浮层不绘制、不建交互目标/语义记录，
+            // 因此内容子树里尚未支持的节点（如浮层内容内 ScrollArea——Select 的选项列表在所有状态下都声明着）不应让
+            // 整个视图挂载失败；声明已打开 / 宿主处于 Opening/Open/Closing 时仍照常布局（含进场/退场首帧）。
+            let content_live = declared.get(&key).copied().unwrap_or(false)
+                || self.overlays.declaration_open(&key)
+                || self.overlays.host().state(&key) != OverlayState::Closed;
+            if !content_live {
+                continue;
+            }
             let target_start = self.mount.seen_targets.len();
             let scope_start = self.mount.seen_scopes.len();
             let adaptive_start = self.mount.adaptives.len();
@@ -10267,6 +10366,93 @@ mod tests {
         let text = snapshot.node("window/heading-1").expect("Heading 节点");
         assert_eq!(text.name.as_deref(), Some("标题"));
         assert_eq!(text.bounds, None, "Text 根没有布局帧，不写文本 bounds");
+    }
+
+    /// 图像加载失败的可读描述：适配层报告失败项（根图像身份路径 `/`）后，信息性图像语义节点
+    /// 带描述「无法加载图片」且名称（alt）保留；失败项清除后描述消失。装饰性图像仍不建节点。
+    #[test]
+    fn semantic_image_failure_sets_readable_description_and_clears() {
+        let (mut core, _sender) = core_with(
+            0_usize,
+            |_state: &usize| -> Element<usize> {
+                Element::from(crate::image::ImageNode::<usize>::empty().alt("示意图"))
+            },
+            |_state, _message, _| {},
+        );
+        core.set_viewport_dp(GeometrySize::new(400.0, 300.0));
+        core.set_image_failures(BTreeSet::from(["/".to_owned()]));
+        core.refresh_semantics().expect("失败图像语义树");
+        let snapshot = core.semantics_snapshot().expect("语义快照").clone();
+        let image = snapshot.node("window/image-1").expect("图像语义节点");
+        assert_eq!(
+            image.name.as_deref(),
+            Some("示意图"),
+            "加载失败仍保留 alt 名称"
+        );
+        assert_eq!(
+            image.description.as_deref(),
+            Some("无法加载图片"),
+            "加载失败给出可读描述（不只靠占位图形）"
+        );
+        core.set_image_failures(BTreeSet::new());
+        core.refresh_semantics().expect("失败清除后语义树");
+        let snapshot = core.semantics_snapshot().expect("语义快照").clone();
+        let image = snapshot.node("window/image-1").expect("图像语义节点");
+        assert_eq!(image.description, None, "失败清除后描述消失");
+    }
+
+    /// 闭合浮层内容不 lowering：声明关闭且不在浮层宿主的 Popup 内容即使含「内容内暂不支持」的节点（如 VirtualList），
+    /// 也不应让视图挂载失败；声明打开时仍按既有规则报可读诊断。
+    #[test]
+    fn closed_overlay_content_is_not_lowered_until_open() {
+        let view = move |open: bool| -> Element<usize> {
+            let state: crate::scroll::VirtualListState<u32> =
+                crate::scroll::VirtualListState::new();
+            let calls = Rc::new(Cell::new(0));
+            let key_calls = Rc::new(Cell::new(0));
+            let content: Element<usize> = virtual_list_view(&state, &calls, &key_calls, None);
+            let trigger = crate::interaction::Pressable::new(|_| Element::from(small_box()))
+                .role(Role::Button)
+                .name("打开")
+                .semantic_id("trigger");
+            let popup: Element<usize> = crate::overlays::Popup::new(trigger)
+                .open(open)
+                .content(content)
+                .into();
+            Element::from(crate::layout::VStack::new().child(popup))
+        };
+        let factory = fixed_text_factory();
+        let (mut closed, _sender) = core_with(
+            0_usize,
+            move |_state: &usize| view(false),
+            |_state, _message, _sender| {},
+        );
+        closed.evaluate_live(Duration::ZERO);
+        closed
+            .layout_frame(
+                GeometrySize::new(400.0, 300.0),
+                Some(&factory),
+                Duration::ZERO,
+            )
+            .expect("闭合浮层内容不 lowering，不因内容内暂不支持的节点失败");
+        let (mut opened, _sender) = core_with(
+            0_usize,
+            move |_state: &usize| view(true),
+            |_state, _message, _sender| {},
+        );
+        opened.evaluate_live(Duration::ZERO);
+        let error = opened
+            .layout_frame(
+                GeometrySize::new(400.0, 300.0),
+                Some(&factory),
+                Duration::ZERO,
+            )
+            .expect_err("打开的浮层内容含 VirtualList 仍报可读诊断");
+        assert!(
+            error.message().contains("浮层内容内暂不支持 VirtualList"),
+            "{}",
+            error.message()
+        );
     }
     /// 低层图标（`IconGlyph`）在运行时：四 profile 下 lowering 捕获 → 布局后解析出绘制项
     /// （尺寸/位置/tone 颜色/裁剪）与信息性图标的独立语义记录（Role::Image + 名称 + 附着属性 + 路径）；

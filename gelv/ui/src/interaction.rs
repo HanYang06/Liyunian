@@ -101,7 +101,9 @@ use gelv_token::{Length, Token};
 
 use crate::element::{Element, ElementNode};
 use crate::focus::{FocusRole, RovingFocus, ScopeId};
-use crate::semantics::{Action, Live, Role, SemanticId, States, ToggleState};
+use crate::semantics::{
+    Action, Collection, Live, RangeValue, Role, SemanticId, States, ToggleState,
+};
 use crate::state as state_layer;
 use crate::text_input::{TextInputNode, TextInputState};
 
@@ -225,7 +227,10 @@ pub(crate) struct Activation<M> {
 }
 
 /// crate 内：元素与交互节点上的语义附着属性（相对 id 只保存，不在这里拼作用域前缀）。
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+///
+/// `collection`/`range` 是节点级附加语义输入（集合位置与数值/范围值）：写在 `Pressable`/`FocusScope`/
+/// 任意 `Element` 的语义附加上，由语义构建层合并进 `semantics::Node`（运行时 `Extras` 覆盖同一字段）。
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct SemanticAttrs {
     /// 节点自身的相对语义 id（`semantic_id`）。
     pub(crate) id: Option<SemanticId>,
@@ -243,6 +248,10 @@ pub(crate) struct SemanticAttrs {
     pub(crate) live: Option<Live>,
     /// 显式可访问名称（文本输入原语的 `name`；未设时由语义构建按 `labelled_by` 标签文本派生）。
     pub(crate) name: Option<String>,
+    /// 集合位置（列表/选项/标签/单选组容器与项的 setsize/posinset；0 起索引）。
+    pub(crate) collection: Option<Collection>,
+    /// 数值/范围值（进度/滑块；`value=None` 表示不确定态）。
+    pub(crate) range: Option<RangeValue>,
 }
 
 impl SemanticAttrs {
@@ -275,6 +284,12 @@ impl SemanticAttrs {
         }
         if let Some(name) = &self.name {
             merged.name = Some(name.clone());
+        }
+        if let Some(collection) = self.collection {
+            merged.collection = Some(collection);
+        }
+        if let Some(range) = self.range {
+            merged.range = Some(range);
         }
         merged
     }
@@ -605,6 +620,20 @@ impl<M: Clone + 'static> Pressable<M> {
         self
     }
 
+    /// 集合位置（列表容器/项的 setsize 与 0 起索引；`Collection::container`/`Collection::item`）。
+    #[must_use]
+    pub fn collection(mut self, collection: Collection) -> Self {
+        self.attrs.collection = Some(collection);
+        self
+    }
+
+    /// 数值/范围值（进度条/滑块；`RangeValue::indeterminate` 表示不确定态）。
+    #[must_use]
+    pub fn range(mut self, range: RangeValue) -> Self {
+        self.attrs.range = Some(range);
+        self
+    }
+
     /// 父层传入的必填状态（映射到语义 `required`；表单控件与组合框用，不改变激活行为）。
     #[must_use]
     pub fn required(mut self, required: bool) -> Self {
@@ -912,7 +941,7 @@ impl<M: Clone + 'static> PressableNode<M> {
 
 /// crate 内：`Pressable` 节点的只读语义描述（运行时据此建 `semantics::Node`、实现动作分发与焦点注册）。
 #[allow(dead_code)] // 运行时/语义桥随后续任务消费；当前切片由单元测试覆盖。
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct InteractiveSemantics {
     /// 语义角色；未设角色时为 None（不产生语义节点）。
     pub(crate) role: Option<Role>,
@@ -1102,6 +1131,20 @@ impl<M: Clone + 'static> FocusScope<M> {
         self.attrs.error_message = Some(id.into());
         self
     }
+
+    /// 集合位置（组的 setsize；容器索引为 `None`，用 `Collection::container`）。
+    #[must_use]
+    pub fn collection(mut self, collection: Collection) -> Self {
+        self.attrs.collection = Some(collection);
+        self
+    }
+
+    /// 数值/范围值（进度条/滑块；`RangeValue::indeterminate` 表示不确定态）。
+    #[must_use]
+    pub fn range(mut self, range: RangeValue) -> Self {
+        self.attrs.range = Some(range);
+        self
+    }
 }
 
 impl<M: Clone + 'static> From<FocusScope<M>> for Element<M> {
@@ -1235,7 +1278,7 @@ fn scope_actions(role: Option<Role>) -> Vec<Action> {
 
 /// crate 内：`FocusScope` 节点的只读语义描述（运行时据此建组语义节点与注册焦点作用域）。
 #[allow(dead_code)] // 运行时/语义桥随后续任务消费；当前切片由单元测试覆盖。
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ScopeSemantics {
     /// 组语义角色；未设时为 None（只作焦点分组，不产生语义节点）。
     pub(crate) role: Option<Role>,

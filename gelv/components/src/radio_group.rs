@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use gelv_ui::box_model::FillWeight;
-use gelv_ui::semantics::{Role, ToggleState};
+use gelv_ui::semantics::{Collection, Role, ToggleState};
 use gelv_ui::{
     Box, CrossAxis, Element, FocusScope, Frame, HStack, InteractionState, MainAxis, Pressable,
     RovingActivation, RovingAxis, RovingFocus, SizeRule, Text, TextTone, VStack, tokens,
@@ -289,8 +289,9 @@ impl<V: Clone + PartialEq + 'static, M: Clone + 'static> Into<Element<M>> for Ra
         let description = props.effective_description().map(str::to_owned);
         let active_error = props.effective_error().is_some();
         let on_change = self.on_change;
-        let mut items: Vec<Element<M>> = Vec::with_capacity(self.options.len());
-        for option in self.options {
+        let total = self.options.len();
+        let mut items: Vec<Element<M>> = Vec::with_capacity(total);
+        for (index, option) in self.options.into_iter().enumerate() {
             let selected = self
                 .value
                 .as_ref()
@@ -315,6 +316,7 @@ impl<V: Clone + PartialEq + 'static, M: Clone + 'static> Into<Element<M>> for Ra
             .selected(selected)
             .disabled(item_disabled)
             .focusable(!item_disabled)
+            .collection(Collection::item(total, index))
             .focus_radius(CONTROL_RADIUS);
             if !selected
                 && !item_disabled
@@ -360,6 +362,7 @@ impl<V: Clone + PartialEq + 'static, M: Clone + 'static> Into<Element<M>> for Ra
             .required(props.required)
             .invalid(invalid)
             .disabled(props.disabled)
+            .collection(Collection::container(total))
             .semantic_id("group");
         if let Some(description) = description {
             group = group.description(description).described_by("description");

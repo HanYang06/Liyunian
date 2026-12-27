@@ -1414,13 +1414,22 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
         // dp、`Fill`→视口对应 dp、`Hug`→固有尺寸/纵横比），再交由 `show_root` 的 resolve_box。
         let node = crate::image::image_root_node(node, &self.theme, viewport_dp);
         let density = self.ui_scale.effective();
-        let (messages, intrinsics) = {
+        let (messages, intrinsics, failed) = {
             let stage = self.image_stage.as_mut().expect("图像阶段刚刚创建");
             stage.show_root(node, Point::new(0.0, 0.0), None, density)?;
             stage.poll();
-            (stage.drain_messages(), stage.intrinsics().clone())
+            (
+                stage.drain_messages(),
+                stage.intrinsics().clone(),
+                stage.failed_keys(),
+            )
         };
+        let failed: std::collections::BTreeSet<String> = failed
+            .into_iter()
+            .map(|key| if key == "root" { "/".to_owned() } else { key })
+            .collect();
         self.core.borrow_mut().set_image_intrinsics(intrinsics);
+        self.core.borrow_mut().set_image_failures(failed);
         // 帧内 send 不唤醒（去重）；本帧结束若队列仍有消息，render 末尾统一经唤醒泵预约下一帧，
         // step 才能处理 on_load/on_error 并触发 update/view 重建。
         let sender = self.core.borrow().sender();
@@ -1455,13 +1464,19 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
         }
         self.ensure_image_stage()?;
         let density = self.ui_scale.effective();
-        let (messages, intrinsics) = {
+        let (messages, intrinsics, failed) = {
             let stage = self.image_stage.as_mut().expect("图像阶段刚刚创建");
             stage.show_layout(items, density)?;
             stage.poll();
-            (stage.drain_messages(), stage.intrinsics().clone())
+            (
+                stage.drain_messages(),
+                stage.intrinsics().clone(),
+                stage.failed_keys(),
+            )
         };
+        let failed: std::collections::BTreeSet<String> = failed.into_iter().collect();
         self.core.borrow_mut().set_image_intrinsics(intrinsics);
+        self.core.borrow_mut().set_image_failures(failed);
         let sender = self.core.borrow().sender();
         for message in messages {
             sender.send(message);

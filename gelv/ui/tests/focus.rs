@@ -1083,3 +1083,43 @@ fn clearing_focus_is_refused_while_modal_is_open_and_works_otherwise() {
     );
     assert_eq!(focus.focused(), Some(&id("d1")));
 }
+
+/// 打开浮层作用域时，成员按作用域子树计算：浮层内容自带 `FocusScope`（Menu/ListBox 等 roving 组）时，
+/// 声明初始项与无 initial 的首个成员回退都进入后代作用域里的合法目标；关闭时连同子作用域归还打开者。
+#[test]
+fn open_scope_enters_members_of_nested_scopes_and_closes_them_with_the_overlay() {
+    let mut focus = FocusModel::new();
+    focus.register_target(FocusTarget::new("trigger").role(FocusRole::Button));
+    focus.register_target(
+        FocusTarget::new("item1")
+            .scope("menu-inner")
+            .role(FocusRole::MenuItem),
+    );
+    focus.register_target(
+        FocusTarget::new("item2")
+            .scope("menu-inner")
+            .role(FocusRole::MenuItem),
+    );
+    focus.register_scope(FocusScope::new("menu-inner").parent("popup"));
+    focus
+        .focus(&id("trigger"), FocusCause::Keyboard)
+        .expect("focus trigger");
+    focus.open_scope(FocusScope::new("popup").opener("trigger").initial("item1"));
+    assert_eq!(
+        focus.focused(),
+        Some(&id("item1")),
+        "初始项在内容自带的子作用域里也能进入"
+    );
+    focus
+        .focus(&id("trigger"), FocusCause::Keyboard)
+        .expect("focus trigger");
+    focus.open_scope(FocusScope::new("popup").opener("trigger"));
+    assert_eq!(
+        focus.focused(),
+        Some(&id("item1")),
+        "无 initial 时回退到后代作用域的首个合法成员"
+    );
+    let change = focus.close_scope(&sid("popup")).expect("return to opener");
+    assert_eq!(change.current, Some(id("trigger")));
+    assert_eq!(change.reason, FocusReason::OpenerRestore);
+}

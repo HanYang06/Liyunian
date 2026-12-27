@@ -47,6 +47,8 @@ pub(crate) struct SemanticFrame {
     pub(crate) focus_snapshot: FocusSnapshot,
     /// `FocusId` → 元素身份路径（只含可映射到语义节点的 `Pressable` 焦点目标；分隔条等跳过）。
     pub(crate) focus_origins: BTreeMap<FocusId, String>,
+    /// `FocusId` → 合成语义节点 id（Toast 动作/关闭按钮没有元素身份路径；焦点在它们上时直接指定节点）。
+    pub(crate) focus_nodes: BTreeMap<FocusId, NodeId>,
     /// `ScopeId` → 元素身份路径（`FocusScope` 节点自身的身份路径）。
     pub(crate) scope_origins: BTreeMap<ScopeId, String>,
     /// 元素身份路径 → 状态机瞬时状态（语义 `Pressable` 按它推导 checked/selected/expanded/disabled 等）。
@@ -79,6 +81,7 @@ impl Default for SemanticFrame {
                 inert: Vec::new(),
             },
             focus_origins: BTreeMap::new(),
+            focus_nodes: BTreeMap::new(),
             scope_origins: BTreeMap::new(),
             pressable_states: BTreeMap::new(),
             node_rects: BTreeMap::new(),
@@ -133,11 +136,13 @@ pub(crate) fn build_frame<M: Clone + 'static>(
     let focus: SemanticFocusState = resolve_focus_state(
         &frame.focus_snapshot,
         |id| {
-            frame
-                .focus_origins
-                .get(id)
-                .and_then(|origin| origins.get(origin))
-                .cloned()
+            frame.focus_nodes.get(id).cloned().or_else(|| {
+                frame
+                    .focus_origins
+                    .get(id)
+                    .and_then(|origin| origins.get(origin))
+                    .cloned()
+            })
         },
         |scope| {
             frame
@@ -265,6 +270,22 @@ impl OverlayOrigin {
         }
     }
 
+    /// 用语义元素身份路径重设声明节点路径与内容 origin（声明键的树路径会为语义包装节点/按压内容槽计入额外下标，
+    /// 语义 origin 以运行时 access_key/语义构建编码为准：SemanticWrapper 透明、Pressable/FocusScope/Popup 触发者 `/c`、
+    /// Popup 内容 `/1`、Modal 内容 `/0`）。
+    #[must_use]
+    pub(crate) fn with_element_path(mut self, element_path: impl Into<String>) -> Self {
+        let element_path = element_path.into();
+        let content_index = usize::from(!self.is_modal);
+        self.content_origin = if element_path == "/" {
+            format!("/{content_index}")
+        } else {
+            format!("{element_path}/{content_index}")
+        };
+        self.element_path = element_path;
+        self
+    }
+
     /// 运行时记录键（`overlay:<key>/<相对元素路径>`）→ 元素身份路径（语义 origin）；不属本浮层返回 None。
     pub(crate) fn origin_for_runtime_key(&self, key: &str) -> Option<String> {
         let prefix = format!("overlay:{}/", self.key);
@@ -390,5 +411,44 @@ mod tests {
             runtime_key_for_semantic_origin(&keys, "overlay:root/3/0"),
             None
         );
+    }
+
+    #[test]
+    fn toast_button_focus_nodes_mark_synthetic_nodes_focused() {
+        let root: Element<()> = crate::typography::Text::body("背景").into();
+        let focus_id = FocusId::new("toast-action:7");
+        let frame = SemanticFrame {
+            focus_snapshot: FocusSnapshot {
+                focused: Some(focus_id.clone()),
+                focus_visible: false,
+                caret_visible: false,
+                modal: None,
+                inert: Vec::new(),
+            },
+            focus_nodes: BTreeMap::from([(focus_id, NodeId::new("window/toast-action-7"))]),
+            toast_buttons: vec![SemanticToastButton {
+                id: 7,
+                action: true,
+                name: "撤销".to_owned(),
+            }],
+            ..SemanticFrame::default()
+        };
+        let built = build_frame(&root, &frame).expect("语义树");
+        let snapshot = built.snapshot();
+        assert_eq!(
+            snapshot.focus().map(NodeId::as_str),
+            Some("window/toast-action-7"),
+            "合成 Toast 按钮可承载语义焦点"
+        );
+        let button = snapshot
+            .node("window/toast-action-7")
+            .expect("Toast 动作按钮");
+        assert_eq!(button.role, crate::semantics::Role::Button);
+        assert!(
+            button.states.focused,
+            "焦点在 Toast 动作按钮上时报告 focused"
+        );
+        let close = snapshot.node("window/toast-close-7");
+        assert!(close.is_none(), "未提供的按钮不进入语义树");
     }
 }

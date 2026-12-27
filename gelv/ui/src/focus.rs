@@ -914,6 +914,8 @@ impl FocusModel {
 
     /// 打开浮层/模态作用域：登记并替换同 id 作用域，焦点进入声明初始项/首个启用成员（模态无成员时清空到 None）。
     ///
+    /// 成员按作用域子树计算：浮层内容常把可聚焦项包在自身的 `FocusScope`（如 Menu/ListBox 的 roving 组）里，
+    /// 这些目标是打开作用域的后代作用域成员，同样算作可进入的成员（成员自身的 roving 仍按它所属的子作用域工作）。
     /// 非模态浮层没有可聚焦成员时保持当前焦点不变（对应不抢焦点的 Popover）。
     pub fn open_scope(&mut self, scope: FocusScope) -> Option<FocusChange> {
         let scope_id = scope.id.clone();
@@ -935,6 +937,8 @@ impl FocusModel {
                 {
                     next = Some(init);
                 }
+                    next = Some(init);
+                }
             }
         }
         if next.is_none() && self.scope(&scope_id).is_some_and(|s| s.roving.is_some()) {
@@ -944,7 +948,11 @@ impl FocusModel {
             next = self
                 .targets
                 .iter()
-                .find(|t| t.scope.as_ref() == Some(&scope_id) && self.target_legal(t))
+                .find(|t| {
+                    t.scope.as_ref().is_some_and(|s| {
+                        s == &scope_id || self.scope_descends_from(Some(s), &scope_id)
+                    }) && self.target_legal(t)
+                })
                 .map(|t| t.id.clone());
         }
         if next.is_none() && trap {
