@@ -24,19 +24,17 @@ use std::sync::Arc;
 
 use gpui::{AnyElement, BoxShadow, Div, Rgba, Styled as _, Window, div, prelude::*, px};
 
-use crate::box_model::{self, Box as GelvBox, Constraints, LaidOutBox, SizeRule};
 use crate::color::Srgb;
-use crate::contract::{LayoutContext, RenderContext, TextScene, TextSceneItem};
-use crate::element::Element;
+use crate::contract::{RenderContext, TextScene, TextSceneItem};
 use crate::elevation;
 use crate::error::UiError;
 use crate::geometry::{Point, Rect, Size};
-use crate::layout::{self, TextLeafFactory};
 use crate::overlays::ToastInfo;
 use crate::overlays_wiring::{
     TOAST_ACTION_HEIGHT_DP, TOAST_ACTION_WIDTH_DP, TOAST_CLOSE_SIZE_DP, TOAST_MAX_WIDTH_DP,
     TOAST_PADDING_DP, toast_action_rect, toast_close_rect,
 };
+use crate::runtime::{FocusRingPaint, OverlayContentScene};
 use crate::theme::Theme;
 use crate::time::Clock;
 use crate::tokens;
@@ -45,7 +43,7 @@ use gelv_token::Elevation;
 
 use super::app::render_text_scene;
 use super::paint::to_hsla;
-use super::text::{RecordedShaper, ShapeTrace, TextShaper};
+use super::text::TextShaper;
 
 /// Tooltip 文本的最大宽度（dp；超出换行；完整显示不省略）。
 pub(crate) const TOOLTIP_MAX_WIDTH_DP: f64 = 320.0;
@@ -64,11 +62,11 @@ pub(crate) enum OverlaySurface {
 }
 
 /// 浮层内容种类（绘制项）。
-pub(crate) enum OverlayPaintKind<'a, M: Clone + 'static> {
-    /// Popup/Modal 的内容元素子树（lowering 后按 Box/Text 管线绘制）。
+pub(crate) enum OverlayPaintKind<'a> {
+    /// Popup/Modal 的内容场景（运行时 RuntimeHook 挂载管线已 lowering/布局：laid 树、状态层、文本项、焦点环）。
     Content {
-        /// 内容元素（来自当前树的 Popup/Modal 节点；运行时按声明键取内容）。
-        element: &'a Element<M>,
+        /// 运行时产出的该浮层内容 laid 场景（按声明键；内容内交互目标与状态层/焦点环与基础树同一管线）。
+        scene: &'a OverlayContentScene,
     },
     /// Tooltip 的纯文本。
     Tooltip {
@@ -83,7 +81,7 @@ pub(crate) enum OverlayPaintKind<'a, M: Clone + 'static> {
 }
 
 /// 一项要绘制的浮层层内容（由运行时按 `OverlayHost::effective_order` 组装）。
-pub(crate) struct OverlayPaintItem<'a, M: Clone + 'static> {
+pub(crate) struct OverlayPaintItem<'a> {
     /// 声明键（诊断用；绘制不消费，保留给失败产物/后续调试）。
     #[allow(dead_code)]
     pub key: crate::overlays::OverlayKey,
@@ -98,7 +96,7 @@ pub(crate) struct OverlayPaintItem<'a, M: Clone + 'static> {
     /// 表面等级。
     pub surface: OverlaySurface,
     /// 内容种类。
-    pub kind: OverlayPaintKind<'a, M>,
+    pub kind: OverlayPaintKind<'a>,
 }
 
 /// 表面内边距（dp）：Popup/Modal/Toast 取 space.4 = 12dp；Tooltip 取 space.3 = 8dp。
@@ -205,152 +203,30 @@ fn surface_div(
     element
 }
 
-/// 递归收集元素树里的 Text 叶（与 ViewRoot 的文本叶管线同一顺序）。
-fn collect_text_leaves<M: Clone + 'static>(element: &Element<M>, out: &mut Vec<Text>) {
-    if let Some(text) = element.as_text() {
-        out.push(text.clone());
-        return;
-    }
-    for child in element.node().children() {
-        collect_text_leaves(child, out);
-    }
-}
-
-/// 用 recording Shaper 预排版全部文本叶并以快照构建 TextLeafFactory（每帧重建；主题/缩放/字体自然跟随）。
-fn build_text_factory(
-    window: &mut Window,
-    render: &RenderContext<'_>,
-    theme: &Theme,
-    catalog: &Arc<FontCatalog>,
-    texts: &[Text],
-) -> Result<TextLeafFactory, UiError> {
-    let app_scale = render.app_scale();
-    let trace: std::rc::Rc<std::cell::RefCell<Vec<ShapeTrace>>> =
-        std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    {
-        let mut shaper =
-            TextShaper::from_window_recording(window, app_scale, std::rc::Rc::clone(&trace));
-        for text in texts {
-            if let Err(error) = text.layout(&mut shaper, catalog, theme, None) {
-                return Err(UiError::new(format!("浮层文本叶预排版失败: {error}")));
-            }
-        }
-    }
-    let recorded: Arc<dyn crate::typography::MeasureShaper> =
-        Arc::new(RecordedShaper::from_trace(&trace.borrow()));
-    Ok(layout::typography_text_factory(
-        Arc::clone(catalog),
-        theme.clone(),
-        recorded,
-    ))
-}
-
-/// lowering 浮层内容：收集 Text 叶→建工厂→降成 Box；根宽高未指定时按 Hug（内容自然尺寸，不铺满视口）。
-fn lower_content<M: Clone + 'static>(
-    window: &mut Window,
-    render: &RenderContext<'_>,
-    theme: &Theme,
-    catalog: &Arc<FontCatalog>,
-    content: &Element<M>,
-) -> Result<(GelvBox, Vec<Text>), UiError> {
-    let mut texts = Vec::new();
-    collect_text_leaves(content, &mut texts);
-    let factory = if texts.is_empty() {
-        None
-    } else {
-        Some(build_text_factory(window, render, theme, catalog, &texts)?)
-    };
-    let mut hook = crate::overlays_wiring::OverlayLowerHook::permissive(factory.as_ref());
-    let mut root = layout::lower_element_with_hook(content, factory.as_ref(), &mut hook)?;
-    if root.width.is_none() {
-        root.width = Some(SizeRule::Hug);
-    }
-    if root.height.is_none() {
-        root.height = Some(SizeRule::Hug);
-    }
-    Ok((root, texts))
-}
-
-/// 测量 Popup/Modal 内容的自然尺寸（按最大安全区约束；含表面内边距）。
+/// 绘制一项 Popup/Modal 内容（表面 + 运行时已 lowering/布局好的内容场景 + 文本叶）；返回窗口级绝对定位元素。
 ///
-pub(crate) fn measure_overlay_content<M: Clone + 'static>(
-    window: &mut Window,
-    render: &RenderContext<'_>,
-    theme: &Theme,
-    catalog: &Arc<FontCatalog>,
-    content: &Element<M>,
-    surface: OverlaySurface,
-    max_size: Size,
-) -> Result<Size, UiError> {
-    let padding = surface_padding(surface, false, theme);
-    let inner_max = Size::new(
-        (max_size.width - padding * 2.0).max(0.0),
-        (max_size.height - padding * 2.0).max(0.0),
-    );
-    let (root, _texts) = lower_content(window, render, theme, catalog, content)?;
-    let constraints = Constraints {
-        min_width: 0.0,
-        max_width: inner_max.width,
-        min_height: 0.0,
-        max_height: inner_max.height,
-        available_width: inner_max.width,
-        available_height: inner_max.height,
-    };
-    let ctx = LayoutContext::new(theme, inner_max);
-    let measured = box_model::measure_box(&root, constraints, &ctx);
-    let width = (measured.size.width + padding * 2.0).min(max_size.width.max(0.0));
-    let height = (measured.size.height + padding * 2.0).min(max_size.height.max(0.0));
-    Ok(Size::new(width, height))
-}
-
-/// 按 lowering 顺序把 Text 叶映射回 `LaidOutBox` 的 content_box（局部坐标；clip 取该盒有效裁剪）。
-fn collect_text_items(
-    box_tree: &GelvBox,
-    laid: &LaidOutBox,
-    texts: &[Text],
-    next: &mut usize,
-    out: &mut Vec<TextSceneItem>,
-) {
-    if box_tree.content.is_some()
-        && let Some(text) = texts.get(*next)
-    {
-        *next += 1;
-        let content = laid.geometry.content_box;
-        out.push(TextSceneItem {
-            text: text.clone(),
-            origin: content.origin,
-            max_width: Some(content.size.width),
-            clip: laid.geometry.effective_clip,
-        });
-    }
-    for (child_box, child_laid) in box_tree.children.iter().zip(laid.children.iter()) {
-        collect_text_items(child_box, child_laid, texts, next, out);
-    }
-}
-
-/// 绘制一项 Popup/Modal 内容（表面 + 内容子树 + 文本叶）；返回窗口级绝对定位元素。
+/// 内容场景由运行时 RuntimeHook 挂载管线产出（内容内 Pressable/FocusScope 等目标、状态层、文本项与
+/// 基础树同一身份/作用域）；本函数只做表面与按内容内边距平移绘制（内容局部坐标放在内层 div 里）。
+/// 内容内目标获得焦点时的焦点环由 [`paint_overlay_layer`] 平移到窗口坐标后在窗口级叠加。
 #[allow(clippy::too_many_arguments)] // 绘制上下文（window/render/theme/catalog）与项定位/进度参数都必要，bundling 到结构体反而增加调用噪音。
-pub(crate) fn paint_overlay_content<M: Clone + 'static>(
+pub(crate) fn paint_overlay_content_scene(
     window: &mut Window,
     render: &RenderContext<'_>,
     theme: &Theme,
     catalog: &Arc<FontCatalog>,
-    content: &Element<M>,
+    content: &OverlayContentScene,
     rect: Rect,
     surface: OverlaySurface,
     progress: f32,
     offset: Point,
 ) -> Result<AnyElement, UiError> {
     let padding = surface_padding(surface, false, theme);
-    let (root, texts) = lower_content(window, render, theme, catalog, content)?;
     let inner = Rect::new(
         padding,
         padding,
         (rect.size.width - padding * 2.0).max(0.0),
         (rect.size.height - padding * 2.0).max(0.0),
     );
-    let ctx = LayoutContext::new(theme, inner.size);
-    let laid = box_model::layout(&root, &ctx);
     let wrapper = positioned_wrapper(render, rect, offset, progress);
     let elevation_token = match surface {
         OverlaySurface::Overlay => tokens::ELEVATION_OVERLAY,
@@ -362,17 +238,17 @@ pub(crate) fn paint_overlay_content<M: Clone + 'static>(
             .into_any_element(),
     );
     let mut inner_elements: Vec<AnyElement> = Vec::new();
-    inner_elements.push(super::paint::paint_scene(&laid, render).into_any_element());
-    if !texts.is_empty() {
-        let mut items = Vec::new();
-        let mut next = 0usize;
-        collect_text_items(&root, &laid, &texts, &mut next, &mut items);
-        if !items.is_empty() {
-            let scene = TextScene { items };
-            let (text_elements, _reports) =
-                render_text_scene(window, render, theme, catalog, &scene)?;
-            inner_elements.extend(text_elements);
-        }
+    inner_elements.push(super::paint::paint_scene(&content.laid, render).into_any_element());
+    inner_elements.extend(super::paint::paint_state_overlays(
+        &content.overlays,
+        render,
+    ));
+    if !content.text_items.is_empty() {
+        let scene = TextScene {
+            items: content.text_items.clone(),
+        };
+        let (text_elements, _reports) = render_text_scene(window, render, theme, catalog, &scene)?;
+        inner_elements.extend(text_elements);
     }
     let pad_logical = render.physical_to_logical(render.physical_len(padding));
     let inner_w = render.physical_to_logical(
@@ -394,6 +270,18 @@ pub(crate) fn paint_overlay_content<M: Clone + 'static>(
         .children(inner_elements);
     children.push(inner_div.into_any_element());
     Ok(wrapper.children(children).into_any_element())
+}
+
+/// 把内容局部坐标的焦点环平移到窗口坐标（内容内目标获得焦点时在窗口级叠加绘制，不被内容容器裁剪）。
+fn shifted_focus_ring(ring: &FocusRingPaint, rect: Rect, padding: f64) -> FocusRingPaint {
+    let mut shifted = *ring;
+    shifted.rect = Rect::new(
+        rect.origin.x + padding + ring.rect.origin.x,
+        rect.origin.y + padding + ring.rect.origin.y,
+        ring.rect.size.width,
+        ring.rect.size.height,
+    );
+    shifted
 }
 
 /// 测量 Tooltip 文本（caption，换行在 TOOLTIP_MAX_WIDTH_DP 内；含表面内边距）。
@@ -562,12 +450,15 @@ pub(crate) fn paint_toast(
 }
 
 /// 绘制整层浮层（按运行时给出的顺序；模态条目前插入 scrim）。返回可直接追加到根视图的元素列表。
-pub(crate) fn paint_overlay_layer<M: Clone + 'static>(
+///
+/// 内容项用运行时产出的内容场景绘制；内容内目标获得焦点时，其焦点环（内容局部坐标）平移成窗口坐标后
+/// 紧跟在内容项之后叠加绘制（窗口级、不被内容容器裁剪）。
+pub(crate) fn paint_overlay_layer(
     window: &mut Window,
     render: &RenderContext<'_>,
     theme: &Theme,
     catalog: &Arc<FontCatalog>,
-    items: &[OverlayPaintItem<'_, M>],
+    items: &[OverlayPaintItem<'_>],
 ) -> Result<Vec<AnyElement>, UiError> {
     let mut elements: Vec<AnyElement> = Vec::new();
     for item in items {
@@ -575,18 +466,23 @@ pub(crate) fn paint_overlay_layer<M: Clone + 'static>(
             elements.push(paint_scrim(render, item.progress));
         }
         match &item.kind {
-            OverlayPaintKind::Content { element } => {
-                elements.push(paint_overlay_content(
+            OverlayPaintKind::Content { scene } => {
+                elements.push(paint_overlay_content_scene(
                     window,
                     render,
                     theme,
                     catalog,
-                    element,
+                    scene,
                     item.rect,
                     item.surface,
                     item.progress,
                     item.offset,
                 )?);
+                if let Some(ring) = scene.focus_ring.as_ref() {
+                    let padding = surface_padding(item.surface, false, theme);
+                    let shifted = shifted_focus_ring(ring, item.rect, padding);
+                    elements.extend(super::paint::paint_focus_ring(Some(&shifted), render));
+                }
             }
             OverlayPaintKind::Tooltip { text } => {
                 elements.push(paint_tooltip(

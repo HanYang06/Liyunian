@@ -36,8 +36,8 @@ use crate::overlays_wiring::{
     toast_region_key,
 };
 use crate::runtime::{
-    FocusedTextInput, OverlayPointerDown, RuntimeCore, TextInputPlacement, ViewHostParts,
-    text_with_role,
+    FocusedTextInput, OverlayContentScene, OverlayPointerDown, RuntimeCore, TextInputPlacement,
+    ViewHostParts, text_with_role,
 };
 use crate::runtime_semantics::ROOT_ACCESSIBLE_NAME;
 use crate::scroll_wiring::scroll_line_step_dp;
@@ -56,8 +56,8 @@ use super::fonts::{self, register_packaged_fonts};
 use super::icon;
 use super::image::ImageStage;
 use super::overlays::{
-    OverlayPaintItem, OverlayPaintKind, OverlaySurface, measure_overlay_content, measure_toast,
-    measure_tooltip, paint_overlay_layer,
+    OverlayPaintItem, OverlayPaintKind, OverlaySurface, measure_toast, measure_tooltip,
+    paint_overlay_layer,
 };
 use super::paint;
 use super::text::{RecordedShaper, RenderedTextItem, ShapeTrace, TextShaper};
@@ -275,9 +275,20 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
                     )
                 })
             }
-            OverlayPointerDown::Consumed
-            | OverlayPointerDown::Overlay
-            | OverlayPointerDown::Background => true,
+            OverlayPointerDown::Overlay => {
+                // 指针落在可接收输入的浮层（弹层内容/Toast 表面）：不触发基础滚动条，交给 PointerModel
+                // 按指针命中（浮层内容内的交互目标由 pointer_hit_at 在内容 laid 树内求得）。
+                let hit = self.core.borrow().pointer_hit_at(position);
+                self.core.borrow_mut().handle_pointer(
+                    PointerEvent::Down {
+                        position,
+                        button: PointerButton::Primary,
+                        hit,
+                    },
+                    now,
+                )
+            }
+            OverlayPointerDown::Consumed | OverlayPointerDown::Background => true,
         };
         if changed {
             cx.notify();
@@ -756,6 +767,7 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
         }
         // 浮层宿主层：收集声明/锚点 → 同步/tick → 测量定位/打开 → Toast 布局 → 按宿主顺序绘制
         // （scrim/表面/内容/文本），绘制在基础场景/文本/焦点环之后（窗口级绝对定位，不被普通祖先裁剪）。
+        let mut overlay_opened = false;
         if has_overlay_decls && let Some(catalog) = catalog.as_ref() {
             let anchors = self.core.borrow().overlay_anchors().clone();
             let root_element = self.core.borrow_mut().take_current();
@@ -772,10 +784,11 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
                 );
                 self.core.borrow_mut().restore_current(root_element);
                 match result {
-                    Ok(elements) => {
+                    Ok((elements, opened)) => {
                         for element in elements {
                             root = root.child(element);
                         }
+                        overlay_opened = opened;
                     }
                     Err(error) => {
                         self.fail(error, cx);
@@ -830,7 +843,9 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
         //    滚动 `on_scroll` 消息在 `end_frame()` 之后发送：渲染期间 `window.refresh()` 是 no-op，帧激活期
         //    内的 `send` 也不唤醒；帧结束后发送才触发唤醒泵 → 下一帧批处理消费。
         let more = self.core.borrow().end_frame();
-        if more {
+        if more || overlay_opened {
+            // 浮层本帧打开（作用域/焦点进入内容/过渡开始）时，即使没有剩余消息也预约下一帧：焦点环与
+            // 目标状态层对账在下一帧 evaluate/layout 后才能反映到像素。
             if let Some(wake) = self.core.borrow().sender().frame_wake() {
                 wake.request();
             } else {
@@ -1517,10 +1532,10 @@ pub(crate) fn run_view_window<S: 'static, M: Clone + 'static>(
     result.unwrap_or(Ok(()))
 }
 
-/// 浮层绘制项中由接线层拥有的数据部分（内容子树仍按声明键从根元素借用）。
+/// 浮层绘制项中由接线层/运行时拥有的数据部分。
 enum OverlayPaintSource {
-    /// Popup/Modal 内容（按声明键从根元素借用内容子树）。
-    Content,
+    /// Popup/Modal 内容（运行时 RuntimeHook 挂载管线产出的 laid 场景，按声明键取出并克隆）。
+    Content(Box<OverlayContentScene>),
     /// Tooltip 纯文本。
     Tooltip(String),
     /// Toast 快照。
@@ -1555,10 +1570,12 @@ fn overlay_elements_for_frame<S: 'static, M: Clone + 'static>(
     catalog: &Arc<FontCatalog>,
     anchors: &BTreeMap<OverlayKey, Rect>,
     now: Duration,
-) -> Result<Vec<AnyElement>, UiError> {
+) -> Result<(Vec<AnyElement>, bool), UiError> {
     let declarations = collect_overlay_declarations(root_element);
     let sender = core.borrow().sender();
     let viewport = render.viewport_dp();
+    // 本帧是否打开了浮层（作用域/焦点变更发生在绘制前，需要预约下一帧做状态层对账与焦点环绘制）。
+    let mut opened_any = false;
     // 1) 声明同步（登记/更新/移除、父层关闭连带、锚点变化回退）与每帧推进（进场/退场过渡、Closing
     //    移除、Tooltip 延迟/焦点、Toast 计时与事件）；返回的消息统一经发送句柄入队。
     let messages = {
@@ -1588,27 +1605,36 @@ fn overlay_elements_for_frame<S: 'static, M: Clone + 'static>(
             .map(str::to_owned);
         let size = if let Some(text) = tooltip.as_deref() {
             measure_tooltip(window, render, theme, catalog, text)?
-        } else if let Some(content) = overlay_content(root_element, &key) {
-            let (is_modal, max_size) = {
+        } else if overlay_content(root_element, &key).is_some() {
+            // Popup/Modal 内容尺寸来自运行时同一挂载管线的浮层内容布局（含表面内边距；受限安全区）。
+            let size = {
                 let core = core.borrow();
-                let wiring = core.overlays();
-                (wiring.declaration_modal(&key), wiring.safe_size(viewport))
+                core.frame()
+                    .and_then(|frame| frame.overlay_content_sizes.get(&key).copied())
             };
-            let surface = if is_modal {
-                OverlaySurface::Modal
-            } else {
-                OverlaySurface::Overlay
+            let Some(size) = size else {
+                continue;
             };
-            measure_overlay_content(window, render, theme, catalog, content, surface, max_size)?
+            size
         } else {
             continue;
         };
+        // 焦点提示（opener = 触发者焦点目标/当前焦点；initial = 内容里首个可聚焦目标）写回接线，随后
+        // complete_open → OverlayHost::show 以同一 id 打开作用域（trap/initial/opener 进 FocusModel）。
+        let hint = core.borrow().overlay_focus_hint(&key);
+        {
+            let mut core = core.borrow_mut();
+            let (wiring, _focus) = core.overlays_and_focus();
+            wiring.set_focus_hint(&key, hint);
+        }
         // 先求定位再释放只读借用，随后才能可变访问接线与焦点。
         let position = core.borrow().overlays().position_for(&key, size, viewport);
         if let Some(position) = position {
             let mut core = core.borrow_mut();
             let (wiring, focus) = core.overlays_and_focus();
-            let _ = wiring.complete_open(&key, position, OpenTrigger::Programmatic, focus, now);
+            if wiring.complete_open(&key, position, OpenTrigger::Programmatic, focus, now) {
+                opened_any = true;
+            }
         }
     }
     // 4) Toast：量所有可见条的尺寸→堆叠布局（bottom-end，最新靠锚角）→镜像条目矩形到宿主并把
@@ -1673,7 +1699,20 @@ fn overlay_elements_for_frame<S: 'static, M: Clone + 'static>(
             } else {
                 OverlaySurface::Overlay
             };
-            (surface, info.modal, OverlayPaintSource::Content)
+            let scene = {
+                let core_ref = core.borrow();
+                core_ref
+                    .frame()
+                    .and_then(|frame| frame.overlay_contents.get(&key).cloned())
+            };
+            let Some(scene) = scene else {
+                continue;
+            };
+            (
+                surface,
+                info.modal,
+                OverlayPaintSource::Content(Box::new(scene)),
+            )
         } else {
             continue;
         };
@@ -1726,22 +1765,21 @@ fn overlay_elements_for_frame<S: 'static, M: Clone + 'static>(
             source: OverlayPaintSource::Toast(info),
         });
     }
-    let paint_items: Vec<OverlayPaintItem<'_, M>> = entries
+    let paint_items: Vec<OverlayPaintItem<'_>> = entries
         .iter()
-        .filter_map(|entry| match &entry.source {
-            OverlayPaintSource::Content => {
-                let element = overlay_content(root_element, &entry.key)?;
-                Some(OverlayPaintItem {
-                    key: entry.key.clone(),
-                    rect: entry.rect,
-                    progress: entry.progress,
-                    offset: entry.offset,
-                    scrim: entry.scrim,
-                    surface: entry.surface,
-                    kind: OverlayPaintKind::Content { element },
-                })
-            }
-            OverlayPaintSource::Tooltip(text) => Some(OverlayPaintItem {
+        .map(|entry| match &entry.source {
+            OverlayPaintSource::Content(scene) => OverlayPaintItem {
+                key: entry.key.clone(),
+                rect: entry.rect,
+                progress: entry.progress,
+                offset: entry.offset,
+                scrim: entry.scrim,
+                surface: entry.surface,
+                kind: OverlayPaintKind::Content {
+                    scene: scene.as_ref(),
+                },
+            },
+            OverlayPaintSource::Tooltip(text) => OverlayPaintItem {
                 key: entry.key.clone(),
                 rect: entry.rect,
                 progress: entry.progress,
@@ -1751,8 +1789,8 @@ fn overlay_elements_for_frame<S: 'static, M: Clone + 'static>(
                 kind: OverlayPaintKind::Tooltip {
                     text: text.as_str(),
                 },
-            }),
-            OverlayPaintSource::Toast(info) => Some(OverlayPaintItem {
+            },
+            OverlayPaintSource::Toast(info) => OverlayPaintItem {
                 key: entry.key.clone(),
                 rect: entry.rect,
                 progress: entry.progress,
@@ -1760,7 +1798,7 @@ fn overlay_elements_for_frame<S: 'static, M: Clone + 'static>(
                 scrim: entry.scrim,
                 surface: entry.surface,
                 kind: OverlayPaintKind::Toast { info: info.clone() },
-            }),
+            },
         })
         .collect();
     let painted = paint_overlay_layer(window, render, theme, catalog, &paint_items)?;
@@ -1770,5 +1808,5 @@ fn overlay_elements_for_frame<S: 'static, M: Clone + 'static>(
         let (wiring, _focus) = core.overlays_and_focus();
         let _ = wiring.take_announcements();
     }
-    Ok(painted)
+    Ok((painted, opened_any))
 }

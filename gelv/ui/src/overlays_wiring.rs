@@ -247,6 +247,56 @@ fn collect_walk<M: Clone + 'static>(
     }
 }
 
+/// 基础树（不嵌入在其它浮层内容子树里）的浮层内容声明键（Popup 有 content / Modal；按基础 lowering 会
+/// 遇到它们的顺序）。嵌套在浮层内容里的浮层内容不在此列（其内容暂不挂载/布局，声明本身仍由
+/// [collect_overlay_declarations] 收集以支持父链层级与关闭连带）。
+#[must_use]
+pub(crate) fn top_level_overlay_content_keys<M: Clone + 'static>(
+    root: &Element<M>,
+) -> Vec<OverlayKey> {
+    let mut out = Vec::new();
+    top_level_content_walk(root, "root", &mut out);
+    out
+}
+
+/// 递归收集顶层浮层内容声明键（见 [top_level_overlay_content_keys]）。
+fn top_level_content_walk<M: Clone + 'static>(
+    element: &Element<M>,
+    path: &str,
+    out: &mut Vec<OverlayKey>,
+) {
+    let any = element.node().as_any();
+    if let Some(node) = any.downcast_ref::<PopupNode<M>>() {
+        if node.content().is_some() {
+            out.push(OverlayKey::new(path));
+        }
+        top_level_content_walk(node.trigger(), &format!("{path}/0"), out);
+        return;
+    }
+    if let Some(node) = any.downcast_ref::<TooltipNode<M>>() {
+        top_level_content_walk(node.trigger(), &format!("{path}/0"), out);
+        return;
+    }
+    if any.downcast_ref::<ModalNode<M>>().is_some() {
+        out.push(OverlayKey::new(path));
+        return;
+    }
+    if any.downcast_ref::<ToastHostNode<M>>().is_some() {
+        return;
+    }
+    for (index, child) in element.node().children().iter().enumerate() {
+        top_level_content_walk(child, &format!("{path}/{index}"), out);
+    }
+}
+
+/// 浮层声明键对应的默认焦点作用域 id（与 OverlayFocusPolicy::scope_for 同一口径：overlay:<key>）。
+///
+/// 浮层内容 lowering 用它作为内容内交互目标的作用域，打开时 OverlayHost::show 再以同一 id 建立/打开作用域。
+#[must_use]
+pub(crate) fn overlay_scope_id(key: &OverlayKey) -> ScopeId {
+    ScopeId::new(format!("overlay:{}", key.as_str()))
+}
+
 /// 按声明键在元素树里找浮层内容元素（Popup 的 content、Modal 的 content；Tooltip/ToastHost 无元素内容 → None）。
 #[must_use]
 pub(crate) fn overlay_content<'a, M: Clone + 'static>(
@@ -1360,8 +1410,16 @@ impl<M: Clone + 'static> OverlayWiring<M> {
             .and_then(|binding| binding.model.toast(id))
     }
 
+    /// 某 Popup/Modal 声明的父层 `open` 当前值（声明未出现/非 Popup/Modal 为 false）。
+    /// 运行时据此决定浮层内容内的交互目标是否激活（未打开的浮层内容不进入焦点顺序/命中/状态层）。
+    #[must_use]
+    pub(crate) fn declaration_open(&self, key: &OverlayKey) -> bool {
+        self.slots.get(key).is_some_and(|slot| slot.declared_open)
+    }
+
     /// 某声明是否为模态（Modal；用于内容测量/绘制时选择覆盖层表面与内边距）。
     #[must_use]
+    #[allow(dead_code)] // 适配层改用运行时浮层场景后不再直接测量内容；保留查询接口。
     pub(crate) fn declaration_modal(&self, key: &OverlayKey) -> bool {
         matches!(
             self.slots.get(key).map(|slot| &slot.kind),
@@ -1922,11 +1980,13 @@ pub(crate) fn overlay_placeholder_box() -> GelvBox {
 /// 浮层内容 lowering hook（适配层 `adapter/overlays` 降低浮层内容子树时用）：Popup/Tooltip 降为其触发者，
 /// Modal/ToastHost 降为零尺寸占位；其他节点交回默认 lowering（内容里的交互节点需运行时 `RuntimeHook`，
 /// 当前内容 lowering 不支持，会报「未知节点类别」）。基础布局由运行时 `RuntimeHook` 统一处理浮层节点。
+#[allow(dead_code)] // 内容 lowering 已由运行时 RuntimeHook 接管；保留适配层宽松 hook 供直接内容布局/测试复用。
 pub(crate) struct OverlayLowerHook<'a> {
     /// 文本叶工厂（递归 lowering 触发者/内容时复用）。
     factory: Option<&'a TextLeafFactory>,
 }
 
+#[allow(dead_code)]
 impl<'a> OverlayLowerHook<'a> {
     /// 宽松 hook（内容子树 lowering：嵌套浮层按触发者/占位规则降低，不记录锚点）。
     #[must_use]
@@ -1948,6 +2008,7 @@ impl<'a> OverlayLowerHook<'a> {
     }
 }
 
+#[allow(dead_code)]
 impl<M: Clone + 'static> layout::LowerHook<M> for OverlayLowerHook<'_> {
     fn lower(
         &mut self,
