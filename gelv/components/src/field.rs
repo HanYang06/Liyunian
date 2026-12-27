@@ -3,15 +3,16 @@
 //! 固定结构：label → gap space.2 → control → gap space.2 → message region。错误非空即 invalid 且取代说明；
 //! 禁用时抑制错误（说明仍可读）；消息区始终存在并预留一行 `type.caption` 行高（空时用空格 Text 测量行高）。
 //! 标签是可见文本兼输入控件的可访问名称来源（`semantic_id("label")`）；`show_label(false)` 隐藏可见标签但
-//! 仍保留关系；标签点击聚焦控件依赖运行时焦点/文本接线（当前公开原语没有 focus 请求，记录为缺口）。
+//! 仍保留关系；标签行可由控件传入 `TextInputState` 包装成无角色 Pressable（`focus_text_input`）：点击只把焦点
+//! 交给绑定的文本输入，不进入 Tab 顺序、不产生语义节点与消息。
 
 use gelv_token::{Color, Length, Token};
 use gelv_ui::box_model::FillWeight;
 use gelv_ui::icons::IconGlyph;
 use gelv_ui::semantics::Live;
 use gelv_ui::{
-    Box, CrossAxis, Element, HStack, Icon, IconSize, SizeRule, Text, TextTone, TextWrap, VStack,
-    tokens,
+    Box, CrossAxis, Element, HStack, Icon, IconSize, Pressable, SizeRule, Text, TextInputState,
+    TextTone, TextWrap, VStack, tokens,
 };
 
 use crate::ControlSize;
@@ -98,10 +99,31 @@ pub(crate) fn normalize_error(error: Option<String>) -> Option<String> {
 /// 可见标签行：`Text::label`（`semantic_id("label")`）+ 可选必填图形标记（4dp 圆点，Box 无文字、不进入名称）。
 ///
 /// 必填标记当前用 Box 圆点而不是 `*` 文本：`Text` 原语没有装饰性隐藏，星号会进入语义文本；标记不进入
-/// 可访问名称/文本节点。必填语义状态（required）在输入/组原语上尚无可附着入口，见过程记录。
+/// 可访问名称/文本节点。必填语义状态（required）由输入控件经 `TextInput::required(true)` 写入语义节点。
 #[must_use]
 pub(crate) fn label_row<M: Clone + 'static>(
     label: &str,
+    required: bool,
+    disabled: bool,
+    focus: Option<TextInputState>,
+) -> Element<M> {
+    let label = label.to_owned();
+    match focus {
+        // 标签点击只聚焦控件：无角色的 Pressable（不进入 Tab 顺序、不产生语义节点与消息），
+        // 按下释放激活时按文本输入句柄把焦点交给控件；hover/按下不改变标签外观。
+        Some(state) => {
+            Pressable::<M>::new(move |_state| label_row_inner(label.clone(), required, disabled))
+                .focusable(false)
+                .focus_text_input(state)
+                .into()
+        }
+        None => label_row_inner(label, required, disabled),
+    }
+}
+
+/// 标签行内容：`Text::label`（`semantic_id("label")`）+ 可选必填圆点（不进入名称/文本节点）。
+fn label_row_inner<M: Clone + 'static>(
+    label: String,
     required: bool,
     disabled: bool,
 ) -> Element<M> {
@@ -113,7 +135,7 @@ pub(crate) fn label_row<M: Clone + 'static>(
     let mut row = HStack::<M>::new()
         .gap(tokens::SPACE_1)
         .align(CrossAxis::Center)
-        .child(Element::from(Text::label(label.to_owned()).tone(tone)).semantic_id("label"));
+        .child(Element::from(Text::label(label).tone(tone)).semantic_id("label"));
     if required {
         row = row.child(
             Box::new()
@@ -155,6 +177,7 @@ pub(crate) fn message_region<M: Clone + 'static>(props: &FieldProps) -> Element<
 pub(crate) fn field_root<M: Clone + 'static>(
     props: &FieldProps,
     control: Element<M>,
+    label_focus: Option<TextInputState>,
 ) -> Element<M> {
     let mut stack = VStack::<M>::new()
         .gap(FIELD_GAP)
@@ -164,6 +187,7 @@ pub(crate) fn field_root<M: Clone + 'static>(
             props.label.as_str(),
             props.required,
             props.disabled,
+            label_focus,
         ));
     }
     stack = stack.child(control).child(message_region(props));

@@ -1330,6 +1330,8 @@ pub(crate) struct TextInputSemantics {
     pub(crate) disabled: bool,
     /// 校验失败（`States::invalid`）。
     pub(crate) invalid: bool,
+    /// 必填（`States::required`；由运行时按 `TextInput` 节点的 required 属性回填）。
+    pub(crate) required: bool,
     /// SetValue 动作是否可用（未禁用且未只读）。
     pub(crate) accepts_set_value: bool,
 }
@@ -1358,6 +1360,7 @@ pub(crate) fn semantics(
         read_only: attributes.read_only,
         disabled: attributes.disabled,
         invalid,
+        required: false,
         accepts_set_value: !attributes.disabled && !attributes.read_only,
     }
 }

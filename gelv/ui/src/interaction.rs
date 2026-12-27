@@ -103,7 +103,7 @@ use crate::element::{Element, ElementNode};
 use crate::focus::{FocusRole, RovingFocus, ScopeId};
 use crate::semantics::{Action, Live, Role, SemanticId, States, ToggleState};
 use crate::state as state_layer;
-use crate::text_input::TextInputNode;
+use crate::text_input::{TextInputNode, TextInputState};
 
 /// 组件内容闭包与语义推导使用的只读交互状态快照（公共类型；与 crate 私有 `state::InteractionState` 不同层）。
 ///
@@ -241,6 +241,8 @@ pub(crate) struct SemanticAttrs {
     pub(crate) controls: Vec<SemanticId>,
     /// 实时播报等级（`semantic_live`）。
     pub(crate) live: Option<Live>,
+    /// 显式可访问名称（文本输入原语的 `name`；未设时由语义构建按 `labelled_by` 标签文本派生）。
+    pub(crate) name: Option<String>,
 }
 
 impl SemanticAttrs {
@@ -270,6 +272,9 @@ impl SemanticAttrs {
         }
         if let Some(live) = self.live {
             merged.live = Some(live);
+        }
+        if let Some(name) = &self.name {
+            merged.name = Some(name.clone());
         }
         merged
     }
@@ -426,6 +431,8 @@ pub struct Pressable<M: Clone + 'static> {
     focus_radius: Option<Token<Length>>,
     on_press: Option<M>,
     on_press_with: Option<Box<dyn Fn() -> M>>,
+    /// 激活时把焦点交给该文本输入（标签点击聚焦控件；不产生消息）。
+    focus_text_input: Option<TextInputState>,
     attrs: SemanticAttrs,
 }
 
@@ -452,6 +459,7 @@ impl<M: Clone + 'static> Pressable<M> {
             focus_radius: None,
             on_press: None,
             on_press_with: None,
+            focus_text_input: None,
             attrs: SemanticAttrs::default(),
         }
     }
@@ -545,6 +553,14 @@ impl<M: Clone + 'static> Pressable<M> {
     pub fn on_press_with(mut self, action: impl Fn() -> M + 'static) -> Self {
         self.on_press_with = Some(Box::new(action));
         self.on_press = None;
+        self
+    }
+
+    /// 激活时把焦点交给给定的文本输入句柄（标签点击聚焦控件）：不发送消息、不改变文本，只在
+    /// 控件未禁用时生效；配合 `focusable(false)` 使用（标签不进入 Tab 顺序与语义节点）。
+    #[must_use]
+    pub fn focus_text_input(mut self, state: TextInputState) -> Self {
+        self.focus_text_input = Some(state);
         self
     }
 
@@ -659,6 +675,7 @@ impl<M: Clone + 'static> From<Pressable<M>> for Element<M> {
             focus_radius: pressable.focus_radius,
             on_press: pressable.on_press,
             on_press_with: pressable.on_press_with,
+            focus_text_input: pressable.focus_text_input,
             attrs: pressable.attrs,
             baseline,
         })
@@ -686,6 +703,8 @@ pub(crate) struct PressableNode<M: Clone + 'static> {
     focus_radius: Option<Token<Length>>,
     on_press: Option<M>,
     on_press_with: Option<Box<dyn Fn() -> M>>,
+    /// 激活时移交焦点的文本输入句柄（标签点击聚焦；不产生消息）。
+    focus_text_input: Option<TextInputState>,
     attrs: SemanticAttrs,
     /// 创建节点时以“Default + 父层属性”求值的内容基线（静态校验与遍历用；运行时用 `evaluate_for` 实时求值）。
     baseline: Element<M>,
@@ -725,6 +744,11 @@ impl<M: Clone + 'static> PressableNode<M> {
     /// 是否声明参与 Tab 焦点顺序（默认 true；禁用/加载不在这里改写，运行时用语义 `states` 决定）。
     pub(crate) fn is_focusable(&self) -> bool {
         self.focusable
+    }
+
+    /// 激活时要移交焦点的文本输入句柄（标签点击聚焦控件；`None` 表示普通激活）。
+    pub(crate) fn focus_text_input(&self) -> Option<&TextInputState> {
+        self.focus_text_input.as_ref()
     }
 
     /// 父层声明的禁用状态。

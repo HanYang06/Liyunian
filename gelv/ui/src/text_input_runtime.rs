@@ -45,6 +45,8 @@ pub(crate) struct TextInputSlot<M: Clone + 'static> {
     pub(crate) placeholder: Option<String>,
     /// 是否校验失败（语义 invalid）。
     pub(crate) invalid: bool,
+    /// 是否必填（语义 required）。
+    pub(crate) required: bool,
     /// `on_change` 无载荷消息。
     pub(crate) on_change: Option<M>,
     /// `on_submit` 无载荷消息。
@@ -95,6 +97,8 @@ pub(crate) struct TextInputSighting<M: Clone + 'static> {
     pub(crate) placeholder: Option<String>,
     /// 是否校验失败（语义 invalid）。
     pub(crate) invalid: bool,
+    /// 是否必填（语义 required）。
+    pub(crate) required: bool,
     /// `on_change` 无载荷消息。
     pub(crate) on_change: Option<M>,
     /// `on_submit` 无载荷消息。
@@ -121,6 +125,7 @@ impl<M: Clone + 'static> TextInputSighting<M> {
             tone: node.tone(),
             placeholder: node.placeholder().map(str::to_owned),
             invalid: node.invalid(),
+            required: node.required(),
             on_change: node.on_change_message().cloned(),
             on_submit: node.on_submit_message().cloned(),
             on_focus: node.on_focus_message().cloned(),
@@ -333,6 +338,7 @@ impl<M: Clone + 'static> TextInputRuntime<M> {
                     tone: raw.tone,
                     placeholder: raw.placeholder,
                     invalid: raw.invalid,
+                    required: raw.required,
                     on_change: raw.on_change,
                     on_submit: raw.on_submit,
                     on_focus: raw.on_focus,
@@ -543,7 +549,9 @@ impl<M: Clone + 'static> TextInputRuntime<M> {
     #[must_use]
     pub(crate) fn semantics(&self, owner: u64) -> Option<TextInputSemantics> {
         let slot = self.slot(owner)?;
-        Some(semantics(&slot.state, slot.attributes, slot.invalid))
+        let mut described = semantics(&slot.state, slot.attributes, slot.invalid);
+        described.required = slot.required;
+        Some(described)
     }
 }
 

@@ -367,6 +367,7 @@ impl<V: Clone + PartialEq + 'static, M: Clone + 'static> Into<Element<M>> for Ra
         if active_error {
             group = group.error_message("error");
         }
-        field_root(&props, group.into())
+        let _ = invalid;
+        field_root(&props, group.into(), None)
     }
 }
