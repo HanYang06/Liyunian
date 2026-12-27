@@ -3,6 +3,8 @@
 //! - 基线目录：`tests/baselines/{screenshots,geometry,semantics}/<case>.{png,json}` 与 `manifest.json`；
 //! - 更新入口：`GELV_UPDATE_GALLERY_BASELINES=1`（重新写入截图/几何/语义基线，必须逐项审阅差异）；
 //! - 比较口径：同机同配置逐像素零容差（`diff_pixels == 0` 且尺寸一致）；几何/语义 JSON 逐文本相等；
+//!   仓库开启 `core.autocrlf=true`，全新 worktree 检出的基线 JSON 是 CRLF 而测试生成的是 LF，所以读取/写回前
+//!   统一把 CRLF 归一为 LF 再比较（归一化后内容相同就不写回，避免 `git status` 误报 modified）；
 //! - 失败产物：`target/gelv-gallery-failures/<case>/`（actual.png、diff.png、geometry.json、semantics.json、report.txt）。
 #![allow(
     dead_code,
@@ -46,6 +48,33 @@ pub(crate) fn failure_root() -> PathBuf {
 #[must_use]
 pub(crate) fn update_enabled() -> bool {
     std::env::var_os("GELV_UPDATE_GALLERY_BASELINES").is_some()
+}
+
+/// 把文本里的 CRLF 归一为 LF（只替换 `\r\n`，其余字符与已是 LF 的文本保持不变）。
+///
+/// 仓库的 `core.autocrlf=true` 会让全新 worktree 检出的基线 JSON 变成 CRLF，而测试生成的 JSON 是 LF；
+/// 逐文本比较和写回都基于归一化文本，同一份基线就不会因检出换行不同而判为不一致。
+fn normalize_line_endings(text: &str) -> String {
+    text.replace("\r\n", "\n")
+}
+
+/// 读取基线/清单文本并把 CRLF 归一为 LF；文件缺失或读取失败时保留原始 `std::io::Error`。
+fn read_normalized_text(path: &Path) -> std::io::Result<String> {
+    fs::read_to_string(path).map(|text| normalize_line_endings(&text))
+}
+
+/// 仅当归一化文本与磁盘现状不同（或文件缺失）时写入归一化文本；返回是否真的写了文件。
+///
+/// 归一化内容相同时跳过写回：否则会把 `core.autocrlf=true` 检出为 CRLF 的工作文件改成 LF，
+/// 即使内容完全一致，git 也会把它显示为 modified（刷新索引前）。
+fn write_normalized_text_if_changed(path: &Path, text: &str) -> std::io::Result<bool> {
+    match read_normalized_text(path) {
+        Ok(existing) if existing == text => Ok(false),
+        _ => {
+            fs::write(path, text)?;
+            Ok(true)
+        }
+    }
 }
 
 /// 打开一个真实窗口 `ViewSession`：主题由仓库 themes 准备，有效 UiScale = 缩放倍数，减少动态效果 = Reduced。
@@ -126,12 +155,14 @@ pub(crate) fn check_or_update(
     let png_path = root.join("screenshots").join(format!("{case}.png"));
     let geometry_path = root.join("geometry").join(format!("{case}.json"));
     let semantics_path = root.join("semantics").join(format!("{case}.json"));
-    let actual_geometry = capture.geometry.to_json_string();
-    let actual_semantics = capture
-        .semantics
-        .as_ref()
-        .ok_or_else(|| format!("{case}: 语义快照缺失（ViewCapture.semantics 应为 Some）"))?
-        .to_json_string();
+    let actual_geometry = normalize_line_endings(&capture.geometry.to_json_string());
+    let actual_semantics = normalize_line_endings(
+        &capture
+            .semantics
+            .as_ref()
+            .ok_or_else(|| format!("{case}: 语义快照缺失（ViewCapture.semantics 应为 Some）"))?
+            .to_json_string(),
+    );
     if update_enabled() {
         for dir in [
             root.join("screenshots"),
@@ -143,9 +174,10 @@ pub(crate) fn check_or_update(
         }
         testing::save_png(&png_path, &capture.image)
             .map_err(|error| format!("{case}: 写截图基线失败：{error}"))?;
-        fs::write(&geometry_path, &actual_geometry)
+        // 几何/语义基线写成归一化（LF）文本；归一化后内容没变就不写回，保持工作区干净。
+        write_normalized_text_if_changed(&geometry_path, &actual_geometry)
             .map_err(|error| format!("{case}: 写几何基线失败：{error}"))?;
-        fs::write(&semantics_path, &actual_semantics)
+        write_normalized_text_if_changed(&semantics_path, &actual_semantics)
             .map_err(|error| format!("{case}: 写语义基线失败：{error}"))?;
         return Ok(());
     }
@@ -172,7 +204,7 @@ pub(crate) fn check_or_update(
             png_path.display()
         )),
     }
-    match fs::read_to_string(&geometry_path) {
+    match read_normalized_text(&geometry_path) {
         Ok(expected) => {
             if expected != actual_geometry {
                 problems.push(format!(
@@ -187,7 +219,7 @@ pub(crate) fn check_or_update(
             geometry_path.display()
         )),
     }
-    match fs::read_to_string(&semantics_path) {
+    match read_normalized_text(&semantics_path) {
         Ok(expected) => {
             if expected != actual_semantics {
                 problems.push(format!(
@@ -214,6 +246,8 @@ pub(crate) fn check_or_update(
 }
 
 /// 写基线清单 `tests/baselines/manifest.json`（更新模式或文件缺失时；内容不含时间戳，确定性）。
+/// 读取现有清单时同样归一化换行，归一化内容一致就不写回：这样 `core.autocrlf=true` 的全新检出
+/// 不会仅因 manifest 被重写成 LF 而显示 modified。
 pub(crate) fn write_manifest(capture: &ViewCapture) {
     let path = baseline_root().join("manifest.json");
     let geometry = &capture.geometry;
@@ -251,10 +285,10 @@ pub(crate) fn write_manifest(capture: &ViewCapture) {
         matrix.join(", "),
         sections.join(", ")
     );
-    let existing = fs::read_to_string(&path).ok();
-    if update_enabled() || existing.as_deref() != Some(manifest.as_str()) {
+    let existing = read_normalized_text(&path).ok();
+    if existing.as_deref() != Some(manifest.as_str()) {
         let _ = fs::create_dir_all(baseline_root());
-        let _ = fs::write(&path, manifest);
+        let _ = fs::write(&path, &manifest);
     }
 }
 
@@ -327,5 +361,53 @@ pub(crate) fn run_sections_case(profile: ThemeProfile, scale: GalleryScale) {
         {
             panic!("{error}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// CRLF 基线归一化成 LF 后与 LF 文本相等；已经是 LF 的文本保持不变。
+    #[test]
+    fn line_endings_normalize_crlf_to_lf() {
+        assert_eq!(
+            normalize_line_endings("{\r\n  \"a\": 1\r\n}\r\n"),
+            "{\n  \"a\": 1\n}\n"
+        );
+        assert_eq!(
+            normalize_line_endings("{\n  \"a\": 1\n}\n"),
+            "{\n  \"a\": 1\n}\n"
+        );
+    }
+
+    /// 归一化内容一致时不改写 CRLF 基线文件（保留其换行，避免 git 误报 modified）；
+    /// 内容变化时写入 LF 归一化文本。
+    #[test]
+    fn unchanged_crlf_baseline_stays_untouched_and_changed_content_is_written_as_lf() {
+        let dir =
+            std::env::temp_dir().join(format!("gelv-gallery-harness-eol-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("创建临时目录");
+        let path = dir.join("baseline.json");
+        fs::write(&path, "{\r\n  \"a\": 1\r\n}\r\n").expect("写 CRLF 基线");
+
+        let wrote =
+            write_normalized_text_if_changed(&path, "{\n  \"a\": 1\n}\n").expect("比较归一化内容");
+        assert!(!wrote, "归一化内容一致时不应改写基线文件");
+        assert_eq!(
+            fs::read_to_string(&path).expect("读回基线"),
+            "{\r\n  \"a\": 1\r\n}\r\n",
+            "一致的 CRLF 基线应原样保留"
+        );
+
+        let wrote =
+            write_normalized_text_if_changed(&path, "{\n  \"a\": 2\n}\n").expect("写入新基线");
+        assert!(wrote, "内容变化时应写入新基线");
+        assert_eq!(
+            fs::read_to_string(&path).expect("读回新基线"),
+            "{\n  \"a\": 2\n}\n",
+            "新基线应写为 LF 归一化文本"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }
