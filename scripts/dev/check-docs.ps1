@@ -1,20 +1,24 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-  Cross-check the Gelv design docs, documentation entry points and indexes against public exports, required token keys and links.
+  Cross-check the Gelv design docs, documentation entry points, indexes and repository Markdown links against public exports, public modules, required token keys and Markdown links.
 .DESCRIPTION
-  Repeatable guard for engineering-foundation.md section 6:
+  Repeatable guard for engineering-foundation.md sections 6 and 10:
   1. The 106 required token keys (gelv/theme/src/role.rs STANDARD_ROLES, also exposed by
-     gelv/ui/src/tokens.rs) must appear as full key strings in docs/design/liyunian-gelv/*.md.
-  2. Root exports of gelv_ui (gelv/ui/src/lib.rs) and gelv_components
-     (gelv/components/src/lib.rs) must appear as backticked identifiers in the design docs.
-     ExportAliases / ExportAllowMissing are explicit escape hatches; keep them empty when possible.
+     gelv/ui/src/tokens.rs) must appear as complete key tokens in docs/design/liyunian-gelv/*.md,
+     matched on key boundaries so space.1 is not satisfied by space.10.
+  2. Root exports (pub use) and public modules (pub mod) of gelv_ui (gelv/ui/src/lib.rs) and
+     gelv_components (gelv/components/src/lib.rs) must appear as backticked identifiers in the
+     design docs. ExportAliases / ExportAllowMissing are explicit escape hatches for exports;
+     keep them empty when possible.
   3. The 26 kernel component names must match the component/root exports and the ### headings
      of kernel-components.md.
-  4. Relative markdown links in the design docs and in the documentation entry and index files
-     (root README.md, docs/README.md, docs/roadmap.md, docs/todo.md, docs/guides/*.md and
-     docs/notes/*.md) must resolve. Fenced code blocks (``` and ~~~) are skipped, external URLs
-     and pure #fragments are ignored, and <...> wrapping and #fragment suffixes are handled.
+  4. Relative markdown links in every valid repository Markdown document (all *.md except target/,
+     .git/, .agents/worktrees/ and experiments/) must resolve. Fenced code blocks (``` and ~~~)
+     and inline code spans are skipped; external URLs and pure #fragments are ignored; <...>
+     wrapping and #fragment suffixes are handled. Link reference definitions ([label]: target)
+     are checked and explicit references ([text][label] or [label][]) must use a defined label
+     (case-insensitive, whitespace collapsed).
   5. The design README must link every design document, docs/guides/README.md must link every
      guide, and docs/notes/README.md must link every note.
   6. Root README.md must link the docs map, the design/guides/notes entry READMEs, roadmap and
@@ -115,22 +119,140 @@ function Remove-CodeFences([string]$text) {
     }
     return $builder.ToString()
 }
-function Get-LocalLinkTargets([string]$text) {
-    # Return relative markdown link targets outside code fences. External URLs (http:, https:, mailto:,
-    # ...) and pure #fragments are not local links, so they are skipped.
+function Remove-InlineCodeSpans([string]$text) {
+    # Drop inline code spans (`...`, ``...`` and longer) so example links in code are not checked.
+    $builder = New-Object 'System.Text.StringBuilder'
+    $backtick = [char]96
+    foreach ($line in ($text -split '\r?\n')) {
+        $index = 0
+        $length = $line.Length
+        while ($index -lt $length) {
+            if ($line[$index] -eq $backtick) {
+                $run = 0
+                while ($index + $run -lt $length -and $line[$index + $run] -eq $backtick) { $run++ }
+                $search = $index + $run
+                $closeAt = -1
+                while ($search -lt $length) {
+                    if ($line[$search] -eq $backtick) {
+                        $closingRun = 0
+                        while ($search + $closingRun -lt $length -and $line[$search + $closingRun] -eq $backtick) { $closingRun++ }
+                        if ($closingRun -eq $run) { $closeAt = $search; break }
+                        $search += $closingRun
+                    } else {
+                        $search++
+                    }
+                }
+                if ($closeAt -ge 0) {
+                    $index = $closeAt + $run
+                    continue
+                }
+                [void]$builder.Append($line.Substring($index, $run))
+                $index += $run
+                continue
+            }
+            [void]$builder.Append($line[$index])
+            $index++
+        }
+        [void]$builder.Append("`n")
+    }
+    return $builder.ToString()
+}
+function ConvertTo-NormalizedReferenceLabel([string]$label) {
+    # CommonMark label matching: case-insensitive with internal whitespace collapsed to one space.
+    $normalized = [regex]::Replace($label.Trim(), '\s+', ' ')
+    return $normalized.ToLowerInvariant()
+}
+function ConvertTo-LocalLinkTarget([string]$raw) {
+    # Return the relative path of a Markdown link destination, or $null for external URLs,
+    # pure #fragments and empty destinations.
+    $value = $raw.Trim()
+    if ($value.StartsWith('<') -and $value.EndsWith('>')) { $value = $value.Substring(1, $value.Length - 2) }
+    if ($value -match '^[A-Za-z][A-Za-z0-9+.-]*:') { return $null }
+    if ($value -match '^//') { return $null }
+    $target = ($value -split '#')[0]
+    if ([string]::IsNullOrWhiteSpace($target)) { return $null }
+    return $target.Trim()
+}
+function Get-InlineLocalLinks([string]$cleanText) {
+    # Return relative inline markdown link targets outside code fences and inline code.
     $targets = New-Object 'System.Collections.Generic.List[object]'
-    $clean = Remove-CodeFences $text
-    foreach ($m in [regex]::Matches($clean, '\]\(([^)\r\n]+)\)')) {
+    foreach ($m in [regex]::Matches($cleanText, '\]\(([^)\r\n]+)\)')) {
         $raw = $m.Groups[1].Value.Trim()
-        if ($raw.StartsWith('<') -and $raw.EndsWith('>')) { $raw = $raw.Substring(1, $raw.Length - 2) }
-        if ($raw -match '^[A-Za-z][A-Za-z0-9+.-]*:') { continue }
-        if ($raw -match '^//') { continue }
         $display = $raw
-        $target = ($raw -split '#')[0]
-        if ([string]::IsNullOrWhiteSpace($target)) { continue }
-        [void]$targets.Add(@{ Raw = $display; Target = $target.Trim() })
+        if ($display.StartsWith('<') -and $display.EndsWith('>')) { $display = $display.Substring(1, $display.Length - 2) }
+        $target = ConvertTo-LocalLinkTarget $raw
+        if ($null -eq $target) { continue }
+        [void]$targets.Add(@{ Raw = $display; Target = $target })
     }
     return ,$targets
+}
+function Get-ReferenceDefinitions([string]$cleanText) {
+    # Parse [label]: target definitions outside code fences and inline code.
+    $definitions = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($m in [regex]::Matches($cleanText, '(?m)^[ \t]{0,3}\[([^\]\r\n]+)\]:[ \t]*(?:<([^>\r\n]+)>|([^\s\r\n]+))')) {
+        $rawLabel = $m.Groups[1].Value
+        $rawTarget = $m.Groups[2].Value
+        if ([string]::IsNullOrEmpty($rawTarget)) { $rawTarget = $m.Groups[3].Value }
+        if ([string]::IsNullOrWhiteSpace($rawTarget)) { continue }
+        $target = ConvertTo-LocalLinkTarget $rawTarget
+        [void]$definitions.Add(@{
+            RawLabel = $rawLabel
+            Label = (ConvertTo-NormalizedReferenceLabel $rawLabel)
+            Raw = $rawTarget
+            Target = $target
+        })
+    }
+    return ,$definitions
+}
+function Get-ReferenceUses([string]$cleanText) {
+    # Return explicit full ([text][label]) and collapsed ([label][]) reference uses.
+    $uses = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($m in [regex]::Matches($cleanText, '\[([^\]\r\n]*)\]\[([^\]\r\n]*)\]')) {
+        $textPart = $m.Groups[1].Value
+        $labelPart = $m.Groups[2].Value
+        if ([string]::IsNullOrWhiteSpace($labelPart)) { $labelPart = $textPart }
+        if ([string]::IsNullOrWhiteSpace($labelPart)) { continue }
+        [void]$uses.Add(@{ Label = (ConvertTo-NormalizedReferenceLabel $labelPart); Raw = $m.Value })
+    }
+    return ,$uses
+}
+function Test-ExcludedMarkdownDirectory([string]$relativeDir, [string]$name) {
+    # Build output, git metadata, secondary worktrees and historical experiments are not docs.
+    if ($name -eq '.git' -or $name -eq 'target') { return $true }
+    if ($relativeDir -eq 'experiments' -or $relativeDir.StartsWith('experiments/')) { return $true }
+    if ($relativeDir -eq '.agents/worktrees' -or $relativeDir.StartsWith('.agents/worktrees/')) { return $true }
+    return $false
+}
+function Test-ExcludedMarkdownPath([string]$relativePath) {
+    if ($relativePath -match '(^|/)target/') { return $true }
+    if ($relativePath -match '^\.git/') { return $true }
+    if ($relativePath -match '^experiments/') { return $true }
+    if ($relativePath -match '^\.agents/worktrees/') { return $true }
+    return $false
+}
+function Get-RepositoryMarkdownFiles {
+    # Enumerate every Markdown file in the repository while skipping build output and non-doc trees.
+    $results = New-Object 'System.Collections.Generic.List[System.IO.FileInfo]'
+    $stack = New-Object 'System.Collections.Generic.Stack[string]'
+    $stack.Push($RepoRoot)
+    while ($stack.Count -gt 0) {
+        $current = $stack.Pop()
+        foreach ($file in [System.IO.Directory]::GetFiles($current, '*.md')) {
+            $full = [System.IO.Path]::GetFullPath($file)
+            $rel = Get-RepoRelativePath $full
+            if (-not (Test-ExcludedMarkdownPath $rel)) {
+                [void]$results.Add((Get-Item -LiteralPath $full))
+            }
+        }
+        foreach ($subdir in [System.IO.Directory]::GetDirectories($current)) {
+            $name = [System.IO.Path]::GetFileName($subdir)
+            $relDir = Get-RepoRelativePath $subdir
+            if (Test-ExcludedMarkdownDirectory $relDir $name) { continue }
+            $stack.Push($subdir)
+        }
+    }
+    $sorted = @($results | Sort-Object FullName)
+    return ,$sorted
 }
 function Resolve-RequiredDocFile([string]$path) {
     if (Test-Path -LiteralPath $path -PathType Leaf) {
@@ -175,6 +297,12 @@ function Get-RootExports([string]$text) {
     }
     return ,$set
 }
+function Get-PublicModules([string]$text) {
+    $set = New-IdentifierSet
+    $clean = Remove-RustComments $text
+    foreach ($m in [regex]::Matches($clean, '\bpub\s+mod\s+([A-Za-z_][A-Za-z0-9_]*)')) { [void]$set.Add($m.Groups[1].Value) }
+    return ,$set
+}
 
 # ---- read design docs ----
 if (-not (Test-Path -LiteralPath $docsDir)) {
@@ -209,15 +337,20 @@ if ($tokenKeys.Count -ne $ExpectedRoleCount) {
 }
 foreach ($key in ($roleKeys | Sort-Object)) {
     if (-not $tokenKeys.Contains($key)) { Add-Problem ('token key {0} is in gelv/theme roles but missing from gelv/ui/src/tokens.rs' -f $key) }
-    if (-not $allDocs.Contains($key)) { Add-Problem ('token key {0} does not appear as a full key in design docs' -f $key) }
+    # Match the complete key token: key characters are letters, digits, dots, underscores and hyphens.
+    # This prevents space.1 from being satisfied by space.10 or type.body by type.bodystrong.
+    $keyPattern = '(?<![A-Za-z0-9._-])' + [regex]::Escape($key) + '(?![A-Za-z0-9._-])'
+    if (-not [regex]::IsMatch($allDocs, $keyPattern)) { Add-Problem ('token key {0} does not appear as a full key in design docs' -f $key) }
 }
 foreach ($key in ($tokenKeys | Sort-Object)) {
     if (-not $roleKeys.Contains($key)) { Add-Problem ('token key {0} is in gelv/ui/src/tokens.rs but missing from gelv/theme roles' -f $key) }
 }
 
-# ---- 2. root exports ----
+# ---- 2. root exports and public modules ----
 $uiExports = Get-RootExports (Read-Text $uiLibPath)
 $compExports = Get-RootExports (Read-Text $compLibPath)
+$uiModules = Get-PublicModules (Read-Text $uiLibPath)
+$compModules = Get-PublicModules (Read-Text $compLibPath)
 foreach ($name in ($uiExports | Sort-Object)) {
     if ($backtickIds.Contains($name)) { continue }
     if ($ExportAliases.ContainsKey($name) -and $backtickIds.Contains($ExportAliases[$name])) { continue }
@@ -229,6 +362,14 @@ foreach ($name in ($compExports | Sort-Object)) {
     if ($ExportAliases.ContainsKey($name) -and $backtickIds.Contains($ExportAliases[$name])) { continue }
     if ($ExportAllowMissing.Contains($name)) { continue }
     Add-Problem ("gelv_components root export '{0}' is not a backticked identifier in design docs" -f $name)
+}
+foreach ($name in ($uiModules | Sort-Object)) {
+    if ($backtickIds.Contains($name)) { continue }
+    Add-Problem ("gelv_ui public module '{0}' is not a backticked identifier in design docs" -f $name)
+}
+foreach ($name in ($compModules | Sort-Object)) {
+    if ($backtickIds.Contains($name)) { continue }
+    Add-Problem ("gelv_components public module '{0}' is not a backticked identifier in design docs" -f $name)
 }
 
 # ---- 3. 26 kernel components ----
@@ -249,7 +390,7 @@ foreach ($heading in ($kernelHeadings | Sort-Object)) {
     if ($KernelComponents -notcontains $heading) { Add-Problem ("unexpected ### component heading '{0}' in kernel-components.md" -f $heading) }
 }
 
-# ---- 4. relative markdown links across design docs, entry points and indexes ----
+# ---- 4. relative markdown links across every valid repository Markdown document ----
 $guideFiles = @()
 if (Test-Path -LiteralPath $guidesDir -PathType Container) {
     $guideFiles = @(Get-ChildItem -LiteralPath $guidesDir -Filter '*.md' | Sort-Object Name)
@@ -268,9 +409,7 @@ function Add-LinkCheckFile($file) {
     if ($null -eq $file) { return }
     if ($script:seenLinkFiles.Add($file.FullName)) { [void]$script:linkCheckFiles.Add($file) }
 }
-foreach ($file in $docFiles) { Add-LinkCheckFile $file }
-foreach ($file in $guideFiles) { Add-LinkCheckFile $file }
-foreach ($file in $noteFiles) { Add-LinkCheckFile $file }
+foreach ($file in (Get-RepositoryMarkdownFiles)) { Add-LinkCheckFile $file }
 $rootReadme = Resolve-RequiredDocFile $rootReadmePath
 $docsReadme = Resolve-RequiredDocFile $docsReadmePath
 $roadmap = Resolve-RequiredDocFile $roadmapPath
@@ -284,7 +423,33 @@ $script:linksByFile = @{}
 foreach ($file in $script:linkCheckFiles) {
     $relPath = Get-RepoRelativePath $file.FullName
     $linkedTargets = New-PathSet
-    foreach ($link in (Get-LocalLinkTargets (Read-Text $file.FullName))) {
+    # Code fences and inline code spans may show example links; remove both before checking links.
+    $cleanText = Remove-InlineCodeSpans (Remove-CodeFences (Read-Text $file.FullName))
+    $definitions = Get-ReferenceDefinitions $cleanText
+    $definedLabels = New-IdentifierSet
+    foreach ($definition in $definitions) {
+        [void]$definedLabels.Add($definition.Label)
+        if ($null -eq $definition.Target) { continue }
+        $linkCount++
+        $resolved = $null
+        try {
+            $resolved = [System.IO.Path]::GetFullPath((Join-Path $file.DirectoryName $definition.Target))
+        } catch {
+            Add-Problem ('broken reference link in {0}: [{1}]: {2}' -f $relPath, $definition.RawLabel, $definition.Raw)
+            continue
+        }
+        if (-not (Test-Path -LiteralPath $resolved)) {
+            Add-Problem ('broken reference link in {0}: [{1}]: {2}' -f $relPath, $definition.RawLabel, $definition.Raw)
+            continue
+        }
+        [void]$linkedTargets.Add($resolved)
+    }
+    foreach ($use in (Get-ReferenceUses $cleanText)) {
+        if (-not $definedLabels.Contains($use.Label)) {
+            Add-Problem ('undefined reference in {0}: {1}' -f $relPath, $use.Raw)
+        }
+    }
+    foreach ($link in (Get-InlineLocalLinks $cleanText)) {
         $linkCount++
         $resolved = $null
         try {
@@ -338,7 +503,7 @@ $docsRequiredEntries = @($designReadmePath, $guidesReadmePath, $notesReadmePath,
 Test-EntryLinks $rootReadmePath 'entry' $rootRequiredEntries
 Test-EntryLinks $docsReadmePath 'entry' $docsRequiredEntries
 
-$summary = '[check-docs] checked {0} design docs, {1} token keys, {2} gelv_ui exports, {3} gelv_components exports, {4} kernel components, {5} local links in {6} link-checked docs, {7} guides, {8} notes' -f $docFiles.Count, $roleKeys.Count, $uiExports.Count, $compExports.Count, $KernelComponents.Count, $linkCount, $script:linkCheckFiles.Count, $guideIndexDocs.Count, $noteIndexDocs.Count
+$summary = '[check-docs] checked {0} design docs, {1} token keys, {2} gelv_ui exports, {3} gelv_components exports, {4} gelv_ui modules, {5} gelv_components modules, {6} kernel components, {7} local links in {8} link-checked docs, {9} guides, {10} notes' -f $docFiles.Count, $roleKeys.Count, $uiExports.Count, $compExports.Count, $uiModules.Count, $compModules.Count, $KernelComponents.Count, $linkCount, $script:linkCheckFiles.Count, $guideIndexDocs.Count, $noteIndexDocs.Count
 Write-Host $summary
 if ($script:problems.Count -eq 0) {
     Write-Host '[check-docs] PASS'
