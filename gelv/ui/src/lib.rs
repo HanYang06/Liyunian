@@ -20,6 +20,7 @@
 //!   min/max、margin、裁剪与命中、基线、出流，以及 [`LeafMeasure`](box_model::LeafMeasure) 叶测量扩展点）；
 //! - [`typography`]：平台无关的排版核心——字体目录与覆盖、字体选择与 emoji 呈现路由、断行/测量/省略算法与 [`Text`] 原语；
 //! - [`element`]：页面元素树 [`Element`]（不透明拥有型元素、`validate`/`diagnostic`、`From<Box>`/`From<Text>` 与 crate 内可扩展节点协议）；
+//! - [`scroll`]：滚动与虚拟化的平台无关纯模型与公开句柄 [`ScrollState`]（滚动链、锚定、滚动条几何/交互/显隐）与 [`VirtualListState`]（稳定 key、可变高度、实现/回收、按 key/index 定位与集合语义）；接线由后续任务补；
 //! - [`semantics`]：平台无关的无障碍语义树模型（稳定节点 ID、闭集角色/状态/动作、关系、模态与 inert、动作分发与确定性快照）；
 //! - [`text_input`]：纯逻辑的文本输入编辑内核 [`TextInputModel`](text_input::TextInputModel)（grapheme 边界、选区、编辑命令、撤销重做、事务与输入法组字会话；接线由后续任务补）；
 //! - [`focus`]：平台无关的焦点/键盘/指针模型——窗口级焦点顺序与 roving/模态陷阱/归还回退、按键分发优先级与快捷键、指针捕获与拖拽状态机；
@@ -100,6 +101,7 @@ pub mod geometry;
 pub mod image;
 pub mod metrics;
 pub mod motion;
+pub mod scroll;
 pub mod semantics;
 #[cfg(feature = "test-support")]
 pub mod testing;
@@ -117,6 +119,8 @@ pub use metrics::UiScale;
 pub use motion::{CompletedTransition, DurationRole, EasingCurve, EasingRole, Interpolate};
 pub use motion::{ReducedMotion, StandardTransition, Track, TransitionRuntime};
 pub use motion::{TransitionStatus, TransitionTiming, TransitionTokens, TransitionView};
+pub use scroll::{ScrollAlign, ScrollAxis, ScrollBarVisibility, ScrollState};
+pub use scroll::{VirtualItemHeight, VirtualListState};
 pub use theme::Theme;
 pub use time::{Clock, ManualClock, SystemClock};
 pub use typography::{Text, TextAlign, TextOverflow, TextRole, TextTone, TextWrap};
