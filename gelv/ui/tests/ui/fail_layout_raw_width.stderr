@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail_layout_raw_width.rs:6:39
+  |
+6 |     let _ = HStack::<()>::new().width(100.0);
+  |                                 ----- ^^^^^ expected `SizeRule`, found floating-point number
+  |                                 |
+  |                                 arguments to this method are incorrect
+  |
+note: method defined here
+ --> src/layout.rs
+  |
+  | impl<M: Clone + 'static> HStack<M> {
+...
+  |     pub fn width(mut self, rule: SizeRule) -> Self {
+  |            ^^^^^

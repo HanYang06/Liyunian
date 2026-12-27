@@ -119,8 +119,8 @@ pub(crate) enum LengthValue {
 }
 
 impl LengthValue {
-    /// 在布局上下文里解析成非负 dp。
-    fn resolved(self, ctx: &LayoutContext<'_>) -> f64 {
+    /// 在布局上下文里解析成非负 dp（布局原语复用同一解析规则）。
+    pub(crate) fn resolved(self, ctx: &LayoutContext<'_>) -> f64 {
         match self {
             Self::Zero => 0.0,
             Self::Token(token) => finite_len(ctx.length_dp(token)),
@@ -180,8 +180,8 @@ impl Margin {
         }
     }
 
-    /// 解析成四边 dp（非负）。
-    fn resolve(self, ctx: &LayoutContext<'_>) -> Edges {
+    /// 解析成四边 dp（非负；布局原语复用同一解析规则）。
+    pub(crate) fn resolve(self, ctx: &LayoutContext<'_>) -> Edges {
         Edges {
             top: self.top.resolved(ctx),
             right: self.right.resolved(ctx),
