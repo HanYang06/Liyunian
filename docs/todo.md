@@ -76,7 +76,7 @@ theme-metrics §7.5 的截图验收与 §9 中依赖渲染的缩放、组件条�
 
 ## M4 · 基座原语（恢复中）
 
-> 2026-12-27：此前 subagent 因账户配额（HTTP 402）中断并暂停；现已按恢复请求继续，按结果导向并行推进（实现优先、lead 成批统一跑完整检查；首轮批量验证在快照 1a17dd6 上 fmt/clippy/deny/workspace test 全绿，788 passed）。已合入：element、image+SVG、focus、typography 集成、scroll 模型+ScrollArea/ScrollNode、layout、runtime 最小闭环+布局接入、interaction、testing-extension、UIA 语义桥、文本输入模型+适配层辅助+叠加 helper、overlays 模型+接线 A、图像节点与绘制、fixtures。进行中：运行时 interaction 挂载/命中/命令/状态层/焦点环（runtime-core，分支 28b113c 待审）、滚动/浮层/图像/文本的运行时 B 接线、图标管线（M5 前置）。待做：性能预算冻结、ViewGeometry 扩展、M4 最终验收、M5/M6。历史恢复记录见 `docs/notes/2026-12-27-pause-checkpoint.md`。
+> 2026-12-27 恢复后按结果导向并行推进（见 `docs/notes/2026-12-27-integration-workflow.md`）：lead 管控集成分支 `integrate`，lane 自行开分支/自行合并回 `integrate`（合并锁），lead 闸门统一跑完整标准检查后再并入 `main`。当前 `integrate` 已含：M4 全部运行时接线（交互/滚动/浮层 B+内容/图像叶/文本输入/语义树 UIA/图标绘制/文本折行一致性/ViewGeometry/浮层内容语义）与 M5 全部组件（批 1/2/3a/3b/4/4b、Image、IconGlyph、ListRow/Tabs/VirtualList/Select）。在途队列：性能预算冻结（theme-color）、陈列室 gelv/gallery（theme-tools）、紧急 dev-infra（runtime-core：静默窗口/构建锁/日志聚合）、M6 样例 gelv/samples（form/editor/...）、滚动收尾、浮层内容收尾、真实 UIA/Narrator 门禁、M5 完成定义验收、M4 fixtures 收口。历史恢复记录见 `docs/notes/2026-12-27-pause-checkpoint.md`。
 
 - [x] 适配层边界、API 封口与确定性测试环境：`gelv/ui` 私有 GPUI 适配层、导出检查/禁止裸样式 compile-fail、固定字体/UiScale 的截图与几何基线、统一输入脚本、可控时钟、第一个 Box 绘制原语基线（已合入 main；16 张截图/几何基线与 4×4 缩放、API 守卫与 trybuild、动态字体注册、Box 首段）
 - [x] 用 GPUI 实际底座冻结组件 API 精确签名与五段调用样例（`docs/notes/2026-12-26-component-api-contract.md` + component-api/kernel-components/overlays 同步；编译验证在 M5 组件壳后执行）
@@ -88,29 +88,50 @@ theme-metrics §7.5 的截图验收与 §9 中依赖渲染的缩放、组件条�
 - [x] 运行时布局接入：布局原语/Text 叶（RecordedShaper+TextMeasure）/Adaptive 选中方案/SplitPane 布局接入 ViewHost（合入 163cfa2）
 - [x] 测试扩展 `m4-testing-extension`：ViewSession（独立 UI 线程、Send 限制）/ViewGeometry/ViewCapture/失败产物/InputStep 扩展（合入 c7f2c23）
 - [x] 语义树运行时构建与 UIA 桥 `m4-uia`：semantics_runtime（NodeId 作用域前缀/关系诊断/焦点模态 inert/动作派发/Snapshot）与 adapter/a11y AccessKit 映射（合入 00e7ed4；真实 UIA/Narrator 人工门禁未做）
-- [ ] 组件运行时实现：`m4-runtime-interaction`（运行时 interaction 挂载/命中/命令/状态层/焦点环/SplitPane 交互，runtime-core 进行中，28b113c 待审）、`m4-runtime-scroll/overlay/image/text`（B 接线进行中，见下）、`ViewGeometry` 扩展与最终 M4 验收
+- [x] 组件运行时实现：interaction 闭环（3757d1c）、滚动接线（719604d）、浮层 B（3e05f08）+ 浮层内容/Toast/嵌套（ebf5493）、图像运行时（9bd3b9c）+ 图像叶/ImageView（5228a26）、文本输入接线（094b67f）+ 收尾（112e80f）、ViewGeometry 扩展（68a5594）、语义树运行时（efb73bb）、图标运行时绘制与语义（755c17b）、图像组件/错误占位（85c332a）、Select 触发者修复（8f691f4）、文本折行一致（0f5ced9）、浮层语义映射（c09a114）；M4 最终验收待收口
 - [x] 排版集成：`TextWrap` 命名（旧名 compile-fail）、`impl Into<String>`、`Text` 无 decorative、GPUI `TextShaper`、`Text`→`Node::Text` 逐簇绘制、`TextMeasure`（RecordedShaper + LeafMeasure）、公开 `Text` 驱动的 5 张真实基线（合入 c1fba28；lead 独立检查全绿并审阅基线；Box 叶内容绘制等遗留见 README §10）
-- [ ] 建立 release 性能基线测量与预算配置：首轮 release 基线已落盘（`gelv/ui/perf/baseline.json`），预算在 M5 前冻结（待 M4 运行时接齐后复测）
+- [ ] 建立 release 性能基线测量与预算配置：首轮 release 基线已落盘（`gelv/ui/perf/baseline.json`，budget pending）；theme-color 正在 m4-perf-budget 复测运行时场景并冻结预算（task-71）
 - [x] 度量与颜色：sRGB/source-over/语义解析/WCAG 辅助、取整/hairline/圆角/UiScale::recompute、36 个真实窗口混合像素探针、16 基线零变化
 - [x] Box 核心：测量/排布协议、Hug/Fill/Fixed、min/max、margin、clip 与命中、基线、出流、LeafMeasure（10 集成 + 16 单元测试，基线不变）
 - [x] 动效运行时：TransitionRuntime/TransitionTokens、缓动求值、中断重定向、减少动态效果、15 项标准过渡目录（14 集成 + 12 单元测试）
-- [x] 文本输入内核：`TextInputModel`（grapheme/选区/命令/撤销重做/事务/IME 会话；38 项测试）+ 接线模型 `TextInputState`/`TextInput<M>`（合入 49918b7）+ 适配层辅助/CPU 胶水（合入 6a2dabf）+ 叠加绘制 helper（合入 0ae42d2）；ViewRoot 绘制/IME/运行时挂载待接（m4-text-wiring-view2）
+- [x] 文本输入内核：`TextInputModel` + `TextInputState`/`TextInput<M>`（49918b7）+ 适配层辅助/CPU 胶水（6a2dabf）+ 叠加绘制 helper（0ae42d2）+ ViewRoot 绘制/IME/运行时挂载（094b67f）+ 语义/SetValue/TextField/TextArea 行为/TextAreaHeight/焦点滚入（112e80f）；微软拼音人工门禁与 AutoGrow 内部滚动待补
 - [x] 排版核心：`typography.rs` 字体目录/覆盖、emoji 呈现路由、UAX14/Anywhere/NoWrap 断行、省略/对齐/基线、`Text` 构建器（含 `TextWrap`/`impl Into<String>`/`TextMeasure`）
 - [x] 适配层文本切片：`adapter/text.rs` 显式 run 塑形/测量/绘制、`Node::Text`、emoji 固定 400、打包字体主字体（已由排版集成替换为公开 Text 绘制通道）
-- [x] 无障碍语义模型：`semantics.rs` 稳定 NodeId、28 角色/状态/动作/动作分发、模态/inert/焦点、确定性 JSON 快照与虚拟列表语义（24 项测试）+ 语义树运行时构建与 AccessKit/UIA 桥（semantics_runtime/adapter a11y，合入 00e7ed4；真实 UIA/Narrator 人工门禁未做）
+- [x] 无障碍语义模型：`semantics.rs` 稳定 NodeId、28 角色/状态/动作/动作分发、模态/inert/焦点、确定性 JSON 快照与虚拟列表语义（24 项测试）+ 语义树运行时构建与 AccessKit/UIA 桥（00e7ed4）+ 运行时语义树/读回/动作派发（efb73bb）+ 浮层内容语义映射（c09a114）；真实 UIA/Narrator 人工门禁在 runtime-uia 队列（task-84）
 - [x] 抬升与阴影：`elevation.rs` 解析/配对、`Box::elevation`、GPUI 多层外阴影、16 张抬升基线（合入 main e0a7803；lead 独立检查全绿）
-- [x] 交互状态层：`state.rs` 状态机/`paint_state`/`StateLayer` 与 40 项单测（合入 main 289746b；运行时 interaction 挂载（28b113c 待审）接入消费）
+- [x] 交互状态层：`state.rs` 状态机/`paint_state`/`StateLayer` 与 40 项单测（合入 289746b）；运行时 interaction 挂载接入消费（3757d1c）
 - [x] 图像资源核心：`image.rs` `ImageSource`、内容识别 PNG/JPEG/WebP/GIF 首帧解码、每窗口工作池/请求合并/取消、LRU 缓存与失败记录、`ImageDecodeGate`、`fit_image` 与几何（合入 2f9a4a6；lead 独立检查全绿）
 - [x] 焦点/键盘/指针纯模型：`focus.rs` FocusModel/KeyDispatcher/PointerModel 与状态语义接点（合入 d4dcfc2；lead 独立检查全绿；GPUI 事件接线归运行时）
 - [x] 滚动与虚拟化纯模型：`scroll.rs` ScrollState 共享句柄、轴/锁定/链、键盘单容器、焦点滚入、滚动条几何/输入/淡出、VirtualListState 锚定/贴底/按 key 定位与待修正/语义集合、10k/100k 压力（合入 e16f4c6）
 - [x] 受限静态 SVG 子集：`svg.rs` 白名单（15 元素/44 属性）fail-closed 校验、拒绝脚本/事件/动画/外链/foreignObject/滤镜/文字等、resvg 0.49 按密度栅格化、ImageFormat::Svg 集成（合入 59cf4ef）
-- [x] 滚动原语 `m4-scroll-primitive`：ScrollArea<M>/ScrollNode/scroll_wiring（视口/内容测量、几何命中、输入链、on_scroll 节流、虚拟化钩子，合入 1a17dd6）；滚动接线 A（adapter/scroll.rs 绘制 + runtime_scroll.rs 协议，在 task/m4-scroll-wiring）与 B（runtime 挂载）进行中
-- [x] 浮层模型 `m4-overlays-model`（合入 7b21a0d）与接线 A（overlays_wiring.rs + adapter/overlays.rs，合入 d7bbc25）；B（runtime 挂载/输入）在 task/m4-overlays-wiring-b 进行中
-- [x] 图像节点/绘制 `m4-image-node`（ImageNode/ImageMount/ImageStage/纹理上传/真实窗口像素探针，合入 4bb6343）；运行时挂载在 `m4-image-runtime` 进行中
-- [x] M4 fixtures：公开 API 薄样例（9 项）+ Box/布局根真实窗口冒烟 + 缺口状态表（合入 26b722d）
-- [ ] 图标管线 `m5-icons`（M5 前置：构建期编译 14 向量源/几何表/闭集名字 + 运行时矢量绘制，theme-tools 进行中）；性能预算冻结、ViewGeometry 扩展到布局/交互节点与语义快照、M4 最终验收（待运行时 B 接线齐）
-- M4 按原语子系统分线并行，M5 按四批做，步骤与出口见路线图。
+- [x] 滚动原语 `m4-scroll-primitive`（1a17dd6）+ 滚动接线 A/B（719604d）+ VirtualList 组件壳/惰性运行时（dcd9911）；滚动收尾（通用焦点滚入/出窗捕获/滚动语义/高对比缩放）列 token-core 队列 task-77
+- [x] 浮层模型（7b21a0d）+ 接线 A（d7bbc25）+ B（3e05f08）+ 内容子树/Toast/嵌套（ebf5493）+ 浮层语义映射（c09a114）；内容内 TextInput/Image/Icon 等收尾列 iced-scout task-73
+- [x] 图像节点/绘制（4bb6343）+ 运行时（9bd3b9c）+ 图像布局叶与公开 ImageView（5228a26）+ M5 Image 组件与错误占位（85c332a）
+- [x] 图标管线（14 向量源/几何表/闭集）+ IconGlyph 运行时绘制与信息性语义（755c17b）
+- [x] M4 fixtures：公开 API 薄样例 + 真实窗口冒烟（26b722d、68a5594）；收口更新列 theme-base 队列 task-80
+- [x] ViewGeometry 扩展（68a5594）；文本测量/绘制折行一致性（0f5ced9）
+- [ ] 待做：release 性能预算冻结（task-71）、紧急 dev-infra（task-76：静默窗口/构建锁/日志聚合）、真实 UIA/Narrator 门禁（task-84）、M5 完成定义验收（task-82）、M4 最终验收与 `integrate`→`main` 统一验证与 push。
 
+## M5 · 内核组件与陈列室
+
+- [x] 批 1 展示与操作：Text/Icon/Surface/Divider/Badge/Button/IconButton/ControlSize（dc98ba9）+ IconGlyph 运行时绘制与语义（755c17b）+ M5 Image 组件（85c332a）
+- [x] 批 2 输入：字段框架、TextField/TextArea/Checkbox/Switch/RadioGroup（5264392）+ 文本输入真实行为/TextAreaHeight/语义（112e80f）+ RadioGroup 组级语义修复（bd0c89d）
+- [x] 批 3 组织与集合：ListRow/Tabs/TabItem（ef01e7f）、VirtualList 组件壳+运行时惰性实现（dcd9911）、ScrollArea/SplitPane 重导出
+- [x] 批 4 浮层与反馈：Tooltip/Popover/Menu/Dialog/Toast+ToastHost/Spinner/Progress（bd0c89d）
+- [x] 批 4b Select/SelectOption（Listbox/typeahead/浮层/字段框架，8f691f4）；展开列表真实窗口行为待 overlays-content 复核
+- [ ] 陈列室 `m5-gallery`（gelv/gallery：全组件矩阵/四主题四缩放/截图几何基线/语义快照/键盘测试/token 浏览，theme-tools task-70）
+- [ ] M5 完成定义验收（task-82）：逐组件对照 engineering-foundation §7 与设计文档核验
+
+## M6 · 集成样例与业务页面
+
+- [x] 样例 crate 骨架 `gelv/samples`（gelv-samples；`src/samples/mod.rs`）
+- [ ] 五个薄样例：mail（邮箱多栏+虚拟列表，task-78）、workspace（工作区三栏，task-81）、form（设置/表单，task-79）、confirm（删除确认模态流，task-83）、editor（大文本中文编辑，task-85）
+- [ ] M6 验收与收尾（五样例完成后统一验收、文档/导出同步）
+
+## 协作与基础设施
+
+- [x] 集成分支 `integrate` 与 lane 自行合并（合并锁）规则；任务按整块交付、队列连做（AGENTS.md / roadmap）
+- [ ] 紧急 dev-infra（task-76）：无头静默窗口测试、进程并发治理（构建锁/并行度/清理）、输出捕获与日志聚合
 ## 先不做
 
 - 不写业务页面；不搭陈列室 UI（等 M3 选定底座）；不预研 HTML 邮件正文渲染（放到产品期）；不引入第二套 UI 框架。
