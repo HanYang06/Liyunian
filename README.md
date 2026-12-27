@@ -89,7 +89,7 @@ cargo fmt --all -- --check
 cargo deny check
 ```
 
-多个工作树并行开发时，重负载命令通常经 `scripts/dev/gelv-cargo.ps1 <cargo 参数>` 或 `scripts/dev/gelv-dev.ps1 -Run "<命令>"` 运行：包装器在标准 Cargo 命令之外提供构建锁（`.git/gelv-build.lock`）串行化、进程归属识别与清理、输出捕获与日志查询；合并锁（`.git/integrate.lock`）保护对集成分支的短合并临界区；日志根默认在仓库外的 `D:/Project/Liyunian-logs`，可用 `GELV_LOG_DIR` 覆盖。`scripts/dev/gelv-gate.ps1` 在指定快照上按顺序执行 fmt、clippy、test 与 deny 四项并生成摘要；`scripts/dev/check-docs.ps1` 是只读的文档交叉守卫，核对设计文档中的 106 个 token key、`gelv_ui` 与 `gelv_components` 的根导出名、26 个内核组件名以及设计文档的本地链接。用法和退出码见 [scripts/dev/README.md](scripts/dev/README.md)。
+多个工作树并行开发时，重负载命令通常经 `scripts/dev/gelv-cargo.ps1 <cargo 参数>` 或 `scripts/dev/gelv-dev.ps1 -Run "<命令>"` 运行：包装器在标准 Cargo 命令之外提供构建锁（`.git/gelv-build.lock`）串行化、进程归属识别与清理、输出捕获与日志查询；合并锁（`.git/integrate.lock`）保护对集成分支的短合并临界区；日志根默认在仓库外的 `D:/Project/Liyunian-logs`，可用 `GELV_LOG_DIR` 覆盖。`scripts/dev/gelv-gate.ps1` 在指定快照上按顺序执行 fmt、clippy、test 与 deny 四项并生成摘要；`scripts/dev/check-docs.ps1` 是只读的文档交叉守卫，核对设计文档中的 106 个 token key、`gelv_ui` 与 `gelv_components` 的根导出名、26 个内核组件名，以及入口与索引文档的本地链接、设计/教程/过程记录三个索引和根 README 与文档总索引的入口链接。用法和退出码见 [scripts/dev/README.md](scripts/dev/README.md)。
 
 真实窗口测试在 `gelv/ui` 的 `test-support` 特性下构建，会启动真实的 GPUI 窗口。默认窗口被摆到屏幕外、不抢焦点、不出现在任务栏与 Alt+Tab 中；`GELV_VISIBLE_WINDOWS=1` 让测试窗口可见。`gelv/ui` 的 `unsafe_code` 为 `deny`，仅测试窗口离屏摆放与测试会话释放鼠标捕获两处局部允许 Win32 调用。真实窗口测试每个二进制会启动一次 GPUI 应用，耗时从数秒到数十秒，通常按目标单独运行；测试脚本与排障说明见 [教程索引](docs/guides/README.md)，脚本参数与退出码见 [scripts/dev/README.md](scripts/dev/README.md)。
 
