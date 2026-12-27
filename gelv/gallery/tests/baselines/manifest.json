@@ -1,0 +1,15 @@
+{
+  "suite": "gelv-gallery",
+  "generator": "tests/support/gallery_harness.rs",
+  "update_env": "GELV_UPDATE_GALLERY_BASELINES=1",
+  "system_scale": 1.25,
+  "viewport_logical": [1280, 800],
+  "image_size": [1600, 1000],
+  "profiles": ["light", "dark", "light-high", "dark-high"],
+  "scales": ["100", "125", "150", "200"],
+  "matrix_cases": ["light-100", "light-125", "light-150", "light-200", "dark-100", "dark-125", "dark-150", "dark-200", "light-high-100", "light-high-125", "light-high-150", "light-high-200", "dark-high-100", "dark-high-125", "dark-high-150", "dark-high-200"],
+  "section_cases": ["section-overview-light-100", "section-colors-light-100", "section-typography-light-100", "section-actions-light-100", "section-display-light-100", "section-inputs-light-100", "section-collections-light-100", "section-media-light-100", "section-feedback-light-100", "section-guide-light-100", "section-pending-light-100"],
+  "comparison": "screenshot: same size + diff_pixels == 0（逐像素零容差）；geometry/semantics: 逐文本相等",
+  "failure_artifacts": "target/gelv-gallery-failures/<case>/",
+  "reduced_motion": "Reduced（确定性基线；完整动态效果用 --reduced-motion full 运行应用）"
+}

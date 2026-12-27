@@ -1,0 +1,20 @@
+[package]
+name = "gelv-gallery"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# 陈列室只依赖组件层、原语层与主题层（均为仓库内 crate）：不依赖 GPUI 类型，也不接入下游产品。
+gelv-components = { path = "../components" }
+gelv-ui = { path = "../ui" }
+gelv-theme = { path = "../theme" }
+gelv-token = { path = "../token" }
+
+[dev-dependencies]
+# 真实窗口基线与键盘/指针脚本经 gelv-ui 的测试扩展（ViewSession 仅在 test-support 特性下存在）。
+gelv-ui = { path = "../ui", features = ["test-support"] }
