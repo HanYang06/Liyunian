@@ -22,10 +22,6 @@ use gelv_theme::{ThemeBundle, ThemeProfile};
 use gelv_token::{Color, CssAdapter, KvAdapter, Token};
 
 use crate::UiError;
-use crate::element::Element;
-use crate::motion::ReducedMotion;
-use crate::runtime::MessageSender;
-use crate::time::ManualClock;
 use crate::adapter::test_support as raw;
 use crate::adapter::text::{RenderedTextItem, ShapeTrace};
 use crate::adapter::text::{ShapedLineInfo, ShapedRunInfo, ShapedTextInfo};
@@ -33,9 +29,13 @@ use crate::box_model::{Box as GelvBox, Constraints, LaidOutBox, MeasureResult};
 use crate::contract::{
     RenderContext, ShapeRequest, TextLineSpec, TextNode, TextRunSpec, TextScene, TextSceneItem,
 };
+use crate::element::Element;
 use crate::geometry::{Point, Rect, Size};
 use crate::metrics::UiScale;
+use crate::motion::ReducedMotion;
+use crate::runtime::MessageSender;
 use crate::theme::Theme;
+use crate::time::ManualClock;
 use crate::typography::{Text, TextLayout, TextRunPlan};
 
 /// 用仓库真实 `themes/` 目录（`base.css` + profile）准备一份主题。

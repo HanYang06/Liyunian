@@ -15,15 +15,17 @@ use std::sync::Arc;
 
 use futures::channel::mpsc;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Render, Styled as _,
-    Subscription, Window, div, prelude::*,
+    AnyElement, App, AppContext as _, Context, Div, FocusHandle, IntoElement, KeyDownEvent,
+    KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
+    Render, Styled as _, Subscription, Window, div, prelude::*,
 };
 use gpui_platform::application;
 
 use crate::UiError;
 use crate::contract::{RenderContext, TextScene, TextSceneItem};
-use crate::focus::{Key, KeyEvent, KeyPhase, Modifiers as FocusModifiers, PointerButton, PointerEvent};
+use crate::focus::{
+    Key, KeyEvent, KeyPhase, Modifiers as FocusModifiers, PointerButton, PointerEvent,
+};
 use crate::geometry::Point;
 use crate::runtime::{RuntimeCore, ViewHostParts};
 use crate::theme::Theme;
@@ -126,7 +128,7 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
             let now = self.clock.now();
             let key_event = KeyEvent {
                 key,
-                modifiers: map_modifiers(&event.keystroke.modifiers),
+                modifiers: map_modifiers(event.keystroke.modifiers),
                 phase: KeyPhase::Press,
                 repeat: event.is_held,
             };
@@ -143,7 +145,7 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
             let now = self.clock.now();
             let key_event = KeyEvent {
                 key,
-                modifiers: map_modifiers(&event.keystroke.modifiers),
+                modifiers: map_modifiers(event.keystroke.modifiers),
                 phase: KeyPhase::Release,
                 repeat: false,
             };
@@ -164,7 +166,12 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
     }
 
     /// 指针按下（左键）：命中测试由交互目标接入后提供；当前没有目标，`hit = None`。
-    fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let position = self.dp_position(window, event.position);
         let changed = self.core.borrow_mut().handle_pointer(PointerEvent::Down {
             position,
@@ -190,19 +197,30 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
     }
 
     /// 指针移动：hover 目标变化才请求帧（无变化不重绘，空闲保持 0 帧）。
-    fn on_mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let position = self.dp_position(window, event.position);
-        let changed = self
-            .core
-            .borrow_mut()
-            .handle_pointer(PointerEvent::Move { position, hit: None });
+        let changed = self.core.borrow_mut().handle_pointer(PointerEvent::Move {
+            position,
+            hit: None,
+        });
         if changed {
             cx.notify();
         }
     }
 
     /// 滚轮事件：滚动子系统接入后路由到 `Scroll` 节点；当前没有滚动节点，事件不产生帧或消息。
-    fn on_scroll(&mut self, _event: &gpui::ScrollEvent, _window: &mut Window, _cx: &mut Context<Self>) {
+    #[allow(clippy::unused_self)]
+    fn on_scroll(
+        &mut self,
+        _event: &gpui::ScrollEvent,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
         // 预留接口：`Scroll` 节点合入后在这里把滚轮归一化为平台无关滚动命令并路由。
     }
 }
@@ -337,7 +355,7 @@ fn map_key(keystroke: &gpui::Keystroke) -> Option<Key> {
 }
 
 /// 把 GPUI 修饰键归一化为 `focus::Modifiers`（主修饰键：Ctrl 或平台键；Windows-first 下即 Ctrl）。
-fn map_modifiers(modifiers: &gpui::Modifiers) -> FocusModifiers {
+fn map_modifiers(modifiers: gpui::Modifiers) -> FocusModifiers {
     let mut out = FocusModifiers::NONE;
     if modifiers.control || modifiers.platform {
         out = out.with_primary();
@@ -380,7 +398,7 @@ pub(crate) fn run_view_window<S: 'static, M: Clone + 'static>(
             }));
             cx.spawn(async move |cx: &mut gpui::AsyncApp| {
                 while wake_rx.recv().await.is_ok() {
-                    cx.update(|cx| cx.refresh_windows());
+                    cx.update(gpui::App::refresh_windows);
                 }
             })
             .detach();
@@ -403,9 +421,8 @@ pub(crate) fn run_view_window<S: 'static, M: Clone + 'static>(
             let outcome_for_task = Rc::clone(&outcome);
             cx.spawn(async move |cx: &mut gpui::AsyncApp| {
                 if let Err(error) = opening.await {
-                    *outcome_for_task.borrow_mut() = Some(Err(UiError::new(format!(
-                        "打开窗口失败: {error:#}"
-                    ))));
+                    *outcome_for_task.borrow_mut() =
+                        Some(Err(UiError::new(format!("打开窗口失败: {error:#}"))));
                     cx.update(|cx| cx.quit());
                 }
             })

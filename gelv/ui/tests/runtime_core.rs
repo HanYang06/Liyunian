@@ -1,5 +1,7 @@
 //! 视图宿主公开入口的纯 CPU 测试：错误在开窗前返回（不挂载窗口），发送句柄的类型约束。
 
+#![allow(clippy::items_after_statements)]
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -76,7 +78,11 @@ fn view_host_rejects_initial_author_diagnostic_without_opening_a_window() {
         |_state: &mut u32, _message: Msg, _sender: &MessageSender<Msg>| {},
     );
     let error = host.run().expect_err("初始视图诊断必须在开窗前返回 Err");
-    assert!(error.message().contains("作者错误：初始视图非法"), "{}", error.message());
+    assert!(
+        error.message().contains("作者错误：初始视图非法"),
+        "{}",
+        error.message()
+    );
     // 空白诊断消息也必须有可读兜底。
     let host = ViewHost::new(
         theme(),
@@ -85,7 +91,11 @@ fn view_host_rejects_initial_author_diagnostic_without_opening_a_window() {
         |_state: &mut u32, _message: Msg, _sender: &MessageSender<Msg>| {},
     );
     let error = host.run().expect_err("空白诊断");
-    assert!(error.message().contains("诊断消息为空"), "{}", error.message());
+    assert!(
+        error.message().contains("诊断消息为空"),
+        "{}",
+        error.message()
+    );
 }
 
 #[test]

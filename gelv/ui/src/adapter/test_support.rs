@@ -4,6 +4,12 @@
 //! 事件派发一律走 `AnyWindowHandle::update`（只借窗口、不借根视图租约），避免 M3 擂台里
 //! 遇到的 `dispatch_keystroke` 同步 `draw()` 重入 panic。
 
+#![allow(
+    clippy::type_complexity,
+    clippy::too_many_arguments,
+    clippy::too_many_lines
+)]
+
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::Rc;
@@ -21,14 +27,14 @@ use crate::UiError;
 use crate::box_model::{Box as GelvBox, LaidOutBox};
 use crate::box_model::{Constraints, LeafMeasure, MeasureResult};
 use crate::contract::{TextNode, TextScene};
+use crate::element::Element;
 use crate::geometry::Size as GeometrySize;
 use crate::metrics::UiScale;
-use crate::element::Element;
 use crate::motion::ReducedMotion;
 use crate::runtime::{MessageSender, RuntimeCore, ViewHostParts};
 use crate::testing::{InputScript, InputStep};
-use crate::time::{Clock, ManualClock};
 use crate::theme::Theme;
+use crate::time::{Clock, ManualClock};
 use crate::tokens;
 use crate::typography::{FontCatalog, Text, TextLayout, TextMeasure};
 
@@ -654,7 +660,7 @@ fn dispatch_step(
     }
 }
 
-// ===== 视图宿主（`ViewHost`）测试会话：真实窗口 + 脚本化消息/输入/时钟/截图 ===== 
+// ===== 视图宿主（`ViewHost`）测试会话：真实窗口 + 脚本化消息/输入/时钟/截图 =====
 
 /// 视图宿主测试脚本的一步（原始层，平台无关）。
 pub(crate) enum ViewScriptStepRaw<M> {
@@ -744,7 +750,7 @@ pub(crate) fn run_view_script<S: 'static, M: Clone + Send + 'static>(
             }));
             cx.spawn(async move |cx: &mut AsyncApp| {
                 while wake_rx.recv().await.is_ok() {
-                    cx.update(|cx| cx.refresh_windows());
+                    cx.update(gpui::App::refresh_windows);
                 }
             })
             .detach();
@@ -882,12 +888,7 @@ async fn view_script_async<S: 'static, M: Clone + Send + 'static>(
                 (format!("click@{x:.1},{y:.1}"), handled)
             }
             ViewScriptStepRaw::Scroll { x, y, dy } => {
-                let handled = dispatch_step(
-                    cx,
-                    any,
-                    &InputStep::Scroll { x, y, dy },
-                    app_scale,
-                )?;
+                let handled = dispatch_step(cx, any, &InputStep::Scroll { x, y, dy }, app_scale)?;
                 (format!("scroll@{x:.1},{y:.1}:{dy:.1}"), handled)
             }
             ViewScriptStepRaw::AdvanceClock(by) => {
@@ -918,7 +919,8 @@ async fn view_script_async<S: 'static, M: Clone + Send + 'static>(
                 ("close_window".to_string(), true)
             }
         };
-        let settles = !matches!(description.as_str(), s if s.starts_with("capture:") || s == "close_window");
+        let settles =
+            !matches!(description.as_str(), s if s.starts_with("capture:") || s == "close_window");
         if settles {
             settle_view(cx, &frames, &sender, &runtime_error).await?;
             if let Some(Err(error)) = runtime_error.borrow_mut().take() {

@@ -74,7 +74,10 @@ impl<M> SharedMailbox<M> {
     fn push(&self, message: M) {
         // 锁内只做入队与读取唤醒回调；唤醒在锁外调用，避免回调里再次进入队列造成自锁。
         let wake = {
-            let mut state = self.state.lock().unwrap_or_else(|poison| poison.into_inner());
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.closed {
                 return;
             }
@@ -93,7 +96,10 @@ impl<M> SharedMailbox<M> {
 
     /// 安装（或替换）唤醒回调；安装者可在安装后自行唤醒一次以冲刷已排队消息。
     fn install_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) {
-        let mut state = self.state.lock().unwrap_or_else(|poison| poison.into_inner());
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !state.closed {
             state.wake = Some(wake);
         }
@@ -101,7 +107,10 @@ impl<M> SharedMailbox<M> {
 
     /// 关闭邮箱：丢弃未处理消息、清空唤醒回调，之后的 `push` 是 no-op。
     fn close(&self) {
-        let mut state = self.state.lock().unwrap_or_else(|poison| poison.into_inner());
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.closed = true;
         state.queue.clear();
         state.wake = None;
@@ -109,27 +118,39 @@ impl<M> SharedMailbox<M> {
 
     /// 取出队首至多 `max` 条消息（一批）；返回空表示当前没有待处理消息。
     fn take_batch(&self, max: usize) -> Vec<M> {
-        let mut state = self.state.lock().unwrap_or_else(|poison| poison.into_inner());
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let count = state.queue.len().min(max);
         state.queue.drain(..count).collect()
     }
 
     /// 进入一帧：帧内的 `push` 不再重复唤醒（避免同帧多批自投递产生多余空帧）。
     fn begin_frame(&self) {
-        let mut state = self.state.lock().unwrap_or_else(|poison| poison.into_inner());
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.frame_active = true;
     }
 
     /// 结束一帧并返回是否仍有排队消息（适配层据此预约下一帧）。
     fn end_frame(&self) -> bool {
-        let mut state = self.state.lock().unwrap_or_else(|poison| poison.into_inner());
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.frame_active = false;
         !state.queue.is_empty()
     }
 
     /// 当前排队但未取出的消息数。
     fn pending(&self) -> usize {
-        let state = self.state.lock().unwrap_or_else(|poison| poison.into_inner());
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.queue.len()
     }
 }
@@ -180,6 +201,11 @@ impl<M: Clone + 'static> MessageSender<M> {
     }
 }
 
+/// 视图函数类型（`ViewHost`/`ViewHostParts`/`RuntimeCore` 装箱持有；`S` 为应用状态、`M` 为消息）。
+pub(crate) type ViewFn<S, M> = Box<dyn Fn(&S) -> Element<M>>;
+/// 更新函数类型（唯一修改应用状态的地方；同步，在 UI 线程运行）。
+pub(crate) type UpdateFn<S, M> = Box<dyn FnMut(&mut S, M, &MessageSender<M>)>;
+
 /// 视图宿主公开入口：显式主题 + 应用状态 + 纯视图函数 + 消息更新函数，运行到窗口关闭。
 ///
 /// 与静态场景入口 [`Host`](crate::Host) 共存：`Host::new(theme, Box)` 画静态 Box 场景；
@@ -188,8 +214,8 @@ impl<M: Clone + 'static> MessageSender<M> {
 pub struct ViewHost<S: 'static, M: Clone + 'static> {
     theme: Theme,
     state: S,
-    view: Box<dyn Fn(&S) -> Element<M>>,
-    update: Box<dyn FnMut(&mut S, M, &MessageSender<M>)>,
+    view: ViewFn<S, M>,
+    update: UpdateFn<S, M>,
     app_scale: f32,
     reduced_motion: Option<ReducedMotion>,
     clock: Option<Arc<dyn Clock + Send + Sync>>,
@@ -281,8 +307,8 @@ impl<S: 'static, M: Clone + 'static> ViewHost<S, M> {
 pub(crate) struct ViewHostParts<S: 'static, M: Clone + 'static> {
     pub(crate) theme: Theme,
     pub(crate) state: S,
-    pub(crate) view: Box<dyn Fn(&S) -> Element<M>>,
-    pub(crate) update: Box<dyn FnMut(&mut S, M, &MessageSender<M>)>,
+    pub(crate) view: ViewFn<S, M>,
+    pub(crate) update: UpdateFn<S, M>,
     pub(crate) app_scale: f32,
     pub(crate) reduced_motion: ReducedMotion,
     pub(crate) clock: Arc<dyn Clock + Send + Sync>,
@@ -312,8 +338,8 @@ pub(crate) struct FrameStats {
 /// `ElementNode::as_any().downcast_ref` 扩展节点类别，并按 `MountedNode` 的接口挂到同一帧管线上。
 pub(crate) struct RuntimeCore<S: 'static, M: Clone + 'static> {
     state: Option<S>,
-    view: Box<dyn Fn(&S) -> Element<M>>,
-    update: Box<dyn FnMut(&mut S, M, &MessageSender<M>)>,
+    view: ViewFn<S, M>,
+    update: UpdateFn<S, M>,
     sender: MessageSender<M>,
     current: Option<Element<M>>,
     /// 窗口焦点模型（挂载的焦点目标/作用域由交互原语接入后注册；当前为空）。
@@ -431,7 +457,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     ///
     /// 当前最小切片尚未有状态层/过渡/计时器消费者，恒为 `None`；接入时在这里汇总各子系统的
     /// `next_deadline(now)`（注入时钟的 `Duration` 口径）并返回最小值，适配层据此预约下一帧。
-    #[allow(dead_code)] // 帧调度扩展点：状态层/过渡/计时器接入后消费。
+    #[allow(dead_code, clippy::unused_self)] // 帧调度扩展点：状态层/过渡/计时器接入后消费。
     pub(crate) fn next_deadline(&self, _now: Duration) -> Option<Duration> {
         None
     }
@@ -442,6 +468,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     ///
     /// 布局与绘制不在这里做：适配层在一次 `render` 中调用本方法后，对最终 `current()` 只做一次
     /// 布局与绘制（同一帧多批只出一次画面）。
+    #[allow(clippy::similar_names)] // `state` 与 `stats` 在同一段批处理里出现，名字接近但语义不同。
     pub(crate) fn step(&mut self, _now: Duration) -> Result<FrameStats, UiError> {
         self.frames += 1;
         let mut stats = FrameStats::default();
@@ -533,7 +560,11 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     /// 测试用：把焦点设到某个目标（等价于适配层以指针来源点击聚焦的模型调用）。
     #[cfg(test)]
     #[allow(dead_code)]
-    pub(crate) fn focus_for_tests(&mut self, id: &crate::focus::FocusId, cause: crate::focus::FocusCause) -> bool {
+    pub(crate) fn focus_for_tests(
+        &mut self,
+        id: &crate::focus::FocusId,
+        cause: crate::focus::FocusCause,
+    ) -> bool {
         self.focus.focus(id, cause).ok().flatten().is_some()
     }
 }
@@ -578,10 +609,10 @@ mod tests {
     use crate::box_model::Box as GelvBox;
     use crate::element::ElementNode;
     use crate::focus::{FocusTarget, Key, KeyEvent, PointerHit};
-    use crate::typography::Text;
     use crate::geometry::Point;
     use crate::motion::ReducedMotion;
     use crate::time::SystemClock;
+    use crate::typography::Text;
 
     fn test_theme() -> Theme {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes");
@@ -621,7 +652,8 @@ mod tests {
 
     #[test]
     fn messages_are_fifo_one_rebuild_per_batch() {
-        let log: std::rc::Rc<std::cell::RefCell<Vec<usize>>> = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log: std::rc::Rc<std::cell::RefCell<Vec<usize>>> =
+            std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let log_for_update = std::rc::Rc::clone(&log);
         let (mut core, sender) = core_with(0_usize, box_view::<usize>, move |state, message, _| {
             *state += 1;
@@ -647,12 +679,16 @@ mod tests {
 
     #[test]
     fn messages_sent_during_update_enter_next_batch_in_same_frame() {
-        let (mut core, sender) = core_with(0_usize, box_view::<usize>, |state, message: usize, sender| {
-            *state += 1;
-            if message > 0 {
-                sender.send(message - 1);
-            }
-        });
+        let (mut core, sender) = core_with(
+            0_usize,
+            box_view::<usize>,
+            |state, message: usize, sender| {
+                *state += 1;
+                if message > 0 {
+                    sender.send(message - 1);
+                }
+            },
+        );
         sender.send(3);
         let stats = core.step(Duration::ZERO).expect("批处理成功");
         assert_eq!(stats.messages, 4, "3 → 2 → 1 → 0 四条消息");
@@ -667,9 +703,10 @@ mod tests {
 
     #[test]
     fn per_frame_limit_is_256_and_remainder_continues_next_frame() {
-        let (mut core, sender) = core_with(0_usize, box_view::<usize>, |state, message: usize, _| {
-            *state += message;
-        });
+        let (mut core, sender) =
+            core_with(0_usize, box_view::<usize>, |state, message: usize, _| {
+                *state += message;
+            });
         assert_eq!(MAX_MESSAGES_PER_FRAME, 256);
         for _ in 0..300 {
             sender.send(1);
@@ -734,6 +771,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::assert_is_empty)]
     fn sender_from_threads_is_fifo_and_close_makes_send_a_noop() {
         let sender = MessageSender::<usize>::new();
         let worker = sender.clone();
@@ -757,20 +795,26 @@ mod tests {
         let (mut core, sender) = core_with(0_usize, box_view::<usize>, |state, _message, _| {
             *state += 1;
         });
-        core.focus_mut_for_tests().register_target(FocusTarget::new("a"));
-        core.focus_mut_for_tests().register_target(FocusTarget::new("b"));
+        core.focus_mut_for_tests()
+            .register_target(FocusTarget::new("a"));
+        core.focus_mut_for_tests()
+            .register_target(FocusTarget::new("b"));
         assert_eq!(core.focus_model().focused(), None);
         assert!(
             core.handle_key(KeyEvent::press(Key::Tab), Duration::ZERO),
             "Tab 移动焦点应请求一帧"
         );
         assert_eq!(
-            core.focus_model().focused().map(|id| id.as_str().to_owned()),
+            core.focus_model()
+                .focused()
+                .map(|id| id.as_str().to_owned()),
             Some("a".to_string())
         );
         assert!(core.handle_key(KeyEvent::press(Key::Tab), Duration::ZERO));
         assert_eq!(
-            core.focus_model().focused().map(|id| id.as_str().to_owned()),
+            core.focus_model()
+                .focused()
+                .map(|id| id.as_str().to_owned()),
             Some("b".to_string())
         );
         assert!(
@@ -781,14 +825,20 @@ mod tests {
         sender.send(1);
         core.step(Duration::ZERO).expect("重建成功");
         assert_eq!(
-            core.focus_model().focused().map(|id| id.as_str().to_owned()),
+            core.focus_model()
+                .focused()
+                .map(|id| id.as_str().to_owned()),
             Some("b".to_string())
         );
         // 焦点目标移除后模型回退（由 FocusModel::remove_target 负责）。
-        let removed = core.focus_mut_for_tests().remove_target(&crate::focus::FocusId::new("b"));
+        let removed = core
+            .focus_mut_for_tests()
+            .remove_target(&crate::focus::FocusId::new("b"));
         assert!(removed.is_some(), "移除当前焦点目标应产生回退变化");
         assert_ne!(
-            core.focus_model().focused().map(|id| id.as_str().to_owned()),
+            core.focus_model()
+                .focused()
+                .map(|id| id.as_str().to_owned()),
             Some("b".to_string())
         );
     }
@@ -812,7 +862,9 @@ mod tests {
             "hover 目标变化应请求一帧"
         );
         assert_eq!(
-            core.pointer_model().hovered().map(|t| t.as_str().to_owned()),
+            core.pointer_model()
+                .hovered()
+                .map(|t| t.as_str().to_owned()),
             Some("target-a".to_string())
         );
         let leave = core.handle_pointer_leave();
@@ -829,7 +881,9 @@ mod tests {
             theme: test_theme(),
             state: 0_usize,
             view: Box::new(box_view::<usize>),
-            update: Box::new(|_state: &mut usize, _message: usize, _sender: &MessageSender<usize>| {}),
+            update: Box::new(
+                |_state: &mut usize, _message: usize, _sender: &MessageSender<usize>| {},
+            ),
             app_scale: 1.0,
             reduced_motion: ReducedMotion::Reduced,
             clock: Arc::new(SystemClock::new()),
@@ -839,7 +893,9 @@ mod tests {
         let mut core = RuntimeCore::new(parts);
         assert_eq!(core.reduced_motion(), ReducedMotion::Reduced);
         assert_eq!(core.next_deadline(Duration::from_millis(7)), None);
-        let stats = core.step(Duration::from_millis(7)).expect("空队列 step 成功");
+        let stats = core
+            .step(Duration::from_millis(7))
+            .expect("空队列 step 成功");
         assert_eq!(stats.messages, 0);
         assert_eq!(stats.batches, 0);
         assert_eq!(stats.rebuilds, 0);

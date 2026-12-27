@@ -3,6 +3,14 @@
 //!
 //! 本文件只启动一次真实 GPUI 会话（一个二进制一次 `application().run`）。
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::needless_pass_by_value,
+    clippy::too_many_lines,
+    clippy::float_cmp
+)]
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -65,7 +73,10 @@ fn ink_count(image: &CapturedImage, background: [u8; 3]) -> usize {
 }
 
 fn differing_pixels(left: &CapturedImage, right: &CapturedImage) -> usize {
-    assert_eq!((left.width(), left.height()), (right.width(), right.height()));
+    assert_eq!(
+        (left.width(), left.height()),
+        (right.width(), right.height())
+    );
     let mut count = 0usize;
     for y in 0..left.height().min(400) {
         for x in 0..left.width() {
@@ -121,7 +132,10 @@ fn view_host_paints_public_text_root_and_rebuilds_on_message() {
     let background = [reference[0], reference[1], reference[2]];
     let ink_initial = ink_count(initial, background);
     let ink_changed = ink_count(changed, background);
-    assert!(ink_initial > 100, "Text 根应画出真实字形墨迹（{ink_initial} 像素）");
+    assert!(
+        ink_initial > 100,
+        "Text 根应画出真实字形墨迹（{ink_initial} 像素）"
+    );
     assert!(ink_changed > 100, "换文案后仍有墨迹（{ink_changed} 像素）");
     let changed_pixels = differing_pixels(initial, changed);
     assert!(
@@ -132,6 +146,9 @@ fn view_host_paints_public_text_root_and_rebuilds_on_message() {
     assert_eq!(report.steps[0].frames_after, report.steps[0].frames_before);
     assert_eq!(report.steps[6].frames_after, report.steps[6].frames_before);
     assert_eq!(report.steps[5].frames_after, report.steps[5].frames_before);
-    assert!(report.steps[3].frames_after == report.steps[2].frames_after || report.steps[3].frames_after >= report.steps[2].frames_after);
+    assert!(
+        report.steps[3].frames_after == report.steps[2].frames_after
+            || report.steps[3].frames_after >= report.steps[2].frames_after
+    );
     let _ = tokens::TEXT_PRIMARY;
 }
