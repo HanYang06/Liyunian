@@ -3364,7 +3364,7 @@ mod tests {
         };
         let first = option("甲");
         assert_eq!(first.states.selected, Some(true), "选中项 selected=true");
-        assert_eq!(first.states.disabled, false);
+        assert!(!first.states.disabled);
         assert_eq!(first.collection, Some(Collection::item(3, 0)));
         assert_eq!(first.actions, vec![Action::Select, Action::Focus]);
         let disabled = option("乙");

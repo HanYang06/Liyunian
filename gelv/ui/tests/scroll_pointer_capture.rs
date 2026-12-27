@@ -4,7 +4,12 @@
 //! 1) 滚动条 thumb 拖出窗口下方仍继续映射偏移（夹到最大偏移），在窗外松手正常结束拖动（随后移动指针不再滚动）；
 //! 2) 从最小偏移把 thumb 拖出窗口上方仍滚回顶部（偏移 0）并在窗外松手；
 //! 3) 按钮按下后拖出窗口松手取消激活（不产生消息），窗口内按下/松手正常激活一次。
-#![allow(clippy::float_cmp, clippy::doc_markdown)]
+#![allow(
+    clippy::assert_is_empty,
+    clippy::doc_markdown,
+    clippy::float_cmp,
+    clippy::needless_pass_by_value
+)]
 
 use std::sync::Arc;
 

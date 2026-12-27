@@ -217,14 +217,10 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
                     None,
                 ),
             };
-            match layout {
-                Ok(needs_reeval) => {
-                    catalog = pass_catalog;
-                    if !needs_reeval {
-                        break;
-                    }
-                }
-                Err(error) => return Err(error),
+            let needs_reeval = layout?;
+            catalog = pass_catalog;
+            if !needs_reeval {
+                break;
             }
         }
         Ok(catalog)
@@ -932,30 +928,6 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
                 }
             });
         }
-        // 窗口外指针捕获：根元素的 `on_mouse_move`/`on_mouse_up` 由 GPUI 按命中盒悬停过滤，指针拖出窗口后
-        // 不再命中（而平台在按下时持有鼠标捕获，仍继续投递 move/up）。用窗口级监听在指针位于视口外时转发给
-        // 同一处理入口：滚动条 thumb 拖动继续按位置映射（夹到两端）、窗外松手结束捕获；分割条/文本输入选区
-        // 拖动与按钮按下取消同样走 `PointerModel` 的捕获路径。指针在窗口内时不重复处理（根监听已覆盖）。
-        {
-            let weak = cx.weak_entity();
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, app| {
-                if phase == DispatchPhase::Capture
-                    && pointer_outside_window(event.position, window)
-                    && let Some(view) = weak.upgrade()
-                {
-                    let _ = view.update(app, |this, cx| this.on_mouse_move(event, window, cx));
-                }
-            });
-            let weak = cx.weak_entity();
-            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, app| {
-                if phase == DispatchPhase::Capture
-                    && pointer_outside_window(event.position, window)
-                    && let Some(view) = weak.upgrade()
-                {
-                    let _ = view.update(app, |this, cx| this.on_mouse_up(event, window, cx));
-                }
-            });
-        }
         // 活动过渡的早截止时间驱动的定时帧（注入时钟口径）；空闲不预约。
         // 只预约“未来”的截止时间：等于/早于当前注入时刻的截止时间由推进时钟的一侧（或本次已发出的
         // 刷新）负责，若在这里立即唤醒会与返回「结束当刻」的滚动条淡出截止时间形成自重绘循环。
@@ -988,6 +960,7 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
         // 并由 ViewRoot 的 EntityInputHandler 归一化为 ImeEvent 交给运行时。
         let view = cx.entity();
         let focus_handle = self.focus_handle.clone();
+        let weak = cx.weak_entity();
         // 系统光标样式在本帧绘制期设置：`set_window_cursor_style` 只允许在 paint 阶段调用（GPUI
         // `Debug` 断言），整窗生效并优先于元素级 `set_cursor_style`；事件处理只更新指针模型并请求帧。
         let cursor_style = self.cursor_style();
@@ -1001,6 +974,31 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
                         cx,
                     );
                     window.set_window_cursor_style(cursor_style);
+                    // 窗口外指针捕获：根元素的 `on_mouse_move`/`on_mouse_up` 由 GPUI 按命中盒悬停过滤，指针拖出窗口后
+                    // 不再命中（而平台在按下时持有鼠标捕获，仍继续投递 move/up）。用窗口级监听在指针位于视口外时转发给
+                    // 同一处理入口：滚动条 thumb 拖动继续按位置映射（夹到两端）、窗外松手结束捕获；分割条/文本输入选区
+                    // 拖动与按钮按下取消同样走 `PointerModel` 的捕获路径。指针在窗口内时不重复处理（根监听已覆盖）。
+                    // `Window::on_mouse_event` 只能在 paint 阶段注册（GPUI 在函数入口 debug_assert_paint；本帧绘制完
+                    // 才生效、下一帧清空重注册），渲染/prepaint 阶段调用会触发断言 panic，因此随本 canvas 的绘制回调
+                    // 每帧注册一次（与 handle_input/set_window_cursor_style 同一合法阶段）。
+                    let move_weak = weak.clone();
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, app| {
+                        if phase == DispatchPhase::Capture
+                            && pointer_outside_window(event.position, window)
+                            && let Some(view) = move_weak.upgrade()
+                        {
+                            view.update(app, |this, cx| this.on_mouse_move(event, window, cx));
+                        }
+                    });
+                    let up_weak = weak.clone();
+                    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, app| {
+                        if phase == DispatchPhase::Capture
+                            && pointer_outside_window(event.position, window)
+                            && let Some(view) = up_weak.upgrade()
+                        {
+                            view.update(app, |this, cx| this.on_mouse_up(event, window, cx));
+                        }
+                    });
                 },
             )
             .absolute()

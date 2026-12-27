@@ -1038,8 +1038,10 @@ struct MountState<M: Clone + 'static> {
     text_input_widths: BTreeMap<u64, f64>,
     /// 多行文本输入的内部纵向滚动句柄（按 owner；内容超过可见行上限/固定行数时承载内部滚动）。
     text_input_scroll: BTreeMap<u64, ScrollState>,
-    /// 多行文本输入内部滚动自然内容高度缓存：owner → (显示文本, 内容宽度, 自然高度 dp)。
-    text_input_metrics: BTreeMap<u64, (String, f64, f64)>,
+    /// 多行文本输入内部滚动自然内容高度缓存：owner → (显示文本, 内容宽度, 自然高度 dp, 上次观察到的
+    /// 光标偏移, 上一次是否聚焦)。光标偏移与聚焦状态单独记录是为了让纯光标移动（Ctrl+End、方向键、
+    /// 点击定位等文本/宽度不变的情况）与聚焦进入（焦点落到末尾等已隐藏光标）也触发内部滚入。
+    text_input_metrics: BTreeMap<u64, (String, f64, f64, usize, bool)>,
     /// 正在拖拽选区的文本输入 owner（按下时设置；释放/取消清除）。
     text_input_drag: Option<u64>,
     /// 虚拟列表内核表（按列表身份路径键控；跨帧保留活动/选中 key 与稳定 id 映射，帧内由 evaluate_live 求值、
@@ -2678,6 +2680,9 @@ fn locate_element<M: Clone + 'static>(
 /// 设计决定：核心与适配层之间只通过 `Element<M>` 交换视图描述；`Box`/`Text` 的布局与绘制复用
 /// 现有 Box 与排版/绘制路径（不在核心内重复一份几何）。后续子系统接入时在 `mount` 阶段按
 /// `ElementNode::as_any().downcast_ref` 扩展节点类别，并按 `MountedNode` 的接口挂到同一帧管线上。
+// 运行时核心是整帧管线的单一聚合点，四个布尔量各自独立地记录不同子系统的状态（语义缓存失效、
+// 窗口失焦、活动指示循环、按下修饰键），并不构成互斥状态机；拆成枚举反而会让跨子系统读写变绕。
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct RuntimeCore<S: 'static, M: Clone + 'static> {
     state: Option<S>,
     view: ViewFn<S, M>,
@@ -4262,7 +4267,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     /// 同步多行文本输入的内部纵向滚动（按 owner 的 `ScrollState`）：用当帧塑形环境求自然内容高度，把
     /// 「可见视口 = 输入内容盒（固定行数/AutoGrow 上限夹取后的高度）」与「内容高度 = 自然内容高度」写入
     /// `set_metrics`（纵向轴）；输入叶/外框高度由布局的行数范围决定，不随内容增长。文本或宽度变化导致
-    /// 指标更新且该输入聚焦时，用同一份几何把光标最小滚入内部视口（不居中、已可见不滚）。无塑形环境
+    /// 指标更新或光标移动且该输入聚焦时，用同一份几何把光标最小滚入内部视口（不居中、已可见不滚）。无塑形环境
     /// （CPU 无环境路径）时保留既有句柄与缓存，不清空也不写错值；卸载的 owner 清理其句柄与缓存。
     #[allow(clippy::too_many_lines)] // 指标测量/缓存/ScrollState 更新/光标跟随即一条内部滚动协议顺序展开。
     fn sync_text_input_scroll(&mut self, now: Duration, env: Option<&mut TextInputEnv<'_>>) {
@@ -4309,7 +4314,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         };
         for input in inputs {
             let cached = self.mount.text_input_metrics.get(&input.owner).cloned();
-            let need_measure = cached.as_ref().is_none_or(|(text, width, _)| {
+            let need_measure = cached.as_ref().is_none_or(|(text, width, _, _, _)| {
                 text != &input.text || (*width - input.width).abs() > 1e-9
             });
             let measure = |env: &mut TextInputEnv<'_>, theme: &Theme| {
@@ -4338,9 +4343,16 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 match measure(&mut *env, &self.theme) {
                     Some(geometry) => {
                         let natural = geometry.layout().size.height.max(0.0);
-                        self.mount
-                            .text_input_metrics
-                            .insert(input.owner, (input.text.clone(), input.width, natural));
+                        self.mount.text_input_metrics.insert(
+                            input.owner,
+                            (
+                                input.text.clone(),
+                                input.width,
+                                natural,
+                                input.caret,
+                                input.focused,
+                            ),
+                        );
                         Some(geometry)
                     }
                     None => None,
@@ -4356,6 +4368,14 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             else {
                 continue;
             };
+            // 光标移动（文本/宽度未变时 `need_measure` 为假）或聚焦进入（焦点落到已隐藏的光标，如末尾）
+            // 也要把光标位置滚入内部视口。
+            let caret_changed = cached.as_ref().is_none_or(|entry| entry.3 != input.caret);
+            let focus_gained = input.focused && cached.as_ref().is_none_or(|entry| !entry.4);
+            if let Some(entry) = self.mount.text_input_metrics.get_mut(&input.owner) {
+                entry.3 = input.caret;
+                entry.4 = input.focused;
+            }
             let state = self
                 .mount
                 .text_input_scroll
@@ -4377,8 +4397,10 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             if metrics_changed {
                 state.set_metrics(viewport_size, content_size);
             }
-            // 文本/宽度变化（指标更新）或视口变化且输入聚焦：把光标最小滚入内部视口。
-            if input.focused && (metrics_changed || need_measure) && natural > input.viewport + 1e-9
+            // 文本/宽度变化（指标更新）、光标移动、聚焦进入或视口变化且输入聚焦：把光标最小滚入内部视口。
+            if input.focused
+                && (metrics_changed || need_measure || caret_changed || focus_gained)
+                && natural > input.viewport + 1e-9
             {
                 if geometry.is_none() {
                     geometry = measure(&mut *env, &self.theme);
@@ -5216,7 +5238,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 return Err(UiError::new(message));
             }
             let _ = self.with_split_in(None, &candidate.access, |node| {
-                node.anchor_layout(&geometry)
+                node.anchor_layout(&geometry);
             });
             let target_key = divider_key(&split_key);
             // 分隔条命中矩形继承 SplitPane 的有效裁剪（被祖先裁剪的部分不命中）。
@@ -5407,8 +5429,8 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         // 5.5) 文本输入焦点：按焦点模型实际状态发 on_focus/on_blur（各至多一次）并提交/取消失焦 preedit。
         let focus_changed = self.reconcile_text_input_focus(now, reborrow_env(&mut env));
         // 5.55) 多行文本输入内部滚动：把自然内容高度/可见视口同步到按 owner 的纵向 `ScrollState`，并在
-        //       文本或宽度变化导致指标更新时把光标最小滚入内部视口（固定行数/AutoGrow 超上限后的滚动）。
-        let _scroll_synced = self.sync_text_input_scroll(now, reborrow_env(&mut env));
+        //       文本/宽度变化、光标移动或聚焦进入时把光标最小滚入内部视口（固定行数/AutoGrow 超上限后的滚动）。
+        self.sync_text_input_scroll(now, reborrow_env(&mut env));
         // 5.6) 聚焦文本输入的光标滚入外层滚动链（最小必要；偏移变化时请求再跑一轮布局，让内容按新偏移重排）。
         let reveal_changed = self.reveal_focused_text_input(now, reborrow_env(&mut env));
         // 6) 状态层对账（父层属性/悬停/按下/焦点/焦点可见性）；有变化或虚拟列表需收敛时请求再跑一轮求值。
@@ -7155,7 +7177,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             // 浮层内容目标：laid_path 相对内容 laid 树，不能拿基础 laid 树查矩形（会误配同路径节点）。
             let overlay_target = entry.tree.is_some();
             let rect = match entry.kind {
-                TargetKind::Pressable if overlay_target => None,
+                TargetKind::Pressable | TargetKind::SplitDivider if overlay_target => None,
                 TargetKind::Pressable => entry
                     .laid_path
                     .as_deref()
@@ -7167,8 +7189,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                             viewport,
                         )
                     }),
-                // 浮层内容分隔条：记录不按基础 laid 树误配（几何由内容场景/语义树侧按 overlay 前缀合成）。
-                TargetKind::SplitDivider if overlay_target => None,
+                // 基础树分隔条：按基础 laid 树记录的命中矩形合成可见语义矩形。
                 TargetKind::SplitDivider => splits
                     .iter()
                     .find(|split| split.target_key == *key)
@@ -9330,7 +9351,7 @@ fn shift_split_geometry(geometry: &SplitGeometry, shift: Point) -> SplitGeometry
             } else {
                 shift.y
             },
-        ..geometry.clone()
+        ..*geometry
     }
 }
 
@@ -11401,8 +11422,9 @@ mod tests {
         assert_eq!(image.description, None, "失败清除后描述消失");
     }
 
-    /// 闭合浮层内容不 lowering：声明关闭且不在浮层宿主的 Popup 内容即使含「内容内暂不支持」的节点（如 VirtualList），
-    /// 也不应让视图挂载失败；声明打开时仍按既有规则报可读诊断。
+    /// 闭合浮层内容不 lowering、打开后才 lowering：声明关闭且不在浮层宿主的 Popup 内容即使含 VirtualList
+    /// 也不建立内容场景/虚拟列表内核（未打开视图不因内容子树失败）；声明打开后同一内容进入 lowering 管线
+    /// （内容内 VirtualList 已受支持：以 `overlay:` 前缀接入同一内核表并产出内容场景）。
     #[test]
     fn closed_overlay_content_is_not_lowered_until_open() {
         let view = move |open: bool| -> Element<usize> {
@@ -11422,6 +11444,7 @@ mod tests {
             Element::from(crate::layout::VStack::new().child(popup))
         };
         let factory = fixed_text_factory();
+        let viewport = GeometrySize::new(400.0, 300.0);
         let (mut closed, _sender) = core_with(
             0_usize,
             move |_state: &usize| view(false),
@@ -11429,29 +11452,46 @@ mod tests {
         );
         closed.evaluate_live(Duration::ZERO);
         closed
-            .layout_frame(
-                GeometrySize::new(400.0, 300.0),
-                Some(&factory),
-                Duration::ZERO,
-            )
-            .expect("闭合浮层内容不 lowering，不因内容内暂不支持的节点失败");
+            .layout_frame(viewport, Some(&factory), Duration::ZERO)
+            .expect("闭合浮层内容不 lowering，不因内容子树失败");
+        let closed_scene = closed.frame().expect("闭合浮层已布局一帧");
+        assert!(
+            closed_scene.overlay_contents.is_empty(),
+            "闭合浮层不建立内容场景：{:?}",
+            closed_scene.overlay_contents.keys().collect::<Vec<_>>()
+        );
+        assert!(
+            !closed
+                .mount
+                .seen_virtual
+                .iter()
+                .any(|origin| origin.starts_with("overlay:")),
+            "闭合浮层内容里的 VirtualList 不进入挂载表：{:?}",
+            closed.mount.seen_virtual
+        );
         let (mut opened, _sender) = core_with(
             0_usize,
             move |_state: &usize| view(true),
             |_state, _message, _sender| {},
         );
         opened.evaluate_live(Duration::ZERO);
-        let error = opened
-            .layout_frame(
-                GeometrySize::new(400.0, 300.0),
-                Some(&factory),
-                Duration::ZERO,
-            )
-            .expect_err("打开的浮层内容含 VirtualList 仍报可读诊断");
+        opened
+            .layout_frame(viewport, Some(&factory), Duration::ZERO)
+            .expect("打开的浮层内容 lowering 成功（内容内 VirtualList 已受支持）");
+        let opened_scene = opened.frame().expect("打开浮层已布局一帧");
+        assert_eq!(
+            opened_scene.overlay_contents.len(),
+            1,
+            "打开后浮层内容 lowering 并产出内容场景"
+        );
         assert!(
-            error.message().contains("浮层内容内暂不支持 VirtualList"),
-            "{}",
-            error.message()
+            opened
+                .mount
+                .seen_virtual
+                .iter()
+                .any(|origin| origin.starts_with("overlay:")),
+            "打开后浮层内容里的 VirtualList 以 overlay 前缀接入同一内核表：{:?}",
+            opened.mount.seen_virtual
         );
     }
     /// 低层图标（`IconGlyph`）在运行时：四 profile 下 lowering 捕获 → 布局后解析出绘制项
@@ -12800,6 +12840,7 @@ mod tests {
             Duration::from_millis(240),
             "ProgressLoop 周期取 slow token"
         );
+        #[allow(clippy::trivially_copy_pass_by_ref)] // 视图回调统一签名 fn(&S) -> Element<M>（ViewFn），空状态测试沿用。
         fn spinner_view(_state: &()) -> Element<()> {
             Element::from(
                 GelvBox::new()
@@ -12825,6 +12866,7 @@ mod tests {
                     ),
             )
         }
+        #[allow(clippy::trivially_copy_pass_by_ref)] // 视图回调统一签名 fn(&S) -> Element<M>（ViewFn），空状态测试沿用。
         fn idle_view(_state: &()) -> Element<()> {
             Element::from(GelvBox::new().width(SizeRule::fill(FillWeight::ONE)))
         }
@@ -13486,12 +13528,12 @@ mod tests {
         use crate::typography::TextTone;
 
         #[derive(Clone)]
-        struct App {
+        struct PageState {
             input: TextInputState,
             scroll: ScrollState,
             log: Vec<&'static str>,
         }
-        fn view(app: &App) -> Element<&'static str> {
+        fn view(app: &PageState) -> Element<&'static str> {
             let input: Element<&'static str> = TextInput::new(app.input.clone())
                 .placeholder("输入")
                 .on_change("change")
@@ -13553,12 +13595,16 @@ mod tests {
                     .child(modal),
             )
         }
-        fn update(app: &mut App, message: &'static str, _sender: &MessageSender<&'static str>) {
+        fn update(
+            app: &mut PageState,
+            message: &'static str,
+            _sender: &MessageSender<&'static str>,
+        ) {
             app.log.push(message);
         }
         let scroll = ScrollState::new();
         let scroll_id = scroll.handle_id();
-        let app = App {
+        let app = PageState {
             input: TextInputState::single_line(),
             scroll: scroll.clone(),
             log: Vec::new(),
@@ -13582,7 +13628,7 @@ mod tests {
         let mut io = InputIo::new();
         let now = Duration::ZERO;
         let viewport = GeometrySize::new(400.0, 300.0);
-        let drive = |core: &mut RuntimeCore<App, &'static str>, io: &mut InputIo| {
+        let drive = |core: &mut RuntimeCore<PageState, &'static str>, io: &mut InputIo| {
             for _ in 0..MAX_MOUNT_PASSES {
                 core.evaluate_live(now);
                 let theme = core.theme.clone();
@@ -13826,10 +13872,10 @@ mod tests {
         use crate::scroll::{ScrollArea, ScrollAxis, ScrollState};
 
         #[derive(Clone)]
-        struct App {
+        struct PageState {
             scroll: ScrollState,
         }
-        fn view(app: &App) -> Element<&'static str> {
+        fn view(app: &PageState) -> Element<&'static str> {
             let mut column = VStack::<&'static str>::new();
             for index in 0..4 {
                 column = column.child(
@@ -13879,16 +13925,21 @@ mod tests {
                     .child(modal),
             )
         }
-        fn update(_app: &mut App, _message: &'static str, _sender: &MessageSender<&'static str>) {}
+        fn update(
+            _app: &mut PageState,
+            _message: &'static str,
+            _sender: &MessageSender<&'static str>,
+        ) {
+        }
         let scroll = ScrollState::new();
         let scroll_id = scroll.handle_id();
-        let state = App {
+        let state = PageState {
             scroll: scroll.clone(),
         };
         let (mut core, _sender) = core_with(state, view, update);
         let now = Duration::ZERO;
         let viewport = GeometrySize::new(400.0, 300.0);
-        let drive = |core: &mut RuntimeCore<App, &'static str>| {
+        let drive = |core: &mut RuntimeCore<PageState, &'static str>| {
             for _ in 0..MAX_MOUNT_PASSES {
                 core.evaluate_live(now);
                 let needs = core.layout_frame(viewport, None, now).expect("布局帧成功");
@@ -13981,7 +14032,7 @@ mod tests {
             .cloned()
             .collect();
         assert_eq!(pressables.len(), 4, "内容内四个按钮目标：{pressables:?}");
-        let focus_id_of = |core: &RuntimeCore<App, &'static str>, target: &str| {
+        let focus_id_of = |core: &RuntimeCore<PageState, &'static str>, target: &str| {
             core.mount
                 .targets
                 .get(target)
@@ -13994,7 +14045,7 @@ mod tests {
             Some(&focus_id_of(&core, &pressables[0])),
             "初始焦点=内容首个按钮"
         );
-        let tab = |core: &mut RuntimeCore<App, &'static str>| {
+        let tab = |core: &mut RuntimeCore<PageState, &'static str>| {
             let _ = core.handle_key(KeyEvent::press(Key::Tab), now);
             drive(core);
         };
@@ -14081,7 +14132,7 @@ mod tests {
         use crate::overlays::{Modal, OpenTrigger};
 
         #[derive(Clone)]
-        struct App {
+        struct PageState {
             split: SplitState,
             log: Vec<&'static str>,
         }
@@ -14100,11 +14151,16 @@ mod tests {
                 .on_press("press"),
             )
         }
-        fn view(app: &App) -> Element<&'static str> {
+        fn view(app: &PageState) -> Element<&'static str> {
+            // 默认最小窗格是 SPACE_7（32dp）：内容区 96dp、usable 95dp 时第一窗格上限只有 63dp，
+            // 键盘右移一步（47.5 → 63.5 被夹到上限 63）就已饱和，后续右拖不可能再增大。把最小窗格设为
+            // SPACE_3（8dp），使本场景按注释的 50% → 63.5/95 展开并保留继续右拖增大的空间。
             let split: Element<&'static str> = Element::from(
                 SplitPane::new(SplitDirection::Horizontal, app.split.clone())
                     .first(pane_button("甲"))
                     .second(pane_button("乙"))
+                    .min_first(crate::tokens::SPACE_3)
+                    .min_second(crate::tokens::SPACE_3)
                     .on_resize("resize")
                     .on_reset("reset")
                     .divider_name("调整分栏"),
@@ -14133,18 +14189,22 @@ mod tests {
                     .child(modal),
             )
         }
-        fn update(app: &mut App, message: &'static str, _sender: &MessageSender<&'static str>) {
+        fn update(
+            app: &mut PageState,
+            message: &'static str,
+            _sender: &MessageSender<&'static str>,
+        ) {
             app.log.push(message);
         }
         let split = SplitState::new(SplitRatio::HALF);
-        let state = App {
+        let state = PageState {
             split: split.clone(),
             log: Vec::new(),
         };
         let (mut core, _sender) = core_with(state, view, update);
         let now = Duration::ZERO;
         let viewport = GeometrySize::new(400.0, 300.0);
-        let drive = |core: &mut RuntimeCore<App, &'static str>| {
+        let drive = |core: &mut RuntimeCore<PageState, &'static str>| {
             for _ in 0..MAX_MOUNT_PASSES {
                 core.evaluate_live(now);
                 let needs = core.layout_frame(viewport, None, now).expect("布局帧成功");
@@ -14250,7 +14310,7 @@ mod tests {
             2,
             "两个窗格各一个按钮目标：{pressables:?}"
         );
-        let focus_id_of = |core: &RuntimeCore<App, &'static str>, target: &str| {
+        let focus_id_of = |core: &RuntimeCore<PageState, &'static str>, target: &str| {
             core.mount
                 .targets
                 .get(target)
@@ -14320,12 +14380,15 @@ mod tests {
                 + moved_geometry.origin.y
                 + moved_geometry.size.height / 2.0,
         );
-        let hit = core
+        let divider_hit = core
             .pointer_hit_at(divider_point)
             .expect("内容内分隔条命中");
-        assert!(hit.draggable && !hit.activation, "分隔条命中可拖拽不计激活");
+        assert!(
+            divider_hit.draggable && !divider_hit.activation,
+            "分隔条命中可拖拽不计激活"
+        );
         assert_eq!(
-            hit.target, divider_pointer_id,
+            divider_hit.target, divider_pointer_id,
             "命中目标 = 内容分隔条指针 ID"
         );
         // 拖拽：按下捕获 → 右移 8dp → 比例增加 → 帧末 flush 后入队 on_resize。
@@ -14333,7 +14396,7 @@ mod tests {
             PointerEvent::Down {
                 position: divider_point,
                 button: PointerButton::Primary,
-                hit: Some(hit),
+                hit: Some(divider_hit),
             },
             now,
         );

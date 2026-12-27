@@ -655,6 +655,11 @@ fn style_surface_builders_only_accept_token_handles_and_closed_types() {
         "ToggleState",
         "Role",
         "SemanticId",
+        // 集合位置与数值/范围值（semantics.rs 的闭集语义类型）：Pressable/FocusScope 的
+        // `.collection()`/`.range()` 语义附着入口接受它们；它们不是样式值（颜色/长度/字号/间距），
+        // 仍由全局裸 token 值类型守卫与样式面守卫拒绝真正的裸样式。
+        "Collection",
+        "RangeValue",
         "Live",
         "RovingFocus",
         "Fn",

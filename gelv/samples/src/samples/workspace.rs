@@ -699,7 +699,7 @@ mod tests {
         assert_eq!(state.panel, WorkspacePanel::Inbox);
         assert_eq!(state.selected_mail, 0);
         assert!(!state.done);
-        assert!(state.log.is_empty());
+        assert_eq!(state.log.len(), 0, "初始日志为空");
         assert!(view(&state).validate().is_ok(), "默认视图静态校验");
         assert!(
             Element::from(workspace_adaptive(&state)).validate().is_ok(),
@@ -740,7 +740,7 @@ mod tests {
             WorkspaceMsg::Reset,
         ] {
             let before = state.log.len();
-            update(&mut state, message.clone());
+            update(&mut state, message);
             assert_eq!(state.log.len(), before + 1, "{message:?} 记入日志");
         }
         assert_eq!(state.log.last(), Some(&WorkspaceEvent::Reset));

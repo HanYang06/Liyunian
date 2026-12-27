@@ -426,8 +426,7 @@ const fn allowed_actions(role: Role) -> &'static [Action] {
         Role::Dialog => &[Action::Dismiss],
         Role::Menu | Role::ListBox => &[Action::Focus, Action::Dismiss],
         Role::MenuItem => &[Action::Invoke, Action::Focus],
-        Role::RadioGroup | Role::List | Role::TabList => &[Action::Focus],
-        Role::ScrollView => &[Action::Focus],
+        Role::RadioGroup | Role::List | Role::TabList | Role::ScrollView => &[Action::Focus],
         Role::Window
         | Role::Pane
         | Role::Group
