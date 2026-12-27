@@ -10,7 +10,7 @@ Windows-first 的开发基础设施脚本，Windows PowerShell 5.1 与 PowerShel
 | `gelv-dev.ps1` | 入口：`-Run "<命令>"` 受治理运行；`-List/-Clean/-CleanStale` 进程治理；`-Lock/-Unlock/-LockStatus/-CleanStaleLock` 合并锁。 |
 | `gelv-cargo.ps1` | `cargo` 包装：cargo 参数原样透传（避免 `-p` 等被 PowerShell 参数绑定吞掉），消费 `-Gelv*` 开关后走与 `-Run` 相同的受治理运行。 |
 | `gelv-logs.ps1` | 日志查询与轮转：`-List`、`-Latest`、`-Tail N`、`-Lane`、`-Task`、`-RunId`、`-Path`、`-Grep`、`-Failures`、`-Clean`。 |
-| `check-docs.ps1` | 文档交叉守卫（只读、不构建）：设计文档与 token key / 根导出名 / 26 内核组件、入口与索引文档的本地链接、设计 / 教程 / 过程记录索引与入口链接核对；退出码 0 通过、1 失败。 |
+| `check-docs.ps1` | 文档交叉守卫（只读、不构建）：设计文档与 token key（精确边界）/ 根导出名 / 公开模块名 / 内核组件、全仓有效 Markdown 的本地链接（含引用式定义与引用核对）、设计 / 教程 / 过程记录索引与入口链接核对；退出码 0 通过、1 失败。 |
 | `gelv-gate.ps1` | 闸门四项验证脚本：在 `-RepoRoot` 指定的快照工作树依次跑 fmt / clippy / test（`--no-fail-fast`）/ deny，每项经 `gelv-dev.ps1 -Run` 取构建锁并复制完整日志到 `-OutDir`，写 `summary.md`（快照、结果表、失败提取、耗时）；退出码 0 全过 / 1 有失败 / 75 锁等待超时 / 64 参数错误。运行手册见 `docs/notes/2026-12-27-gate-runbook.md`。 |
 
 所有脚本都可在任意工作目录下调用（建议用仓库/工作树根的相对路径 `scripts/dev/...`，或直接写绝对路径）。
@@ -218,7 +218,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/gelv-logs.ps1 -C
 
 ## 8. `check-docs.ps1`（文档交叉守卫）
 
-把设计文档与公开导出名、必需 token key、内核组件名、入口与索引文档的本地链接、教程与过程记录索引及入口链接的核对固化为可重复运行的工具（engineering-foundation.md §6 与 §10）。只读仓库文本，不调用 Cargo、不取构建锁，可在任意工作目录运行：
+把设计文档与公开导出名、公开模块名、必需 token key、内核组件名、仓库内有效 Markdown 文档的本地链接（含引用式链接）、教程与过程记录索引及入口链接的核对固化为可重复运行的工具（engineering-foundation.md §6 与 §10）。只读仓库文本，不调用 Cargo、不取构建锁，可在任意工作目录运行：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/check-docs.ps1
@@ -227,14 +227,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/check-docs.ps1
 
 检查项与失败信息（ASCII 输出，退出码 0/1）：
 
-- 106 个必需 token key：从 `gelv/theme/src/role.rs` 的 `STANDARD_ROLES` 解析完整 key（断言 106），与 `gelv/ui/src/tokens.rs` 的 106 个句柄 key 集合相等，并要求每个 key 以完整字符串出现在 `docs/design/liyunian-gelv/*.md`。
+- 106 个必需 token key：从 `gelv/theme/src/role.rs` 的 `STANDARD_ROLES` 解析完整 key（断言 106），与 `gelv/ui/src/tokens.rs` 的 106 个句柄 key 集合相等，并要求每个 key 以完整 key 边界出现在 `docs/design/liyunian-gelv/*.md`——前一个与后一个字符都不得是字母、数字、`.`、`_` 或 `-`，所以 `space.1` 不会被 `space.10` 满足，`type.body` 不会被 `type.bodystrong` 满足，`color.focus.ring` 不会被 `color.focus.ringoffset` 满足。
 - `gelv/ui/src/lib.rs` 与 `gelv/components/src/lib.rs` 的根 `pub use` 名字：每个导出名必须出现在设计文档的「反引号标识符集合」中；脚本内的 `$ExportAliases`（导出名 → 文档别名）与 `$ExportAllowMissing` 是显式逃生口，默认空，优先修文档或加别名。
+- `gelv/ui/src/lib.rs` 与 `gelv/components/src/lib.rs` 的 `pub mod` 公开模块名：每个模块名同样必须出现在设计文档的「反引号标识符集合」中；缺失时报告 `[check-docs] FAIL: <crate> public module '<name>' is not a backticked identifier in design docs`。
 - 26 个内核组件名（Text、Icon、Image、Surface、Divider、Button、IconButton、TextField、TextArea、Checkbox、RadioGroup、Switch、Select、Tabs、ListRow、ScrollArea、VirtualList、SplitPane、Tooltip、Menu、Popover、Dialog、Toast、Spinner、Progress、Badge）：必须是 `gelv_ui`/`gelv_components` 根导出、`kernel-components.md` 中有对应 `### <name>` 小节且文档中以反引号出现；出现额外组件标题也失败。
-- 本地链接：覆盖 `docs/design/liyunian-gelv/` 下全部 26 份 Markdown（25 份设计文档与设计入口 README）、根 `README.md`、`docs/README.md`、`docs/roadmap.md`、`docs/todo.md`、`docs/guides/README.md` 与全部 `docs/guides/*.md`、`docs/notes/README.md` 与全部 `docs/notes/*.md`；跳过代码围栏（反引号围栏与 `~~~` 围栏）中的内容、`http:`/`https:`/`mailto:` 等外链与纯 `#锚点`，支持 `<...>` 包裹并剥除 `#fragment`，相对路径解析后的目标必须存在。失败逐条报告 `[check-docs] FAIL: broken link in <文件>: <链接>`。
+- 本地链接：覆盖仓库内全部有效 Markdown 文档（所有 `*.md`，排除 `target/`、`.git/`、`.agents/worktrees/` 与 `experiments/`）：设计文档与设计入口 README、根 `README.md`、`docs/README.md`、`docs/roadmap.md`、`docs/todo.md`、全部教程与过程记录，以及各 crate/脚本/资产/基线 README、`AGENTS.md` 与 `.agents/skills` 文档。扫描前先剥离代码围栏（反引号围栏与 `~~~` 围栏）与行内代码 span（`` `...` `` 及更长反引号串），再解析内联 Markdown 链接与引用式链接定义（`[label]: target`）；外链（`http:`/`https:`/`mailto:` 等）、纯 `#锚点` 与协议相对链接不检查；支持 `<...>` 包裹并剥除 `#fragment`，相对路径解析后的目标必须存在。内联链接失败报告 `[check-docs] FAIL: broken link in <文件>: <链接>`；引用定义失败报告 `[check-docs] FAIL: broken reference link in <文件>: [<label>]: <目标>`。
+- 引用式链接：显式引用 `[text][label]` 与折叠引用 `[label][]` 必须指向本文件内已定义的引用标签；标签按 CommonMark 简化规则比较（不区分大小写，内部空白折叠为单个空格）。未定义时报告 `[check-docs] FAIL: undefined reference in <文件>: [<text>][<label>]`。引用定义自身也校验相对目标是否存在；外链与纯锚点定义只登记标签，不做文件存在性检查。
 - 索引完整性：设计入口 README 必须相对链接全部设计文档，`docs/guides/README.md` 必须相对链接全部教程，`docs/notes/README.md` 必须相对链接全部过程记录（份数按目录内实际文件自动核对，不写死在 README 里）；缺失时报告 `[check-docs] FAIL: <索引文件> index does not link <类别> <文件名>`。
 - 入口可发现性：根 `README.md` 必须链接 `docs/README.md`、设计/教程/过程记录三个入口 README、`docs/roadmap.md` 与 `docs/todo.md`；`docs/README.md` 必须链接设计/教程/过程记录三个入口 README、`docs/roadmap.md` 与 `docs/todo.md`。链接按剥除 `#fragment` 后的完整目标路径（Windows 下不区分大小写）比较，缺失时报告 `[check-docs] FAIL: <文件> does not link entry <目标>`。
 
-运行输出的汇总行格式为 `[check-docs] checked <design docs> design docs, <token keys> token keys, <gelv_ui exports> gelv_ui exports, <gelv_components exports> gelv_components exports, <kernel components> kernel components, <local links> local links in <link-checked docs> link-checked docs, <guides> guides, <notes> notes`，通过时后跟 `[check-docs] PASS`；各计数依次是被检查的设计文档份数（设计文档与设计入口 README）、角色清单中必需的 token key 数、两个 crate 的根导出名数、内核组件名数、解析到的本地相对链接数与参与链接检查的文档份数、教程索引覆盖的教程数、过程记录索引覆盖的过程记录数，均随仓库文档与导出变化，不在本 README 写死。失败时在汇总行之后逐条打印 `[check-docs] FAIL: ...`，最后打印 `[check-docs] FAILED with N problem(s)` 并以 1 退出（通过为 0）。新增公开导出或 token 角色时，先补设计文档（含反引号）再更新本守卫的期望计数/别名表；新增教程或过程记录时在对应索引 README 中补链接。
+运行输出的汇总行格式为 `[check-docs] checked <design docs> design docs, <token keys> token keys, <gelv_ui exports> gelv_ui exports, <gelv_components exports> gelv_components exports, <gelv_ui modules> gelv_ui modules, <gelv_components modules> gelv_components modules, <kernel components> kernel components, <local links> local links in <link-checked docs> link-checked docs, <guides> guides, <notes> notes`，通过时后跟 `[check-docs] PASS`；各计数依次是被检查的设计文档份数（设计文档与设计入口 README）、角色清单中必需的 token key 数、两个 crate 的根导出名数、两个 crate 的公开模块（`pub mod`）数、内核组件名数、解析到的本地相对链接数（内联链接与本地引用定义目标之和）与参与链接检查的 Markdown 文档份数、教程索引覆盖的教程数、过程记录索引覆盖的过程记录数，均随仓库文档与导出变化，不在本 README 写死。失败时在汇总行之后逐条打印 `[check-docs] FAIL: ...`，最后打印 `[check-docs] FAILED with N problem(s)` 并以 1 退出（通过为 0）。新增公开导出、公开模块或 token 角色时，先补设计文档（含反引号）再更新本守卫的期望计数/别名表；新增教程或过程记录时在对应索引 README 中补链接。
 
 ## 9. `gelv-gate.ps1`（闸门四项验证）
 
