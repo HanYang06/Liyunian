@@ -58,6 +58,8 @@ pub(crate) struct ScrollAreaFrame {
     /// 该区域占位盒在 lowered Box 树里的子项索引路径（由运行时从 `ScrollMount::box_path` 填入）；
     /// 焦点滚入按「目标盒路径是否位于本区域内容（`box_path + [0]`）之下」找祖先滚动链，不依赖目标当前是否可见。
     pub(crate) box_path: Vec<usize>,
+    /// 元素身份键（来自 `ScrollMount::key`；语义树用它在滚动区域节点上填滚动范围与焦点映射）。
+    pub(crate) key: String,
     /// 是否是浮层内容 laid 树里的滚动帧（内容局部坐标经宿主矩形平移为窗口坐标；基础树为 false）。
     /// 焦点滚入只按基础树滚动帧找祖先链；内容滚动帧不参与基础文本输入的滚入。
     pub(crate) overlay: bool,
@@ -78,6 +80,7 @@ impl ScrollAreaFrame {
             visibility,
             visible_rect,
             box_path: Vec::new(),
+            key: String::new(),
             overlay: false,
         }
     }
@@ -93,6 +96,13 @@ impl ScrollAreaFrame {
     #[must_use]
     pub(crate) fn with_box_path(mut self, box_path: Vec<usize>) -> Self {
         self.box_path = box_path;
+        self
+    }
+
+    /// 记录该区域的元素身份键（语义滚动范围/焦点映射用）。
+    #[must_use]
+    pub(crate) fn with_key(mut self, key: &str) -> Self {
+        key.clone_into(&mut self.key);
         self
     }
 

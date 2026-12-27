@@ -290,6 +290,9 @@ pub enum Role {
     Text,
     /// 标题（AccessKit Heading；UIA Text）。`level` 为 1–6，仅用于它。
     Heading,
+    /// 可滚动区域（AccessKit ScrollView；UIA Pane/region）。滚动范围与当前偏移放在 `range`（竖直方向：
+    /// `value`=当前偏移、`min`=0、`max`=最大偏移；水平滚动偏移暂未建模）；可聚焦时声明 `Focus`。
+    ScrollView,
 }
 
 impl Role {
@@ -323,6 +326,7 @@ impl Role {
         Self::Image,
         Self::Text,
         Self::Heading,
+        Self::ScrollView,
     ];
 
     /// 快照/桥接用的稳定字符串名（kebab-case）。
@@ -357,6 +361,7 @@ impl Role {
             Self::Image => "image",
             Self::Text => "text",
             Self::Heading => "heading",
+            Self::ScrollView => "scroll-view",
         }
     }
 
@@ -422,6 +427,7 @@ const fn allowed_actions(role: Role) -> &'static [Action] {
         Role::Menu | Role::ListBox => &[Action::Focus, Action::Dismiss],
         Role::MenuItem => &[Action::Invoke, Action::Focus],
         Role::RadioGroup | Role::List | Role::TabList => &[Action::Focus],
+        Role::ScrollView => &[Action::Focus],
         Role::Window
         | Role::Pane
         | Role::Group

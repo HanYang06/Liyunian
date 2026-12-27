@@ -2043,9 +2043,16 @@ impl<K: Clone + Eq + 'static> VirtualInner<K> {
             self.sync_last_observed();
             return;
         };
-        // 惰性模式不按 key 扫描：沿用缓存/变化前的锚点索引，锚点已被删除时退回旧位置最近的存活项。
+        // 按 key 重新定位锚点（eager 模式扫描新键序列）：上方插入/删除后锚点项保持在同一项（新索引变化），
+        // 它的屏幕位置不变；锚点项被删除时退回旧索引处最近的存活项。惰性模式不按 key 扫描，沿用缓存/变化前
+        // 的索引（key 源惰性，不保证 O(1) 反查）。
+        let relocated = if self.lazy.is_none() {
+            index_of_key(&self.keys, &old_anchor.key)
+        } else {
+            self.anchor_index.or(old_anchor_index)
+        };
         let target_index = Some(
-            self.anchor_index
+            relocated
                 .or(old_anchor_index)
                 .map_or(0, |index| index.min(count - 1)),
         );
