@@ -23,7 +23,11 @@ use crate::box_model::{Constraints, LeafMeasure, MeasureResult};
 use crate::contract::{TextNode, TextScene};
 use crate::geometry::Size as GeometrySize;
 use crate::metrics::UiScale;
+use crate::element::Element;
+use crate::motion::ReducedMotion;
+use crate::runtime::{MessageSender, RuntimeCore, ViewHostParts};
 use crate::testing::{InputScript, InputStep};
+use crate::time::{Clock, ManualClock};
 use crate::theme::Theme;
 use crate::tokens;
 use crate::typography::{FontCatalog, Text, TextLayout, TextMeasure};
@@ -31,6 +35,7 @@ use crate::typography::{FontCatalog, Text, TextLayout, TextMeasure};
 use super::app::{ProbeKey, RootState, UiRoot, logical_size, window_options};
 use super::fonts::register_packaged_fonts;
 use super::text::{RecordedShaper, ShapeTrace, ShapedTextInfo};
+use super::view::ViewRoot;
 
 /// 一次截图/几何渲染的输入：主题、有效 UiScale、Box 场景、可选文本节点与可选公开 Text 场景。
 pub(crate) struct RenderCaseRaw {
@@ -647,6 +652,338 @@ fn dispatch_step(
             .map_err(|error| UiError::new(format!("派发滚轮失败: {error:#}")))
         }
     }
+}
+
+// ===== 视图宿主（`ViewHost`）测试会话：真实窗口 + 脚本化消息/输入/时钟/截图 ===== 
+
+/// 视图宿主测试脚本的一步（原始层，平台无关）。
+pub(crate) enum ViewScriptStepRaw<M> {
+    /// 在 UI 线程直接经 `MessageSender::send` 投递一条消息。
+    Send(M),
+    /// 在后台线程经 `MessageSender::send` 投递一条消息（验证跨线程唤醒与队列）。
+    SendFromThread(M),
+    /// 派发一个按键（`Keystroke::parse` 语法，走真实输入分发路径）。
+    Key(&'static str),
+    /// 在 dp 坐标左键点击（移动→按下→释放）。
+    Click { x: f64, y: f64 },
+    /// 在 dp 坐标滚动（负值向上）。
+    Scroll { x: f64, y: f64, dy: f64 },
+    /// 推进注入的 `ManualClock`（不真实等待；不强制刷新帧）。
+    AdvanceClock(Duration),
+    /// 等待宿主空闲（队列清空且帧计数稳定）。
+    WaitIdle,
+    /// 读回当前帧图像。
+    Capture(String),
+    /// 取出状态并移除窗口（模拟用户关闭窗口，作为最后一步）。
+    CloseWindow,
+}
+
+/// 视图宿主测试会话的一次截图读回。
+pub(crate) struct ViewCaptureRaw {
+    pub(crate) name: String,
+    pub(crate) image: image::RgbaImage,
+}
+
+/// 视图宿主测试脚本一步的报告。
+pub(crate) struct ViewStepReportRaw {
+    pub(crate) description: String,
+    pub(crate) frames_before: u64,
+    pub(crate) frames_after: u64,
+    pub(crate) handled: bool,
+}
+
+/// 一次视图宿主测试会话的原始结果。
+pub(crate) struct ViewRunReportRaw<S> {
+    pub(crate) state: Option<S>,
+    pub(crate) system_scale: f32,
+    pub(crate) viewport_logical: GeometrySize,
+    pub(crate) first_frame_ms: f64,
+    pub(crate) frames: u64,
+    pub(crate) captures: Vec<ViewCaptureRaw>,
+    pub(crate) steps: Vec<ViewStepReportRaw>,
+}
+
+/// 跑一次视图宿主真实窗口会话（最小垂直切片）：与 `ViewHost::run` 共用 `RuntimeCore`、`ViewRoot`
+/// 与消息唤醒泵，但由测试驱动脚本（发消息、真实输入、推进时钟、截图、关闭窗口）。一个测试二进制
+/// 只能调用一次（`application().run` 不重入）。
+pub(crate) fn run_view_script<S: 'static, M: Clone + Send + 'static>(
+    theme: Theme,
+    ui_scale: UiScale,
+    reduced_motion: ReducedMotion,
+    clock: Arc<ManualClock>,
+    state: S,
+    view: Box<dyn Fn(&S) -> Element<M>>,
+    update: Box<dyn FnMut(&mut S, M, &MessageSender<M>)>,
+    steps: Vec<ViewScriptStepRaw<M>>,
+) -> Result<ViewRunReportRaw<S>, UiError> {
+    let started = Instant::now();
+    let outcome: Rc<RefCell<Option<Result<ViewRunReportRaw<S>, UiError>>>> =
+        Rc::new(RefCell::new(None));
+    let outcome_in_run = Rc::clone(&outcome);
+    let runtime_error: Rc<RefCell<Option<Result<(), UiError>>>> = Rc::new(RefCell::new(None));
+    let runtime_error_in_run = Rc::clone(&runtime_error);
+    let sender = MessageSender::<M>::new();
+    let sender_for_close = sender.clone();
+    let frames = Rc::new(Cell::new(0u64));
+    let frames_in_run = Rc::clone(&frames);
+    let clock_for_task = Arc::clone(&clock);
+    application()
+        .with_quit_mode(QuitMode::Explicit)
+        .run(move |cx: &mut App| {
+            let outcome = Rc::clone(&outcome_in_run);
+            let runtime_error = Rc::clone(&runtime_error_in_run);
+            if let Err(error) = register_packaged_fonts(cx) {
+                *outcome.borrow_mut() = Some(Err(error));
+                cx.quit();
+                return;
+            }
+            let sender_in_run = sender.clone();
+            let (wake_tx, mut wake_rx) = futures::channel::mpsc::unbounded::<()>();
+            sender_in_run.install_wake(Arc::new(move || {
+                let _ = wake_tx.unbounded_send(());
+            }));
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                while wake_rx.recv().await.is_ok() {
+                    cx.update(|cx| cx.refresh_windows());
+                }
+            })
+            .detach();
+            let initial = view(&state);
+            if let Err(error) = initial
+                .validate()
+                .and_then(|()| crate::runtime::check_mountable(&initial))
+            {
+                *outcome.borrow_mut() = Some(Err(error));
+                cx.quit();
+                return;
+            }
+            let core_slot: Rc<RefCell<Option<Rc<RefCell<RuntimeCore<S, M>>>>>> =
+                Rc::new(RefCell::new(None));
+            let core_in_open = Rc::clone(&core_slot);
+            let clock_in_open = Arc::clone(&clock);
+            let clock_dyn: Arc<dyn Clock + Send + Sync> = clock;
+            let parts = ViewHostParts {
+                theme: theme.clone(),
+                state,
+                view,
+                update,
+                app_scale: 1.0,
+                reduced_motion,
+                clock: clock_dyn,
+                initial,
+                sender: sender_in_run.clone(),
+            };
+            let theme_for_window = theme.clone();
+            let frames_in_open = Rc::clone(&frames_in_run);
+            let runtime_error_in_open = Rc::clone(&runtime_error);
+            let options = window_options(cx, "格律 — 运行时测试窗口");
+            let opening = cx.open_window(options, move |window, cx| {
+                let clock_dyn: Arc<dyn Clock + Send + Sync> = clock_in_open;
+                let core = Rc::new(RefCell::new(RuntimeCore::new(parts)));
+                *core_in_open.borrow_mut() = Some(Rc::clone(&core));
+                let theme_for_window = theme_for_window.clone();
+                cx.new(|cx| {
+                    ViewRoot::new(
+                        core,
+                        theme_for_window,
+                        ui_scale,
+                        clock_dyn,
+                        Rc::clone(&runtime_error_in_open),
+                        Rc::clone(&frames_in_open),
+                        window,
+                        cx,
+                    )
+                })
+            });
+            let outcome_for_task = Rc::clone(&outcome);
+            let runtime_error_for_task = Rc::clone(&runtime_error);
+            let sender_for_task = sender_in_run.clone();
+            let frames_for_task = Rc::clone(&frames_in_run);
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                let result = view_script_async(
+                    opening,
+                    started,
+                    ui_scale,
+                    steps,
+                    sender_for_task,
+                    clock_for_task,
+                    core_slot,
+                    frames_for_task,
+                    runtime_error_for_task,
+                    cx,
+                )
+                .await;
+                *outcome_for_task.borrow_mut() = Some(result);
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+    sender_for_close.close();
+    if let Some(result) = outcome.borrow_mut().take() {
+        return result;
+    }
+    if let Some(Err(error)) = runtime_error.borrow_mut().take() {
+        return Err(error);
+    }
+    Err(UiError::new("事件循环退出但没有产出视图运行结果"))
+}
+
+/// 视图宿主测试脚本的异步主体：打开窗口后逐步执行脚本并读回结果。
+#[allow(clippy::too_many_arguments)]
+async fn view_script_async<S: 'static, M: Clone + Send + 'static>(
+    opening: impl Future<Output = Result<WindowHandle<ViewRoot<S, M>>, anyhow::Error>>,
+    started: Instant,
+    ui_scale: UiScale,
+    steps: Vec<ViewScriptStepRaw<M>>,
+    sender: MessageSender<M>,
+    clock: Arc<ManualClock>,
+    _core_slot: Rc<RefCell<Option<Rc<RefCell<RuntimeCore<S, M>>>>>>,
+    frames: Rc<Cell<u64>>,
+    runtime_error: Rc<RefCell<Option<Result<(), UiError>>>>,
+    cx: &mut AsyncApp,
+) -> Result<ViewRunReportRaw<S>, UiError> {
+    let window = opening
+        .await
+        .map_err(|error| UiError::new(format!("打开窗口失败: {error:#}")))?;
+    let any = AnyWindowHandle::from(window);
+    let first_frame_ms = wait_next_frame(cx, any, started).await?;
+    let (system_scale, viewport_logical) = window
+        .update(cx, |_, window, _| {
+            (window.scale_factor(), logical_size(window.viewport_size()))
+        })
+        .map_err(|error| UiError::new(format!("读取窗口信息失败: {error:#}")))?;
+    let app_scale = ui_scale.app_scale(system_scale);
+    // 先等窗口首帧完全稳定（激活/首帧可能多出一帧），再开始记录脚本的帧计数基线。
+    settle_view(cx, &frames, &sender, &runtime_error).await?;
+    let mut captures = Vec::new();
+    let mut reports = Vec::new();
+    let mut state_out: Option<S> = None;
+    let mut closed = false;
+    for step in steps {
+        let frames_before = frames.get();
+        let (description, handled) = match step {
+            ViewScriptStepRaw::Send(message) => {
+                sender.send(message);
+                ("send".to_string(), true)
+            }
+            ViewScriptStepRaw::SendFromThread(message) => {
+                let sender = sender.clone();
+                std::thread::spawn(move || sender.send(message))
+                    .join()
+                    .map_err(|_| UiError::new("消息投递线程异常结束"))?;
+                ("send_from_thread".to_string(), true)
+            }
+            ViewScriptStepRaw::Key(key) => {
+                let handled = dispatch_step(cx, any, &InputStep::Key(key), app_scale)?;
+                (format!("key:{key}"), handled)
+            }
+            ViewScriptStepRaw::Click { x, y } => {
+                let handled = dispatch_step(cx, any, &InputStep::Click { x, y }, app_scale)?;
+                (format!("click@{x:.1},{y:.1}"), handled)
+            }
+            ViewScriptStepRaw::Scroll { x, y, dy } => {
+                let handled = dispatch_step(
+                    cx,
+                    any,
+                    &InputStep::Scroll { x, y, dy },
+                    app_scale,
+                )?;
+                (format!("scroll@{x:.1},{y:.1}:{dy:.1}"), handled)
+            }
+            ViewScriptStepRaw::AdvanceClock(by) => {
+                clock.advance(by);
+                (format!("advance_clock:{:?}", by.as_millis()), true)
+            }
+            ViewScriptStepRaw::WaitIdle => ("wait_idle".to_string(), true),
+            ViewScriptStepRaw::Capture(name) => {
+                let image = window
+                    .update(cx, |_, window, _| {
+                        window.render_to_image().map_err(|error| {
+                            UiError::new(format!("render_to_image 失败: {error:#}"))
+                        })
+                    })
+                    .map_err(|error| UiError::new(format!("读取画面失败: {error:#}")))??;
+                let description = format!("capture:{name}");
+                captures.push(ViewCaptureRaw { name, image });
+                (description, true)
+            }
+            ViewScriptStepRaw::CloseWindow => {
+                state_out = window
+                    .update(cx, |root, _, _| root.take_state())
+                    .map_err(|error| UiError::new(format!("取出状态失败: {error:#}")))?;
+                window
+                    .update(cx, |_, window, _| window.remove_window())
+                    .map_err(|error| UiError::new(format!("关闭窗口失败: {error:#}")))?;
+                closed = true;
+                ("close_window".to_string(), true)
+            }
+        };
+        let settles = !matches!(description.as_str(), s if s.starts_with("capture:") || s == "close_window");
+        if settles {
+            settle_view(cx, &frames, &sender, &runtime_error).await?;
+            if let Some(Err(error)) = runtime_error.borrow_mut().take() {
+                return Err(error);
+            }
+        }
+        let frames_after = frames.get();
+        reports.push(ViewStepReportRaw {
+            description,
+            frames_before,
+            frames_after,
+            handled,
+        });
+        if closed {
+            break;
+        }
+    }
+    if !closed {
+        state_out = window
+            .update(cx, |root, _, _| root.take_state())
+            .map_err(|error| UiError::new(format!("取出状态失败: {error:#}")))?;
+    }
+    if let Some(Err(error)) = runtime_error.borrow_mut().take() {
+        return Err(error);
+    }
+    Ok(ViewRunReportRaw {
+        state: state_out,
+        system_scale,
+        viewport_logical,
+        first_frame_ms,
+        frames: frames.get(),
+        captures,
+        steps: reports,
+    })
+}
+
+/// 等待视图宿主空闲：消息队列为空且帧计数连续 30 个 1ms 轮询不变（约 30ms 稳定窗口）。
+/// 不主动 `refresh_windows`：帧只能来自消息唤醒或输入导致的 `notify`，这样空闲 0 帧的断言才可信。
+async fn settle_view<M: Clone + Send + 'static>(
+    cx: &mut AsyncApp,
+    frames: &Rc<Cell<u64>>,
+    sender: &MessageSender<M>,
+    runtime_error: &Rc<RefCell<Option<Result<(), UiError>>>>,
+) -> Result<(), UiError> {
+    let mut stable = 0u32;
+    let mut last = frames.get();
+    for _ in 0..8000_u32 {
+        cx.background_executor()
+            .timer(Duration::from_millis(1))
+            .await;
+        if matches!(runtime_error.borrow().as_ref(), Some(Err(_))) {
+            return Ok(());
+        }
+        let current = frames.get();
+        if current == last && sender.pending() == 0 {
+            stable += 1;
+        } else {
+            stable = 0;
+            last = current;
+        }
+        if stable >= 30 {
+            return Ok(());
+        }
+    }
+    Err(UiError::new("等待视图宿主空闲超时（约 8 秒）"))
 }
 
 /// 性能驻留会话：保持窗口运行 `seconds` 秒；`heavy` 时连续刷新重绘。供外部进程采样内存。

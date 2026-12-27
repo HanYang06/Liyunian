@@ -440,7 +440,7 @@ impl Render for UiRoot {
 
 /// 渲染公开 `Text` 场景：逐项排版（GPUI `Shaper` + `TextLayout`）→ `Node::Text` → 逐簇绘制，
 /// 并返回每项的排版/计划/颜色 token/塑形留痕读回。
-fn render_text_scene(
+pub(crate) fn render_text_scene(
     window: &mut Window,
     render: &RenderContext<'_>,
     theme: &Theme,

@@ -26,6 +26,8 @@
 //! - [`semantics`]：平台无关的无障碍语义树模型（稳定节点 ID、闭集角色/状态/动作、关系、模态与 inert、动作分发与确定性快照）；
 //! - [`text_input`]：纯逻辑的文本输入编辑内核 [`TextInputModel`](text_input::TextInputModel)（grapheme 边界、选区、编辑命令、撤销重做、事务与输入法组字会话；接线由后续任务补）；
 //! - [`focus`]：平台无关的焦点/键盘/指针模型——窗口级焦点顺序与 roving/模态陷阱/归还回退、按键分发优先级与快捷键、指针捕获与拖拽状态机；
+//! - [`runtime`]：视图宿主 [`ViewHost`] 与可克隆消息句柄 [`MessageSender`]（消息队列/批处理/帧步进、元素树根视图与真实输入事件归一化；最小切片当前只挂载 Box/Text，其余节点类别随后续子系统接入）；
+//! - [`runtime`]：视图宿主 [`ViewHost`] 与可克隆消息句柄 [`MessageSender`]（消息队列/批处理/帧步进、元素树根视图与真实输入事件归一化；最小切片当前只挂载 Box/Text，其余节点类别随后续子系统接入）；
 //! - `testing`（仅 `test-support` 特性；条件公开模块，故不作 intra-doc 链接）：真实窗口截图与几何读取、统一输入脚本、驻留测量；
 //! - [`Host`]：宿主入口，把显式主题与场景放进真实窗口运行。
 //!
@@ -106,6 +108,7 @@ pub mod image;
 pub mod layout;
 pub mod metrics;
 pub mod motion;
+pub mod runtime;
 pub mod scroll;
 pub mod semantics;
 #[cfg(feature = "test-support")]
@@ -127,6 +130,7 @@ pub use metrics::UiScale;
 pub use motion::{CompletedTransition, DurationRole, EasingCurve, EasingRole, Interpolate};
 pub use motion::{ReducedMotion, StandardTransition, Track, TransitionRuntime};
 pub use motion::{TransitionStatus, TransitionTiming, TransitionTokens, TransitionView};
+pub use runtime::{MessageSender, ViewHost};
 pub use scroll::{ScrollAlign, ScrollAxis, ScrollBarVisibility, ScrollState};
 pub use scroll::{VirtualItemHeight, VirtualListState};
 pub use theme::Theme;

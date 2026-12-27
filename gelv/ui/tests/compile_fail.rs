@@ -38,4 +38,6 @@ fn api_sealing_compile_failures_hold() {
     cases.pass("tests/ui/pass_text_public_api.rs");
     cases.pass("tests/ui/pass_element_public_api.rs");
     cases.pass("tests/ui/pass_layout_public_api.rs");
+    cases.compile_fail("tests/ui/fail_runtime_update_shape.rs");
+    cases.pass("tests/ui/pass_runtime_public_api.rs");
 }
