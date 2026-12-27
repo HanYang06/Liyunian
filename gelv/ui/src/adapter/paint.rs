@@ -33,6 +33,58 @@ use crate::tokens;
 
 use super::text::ShapedText;
 
+/// 一条叠加色带（物理像素）：选区背景、光标竖线、组字下划线共用（颜色来自语义 token）。
+pub(crate) struct PaintBand {
+    /// 物理像素矩形（已吸附物理像素网格）。
+    pub(crate) rect: super::text_input::PaintRect,
+    /// 填充颜色（sRGB 编码值，保留 alpha）。
+    pub(crate) color: Srgb,
+}
+
+/// 一个裁剪容器内的叠加色带组：clip 为内容区裁剪矩形（物理像素），色带坐标是窗口物理像素。
+pub(crate) struct OverlayBandGroup {
+    /// 裁剪矩形（物理像素；窗口坐标）。
+    pub(crate) clip: super::text_input::PaintRect,
+    /// 该裁剪内的色带（物理像素；窗口坐标）。
+    pub(crate) bands: Vec<PaintBand>,
+}
+
+/// 绘制文本输入的叠加层（选区背景在文本之下；光标/组字下划线在文本之上）：每个组是一个
+/// `overflow_hidden` 的裁剪容器（文本内容区 ∩ 有效裁剪），色带绝对定位在容器内。
+pub(crate) fn paint_bands(
+    groups: &[OverlayBandGroup],
+    render: &RenderContext<'_>,
+) -> Vec<AnyElement> {
+    let logical = |value: f64| render.physical_to_logical(value.round() as i32);
+    groups
+        .iter()
+        .map(|group| {
+            let mut children: Vec<AnyElement> = Vec::with_capacity(group.bands.len());
+            for band in &group.bands {
+                children.push(
+                    div()
+                        .absolute()
+                        .left(px(logical(band.rect.x - group.clip.x)))
+                        .top(px(logical(band.rect.y - group.clip.y)))
+                        .w(px(logical(band.rect.width)))
+                        .h(px(logical(band.rect.height)))
+                        .bg(to_hsla(band.color))
+                        .into_any_element(),
+                );
+            }
+            div()
+                .absolute()
+                .left(px(logical(group.clip.x)))
+                .top(px(logical(group.clip.y)))
+                .w(px(logical(group.clip.width)))
+                .h(px(logical(group.clip.height)))
+                .overflow_hidden()
+                .children(children)
+                .into_any_element()
+        })
+        .collect()
+}
+
 /// 把已解析的 sRGB 颜色转成 GPUI 的颜色类型。
 ///
 /// GPUI 用 `Hsla` 保存样式颜色，着色器再还原成 sRGB 编码的 `Rgba`；这里只做颜色类型转换，

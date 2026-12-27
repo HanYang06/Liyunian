@@ -20,13 +20,16 @@
 //!   调度是预留接口：`RuntimeCore` 持有模型并提供 `handle_key`/`handle_pointer` 的命令出口，
 //!   尚未有挂载节点注册可交互目标或持有过渡轨道（`next_deadline` 当前恒为 `None`）。
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gelv_token::{Color, Length, Token};
 
-use crate::box_model::{Box as GelvBox, LaidOutBox};
+use crate::box_model::{
+    Box as GelvBox, Constraints, FillWeight, IntrinsicSize, LaidOutBox, LeafMeasure, MeasureResult,
+    Overflow, SizeRule,
+};
 use crate::color::Srgb;
 use crate::contract::{LayoutContext, TextSceneItem};
 use crate::element::Element;
@@ -66,10 +69,16 @@ use crate::semantics::{ActionOutcome, ActionRequest, NodeId, Role, Snapshot, Tog
 use crate::semantics_runtime::{SemanticCommand, SemanticCommandSink};
 use crate::state as state_layer;
 use crate::state::{FocusSource, InteractionEvent, StateLayer, StateSurface};
+use crate::text_input::TextInputNode;
+use crate::text_input_runtime::{
+    NullTextInputHost, TextInputEnv, TextInputLayoutHost, TextInputOutcome, TextInputRuntime,
+    TextInputSighting,
+};
+use crate::text_input_wiring::{ImeEvent, TextInputDisplay, TextInputHost, TextInputSemantics};
 use crate::theme::Theme;
 use crate::time::{Clock, SystemClock};
 use crate::tokens;
-use crate::typography::{Text, TextTone};
+use crate::typography::{Text, TextRole, TextTone, TextWrap};
 
 /// 每帧最多处理的消息条数（component-runtime.md §4.3 的固定上限：防止应用自激消息饿死渲染）。
 ///
@@ -588,6 +597,8 @@ pub(crate) enum SemanticRecordKind {
         /// 是否声明为装饰性（对辅助技术隐藏）。
         decorative: bool,
     },
+    /// 文本输入（role/value/选区/只读/禁用/无效/SetValue 可用性；由 `text_input_runtime::semantics` 生成）。
+    TextInput(TextInputSemantics),
 }
 
 /// 语义挂载记录（身份路径、类别与合并后的附着属性）。
@@ -691,6 +702,84 @@ struct IconRecord {
     box_path: Vec<usize>,
 }
 
+
+/// 文本输入 lowering 收集记录（每帧收集；布局后按 Adaptive 选择过滤为活动节点）。
+struct InputSighting<M: Clone + 'static> {
+    key: String,
+    box_path: Vec<usize>,
+    parent_focus: Option<FocusId>,
+    scope: Option<ScopeId>,
+    sighting: TextInputSighting<M>,
+}
+
+/// 本帧活动的文本输入：稳定 id、布局几何与裁剪（供命中、焦点、场景与事件路由）。
+#[derive(Clone)]
+struct ActiveTextInput {
+    key: String,
+    box_path: Vec<usize>,
+    laid_path: Vec<usize>,
+    owner: u64,
+    focus_id: FocusId,
+    pointer_id: PointerTargetId,
+    disabled: bool,
+    parent_focus: Option<FocusId>,
+    scope: Option<ScopeId>,
+    origin: Point,
+    content_width: f64,
+    clip: Rect,
+}
+
+/// 一帧的文本输入场景项（dp；适配层按它排版文本并叠画光标/选区/组字下划线）。
+#[derive(Clone)]
+#[allow(clippy::struct_excessive_bools)] // focused/disabled/multiline 是独立可同时成立的场景属性。
+pub(crate) struct TextInputPlacement {
+    /// 内容区原点（窗口 dp）。
+    pub(crate) origin: Point,
+    /// 内容区宽度（dp；文本换行与几何的可用宽度）。
+    pub(crate) content_width: f64,
+    /// 文本/叠加层的裁剪矩形（内容区 ∩ 有效裁剪，窗口 dp）。
+    pub(crate) clip: Rect,
+    /// 文本排版角色。
+    pub(crate) role: TextRole,
+    /// 文本语义 tone（占位符改用禁用色 tone，由适配层决定）。
+    pub(crate) tone: TextTone,
+    /// 是否多行（换行策略与段落保留）。
+    pub(crate) multiline: bool,
+    /// 占位文字。
+    pub(crate) placeholder: Option<String>,
+    /// 显示快照（含 preedit 替换、显示光标与显示选区）。
+    pub(crate) display: TextInputDisplay,
+    /// 已提交文本是否为空（与 `display` 共同决定占位符是否显示）。
+    pub(crate) committed_empty: bool,
+    /// 当前是否聚焦（光标可见性来源）。
+    pub(crate) focused: bool,
+    /// 是否禁用（禁用不画光标、不接事件）。
+    pub(crate) disabled: bool,
+}
+
+/// 当前聚焦文本输入的实时快照（IME 适配层查询与候选框定位用；显示文本含 preedit）。
+pub(crate) struct FocusedTextInput {
+    /// 显示快照。
+    pub(crate) display: TextInputDisplay,
+    /// 已提交文本的选区（组字时以显示光标折叠表示）。
+    pub(crate) selection: crate::text_input::Selection,
+    /// 只读（IME 不接受组字）。
+    pub(crate) read_only: bool,
+    /// 禁用。
+    pub(crate) disabled: bool,
+    /// 是否多行。
+    pub(crate) multiline: bool,
+    /// 排版角色。
+    pub(crate) role: TextRole,
+    /// 语义 tone。
+    pub(crate) tone: TextTone,
+    /// 内容区原点（窗口 dp）。
+    pub(crate) origin: Point,
+    /// 内容区宽度（dp）。
+    pub(crate) content_width: f64,
+}
+
+
 /// 一帧的挂载结果：布局树、状态层/焦点环叠画、文本项、图标项与命中映射（platform 无关，适配层只读它绘制）。
 pub(crate) struct FrameScene {
     pub(crate) laid: LaidOutBox,
@@ -701,6 +790,8 @@ pub(crate) struct FrameScene {
     pub(crate) text_items: Vec<TextSceneItem>,
     /// 按元素身份路径排列的几何索引（`ViewGeometry` 读回；只含当前帧挂载/选中的节点）。
     pub(crate) geometry: Vec<GeometryNode>,
+    /// 本帧活动的文本输入（按 lowering 顺序；文本排版与光标/选区叠加由适配层绘制）。
+    pub(crate) text_inputs: Vec<TextInputPlacement>,
     /// laid 路径 → 交互目标（只含活动的 `Pressable`；分隔条按 `divider_hit` 优先命中）。
     hit_targets: HashMap<Vec<usize>, PointerTargetId>,
     splits: Vec<SplitRuntime>,
@@ -759,6 +850,18 @@ struct MountState<M: Clone + 'static> {
     last_divider_press: Option<(String, Duration, Point)>,
     /// 本轮 lowering 收集的滚动挂载元数据（预序；布局后由运行时取走并解析成帧/滚动条数据）。
     scroll_mounts: Vec<ScrollMount<M>>,
+    /// 文本输入运行时（句柄绑定、owner、控制器与焦点标记；跨帧/跨重建保留）。
+    text_inputs: TextInputRuntime<M>,
+    /// 每帧 lowering 收集的文本输入 sightings（布局后解析为活动节点）。
+    input_sightings: Vec<InputSighting<M>>,
+    /// 本帧活动的文本输入（已解析 laid 路径/几何；命中/焦点/场景/事件路由共用）。
+    text_input_places: Vec<ActiveTextInput>,
+    /// 已注册到焦点模型的文本输入焦点目标（卸载时移除）。
+    text_input_focus_ids: Vec<FocusId>,
+    /// 每个文本输入 owner 的当前内容宽度（事件处理时构造几何宿主用）。
+    text_input_widths: BTreeMap<u64, f64>,
+    /// 正在拖拽选区的文本输入 owner（按下时设置；释放/取消清除）。
+    text_input_drag: Option<u64>,
 }
 
 impl<M: Clone + 'static> MountState<M> {
@@ -781,6 +884,12 @@ impl<M: Clone + 'static> MountState<M> {
             split_drag: None,
             last_divider_press: None,
             scroll_mounts: Vec::new(),
+            text_inputs: TextInputRuntime::new(),
+            input_sightings: Vec::new(),
+            text_input_places: Vec::new(),
+            text_input_focus_ids: Vec::new(),
+            text_input_widths: BTreeMap::new(),
+            text_input_drag: None,
         }
     }
 
@@ -803,6 +912,7 @@ impl<M: Clone + 'static> MountState<M> {
         self.semantic_paths.clear();
         self.icons.clear();
         self.icon_semantic_records.clear();
+        self.input_sightings.clear();
     }
 }
 
@@ -852,6 +962,84 @@ fn divider_focus_id(key: &str) -> FocusId {
 /// 分隔条的稳定指针目标 ID。
 fn divider_pointer_id(key: &str) -> PointerTargetId {
     PointerTargetId::new(format!("split:{key}"))
+}
+
+/// 文本输入的稳定焦点 ID（按缓冲区 owner：同一句柄跨重建/跨 Adaptive 方案保持同一焦点目标；新句柄不继承旧焦点）。
+fn text_input_focus_id(owner: u64) -> FocusId {
+    FocusId::new(format!("input-focus:{owner}"))
+}
+
+/// 文本输入的稳定指针目标 ID。
+fn text_input_pointer_id(key: &str) -> PointerTargetId {
+    PointerTargetId::new(format!("input-pointer:{key}"))
+}
+
+/// 按角色构造 `Text`（`Text::new` 私有；七个语义构造器是闭集）。
+pub(crate) fn text_with_role(role: TextRole, content: &str) -> Text {
+    match role {
+        TextRole::Heading => Text::heading(content),
+        TextRole::Title => Text::title(content),
+        TextRole::Body => Text::body(content),
+        TextRole::BodyStrong => Text::bodystrong(content),
+        TextRole::Label => Text::label(content),
+        TextRole::Caption => Text::caption(content),
+        TextRole::Code => Text::code(content),
+    }
+}
+
+/// 文本输入的测量/绘制文本：已提交文本为空且未组字时用占位文字（占位也为空时用单个空格取行高度量）。
+fn text_input_shown_text(
+    state: &crate::text_input::TextInputState,
+    placeholder: Option<&str>,
+) -> String {
+    let display = state.display();
+    if !display.text.is_empty() {
+        return display.text;
+    }
+    match placeholder {
+        Some(text) if !text.is_empty() => text.to_owned(),
+        _ => " ".to_owned(),
+    }
+}
+
+/// 文本输入叶测量：把当前显示文本交给 `TextLeafFactory` 的 `TextMeasure` 测量（行高/基线/自然宽），
+/// 换行策略与 `TextInputGeometry` 一致（单行 NoWrap、多行 Word）；空文本用占位文字或空格保证至少一行高。
+struct TextInputLeaf {
+    state: crate::text_input::TextInputState,
+    role: TextRole,
+    tone: TextTone,
+    multiline: bool,
+    placeholder: Option<String>,
+    factory: TextLeafFactory,
+}
+
+impl LeafMeasure for TextInputLeaf {
+    fn measure(&self, constraints: Constraints) -> MeasureResult {
+        let shown = text_input_shown_text(&self.state, self.placeholder.as_deref());
+        let wrap = if self.multiline {
+            TextWrap::Word
+        } else {
+            TextWrap::NoWrap
+        };
+        let shaped = text_with_role(self.role, &shown).tone(self.tone).wrap(wrap);
+        match (self.factory)(shaped) {
+            Ok(inner) => inner.measure(constraints),
+            Err(_) => MeasureResult {
+                size: Size::default(),
+                baseline: 0.0,
+                has_baseline: false,
+                intrinsic: IntrinsicSize::default(),
+                overflow: Overflow::default(),
+            },
+        }
+    }
+}
+
+/// 复用借用的文本输入环境：把 `&mut Option<&mut TextInputEnv>` 临时借成一次调用的 `Option<&mut TextInputEnv>`。
+fn reborrow_env<'a, 'c>(
+    env: &'a mut Option<&mut TextInputEnv<'c>>,
+) -> Option<&'a mut TextInputEnv<'c>> {
+    env.as_mut().map(|inner| &mut **inner)
 }
 
 /// 在身份表里取或新建目标条目（新建条目时创建状态层并套用父层属性）。
@@ -1076,6 +1264,44 @@ impl<M: Clone + 'static> RuntimeHook<'_, M> {
         child_access.push(LowerStep::Content);
         let text_leaf = self.text_leaf.clone();
         layout::lower_element_at(content, text_leaf.as_ref(), box_path, &child_access, self)
+    }
+
+    /// 记录文本输入 sighting 并降为「宽 Fill、高 Hug、叶测量为当前显示文本」的 Box。
+    ///
+    /// 节点本身不画字段框/背景（字段框架由外层 Box/M5 组件提供）；布局高度由排版行盒决定（单行一行高、
+    /// 多行按 Word 换行行数），空文本用占位文字或空格保证至少一行高。
+    fn lower_text_input(
+        &mut self,
+        input: &TextInputNode<M>,
+        box_path: &[usize],
+        access: &[LowerStep],
+    ) -> Result<GelvBox, UiError> {
+        let sighting = TextInputSighting::from_node(input);
+        self.mount.input_sightings.push(InputSighting {
+            key: access_key(access),
+            box_path: box_path.to_vec(),
+            parent_focus: self.pressable_stack.last().cloned(),
+            scope: self.scope_stack.last().cloned(),
+            sighting,
+        });
+        let Some(factory) = self.text_leaf.clone() else {
+            return Err(UiError::new(
+                "TextInput 节点需要 TextLeafFactory 提供文本测量（排版集成接点：TextMeasure）",
+            ));
+        };
+        let leaf = TextInputLeaf {
+            state: input.state().clone(),
+            role: input.text_role(),
+            tone: input.tone(),
+            multiline: input.state().is_multiline(),
+            placeholder: input.placeholder().map(str::to_owned),
+            factory,
+        };
+        let mut block = GelvBox::new();
+        block.width = Some(SizeRule::fill(FillWeight::ONE));
+        block.height = Some(SizeRule::Hug);
+        block.content = Some(Arc::new(leaf));
+        Ok(block)
     }
 }
 
@@ -1306,6 +1532,10 @@ impl<M: Clone + 'static> LowerHook<M> for RuntimeHook<'_, M> {
         {
             let _ = self.overlay_keys.pop_front();
             return Ok(Some(overlay_placeholder_box()));
+        }
+        if let Some(input) = any.downcast_ref::<TextInputNode<M>>() {
+            let block = self.lower_text_input(input, box_path, access)?;
+            return Ok(Some(block));
         }
         Ok(None)
     }
@@ -1620,6 +1850,8 @@ pub(crate) struct RuntimeCore<S: 'static, M: Clone + 'static> {
     overlays: OverlayWiring<M>,
     /// 最近一次布局记录的浮层触发者锚点（声明键 → 窗口坐标 dp）。
     overlay_anchors: BTreeMap<OverlayKey, Rect>,
+    /// 本次指针按下的 Shift 状态（Shift+点击扩展文本选区；由适配层在按下前设置）。
+    pointer_shift: bool,
 }
 
 /// 收集当前帧的元素几何索引（按元素身份路径先序；只含已挂载/选中节点）。
@@ -1825,6 +2057,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             scroll_drag: None,
             overlays,
             overlay_anchors: BTreeMap::new(),
+            pointer_shift: false,
         }
     }
 
@@ -2153,6 +2386,257 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         &self.mount.diagnostics
     }
 
+    /// 设置下一次指针按下的 Shift 状态（适配层在鼠标按下前调用；Shift+点击扩展文本选区）。
+    pub(crate) fn set_pointer_shift(&mut self, shift: bool) {
+        self.pointer_shift = shift;
+    }
+
+    /// 当前聚焦的文本输入 owner（焦点目标是文本输入时）。
+    fn focused_text_input_owner(&self) -> Option<u64> {
+        let focused = self.focus.focused()?;
+        self.mount
+            .text_input_places
+            .iter()
+            .find(|place| &place.focus_id == focused)
+            .map(|place| place.owner)
+    }
+
+    /// 按 owner 找当前活动文本输入。
+    fn text_input_place(&self, owner: u64) -> Option<&ActiveTextInput> {
+        self.mount
+            .text_input_places
+            .iter()
+            .find(|place| place.owner == owner)
+    }
+
+    /// 按指针目标 ID 找当前活动文本输入。
+    fn text_input_place_by_pointer(&self, target: &PointerTargetId) -> Option<&ActiveTextInput> {
+        self.mount
+            .text_input_places
+            .iter()
+            .find(|place| &place.pointer_id == target)
+    }
+
+    /// 窗口 dp 点换算为文本输入内容坐标（相对内容区原点）。
+    fn text_input_point(place: &ActiveTextInput, position: Point) -> Point {
+        Point::new(position.x - place.origin.x, position.y - place.origin.y)
+    }
+
+    /// 用给定环境（或空宿主）执行一次文本输入操作：按槽位属性构造 `TextInputLayoutHost`/`NullTextInputHost`。
+    fn run_text_input<R>(
+        &mut self,
+        owner: u64,
+        now: Duration,
+        env: Option<&mut TextInputEnv<'_>>,
+        run: impl FnOnce(&mut TextInputRuntime<M>, &mut dyn TextInputHost) -> R,
+    ) -> R {
+        let theme = &self.theme;
+        let width = self.mount.text_input_widths.get(&owner).copied();
+        let (role, tone, multiline) = self
+            .mount
+            .text_inputs
+            .slot(owner)
+            .map_or((TextRole::Body, TextTone::Primary, false), |slot| {
+                (slot.text_role, slot.tone, slot.state.is_multiline())
+            });
+        if let Some(env) = env {
+            let mut host = TextInputLayoutHost {
+                theme,
+                catalog: env.catalog,
+                shaper: env.shaper,
+                available_width: width,
+                role,
+                tone,
+                multiline,
+                now,
+                clipboard: env.clipboard,
+                scroll: env.scroll,
+                page_lines: env.page_lines,
+                cache: None,
+            };
+            return run(&mut self.mount.text_inputs, &mut host);
+        }
+        let mut host = NullTextInputHost::new(now);
+        run(&mut self.mount.text_inputs, &mut host)
+    }
+
+    /// 把一次文本输入结果转成消息入队与帧请求：on_change/on_submit（以及焦点消息已由调用方处理）按顺序入队。
+    fn dispatch_text_input_outcome(&mut self, outcome: TextInputOutcome<M>) -> bool {
+        let mut changed = outcome.apply.consumed
+            || outcome.apply.redraw()
+            || outcome.apply.needs_relayout
+            || outcome.apply.scrolled;
+        for message in outcome.messages {
+            self.sender.send(message);
+            changed = true;
+        }
+        changed
+    }
+
+    /// 焦点变化后按每个活动文本输入的实际焦点状态发 on_focus/on_blur（各至多一次）并提交/取消失焦 preedit。
+    ///
+    /// 焦点模型是唯一来源：Tab/点击/作用域回退后调用；重建后保留的聚焦标记使 on_focus 不重复。
+    fn reconcile_text_input_focus(
+        &mut self,
+        now: Duration,
+        mut env: Option<&mut TextInputEnv<'_>>,
+    ) -> bool {
+        let focused = self.focus.focused().cloned();
+        let places: Vec<(FocusId, u64)> = self
+            .mount
+            .text_input_places
+            .iter()
+            .map(|place| (place.focus_id.clone(), place.owner))
+            .collect();
+        let mut changed = false;
+        for (focus_id, owner) in places {
+            let focused_now = focused.as_ref() == Some(&focus_id);
+            let was = self.mount.text_inputs.is_focused(owner);
+            if focused_now && !was {
+                let outcome = self.mount.text_inputs.focus_in(owner);
+                let _ = self.dispatch_text_input_outcome(outcome);
+                changed = true;
+            } else if !focused_now && was {
+                let outcome =
+                    self.run_text_input(owner, now, reborrow_env(&mut env), |runtime, host| {
+                        runtime.focus_out(owner, host)
+                    });
+                let _ = self.dispatch_text_input_outcome(outcome);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// 归一化 IME 事件（组字/提交/取消/失焦）→ 聚焦文本输入的 `apply_ime`（焦点不在文本输入时忽略）。
+    ///
+    /// 由适配层 `ViewRoot` 的 `EntityInputHandler` 调用；preedit 不写已提交文本，提交一次 on_change。
+    pub(crate) fn handle_ime(
+        &mut self,
+        event: ImeEvent,
+        now: Duration,
+        env: &mut TextInputEnv<'_>,
+    ) -> bool {
+        let Some(owner) = self.focused_text_input_owner() else {
+            return false;
+        };
+        let outcome = self.run_text_input(owner, now, Some(env), |runtime, host| {
+            runtime.handle_ime(owner, event, host)
+        });
+        self.dispatch_text_input_outcome(outcome)
+    }
+
+    /// 语义 SetValue 动作的运行时入口：按文本输入的身份路径（lowering key）写入值并走 on_change 规则。
+    ///
+    /// 只读/禁用时拒绝（未消费、不发消息）；相同文本不改变（不发消息）。语义层派发（UIA SetValue）接好后
+    /// 以同一入口调用。
+    #[allow(dead_code)] // 语义动作入口：语义/UIA 派发接好后调用；当前由单元测试覆盖。
+    pub(crate) fn set_text_input_value(
+        &mut self,
+        key: &str,
+        value: &str,
+        now: Duration,
+        mut env: Option<&mut TextInputEnv<'_>>,
+    ) -> bool {
+        let Some(owner) = self
+            .mount
+            .text_input_places
+            .iter()
+            .find(|place| place.key == key)
+            .map(|place| place.owner)
+        else {
+            return false;
+        };
+        let outcome = self.run_text_input(owner, now, reborrow_env(&mut env), |runtime, host| {
+            runtime.handle_set_value(owner, value, host)
+        });
+        self.dispatch_text_input_outcome(outcome)
+    }
+
+    /// 当前活动文本输入的排版/塑形输入（显示文本/占位文字 + 可选可用宽度），适配层据此录制当帧 `RecordedShaper` 快照。
+    ///
+    /// 同时覆盖「已提交文本/组字显示文本」与「占位文字」两套簇（空文本/切换模式后占位文字首次出现也需要度量）；
+    /// 元素树扫描覆盖新挂载/新句柄，`text_input_places` 覆盖 Pressable 内容里的输入并带布局后的内容宽度。
+    pub(crate) fn text_input_shape_specs(&self) -> Vec<(Text, Option<f64>)> {
+        /// 追加一个输入当前可能显示的两套文本（显示文本与占位文字）。
+        fn push_spec(
+            specs: &mut Vec<(Text, Option<f64>)>,
+            role: TextRole,
+            tone: TextTone,
+            multiline: bool,
+            state: &crate::text_input::TextInputState,
+            placeholder: Option<&str>,
+            width: Option<f64>,
+        ) {
+            let wrap = if multiline {
+                TextWrap::Word
+            } else {
+                TextWrap::NoWrap
+            };
+            let shown = text_input_shown_text(state, placeholder);
+            specs.push((text_with_role(role, &shown).tone(tone).wrap(wrap), width));
+            if let Some(placeholder) = placeholder.filter(|text| !text.is_empty())
+                && shown != placeholder
+            {
+                specs.push((
+                    text_with_role(role, placeholder).tone(tone).wrap(wrap),
+                    width,
+                ));
+            }
+        }
+        let mut specs = Vec::new();
+        if let Some(current) = self.current.as_ref() {
+            for sighting in crate::text_input_runtime::scan_mounted_text_inputs(current) {
+                push_spec(
+                    &mut specs,
+                    sighting.text_role,
+                    sighting.tone,
+                    sighting.state.is_multiline(),
+                    &sighting.state,
+                    sighting.placeholder.as_deref(),
+                    None,
+                );
+            }
+        }
+        for place in &self.mount.text_input_places {
+            let Some(slot) = self.mount.text_inputs.slot(place.owner) else {
+                continue;
+            };
+            push_spec(
+                &mut specs,
+                slot.text_role,
+                slot.tone,
+                slot.state.is_multiline(),
+                &slot.state,
+                slot.placeholder.as_deref(),
+                Some(place.content_width),
+            );
+        }
+        specs
+    }
+
+    /// 当前聚焦文本输入的实时快照（IME 查询/候选框定位；显示文本含 preedit）。
+    pub(crate) fn focused_text_input(&self) -> Option<FocusedTextInput> {
+        let owner = self.focused_text_input_owner()?;
+        let place = self.text_input_place(owner)?;
+        let slot = self.mount.text_inputs.slot(owner)?;
+        let display = slot.state.display();
+        let selection = display
+            .selection
+            .unwrap_or_else(|| crate::text_input::Selection::new(display.caret, display.caret));
+        Some(FocusedTextInput {
+            display,
+            selection,
+            read_only: slot.attributes.read_only,
+            disabled: slot.attributes.disabled,
+            multiline: slot.state.is_multiline(),
+            role: slot.text_role,
+            tone: slot.tone,
+            origin: place.origin,
+            content_width: place.content_width,
+        })
+    }
+
     /// 下一个截止时间：所有活动状态层过渡运行器 `next_deadline`、滚动区域（滚动条淡出、程序化动画结束、
     /// `on_scroll` 时间窗口）与浮层接线（浮层过渡/Tooltip 延迟/Toast 计时）截止时间的较早者（绝对时刻/注入
     /// 时钟 `Duration` 口径）；没有待办时为 `None`。
@@ -2325,20 +2809,92 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         Some(f(node))
     }
 
+    /// 解析本帧活动的文本输入：按 Adaptive 选择过滤 lowering 收集的 sightings，同步句柄绑定/owner 与控制器，
+    /// 并取内容区几何与裁剪（命中/焦点/场景/事件路由共用）。
+    #[allow(clippy::type_complexity)]
+    fn resolve_text_inputs(&mut self, laid: &LaidOutBox) -> Result<(), UiError> {
+        let records = std::mem::take(&mut self.mount.input_sightings);
+        let mut active: Vec<(InputSighting<M>, Vec<usize>, Rect, Point, f64)> = Vec::new();
+        for record in records {
+            let Some(laid_path) = translate_path(&record.box_path, &self.mount.adaptives) else {
+                continue;
+            };
+            let Some(node) = laid_node_at(laid, &laid_path) else {
+                continue;
+            };
+            let content = node.geometry.content_box;
+            let clip = clip_rect(content, node.geometry.effective_clip);
+            active.push((record, laid_path, clip, content.origin, content.size.width));
+        }
+        let sightings: Vec<TextInputSighting<M>> = active
+            .iter()
+            .map(|(record, ..)| record.sighting.clone())
+            .collect();
+        self.mount.text_inputs.sync(sightings)?;
+        let mut places = Vec::with_capacity(active.len());
+        for ((record, laid_path, clip, origin, content_width), slot) in active
+            .into_iter()
+            .zip(self.mount.text_inputs.slots().iter())
+        {
+            let key = record.key.clone();
+            let focus_id = text_input_focus_id(slot.owner);
+            let pointer_id = text_input_pointer_id(&key);
+            places.push(ActiveTextInput {
+                key,
+                box_path: record.box_path.clone(),
+                laid_path,
+                owner: slot.owner,
+                focus_id,
+                pointer_id,
+                disabled: slot.attributes.disabled,
+                parent_focus: record.parent_focus.clone(),
+                scope: record.scope.clone(),
+                origin,
+                content_width,
+                clip,
+            });
+        }
+        self.mount.text_input_widths = places
+            .iter()
+            .map(|place| (place.owner, place.content_width))
+            .collect();
+        self.mount.text_input_places = places;
+        Ok(())
+    }
+
     /// 布局阶段：使用 `text_leaf` 把根元素降成 Box 并布局，同步 Adaptive 选择、焦点/作用域、SplitPane
     /// 几何与状态层，构建绘制/命中场景。返回是否需要再次「求值 → 布局」轮（新挂载目标首次对账后
     /// 公共状态快照发生变化时为真；页面 `view`/`update` 不参与循环）。
     ///
     /// # Errors
     ///
-    /// lowering 失败（静态诊断/未知节点/缺少文本工厂）或 SplitPane 最小和溢出诊断（`SPLIT_OVERFLOW_DIAGNOSTIC`）
-    /// 时返回可读 `UiError`；诊断同时记入 `MountState::diagnostics`。
-    #[allow(clippy::too_many_lines)] // 一帧的 lowering/Adaptive 选择/焦点同步/对账/场景按顺序完整展开，便于审查帧管线。
+    /// lowering 失败（静态诊断/未知节点/缺少文本工厂）、文本输入双绑定诊断或 SplitPane 最小和溢出诊断
+    /// （`SPLIT_OVERFLOW_DIAGNOSTIC`）时返回可读 `UiError`；SplitPane 诊断同时记入 `MountState::diagnostics`。
+    #[allow(clippy::too_many_lines)]
+    // 一帧的 lowering/Adaptive 选择/焦点同步/对账/场景按顺序完整展开，便于审查帧管线。
+    #[allow(dead_code)] // 平台无关的布局入口（无环境）；真实窗口走 layout_frame_with，测试走本包装。
     pub(crate) fn layout_frame(
         &mut self,
         viewport_dp: Size,
         text_leaf: Option<&TextLeafFactory>,
         now: Duration,
+    ) -> Result<bool, UiError> {
+        self.layout_frame_with(viewport_dp, text_leaf, now, None)
+    }
+
+    /// 同 [`Self::layout_frame`]，额外带文本输入环境（真实窗口的塑形快照/剪贴板等；焦点变化触发的失焦
+    /// preedit 提交与 on_blur 需要真实几何宿主，无环境时用空宿主）。
+    ///
+    /// # Errors
+    ///
+    /// 同 [`Self::layout_frame`]。
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn layout_frame_with(
+        &mut self,
+        viewport_dp: Size,
+        text_leaf: Option<&TextLeafFactory>,
+        now: Duration,
+        mut env: Option<&mut TextInputEnv<'_>>,
     ) -> Result<bool, UiError> {
         self.viewport_dp = viewport_dp;
         self.mount.begin_pass();
@@ -2367,6 +2923,15 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             drop(hook);
             let mut paths = Vec::new();
             collect_content_paths(&root_box, &mut Vec::new(), &mut paths);
+            // 文本输入叶不进入通用文本项（由适配层按 TextInputPlacement 单独排版/叠画光标选区）；
+            // 过滤后 content_paths 与 live_texts（真实 Text 叶）一一对应。
+            let input_paths: BTreeSet<Vec<usize>> = self
+                .mount
+                .input_sightings
+                .iter()
+                .map(|sighting| sighting.box_path.clone())
+                .collect();
+            paths.retain(|path| !input_paths.contains(path));
             (root_box, paths, overlay_probes)
         };
         // 滚动接线：取本轮 lowering 收集的挂载点；布局前先观察父层/`update` 对共享句柄的偏移修改
@@ -2381,7 +2946,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         let laid = root_box.layout(&self.theme, viewport_dp);
         self.overlay_anchors = collect_overlay_anchors(&overlay_probes);
         // 1) Adaptive：按最终内容宽度确定选中方案位置（只把选中方案里的目标/作用域视为活动）。
-        let theme = &self.theme;
+        // 主题克隆一份本地持有：后面的 resolve_text_inputs 需要可变借用 self（与 Split 闭包共用同一份已预热主题）。
+        let theme_owned = self.theme.clone();
+        let theme = &theme_owned;
         let records = std::mem::take(&mut self.mount.adaptives);
         let mut resolved: Vec<AdaptiveRecord> = Vec::with_capacity(records.len());
         for mut record in records {
@@ -2457,6 +3024,8 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 scope.active = exists;
             }
         }
+        // 2.5) 文本输入：按 Adaptive 选择过滤活动节点，同步句柄绑定/owner 并取内容区几何与裁剪。
+        self.resolve_text_inputs(&laid)?;
         // 3) SplitPane：布局后求几何、锚定第一窗格尺寸、登记分隔条目标，并报告最小和溢出诊断。
         let candidates = std::mem::take(&mut self.mount.split_candidates);
         let mut splits = Vec::new();
@@ -2522,8 +3091,10 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         self.scroll.sync_areas(&self.scroll_frames);
         // 5) 焦点/作用域同步、清理失效目标、语义记录。
         self.sync_focus(&seen_targets, &seen_scopes, &laid, &splits);
+        // 5.5) 文本输入焦点：按焦点模型实际状态发 on_focus/on_blur（各至多一次）并提交/取消失焦 preedit。
+        let focus_changed = self.reconcile_text_input_focus(now, reborrow_env(&mut env));
         // 6) 状态层对账（父层属性/悬停/按下/焦点/焦点可见性）；有变化时请求再跑一轮求值。
-        let needs_reeval = self.reconcile_layers();
+        let needs_reeval = self.reconcile_layers() || focus_changed;
         // 6.5) 低层图标：布局后取最终 border box/有效裁剪与 tone 颜色，生成绘制项与信息性图标语义记录。
         let (icon_items, icon_semantic_records) = self.resolve_icons(&laid);
         self.mount.icon_semantic_records = icon_semantic_records;
@@ -2662,6 +3233,39 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             }
             let _ = self.focus.register_target(target);
         }
+        // 注册/更新文本输入的焦点目标（按 lowering 顺序注册在 Pressable 之后，作为 Tab 停靠点；禁用不可聚焦）。
+        let active_input_ids: Vec<FocusId> = self
+            .mount
+            .text_input_places
+            .iter()
+            .map(|place| place.focus_id.clone())
+            .collect();
+        let stale_inputs: Vec<FocusId> = self
+            .mount
+            .text_input_focus_ids
+            .iter()
+            .filter(|id| !active_input_ids.contains(id))
+            .cloned()
+            .collect();
+        for id in stale_inputs {
+            let _ = self.focus.remove_target(&id);
+        }
+        for place in &self.mount.text_input_places {
+            let enabled = !place.disabled;
+            let mut target = FocusTarget::new(place.focus_id.clone())
+                .role(FocusRole::TextInput)
+                .enabled(enabled)
+                .focusable(enabled)
+                .tab_stop(enabled);
+            if let Some(parent) = &place.parent_focus {
+                target = target.parent(parent.clone());
+            }
+            if let Some(scope) = &place.scope {
+                target = target.scope(scope.clone());
+            }
+            let _ = self.focus.register_target(target);
+        }
+        self.mount.text_input_focus_ids = active_input_ids;
         // 打开新挂载的 trap 作用域（模态）：记录打开者，初始焦点由 open_scope 的首个合法成员决定。
         for key in seen_scopes {
             let Some(scope) = self.mount.scopes.get(key) else {
@@ -2861,6 +3465,40 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                     .unwrap_or_default(),
                 box_path,
                 laid_path,
+                rect,
+            });
+        }
+
+        // 文本输入：role/value/选区/只读/禁用/无效/SetValue 可用性写入语义记录（供语义树/UIA 消费）。
+        for place in &self.mount.text_input_places {
+            let Some(semantics) = self.mount.text_inputs.semantics(place.owner) else {
+                continue;
+            };
+            let attrs = self
+                .mount
+                .semantics
+                .get(&place.key)
+                .cloned()
+                .or_else(|| {
+                    self.mount
+                        .text_inputs
+                        .slot(place.owner)
+                        .map(|slot| slot.semantic_attrs.clone())
+                })
+                .unwrap_or_default();
+            let rect = laid_node_at(laid, &place.laid_path).and_then(|node| {
+                semantic_visible_rect(
+                    node.geometry.border_box,
+                    node.geometry.effective_clip,
+                    viewport,
+                )
+            });
+            records.push(SemanticRecord {
+                key: place.key.clone(),
+                kind: SemanticRecordKind::TextInput(semantics),
+                attrs,
+                box_path: place.box_path.clone(),
+                laid_path: Some(place.laid_path.clone()),
                 rect,
             });
         }
@@ -3064,6 +3702,27 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         let geometry = self.current.as_ref().map_or_else(Vec::new, |current| {
             collect_geometry_nodes(current, &self.mount, &splits)
         });
+        // 文本输入：命中目标（laid 路径 → 指针目标）与场景项（显示文本快照、内容几何、裁剪、焦点/只读/禁用）。
+        let mut text_inputs = Vec::new();
+        for place in &self.mount.text_input_places {
+            hit_targets.insert(place.laid_path.clone(), place.pointer_id.clone());
+            let Some(slot) = self.mount.text_inputs.slot(place.owner) else {
+                continue;
+            };
+            text_inputs.push(TextInputPlacement {
+                origin: place.origin,
+                content_width: place.content_width,
+                clip: place.clip,
+                role: slot.text_role,
+                tone: slot.tone,
+                multiline: slot.state.is_multiline(),
+                placeholder: slot.placeholder.clone(),
+                display: slot.state.display(),
+                committed_empty: slot.state.text().is_empty(),
+                focused: self.mount.text_inputs.is_focused(place.owner) && !place.disabled,
+                disabled: place.disabled,
+            });
+        }
         FrameScene {
             laid,
             overlays,
@@ -3071,6 +3730,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             icon_items,
             text_items,
             geometry,
+            text_inputs,
             hit_targets,
             splits,
             scroll_bars: Vec::new(),
@@ -3124,6 +3784,21 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             let Some(pointer_id) = scene.hit_targets.get(prefix) else {
                 continue;
             };
+            // 文本输入：按下聚焦并定位光标（只读允许选择/复制；禁用按未命中处理）。
+            if let Some(place) = self.text_input_place_by_pointer(pointer_id) {
+                let target = pointer_id.clone();
+                if place.disabled {
+                    return Some(PointerHit::disabled(target));
+                }
+                return Some(PointerHit {
+                    target,
+                    accepts_pointer: true,
+                    focusable: true,
+                    style: PointerStyle::TextInput,
+                    draggable: false,
+                    activation: false,
+                });
+            }
             let Some(entry) = self
                 .mount
                 .targets
@@ -3467,7 +4142,22 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     /// 焦点在分隔条上时，方向键/Home/End 由运行时映射为 `SplitNode::apply_key` 并发送 `on_resize`。
     /// 返回是否需要新的一帧（焦点变化、命令消费、分隔条调整或状态层变化）。
     #[allow(clippy::too_many_lines)] // 命令消费（含滚动/浮层/键盘与语义 dirty）逐项展开，显式顺序是正确性的一部分。
+    #[allow(dead_code)] // 平台无关的键盘入口（无环境）；真实窗口走 handle_key_with，测试走本包装。
     pub(crate) fn handle_key(&mut self, event: KeyEvent, now: Duration) -> bool {
+        self.handle_key_with(event, now, None)
+    }
+
+    /// 同 [`Self::handle_key`]，带文本输入环境（真实窗口的塑形快照/剪贴板等；无环境用空宿主）。
+    ///
+    /// `KeyCommand::TextInput(event)` 分发给当前聚焦的文本输入（`apply_key`）：单行 Enter 提交 on_submit、
+    /// 多行换行、字符/删除/移动/选区/复制粘贴按接线层规则；组字中方向键/Enter 先按模型规则确认组字。
+    /// 焦点变化（Tab 进入/离开文本输入）后对账 on_focus/on_blur 与失焦 preedit 提交。
+    pub(crate) fn handle_key_with(
+        &mut self,
+        event: KeyEvent,
+        now: Duration,
+        mut env: Option<&mut TextInputEnv<'_>>,
+    ) -> bool {
         self.window_blurred = false;
         let space_press = event.phase == KeyPhase::Press
             && event.key == Key::Space
@@ -3478,8 +4168,14 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             self.key_pressed = None;
         }
         let escape_press = event.phase == KeyPhase::Press && event.key == Key::Escape;
-        let env = KeyEnvironment::new(ImeDisposition::Inactive, now);
-        let outcome = self.keys.dispatch(&mut self.focus, event, &env);
+        // 组字中：输入法未消费的键继续正常分发（`Composing`，不抢快捷键）；由接线层按组字规则确认/取消。
+        let ime = if self.focused_text_input_composing() {
+            ImeDisposition::Composing
+        } else {
+            ImeDisposition::Inactive
+        };
+        let key_env = KeyEnvironment::new(ime, now);
+        let outcome = self.keys.dispatch(&mut self.focus, event, &key_env);
         let had_command = outcome.command.is_some();
         let mut changed = outcome.focus_change.is_some() || outcome.command.is_some();
         if space_press
@@ -3527,6 +4223,19 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                     }
                     changed = true;
                 }
+                KeyCommand::TextInput(key_event) => {
+                    if let Some(owner) = self.focused_text_input_owner() {
+                        let outcome = self.run_text_input(
+                            owner,
+                            now,
+                            reborrow_env(&mut env),
+                            |runtime, host| runtime.handle_key(owner, key_event, host),
+                        );
+                        if self.dispatch_text_input_outcome(outcome) {
+                            changed = true;
+                        }
+                    }
+                }
                 other => {
                     self.record_deferred_command(other);
                     changed = true;
@@ -3571,6 +4280,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         if self.key_pressed.is_some() && self.focus.focused() != self.key_pressed.as_ref() {
             self.key_pressed = None;
         }
+        if self.reconcile_text_input_focus(now, reborrow_env(&mut env)) {
+            changed = true;
+        }
         if self.reconcile_layers() {
             changed = true;
         }
@@ -3580,11 +4292,34 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         changed
     }
 
+    /// 当前聚焦的文本输入是否处于活动组字会话（决定键盘分发的 `ImeDisposition`）。
+    fn focused_text_input_composing(&self) -> bool {
+        self.focused_text_input_owner()
+            .and_then(|owner| self.mount.text_inputs.slot(owner))
+            .is_some_and(|slot| slot.state.display().is_composing())
+    }
+
     /// 指针事件入口（命中已由适配层按最终布局与有效裁剪求成 `PointerHit`）：交给 `PointerModel`，
     /// 再消费输出事件：`FocusRequest` → `FocusModel::focus(Pointer)`；`Activate` → 激活入口；
     /// 分隔条按下/拖拽/释放 → `SplitNode::apply_drag`（实际变化才入队 `on_resize`，每帧至多一条）；
     /// 双击分隔条 → `apply_reset` + `on_reset`。
+    #[allow(dead_code)] // 平台无关的指针入口（无环境）；真实窗口走 handle_pointer_with，测试走本包装。
     pub(crate) fn handle_pointer(&mut self, event: PointerEvent, now: Duration) -> bool {
+        self.handle_pointer_with(event, now, None)
+    }
+
+    /// 同 [`Self::handle_pointer`]，带文本输入环境（真实窗口的塑形快照/剪贴板等；无环境用空宿主）。
+    ///
+    /// 文本输入目标：按下 → 聚焦 + 光标定位/Shift 扩展（`pointer_down`），按下后指针移动 → 拖动扩展选区
+    /// （`pointer_move`；不要求超过拖拽阈值，拖出控件仍按内容坐标夹取），释放/取消 → 结束拖动
+    /// （`pointer_up`）。只读允许定位/选择；禁用目标不可命中（`PointerHit::disabled`）。
+    #[allow(clippy::too_many_lines)] // 指针输出事件与文本输入（按下/拖动/释放/聚焦）顺序展开，便于对照模型事件。
+    pub(crate) fn handle_pointer_with(
+        &mut self,
+        event: PointerEvent,
+        now: Duration,
+        mut env: Option<&mut TextInputEnv<'_>>,
+    ) -> bool {
         self.window_blurred = false;
         if matches!(event, PointerEvent::Down { .. }) {
             self.key_pressed = None;
@@ -3595,15 +4330,32 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             | PointerEvent::Up { position, .. } => Some(*position),
             _ => None,
         };
+        let is_move = matches!(event, PointerEvent::Move { .. });
+        let is_up = matches!(event, PointerEvent::Up { .. });
         let outcome = self.pointer.handle(event);
         let mut changed = !outcome.events.is_empty();
         for output in outcome.events {
             match output {
                 PointerEventOut::Press { target, .. } => {
-                    if let Some(position) = position
-                        && self.press_split_divider(&target, position, now)
-                    {
-                        changed = true;
+                    if let Some(position) = position {
+                        if self.press_split_divider(&target, position, now) {
+                            changed = true;
+                        }
+                        // 文本输入按下：定位光标/Shift 扩展/确认组字，并记录拖动选区。
+                        if let Some(place) = self.text_input_place_by_pointer(&target).cloned() {
+                            let point = Self::text_input_point(&place, position);
+                            let shift = self.pointer_shift;
+                            let owner = place.owner;
+                            let outcome = self.run_text_input(
+                                owner,
+                                now,
+                                reborrow_env(&mut env),
+                                |runtime, host| runtime.pointer_down(owner, point, shift, host),
+                            );
+                            let _ = self.dispatch_text_input_outcome(outcome);
+                            self.mount.text_input_drag = Some(owner);
+                            changed = true;
+                        }
                     }
                 }
                 PointerEventOut::Activate { target, .. } => {
@@ -3612,12 +4364,17 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                     }
                 }
                 PointerEventOut::FocusRequest { target } => {
-                    if let Some(focus_id) = self
+                    let focus_id = self
                         .mount
                         .targets
                         .values()
                         .find(|entry| entry.active && entry.pointer_id == target)
                         .map(|entry| entry.focus_id.clone())
+                        .or_else(|| {
+                            self.text_input_place_by_pointer(&target)
+                                .map(|place| place.focus_id.clone())
+                        });
+                    if let Some(focus_id) = focus_id
                         && self
                             .focus
                             .focus(&focus_id, FocusCause::Pointer)
@@ -3666,9 +4423,33 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 | PointerEventOut::CancelInteraction { target, .. }
                 | PointerEventOut::CaptureReleased { target, .. } => {
                     self.clear_split_drag(&target);
+                    if let Some(owner) = self.mount.text_input_drag.take() {
+                        let _ = self.mount.text_inputs.pointer_up(owner);
+                        changed = true;
+                    }
                 }
                 _ => {}
             }
+        }
+        // 文本输入拖动选区：按下后的每次指针移动（不论是否超过拖拽阈值）按内容坐标扩展选区。
+        if is_move
+            && let Some(position) = position
+            && let Some(owner) = self.mount.text_input_drag
+            && let Some(place) = self.text_input_place(owner).cloned()
+        {
+            let point = Self::text_input_point(&place, position);
+            let outcome =
+                self.run_text_input(owner, now, reborrow_env(&mut env), |runtime, host| {
+                    runtime.pointer_move(owner, point, host)
+                });
+            let _ = self.dispatch_text_input_outcome(outcome);
+            changed = true;
+        }
+        if is_up && let Some(owner) = self.mount.text_input_drag.take() {
+            let _ = self.mount.text_inputs.pointer_up(owner);
+        }
+        if self.reconcile_text_input_focus(now, reborrow_env(&mut env)) {
+            changed = true;
         }
         if self.reconcile_layers() {
             changed = true;
@@ -3758,6 +4539,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         // 滚动接线：清悬停状态并结束滚动条拖动（窗口内离开轨道/窗口失焦都释放捕获）。
         let now = self.clock.now();
         let scroll_changed = self.scroll_blur(now);
+        if let Some(owner) = self.mount.text_input_drag.take() {
+            let _ = self.mount.text_inputs.pointer_up(owner);
+        }
         let outcome = self.pointer.handle(PointerEvent::WindowBlur);
         let layer_changed = self.reconcile_layers();
         let changed = !outcome.events.is_empty() || layer_changed || scroll_changed;
@@ -4050,6 +4834,8 @@ impl<S: 'static, M: Clone + 'static> SemanticCommandSink for RuntimeCommandSink<
 /// 验证内容）：能降成 Box 即说明类别已挂载；文本输入/浮层等未接入类别返回含节点 kind 的可读错误，
 /// 不静默跳过、不画空白界面。
 pub(crate) fn check_mountable<M: Clone + 'static>(element: &Element<M>) -> Result<(), UiError> {
+    // 文本输入的双绑定是挂载期诊断：在开窗前/替换旧树前用纯扫描报同一文案（不在失败路径上改绑定）。
+    crate::text_input_runtime::check_mount_bindings(element)?;
     if element.as_box().is_some() || element.as_text().is_some() || element.as_image().is_some() {
         return Ok(());
     }
@@ -4063,7 +4849,7 @@ pub(crate) fn check_mountable<M: Clone + 'static>(element: &Element<M>) -> Resul
     match layout::lower_element_with_hook(element, Some(&factory), &mut hook) {
         Ok(_) => Ok(()),
         Err(error) => Err(UiError::new(format!(
-            "运行时尚未接入元素节点类别 `{}`：当前可挂载 Box、Text、Image 根、布局原语（HStack/VStack/Grid/Spacer/Adaptive/SplitPane）、交互原语（Pressable/FocusScope/语义包装）、ScrollArea 与浮层节点（Popup/Modal/Tooltip/ToastHost）；{}（文本输入节点随后续批次接入）",
+            "运行时尚未接入元素节点类别 `{}`：当前可挂载 Box、Text、Image 根、布局原语（HStack/VStack/Grid/Spacer/Adaptive/SplitPane）、交互原语（Pressable/FocusScope/语义包装）、ScrollArea、浮层节点（Popup/Modal/Tooltip/ToastHost）与文本输入（TextInput）；{}",
             element.node().kind(),
             error.message()
         ))),
@@ -4166,6 +4952,14 @@ impl<M: Clone + 'static> LowerHook<M> for MountCheckHook {
             || any.downcast_ref::<ToastHostNode<M>>().is_some()
         {
             return Ok(Some(overlay_placeholder_box()));
+        }
+        if any.downcast_ref::<TextInputNode<M>>().is_some() {
+            // 文本输入按「宽 Fill、高 Hug、叶测量为当前显示文本」的 Box 挂载；探针只判类别能否 lower。
+            let mut block = GelvBox::new();
+            block.width = Some(SizeRule::fill(FillWeight::ONE));
+            block.height = Some(SizeRule::Hug);
+            block.content = Some(Arc::new(ProbeLeaf));
+            return Ok(Some(block));
         }
         Ok(None)
     }
@@ -5685,6 +6479,7 @@ mod tests {
                 has_baseline: true,
                 intrinsic: crate::box_model::IntrinsicSize::default(),
                 overflow: crate::box_model::Overflow::default(),
+
             }
         }
     }
@@ -6369,5 +7164,532 @@ mod tests {
             other => panic!("装饰性图像记录应为 Image，实际 {other:?}"),
         }
         let _ = source;
+    }
+
+    // ===== 文本输入运行时挂接 CPU 测试（挂载/布局/IME 模拟/焦点/语义/SetValue/双绑定） =====
+
+    use crate::focus::PointerButton;
+    use crate::text_input::{TextInput, TextInputState};
+    use crate::text_input_wiring::{ImeEvent, MemoryClipboard};
+    use crate::typography::{FontCatalog, MeasureShaper, ShapeRequest, ShapeResult};
+
+    #[derive(Clone)]
+    struct InputApp {
+        input: TextInputState,
+        second: Option<TextInputState>,
+        read_only: bool,
+        disabled: bool,
+        duplicate: bool,
+        log: Vec<&'static str>,
+    }
+
+    impl InputApp {
+        fn single(text: &str) -> Self {
+            let input = TextInputState::single_line();
+            input.set_text(text);
+            Self {
+                input,
+                second: None,
+                read_only: false,
+                disabled: false,
+                duplicate: false,
+                log: Vec::new(),
+            }
+        }
+    }
+
+    fn input_node(
+        input: &TextInputState,
+        read_only: bool,
+        disabled: bool,
+    ) -> Element<&'static str> {
+        TextInput::new(input.clone())
+            .placeholder("输入")
+            .read_only(read_only)
+            .disabled(disabled)
+            .on_change("change")
+            .on_submit("submit")
+            .on_focus("focus")
+            .on_blur("blur")
+            .into()
+    }
+
+    fn input_view(state: &InputApp) -> Element<&'static str> {
+        let mut stack = crate::layout::VStack::<&'static str>::new().child(input_node(
+            &state.input,
+            state.read_only,
+            state.disabled,
+        ));
+        if let Some(second) = &state.second {
+            stack = stack.child(input_node(second, false, false));
+        }
+        if state.duplicate {
+            stack = stack.child(input_node(&state.input, state.read_only, state.disabled));
+        }
+        stack.into()
+    }
+
+    fn input_update(
+        state: &mut InputApp,
+        message: &'static str,
+        _sender: &MessageSender<&'static str>,
+    ) {
+        state.log.push(message);
+    }
+
+    /// 固定规则 mock 塑形：ASCII/标点 8dp、空格 4dp、非 ASCII 16dp；行盒 20 高 / 15 基线。
+    struct MockShaper;
+
+    impl MeasureShaper for MockShaper {
+        fn shape(&self, request: &ShapeRequest<'_>) -> ShapeResult {
+            let width: f64 = request
+                .text
+                .chars()
+                .map(|ch| match ch {
+                    ' ' => 4.0,
+                    c if c.is_ascii() => 8.0,
+                    _ => 16.0,
+                })
+                .sum();
+            ShapeResult {
+                width,
+                height: 20.0,
+                baseline: 15.0,
+            }
+        }
+    }
+
+    struct InputIo {
+        catalog: Arc<FontCatalog>,
+        shaper: MockShaper,
+        clipboard: MemoryClipboard,
+    }
+
+    impl InputIo {
+        fn new() -> Self {
+            let catalog = FontCatalog::from_bundled_dir(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts"),
+            )
+            .expect("打包字体目录");
+            Self {
+                catalog: Arc::new(catalog),
+                shaper: MockShaper,
+                clipboard: MemoryClipboard::with_text("粘贴"),
+            }
+        }
+
+        fn factory(&self, theme: &Theme) -> TextLeafFactory {
+            layout::typography_text_factory(
+                Arc::clone(&self.catalog),
+                theme.clone(),
+                Arc::new(MockShaper),
+            )
+        }
+
+        fn env(&mut self) -> TextInputEnv<'_> {
+            TextInputEnv {
+                shaper: &self.shaper,
+                catalog: self.catalog.as_ref(),
+                clipboard: &mut self.clipboard,
+                scroll: None,
+                page_lines: 3,
+            }
+        }
+    }
+
+    /// 驱动一帧文本输入布局（求值 → 录制/工厂 → layout_frame_with 带环境），直到不再请求重排。
+    fn drive_input_frame(
+        core: &mut RuntimeCore<InputApp, &'static str>,
+        io: &mut InputIo,
+        now: Duration,
+    ) {
+        for _ in 0..MAX_MOUNT_PASSES {
+            core.evaluate_live(now);
+            let theme = core.theme.clone();
+            let factory = io.factory(&theme);
+            let mut env = io.env();
+            let needs = core
+                .layout_frame_with(
+                    GeometrySize::new(400.0, 300.0),
+                    Some(&factory),
+                    now,
+                    Some(&mut env),
+                )
+                .expect("文本输入布局帧成功");
+            if !needs {
+                return;
+            }
+        }
+    }
+
+    /// 布局 + 处理所有入队消息（update → rebuild），直到没有待处理消息。
+    fn settle_input(
+        core: &mut RuntimeCore<InputApp, &'static str>,
+        io: &mut InputIo,
+        now: Duration,
+    ) {
+        for _ in 0..8 {
+            drive_input_frame(core, io, now);
+            let stats = core.step(now).expect("消息批处理成功");
+            if stats.messages == 0 {
+                return;
+            }
+        }
+    }
+
+    /// 按下并释放指针（左键）于给定窗口 dp 点。
+    fn click_input(
+        core: &mut RuntimeCore<InputApp, &'static str>,
+        io: &mut InputIo,
+        position: Point,
+        now: Duration,
+    ) {
+        let hit = core.pointer_hit_at(position);
+        let mut env = io.env();
+        core.handle_pointer_with(
+            PointerEvent::Down {
+                position,
+                button: PointerButton::Primary,
+                hit,
+            },
+            now,
+            Some(&mut env),
+        );
+        let hit = core.pointer_hit_at(position);
+        let mut env = io.env();
+        core.handle_pointer_with(
+            PointerEvent::Up {
+                position,
+                button: PointerButton::Primary,
+                hit,
+            },
+            now,
+            Some(&mut env),
+        );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // 挂载/首帧场景/聚焦/IME 组字/提交/取消的顺序场景展开。
+    fn text_input_cpu_mount_layout_ime_commit_cancel_and_scene() {
+        let now = Duration::ZERO;
+        let theme = test_theme();
+        let (mut core, _sender) = core_with(InputApp::single(""), input_view, input_update);
+        let mut io = InputIo::new();
+        settle_input(&mut core, &mut io, now);
+        let scene = core.frame().expect("布局后场景");
+        assert_eq!(scene.text_inputs.len(), 1, "TextInput 节点已挂载");
+        let placement = &scene.text_inputs[0];
+        assert_eq!(placement.role, TextRole::Body);
+        assert_eq!(placement.placeholder.as_deref(), Some("输入"));
+        assert!(!placement.focused, "初始未聚焦");
+        assert!(
+            scene.text_items.is_empty(),
+            "文本输入叶不进通用文本项（避免重复绘制）"
+        );
+        // 文本输入文本只出现在通用场景之外（适配层按 placement 单独排版）；语义记录包含 TextInput。
+        let records = core.semantic_records();
+        let sem = records
+            .iter()
+            .find_map(|record| match &record.kind {
+                SemanticRecordKind::TextInput(sem) => Some(sem),
+                _ => None,
+            })
+            .expect("语义记录含 TextInput");
+        assert_eq!(sem.role, crate::semantics::Role::TextInput);
+        assert_eq!(sem.value, "");
+        assert!(sem.accepts_set_value);
+        // 首次点击聚焦：on_focus 消息、场景焦点状态。
+        click_input(&mut core, &mut io, Point::new(10.0, 10.0), now);
+        settle_input(&mut core, &mut io, now);
+        assert_eq!(core.state().expect("状态").log, vec!["focus"]);
+        let scene = core.frame().expect("聚焦后场景");
+        assert!(scene.text_inputs[0].focused);
+        // IME：preedit 更新不写已提交文本、不发 on_change。
+        {
+            let mut env = io.env();
+            assert!(core.handle_ime(
+                ImeEvent::Start {
+                    preedit: "ni".to_owned(),
+                    caret: None
+                },
+                now,
+                &mut env
+            ));
+            let mut env = io.env();
+            let _ = core.handle_ime(
+                ImeEvent::Update {
+                    preedit: "nihao".to_owned(),
+                    caret: Some(2),
+                },
+                now,
+                &mut env,
+            );
+        }
+        settle_input(&mut core, &mut io, now);
+        assert_eq!(
+            core.state().expect("状态").input.text(),
+            "",
+            "preedit 不写已提交文本"
+        );
+        assert_eq!(
+            core.state().expect("状态").log,
+            vec!["focus"],
+            "组字不发 on_change"
+        );
+        let scene = core.frame().expect("组字场景");
+        assert_eq!(scene.text_inputs[0].display.text, "nihao");
+        assert!(
+            scene.text_inputs[0].display.composition.is_some(),
+            "显示快照带组字区间"
+        );
+        // 提交：一次 on_change、文本写入；语义 record 的 value 是已提交文本（不含 preedit）。
+        {
+            let mut env = io.env();
+            assert!(core.handle_ime(
+                ImeEvent::Commit {
+                    text: Some("你".to_owned())
+                },
+                now,
+                &mut env
+            ));
+        }
+        settle_input(&mut core, &mut io, now);
+        assert_eq!(core.state().expect("状态").input.text(), "你");
+        assert_eq!(core.state().expect("状态").log, vec!["focus", "change"]);
+        let records = core.semantic_records();
+        let sem = records
+            .iter()
+            .find_map(|record| match &record.kind {
+                SemanticRecordKind::TextInput(sem) => Some(sem),
+                _ => None,
+            })
+            .expect("语义记录");
+        assert_eq!(sem.value, "你");
+        assert_eq!(sem.selection.range(), 3..3, "提交后光标在文本末尾");
+        // 取消组字：不改文本、不发 on_change。
+        {
+            let mut env = io.env();
+            let _ = core.handle_ime(
+                ImeEvent::Start {
+                    preedit: "hao".to_owned(),
+                    caret: None,
+                },
+                now,
+                &mut env,
+            );
+            let mut env = io.env();
+            let _ = core.handle_ime(ImeEvent::Cancel, now, &mut env);
+        }
+        settle_input(&mut core, &mut io, now);
+        assert_eq!(
+            core.state().expect("状态").input.text(),
+            "你",
+            "取消组字丢弃 preedit"
+        );
+        assert_eq!(core.state().expect("状态").log, vec!["focus", "change"]);
+        let _ = theme;
+    }
+
+    #[test]
+    fn text_input_cpu_tab_blur_commits_preedit_and_set_value_rules() {
+        let now = Duration::ZERO;
+        let mut app = InputApp::single("ab");
+        let second = TextInputState::single_line();
+        second.set_text("cd");
+        app.second = Some(second.clone());
+        let (mut core, _sender) = core_with(app, input_view, input_update);
+        let mut io = InputIo::new();
+        settle_input(&mut core, &mut io, now);
+        // 点击第一个输入：行高 20dp（MockShaper），两输入在 VStack 中上下排列（y=0..20、y=20..40）。
+        click_input(&mut core, &mut io, Point::new(10.0, 10.0), now);
+        settle_input(&mut core, &mut io, now);
+        assert_eq!(core.state().expect("状态").log, vec!["focus"]);
+        // 组字中 Tab：失焦提交 preedit（先 on_change 再 on_blur），焦点进入第二个输入（on_focus）。
+        {
+            let mut env = io.env();
+            let _ = core.handle_ime(
+                ImeEvent::Start {
+                    preedit: "ni".to_owned(),
+                    caret: None,
+                },
+                now,
+                &mut env,
+            );
+            let mut env = io.env();
+            assert!(core.handle_key_with(KeyEvent::press(Key::Tab), now, Some(&mut env)));
+        }
+        settle_input(&mut core, &mut io, now);
+        let state = core.state().expect("状态");
+        assert_eq!(
+            state.input.text(),
+            "anib",
+            "失焦提交 preedit 到已提交文本（光标在 a 后、b 前）"
+        );
+        assert_eq!(state.log, vec!["focus", "change", "blur", "focus"]);
+        let records = core.semantic_records();
+        let values: Vec<String> = records
+            .iter()
+            .filter_map(|record| match &record.kind {
+                SemanticRecordKind::TextInput(sem) => Some(sem.value.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(values, vec!["anib".to_owned(), "cd".to_owned()]);
+        // SetValue 语义动作：按身份路径 /0（第一个输入）写入，只发一次 on_change；相同值不发；只读/禁用拒绝。
+        {
+            let mut env = io.env();
+            assert!(core.set_text_input_value("/0", "新的", now, Some(&mut env)));
+        }
+        settle_input(&mut core, &mut io, now);
+        assert_eq!(core.state().expect("状态").input.text(), "新的");
+        let log_len = core.state().expect("状态").log.len();
+        {
+            let mut env = io.env();
+            // 相同值：已处理（consumed）但不改文本、不发消息（on_change 仅在文本变化时）。
+            let _ = core.set_text_input_value("/0", "新的", now, Some(&mut env));
+            let mut env = io.env();
+            assert!(
+                !core.set_text_input_value("/9", "x", now, Some(&mut env)),
+                "未知身份路径无效果"
+            );
+        }
+        settle_input(&mut core, &mut io, now);
+        assert_eq!(core.state().expect("状态").input.text(), "新的");
+        assert_eq!(
+            core.state().expect("状态").log.len(),
+            log_len,
+            "相同值不发消息"
+        );
+        // 只读：拒绝 SetValue、拒绝键入；语义 read_only 且不接受 SetValue。
+        let mut ro = InputApp::single("abc");
+        ro.read_only = true;
+        let (mut core_ro, _s) = core_with(ro, input_view, input_update);
+        settle_input(&mut core_ro, &mut io, now);
+        click_input(&mut core_ro, &mut io, Point::new(10.0, 10.0), now);
+        settle_input(&mut core_ro, &mut io, now);
+        assert_eq!(
+            core_ro.state().expect("状态").log,
+            vec!["focus"],
+            "只读可聚焦"
+        );
+        {
+            let mut env = io.env();
+            assert!(!core_ro.set_text_input_value("/0", "x", now, Some(&mut env)));
+            let mut env = io.env();
+            let _ =
+                core_ro.handle_key_with(KeyEvent::press(Key::Character('x')), now, Some(&mut env));
+        }
+        settle_input(&mut core_ro, &mut io, now);
+        assert_eq!(
+            core_ro.state().expect("状态").input.text(),
+            "abc",
+            "只读不改文本"
+        );
+        let sem = core_ro
+            .semantic_records()
+            .iter()
+            .find_map(|record| match &record.kind {
+                SemanticRecordKind::TextInput(sem) => Some(sem.clone()),
+                _ => None,
+            })
+            .expect("只读语义");
+        assert!(sem.read_only && !sem.accepts_set_value);
+        let _ = second;
+    }
+
+    #[test]
+    fn text_input_cpu_disabled_semantics_and_duplicate_binding_diagnostic() {
+        let now = Duration::ZERO;
+        let mut app = InputApp::single("abc");
+        app.disabled = true;
+        let (mut core, _sender) = core_with(app, input_view, input_update);
+        let mut io = InputIo::new();
+        settle_input(&mut core, &mut io, now);
+        assert!(
+            core.pointer_hit_at(Point::new(10.0, 10.0))
+                .is_some_and(|hit| !hit.accepts_pointer),
+            "禁用文本输入命中但不可交互"
+        );
+        click_input(&mut core, &mut io, Point::new(10.0, 10.0), now);
+        settle_input(&mut core, &mut io, now);
+        assert!(
+            core.state().expect("状态").log.is_empty(),
+            "禁用不聚焦不发消息"
+        );
+        let sem = core
+            .semantic_records()
+            .iter()
+            .find_map(|record| match &record.kind {
+                SemanticRecordKind::TextInput(sem) => Some(sem.clone()),
+                _ => None,
+            })
+            .expect("禁用语义");
+        assert!(sem.disabled && !sem.accepts_set_value);
+        // 双绑定诊断：初始视图的重复绑定在 check_mountable 阶段报告（开窗前/重建前）。
+        let shared = TextInputState::single_line();
+        let one: Element<&'static str> = input_node(&shared, false, false);
+        let two: Element<&'static str> = input_node(&shared, false, false);
+        let tree: Element<&'static str> = crate::layout::VStack::<&'static str>::new()
+            .child(one)
+            .child(two)
+            .into();
+        let error = check_mountable(&tree).expect_err("双绑定必须报错");
+        assert!(
+            error.message().contains("TextInputState 同时被")
+                && error.message().contains("一个缓冲区只能有一个可编辑控件"),
+            "{}",
+            error.message()
+        );
+        // 运行中重建出现双绑定：rebuild 失败、旧树保留。
+        if let Some(state) = core.state.as_mut() {
+            state.duplicate = true;
+        }
+        let error = core.rebuild().expect_err("重建双绑定必须报错");
+        assert!(
+            error.message().contains("一个缓冲区只能有一个可编辑控件"),
+            "{}",
+            error.message()
+        );
+        assert!(core.current().is_some(), "失败重建不替换当前树");
+    }
+
+    #[test]
+    fn text_input_cpu_new_handle_after_mode_switch_refocuses_on_click() {
+        let now = Duration::ZERO;
+        let (mut core, sender) = core_with(InputApp::single(""), input_view, input_update);
+        let mut io = InputIo::new();
+        settle_input(&mut core, &mut io, now);
+        click_input(&mut core, &mut io, Point::new(10.0, 10.0), now);
+        settle_input(&mut core, &mut io, now);
+        assert!(core.frame().expect("场景").text_inputs[0].focused);
+        // 切换成新的多行句柄（等价于 UI 的 Mode 切换触发 rebuild）：旧焦点目标移除、新输入不继承焦点。
+        if let Some(state) = core.state.as_mut() {
+            state.input = TextInputState::multiline();
+        }
+        sender.send("rebuild");
+        settle_input(&mut core, &mut io, now);
+        let scene = core.frame().expect("切换后场景");
+        assert_eq!(scene.text_inputs.len(), 1);
+        assert!(!scene.text_inputs[0].focused, "新句柄不继承旧焦点");
+        assert_eq!(
+            core.focus_model().focused(),
+            None,
+            "旧焦点目标移除后焦点回退为空"
+        );
+        // 再次点击聚焦新输入并键入。
+        click_input(&mut core, &mut io, Point::new(10.0, 10.0), now);
+        settle_input(&mut core, &mut io, now);
+        assert!(
+            core.frame().expect("场景").text_inputs[0].focused,
+            "点击重新聚焦"
+        );
+        {
+            let mut env = io.env();
+            let _ = core.handle_key_with(KeyEvent::press(Key::Character('a')), now, Some(&mut env));
+            let mut env = io.env();
+            let _ = core.handle_key_with(KeyEvent::press(Key::Enter), now, Some(&mut env));
+        }
+        settle_input(&mut core, &mut io, now);
+        assert_eq!(core.state().expect("状态").input.text(), "a\n", "多行换行");
     }
 }

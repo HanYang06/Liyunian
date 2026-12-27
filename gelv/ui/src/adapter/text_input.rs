@@ -33,6 +33,7 @@ use gpui::{App, ClipboardEntry, ClipboardItem};
 
 use crate::color::{self, Srgb};
 use crate::metrics::UiScale;
+use crate::text_input_wiring::ImeEvent;
 use crate::theme::Theme;
 use crate::tokens;
 
@@ -371,6 +372,59 @@ pub(crate) fn text_input_overlay(
     }
 }
 
+/// 把 GPUI 系统剪贴板包成接线层 `Clipboard`（纯文本；没有文本条目时 `read_text` 返回 `None`）。
+pub(crate) struct GpuiClipboard<'a> {
+    app: &'a App,
+}
+
+impl<'a> GpuiClipboard<'a> {
+    /// 以当前 `App`（`Context<Self>` 可解引用为 `&App`）构造系统剪贴板适配。
+    pub(crate) fn new(app: &'a App) -> Self {
+        Self { app }
+    }
+}
+
+impl crate::text_input_wiring::Clipboard for GpuiClipboard<'_> {
+    fn read_text(&mut self) -> Option<String> {
+        clipboard_read(self.app)
+    }
+
+    fn write_text(&mut self, text: &str) {
+        clipboard_write(self.app, text);
+    }
+}
+
+/// 把 GPUI 标记文本（preedit）更新归一化为 `ImeEvent`：`replace_and_mark_text_in_range(range, new_text, new_selected_range)`。
+///
+/// Windows 平台的组字串经 `replace_and_mark_text_in_range` 送入（`GCS_COMPSTR`）；`new_selected_range` 是 preedit 内
+/// 光标的 UTF-16 范围，模型按字节偏移工作，这里换算为 preedit 内字节光标（缺省末尾）。
+#[must_use]
+pub(crate) fn ime_mark_event(new_text: &str, new_selected_range: Option<Range<usize>>) -> ImeEvent {
+    let caret =
+        new_selected_range.map(|range| utf16_offset_to_byte(new_text, range.start.min(range.end)));
+    ImeEvent::Update {
+        preedit: new_text.to_owned(),
+        caret,
+    }
+}
+
+/// 把 GPUI `replace_text_in_range(replacement_range, text)` 归一化为 `ImeEvent`（Windows 优先口径）。
+///
+/// Windows 平台把 IME 结果串经 `replace_text_in_range(None, result)` 送入，直接键入的文本也走同一路径；因此非空
+/// 文本都映射为一次整体提交（`ImeEvent::Commit { text: Some(..) }`：组字中有活动会话时以结果串作为最终提交内容，
+/// 无会话时自动以当前选区开始并提交），空串/清除标记映射为取消。`replacement_range` 是平台给出的 UTF-16 上下文
+/// 范围，模型按当前组字/选区处理，不直接使用。
+#[must_use]
+pub(crate) fn ime_replace_event(_replacement_range: Option<Range<usize>>, text: &str) -> ImeEvent {
+    if text.is_empty() {
+        ImeEvent::Cancel
+    } else {
+        ImeEvent::Commit {
+            text: Some(text.to_owned()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::assert_is_empty)]
@@ -619,5 +673,46 @@ mod tests {
             "组字时显示 preedit 不显示占位符"
         );
         assert!(!placeholder_visible(false, false));
+    }
+
+    #[test]
+    fn gpui_ime_callbacks_map_to_mark_and_replace_events() {
+        // Windows 口径：replace_and_mark_text_in_range 是 preedit 更新（光标为 preedit 内 UTF-16 范围）。
+        assert_eq!(
+            ime_mark_event("nihao", Some(5..5)),
+            ImeEvent::Update {
+                preedit: "nihao".to_owned(),
+                caret: Some(5),
+            }
+        );
+        assert_eq!(
+            ime_mark_event("你好", Some(1..1)),
+            ImeEvent::Update {
+                preedit: "你好".to_owned(),
+                caret: Some(3),
+            },
+            "UTF-16 偏移 1 → 第二个汉字的字节偏移 3"
+        );
+        assert_eq!(
+            ime_mark_event("ni", None),
+            ImeEvent::Update {
+                preedit: "ni".to_owned(),
+                caret: None,
+            }
+        );
+        // replace_text_in_range(None, 结果串) 是整体提交；空串/清除标记是取消。
+        assert_eq!(
+            ime_replace_event(None, "你"),
+            ImeEvent::Commit {
+                text: Some("你".to_owned())
+            }
+        );
+        assert_eq!(
+            ime_replace_event(Some(0..2), "ab"),
+            ImeEvent::Commit {
+                text: Some("ab".to_owned())
+            }
+        );
+        assert_eq!(ime_replace_event(None, ""), ImeEvent::Cancel);
     }
 }
