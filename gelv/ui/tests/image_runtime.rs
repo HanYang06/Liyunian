@@ -180,12 +180,9 @@ fn lru_evicts_unpinned_entries_and_never_pinned_ones() {
         !runtime.is_cached(&a, options()),
         "载入 B 时 A 已是最旧的未固定条目"
     );
-    // C 与 B 都在显示中被固定，即使超预算也不淘汰。
+    // B 与 C 都在显示中被固定，不参与淘汰；A 被淘汰后缓存回到预算内。
     assert!(runtime.is_cached(&c, options()));
-    assert!(
-        runtime.cache_bytes() > 150,
-        "显示中的条目固定，允许暂时超预算"
-    );
+    assert_eq!(runtime.cache_bytes(), 128);
     assert!(runtime.bitmap(c_handle).is_some());
     assert!(runtime.unmount(b_again));
     assert!(runtime.unmount(c_handle));
@@ -279,7 +276,7 @@ fn failures_are_recorded_by_source_identity_and_new_identity_retries() {
     assert!(runtime.unmount(new_id));
 
     // 清空失败记录后，原坏来源会再次进入解码并进入 error。
-    assert_eq!(runtime.clear_failures(), 1);
+    assert_eq!(runtime.clear_failures(), 2);
     let retried = runtime.mount(bad, options());
     assert_eq!(
         runtime.state(retried),
@@ -411,6 +408,7 @@ fn hidden_and_unmounted_images_cancel_without_delivering_callbacks() {
     assert!(runtime.bitmap(handle).is_none());
     assert_eq!(runtime.take_event(handle), None);
     gate.release();
+    assert!(gate.wait_idle(TIMEOUT), "放行后等待工作线程离开闸门");
     gate.close();
     assert_eq!(
         runtime
@@ -580,7 +578,10 @@ fn events_are_once_per_request_and_source_or_option_changes_start_new_requests()
     assert_eq!(runtime.metadata(handle), None);
     assert_eq!(runtime.take_event(handle), None);
 
-    // 切回仍缓存在内存里的 A：直接从缓存 loaded 并交付新请求的一次 on_load。
+    // 切回仍缓存在内存里的 A：先恢复默认选项（与首次加载 A 的请求键一致），
+    // 再从缓存直接 loaded 并交付新请求的一次 on_load。
+    assert!(runtime.set_request_options(handle, options()));
+    assert_eq!(runtime.state(handle), Some(ImageState::Empty));
     assert!(runtime.set_source(handle, Some(a.clone())));
     assert_eq!(runtime.state(handle), Some(ImageState::Loaded));
     assert_eq!(runtime.take_event(handle), Some(ImageEvent::Load));

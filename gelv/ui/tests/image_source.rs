@@ -243,7 +243,7 @@ fn declared_logical_size_and_density_variants_select_by_scale() {
 #[test]
 fn jpeg_webp_and_gif_decode_by_content() {
     // JPEG：RGB 纯色经有损编码，尺寸与大致颜色正确。
-    let rgb = vec![200u8, 100, 50].repeat(8 * 8);
+    let rgb = [200u8, 100, 50].repeat(8 * 8);
     let jpeg = encode_jpeg(8, 8, &rgb);
     let (bitmap, metadata, _runtime) = decode(
         ImageSource::from_bytes("jpeg", 1, jpeg).expect("来源"),

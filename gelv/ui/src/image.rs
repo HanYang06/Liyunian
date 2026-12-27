@@ -32,7 +32,7 @@ use std::fmt;
 use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -816,6 +816,7 @@ struct GateState {
 struct GateInner {
     open: bool,
     reached: usize,
+    waiting: usize,
 }
 
 #[cfg(feature = "test-support")]
@@ -843,6 +844,28 @@ impl ImageDecodeGate {
     #[must_use]
     pub fn reached(&self) -> usize {
         lock(&self.inner.state).reached
+    }
+
+    /// 在 `timeout` 内等待所有已到达的线程离开闸门等待区（用于放行后安全地重新关闭闸门）。
+    #[must_use]
+    pub fn wait_idle(&self, timeout: Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
+        let mut inner = lock(&self.inner.state);
+        loop {
+            if inner.waiting == 0 {
+                return true;
+            }
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            let (next, _timeout) = self
+                .inner
+                .cv
+                .wait_timeout(inner, deadline - now)
+                .unwrap_or_else(PoisonError::into_inner);
+            inner = next;
+        }
     }
 
     /// 在 `timeout` 内等待累计到达数至少为 `count`；超时返回 `false`。
@@ -874,6 +897,7 @@ impl ImageDecodeGate {
     pub(crate) fn arrive_and_wait(&self) {
         let mut inner = lock(&self.inner.state);
         inner.reached += 1;
+        inner.waiting += 1;
         self.inner.cv.notify_all();
         while !inner.open {
             inner = self
@@ -882,6 +906,8 @@ impl ImageDecodeGate {
                 .wait(inner)
                 .unwrap_or_else(PoisonError::into_inner);
         }
+        inner.waiting = inner.waiting.saturating_sub(1);
+        self.inner.cv.notify_all();
     }
 }
 
@@ -956,7 +982,7 @@ struct DecodedPayload {
 }
 
 struct Job {
-    job_id: u64,
+    id: u64,
     key: RequestKey,
     source: SourceKey,
     bytes: Arc<[u8]>,
@@ -967,7 +993,7 @@ struct Job {
 }
 
 struct CompletedJob {
-    job_id: u64,
+    id: u64,
     key: RequestKey,
     source: SourceKey,
     result: Result<DecodedPayload, UiError>,
@@ -1398,6 +1424,10 @@ impl ImageRuntime {
     }
 
     /// 开始（或从缓存/失败记录/进行中请求解析）当前槽位的请求。调用前旧请求必须已释放。
+    ///
+    /// 四种分支（失败记录、缓存命中、合并到进行中请求、新建请求）在一个入口里按优先级线性排列，
+    /// 拆成多个辅助函数会让状态释放/订阅的先后更难核对，因此整体放行 `too_many_lines`。
+    #[allow(clippy::too_many_lines)]
     fn start_request(&mut self, index: usize) {
         let Some(slot) = self.handles.get(index) else {
             return;
@@ -1479,7 +1509,7 @@ impl ImageRuntime {
                 self.next_job_id = self.next_job_id.wrapping_add(1);
                 let cancelled = Arc::new(AtomicBool::new(false));
                 let job = Job {
-                    job_id,
+                    id: job_id,
                     key: key.clone(),
                     source: source_key,
                     bytes,
@@ -1556,11 +1586,8 @@ impl ImageRuntime {
         if let Some(completion) = first {
             apply_completion(self, completion, &mut report);
         }
-        loop {
-            match self.completion_rx.try_recv() {
-                Ok(completion) => apply_completion(self, completion, &mut report),
-                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
-            }
+        while let Ok(completion) = self.completion_rx.try_recv() {
+            apply_completion(self, completion, &mut report);
         }
         report
     }
@@ -1653,7 +1680,7 @@ fn apply_completion(runtime: &mut ImageRuntime, completion: CompletedJob, report
     let Some(inflight) = runtime.inflight.remove(&completion.key) else {
         return;
     };
-    if inflight.job_id != completion.job_id {
+    if inflight.job_id != completion.id {
         return;
     }
     if inflight.cancelled.load(AtomicOrdering::Acquire) {
@@ -1665,7 +1692,7 @@ fn apply_completion(runtime: &mut ImageRuntime, completion: CompletedJob, report
         .filter(|&index| {
             runtime.handles.get(index).is_some_and(|slot| {
                 slot.mounted
-                    && slot.job_id == Some(completion.job_id)
+                    && slot.job_id == Some(completion.id)
                     && slot.request.as_ref() == Some(&completion.key)
             })
         })
@@ -1746,7 +1773,7 @@ fn worker_loop(shared: &WorkerShared) {
             continue;
         }
         let completion = CompletedJob {
-            job_id: job.job_id,
+            id: job.id,
             key: job.key,
             source: job.source,
             result,
