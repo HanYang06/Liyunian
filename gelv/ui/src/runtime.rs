@@ -738,6 +738,8 @@ struct ActiveTextInput {
     scope: Option<ScopeId>,
     origin: Point,
     content_width: f64,
+    /// 输入自身的最终内容盒（窗口坐标，已投影布局；不含祖先裁剪）：焦点滚入按它判断光标是否被输入自身裁剪。
+    content: Rect,
     clip: Rect,
 }
 
@@ -1147,6 +1149,12 @@ struct TextInputLeaf {
     multiline: bool,
     placeholder: Option<String>,
     factory: TextLeafFactory,
+    /// 最小可见行数（仅多行且设置时非零；0 不约束高度下限）。
+    min_rows: u8,
+    /// 最大可见行数（仅多行且设置时；None 不约束高度上限）。
+    max_rows: Option<u8>,
+    /// 每行高度（dp；由真实主题 `type.<role>` 行高解析，0 表示不约束）。
+    line_height: f64,
 }
 
 impl LeafMeasure for TextInputLeaf {
@@ -1159,7 +1167,24 @@ impl LeafMeasure for TextInputLeaf {
         };
         let shaped = text_with_role(self.role, &shown).tone(self.tone).wrap(wrap);
         match (self.factory)(shaped) {
-            Ok(inner) => inner.measure(constraints),
+            Ok(inner) => {
+                let mut measured = inner.measure(constraints);
+                // 行数范围（TextAreaHeight）：至少 min_rows 行高（空文本也预留），至多 max_rows 行高
+                // （超出部分由内容盒裁剪；外层字段框不随内容增长）。
+                if self.line_height > 0.0 {
+                    let min_height = f64::from(self.min_rows) * self.line_height;
+                    let max_height = self.max_rows.map(|rows| f64::from(rows) * self.line_height);
+                    if measured.size.height < min_height {
+                        measured.size.height = min_height;
+                    }
+                    if let Some(max_height) = max_height
+                        && measured.size.height > max_height
+                    {
+                        measured.size.height = max_height;
+                    }
+                }
+                measured
+            }
             Err(_) => MeasureResult {
                 size: Size::default(),
                 baseline: 0.0,
@@ -1616,17 +1641,45 @@ impl<M: Clone + 'static> RuntimeHook<'_, M> {
                 "TextInput 节点需要 TextLeafFactory 提供文本测量（排版集成接点：TextMeasure）",
             ));
         };
+        let multiline = input.state().is_multiline();
+        let line_height =
+            crate::typography::resolve_text_style(self.theme, input.text_role(), input.tone())
+                .line_height;
+        // 行数约束（仅多行输入）：高度下限/上限 = 行数 × 真实主题行高（`type.<role>`）；0/未设不约束。
+        // 组件层不读裸像素：`TextAreaHeight` 经 `TextInput::min_rows/max_rows` 交给运行时按主题换算。
+        let (min_rows, max_rows) = if multiline {
+            match input.min_rows() {
+                Some(min_rows) => (
+                    min_rows,
+                    input.max_rows().map(|max_rows| max_rows.max(min_rows)),
+                ),
+                None => (0, input.max_rows().map(|max_rows| max_rows.max(1))),
+            }
+        } else {
+            (0, None)
+        };
         let leaf = TextInputLeaf {
             state: input.state().clone(),
             role: input.text_role(),
             tone: input.tone(),
-            multiline: input.state().is_multiline(),
+            multiline,
             placeholder: input.placeholder().map(str::to_owned),
             factory,
+            min_rows,
+            max_rows,
+            line_height,
         };
         let mut block = GelvBox::new();
         block.width = Some(SizeRule::fill(FillWeight::ONE));
         block.height = Some(SizeRule::Hug);
+        if line_height > 0.0 {
+            if min_rows > 0 {
+                block = block.min_height_dp(f64::from(min_rows) * line_height);
+            }
+            if let Some(max_rows) = max_rows {
+                block = block.max_height_dp(f64::from(max_rows) * line_height);
+            }
+        }
         block.content = Some(Arc::new(leaf));
         Ok(block)
     }
@@ -3142,6 +3195,22 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             }
         }
         // 记录几何：基础树记录直接取 rect；浮层内容记录由宿主浮层矩形 + 内容 laid 树合成窗口 dp 矩形。
+        // 文本输入：焦点目标（与 Pressable 同一 FocusModel，`FocusRole::TextInput`）→ 元素身份路径；
+        // 当前值（已提交文本，不含 preedit）经节点级 extras 写入语义节点的 value。
+        for place in &self.mount.text_input_places {
+            frame
+                .focus_origins
+                .insert(place.focus_id.clone(), place.key.clone());
+            if let Some(described) = self.mount.text_inputs.semantics(place.owner) {
+                frame.extras.insert(
+                    place.key.clone(),
+                    crate::semantics_runtime::SemanticNodeExtras {
+                        value: Some(described.value),
+                        ..crate::semantics_runtime::SemanticNodeExtras::default()
+                    },
+                );
+            }
+        }
         for record in &self.mount.semantic_records {
             if record.key.starts_with("overlay:") {
                 let Some((origin, rect)) =
@@ -3470,6 +3539,99 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         changed
     }
 
+    /// 聚焦文本输入的光标最小必要滚入（外层 `ScrollArea` 链）。
+    ///
+    /// 用当帧塑形环境重排聚焦输入，取光标矩形（窗口坐标，按输入内容区裁剪夹取），按「文本输入盒路径位于
+    /// 该滚动区域内容（`box_path + [0]`）之下」找祖先滚动链（最内层在前），经 `ScrollRuntime::reveal_rect`
+    /// 对每个区域做最小必要滚动（已完全可见不滚、不居中；偏移变化记入滚动运行时以便发 `on_scroll`）。
+    /// 返回是否有偏移变化：调用方据此再跑一轮布局，让内容按新偏移重排/重绘。
+    ///
+    /// 无塑形环境（CPU 测试不注入 `TextInputEnv`）、焦点不在文本输入、目标不在滚动区域内或光标被输入自身
+    /// 裁剪（超出 `max_rows` 的内容）时不滚动并返回 false。输入内部滚动（`TextAreaHeight` 超最大行数）的
+    /// 缺口见过程记录；这里只处理外层 `ScrollArea` 的焦点/光标滚入。
+    fn reveal_focused_text_input(
+        &mut self,
+        now: Duration,
+        env: Option<&mut TextInputEnv<'_>>,
+    ) -> bool {
+        if self.scroll_frames.is_empty() {
+            return false;
+        }
+        let Some(place) = self.focus.focused().and_then(|focused| {
+            self.mount
+                .text_input_places
+                .iter()
+                .find(|place| &place.focus_id == focused)
+                .cloned()
+        }) else {
+            return false;
+        };
+        let Some(env) = env else {
+            return false;
+        };
+        let Some(slot) = self.mount.text_inputs.slot(place.owner) else {
+            return false;
+        };
+        let display = slot.state.display();
+        let (role, tone, multiline) = (slot.text_role, slot.tone, slot.state.is_multiline());
+        let width = self.mount.text_input_widths.get(&place.owner).copied();
+        let mut host = TextInputLayoutHost {
+            theme: &self.theme,
+            catalog: env.catalog,
+            shaper: env.shaper,
+            available_width: width,
+            role,
+            tone,
+            multiline,
+            now,
+            clipboard: env.clipboard,
+            scroll: None,
+            page_lines: env.page_lines,
+            cache: None,
+        };
+        let Some(geometry) = host.geometry(&display.text) else {
+            return false;
+        };
+        let caret = geometry.caret(display.caret).rect();
+        // 光标矩形（窗口坐标）与输入自身可见区域（内容区 ∩ 有效裁剪）相交；被输入自身裁剪时不可见，不滚。
+        let window_caret = Rect::new(
+            place.origin.x + caret.origin.x,
+            place.origin.y + caret.origin.y,
+            caret.size.width.max(1.0),
+            caret.size.height.max(1.0),
+        );
+        // 只按输入自身内容盒裁剪（判断光标是否被 `max_rows` 上限裁掉）；祖先滚动视口的裁剪不参与——
+        // 滚出视口的输入正是要通过滚入重新可见的。
+        let own_content = Rect::new(
+            place.origin.x,
+            place.origin.y,
+            place.content_width.max(1.0),
+            place.content.size.height.max(0.0),
+        );
+        let visible = clip_rect(window_caret, Some(own_content));
+        if visible.size.width <= 0.0 || visible.size.height <= 0.0 {
+            return false;
+        }
+        // 祖先滚动链：滚动区域内容（`box_path + [0]`）是文本输入盒路径的前缀；最内层（路径最长）在前。
+        let mut chain: Vec<usize> = self
+            .scroll_frames
+            .iter()
+            .enumerate()
+            .filter(|(_, frame)| {
+                let mut content = frame.box_path.clone();
+                content.push(0);
+                place.box_path.len() >= content.len() && place.box_path.starts_with(&content)
+            })
+            .map(|(index, _)| index)
+            .collect();
+        chain.sort_by_key(|&index| std::cmp::Reverse(self.scroll_frames[index].box_path.len()));
+        if chain.is_empty() {
+            return false;
+        }
+        self.scroll
+            .reveal_rect(&self.scroll_frames, &chain, visible, now)
+    }
+
     /// 归一化 IME 事件（组字/提交/取消/失焦）→ 聚焦文本输入的 `apply_ime`（焦点不在文本输入时忽略）。
     ///
     /// 由适配层 `ViewRoot` 的 `EntityInputHandler` 调用；preedit 不写已提交文本，提交一次 on_change。
@@ -3490,9 +3652,8 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
 
     /// 语义 SetValue 动作的运行时入口：按文本输入的身份路径（lowering key）写入值并走 on_change 规则。
     ///
-    /// 只读/禁用时拒绝（未消费、不发消息）；相同文本不改变（不发消息）。语义层派发（UIA SetValue）接好后
-    /// 以同一入口调用。
-    #[allow(dead_code)] // 语义动作入口：语义/UIA 派发接好后调用；当前由单元测试覆盖。
+    /// 只读/禁用时拒绝（未消费、不发消息）；相同文本不改变（不发消息）。语义层派发（UIA SetValue）与
+    /// 单元测试共用这一入口（`RuntimeCommandSink::SetValueText`）。
     pub(crate) fn set_text_input_value(
         &mut self,
         key: &str,
@@ -3812,7 +3973,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     #[allow(clippy::type_complexity)]
     fn resolve_text_inputs(&mut self, laid: &LaidOutBox) -> Result<(), UiError> {
         let records = std::mem::take(&mut self.mount.input_sightings);
-        let mut active: Vec<(InputSighting<M>, Vec<usize>, Rect, Point, f64)> = Vec::new();
+        let mut active: Vec<(InputSighting<M>, Vec<usize>, Rect, Point, f64, Rect)> = Vec::new();
         for record in records {
             let Some(laid_path) = translate_path(&record.box_path, &self.mount.adaptives) else {
                 continue;
@@ -3822,7 +3983,14 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             };
             let content = node.geometry.content_box;
             let clip = clip_rect(content, node.geometry.effective_clip);
-            active.push((record, laid_path, clip, content.origin, content.size.width));
+            active.push((
+                record,
+                laid_path,
+                clip,
+                content.origin,
+                content.size.width,
+                content,
+            ));
         }
         let sightings: Vec<TextInputSighting<M>> = active
             .iter()
@@ -3830,7 +3998,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             .collect();
         self.mount.text_inputs.sync(sightings)?;
         let mut places = Vec::with_capacity(active.len());
-        for ((record, laid_path, clip, origin, content_width), slot) in active
+        for ((record, laid_path, clip, origin, content_width, content), slot) in active
             .into_iter()
             .zip(self.mount.text_inputs.slots().iter())
         {
@@ -3849,6 +4017,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 scope: record.scope.clone(),
                 origin,
                 content_width,
+                content,
                 clip,
             });
         }
@@ -4169,9 +4338,14 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         let virtual_focus_changed = self.sync_virtual_focus();
         // 5.5) 文本输入焦点：按焦点模型实际状态发 on_focus/on_blur（各至多一次）并提交/取消失焦 preedit。
         let focus_changed = self.reconcile_text_input_focus(now, reborrow_env(&mut env));
+        // 5.6) 聚焦文本输入的光标滚入外层滚动链（最小必要；偏移变化时请求再跑一轮布局，让内容按新偏移重排）。
+        let reveal_changed = self.reveal_focused_text_input(now, reborrow_env(&mut env));
         // 6) 状态层对账（父层属性/悬停/按下/焦点/焦点可见性）；有变化或虚拟列表需收敛时请求再跑一轮求值。
-        let needs_reeval =
-            self.reconcile_layers() || focus_changed || virtual_reeval || virtual_focus_changed;
+        let needs_reeval = self.reconcile_layers()
+            || focus_changed
+            || reveal_changed
+            || virtual_reeval
+            || virtual_focus_changed;
         // 6.5) 浮层内容场景（状态层叠画/焦点环/命中映射）按对账后的最新权重构建。
         let overlay_contents: BTreeMap<OverlayKey, OverlayContentScene> = overlay_builds
             .into_iter()
@@ -5633,8 +5807,10 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         else {
             return false;
         };
-        let Some(activation) =
-            self.with_pressable(tree.as_ref(), &access, PressableNode::<M>::activate)
+        let Some((activation, focus_request)) =
+            self.with_pressable(tree.as_ref(), &access, |node| {
+                (node.activate(), node.focus_text_input().cloned())
+            })
         else {
             return false;
         };
@@ -5644,6 +5820,26 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         if activation.accepted {
             if let Some(message) = activation.message {
                 self.sender.send(message);
+            }
+            // 标签点击等只移交焦点的激活：按文本输入句柄身份找活动控件并聚焦（on_focus 由下一次布局帧的
+            // reconcile 流程发出；不产生 on_change，不改文本）。
+            if let Some(state) = focus_request
+                && let Some(owner) = self
+                    .mount
+                    .text_inputs
+                    .find_by_state(&state)
+                    .map(|slot| slot.owner)
+            {
+                let focus_id = text_input_focus_id(owner);
+                if self
+                    .focus
+                    .focus(&focus_id, FocusCause::Pointer)
+                    .ok()
+                    .flatten()
+                    .is_some()
+                {
+                    let _ = self.reconcile_layers();
+                }
             }
             true
         } else {
@@ -6017,6 +6213,21 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                     changed = true;
                 }
             }
+        }
+        // 多行文本输入的显式提交：主修饰键（Windows Ctrl）+Enter → on_submit 一次、不插入换行；
+        // 单行 Enter 的提交在接线层 apply_key（KeyCommand::TextInput），普通 Enter 在多行插入换行。
+        if event.phase == KeyPhase::Press
+            && event.key == Key::Enter
+            && event.modifiers.primary()
+            && !event.modifiers.alt()
+            && !self.focused_text_input_composing()
+            && let Some(owner) = self.focused_text_input_owner()
+            && let Some(slot) = self.mount.text_inputs.slot(owner)
+            && slot.state.is_multiline()
+            && let Some(message) = slot.on_submit.clone()
+        {
+            self.sender.send(message);
+            changed = true;
         }
         if event.phase == KeyPhase::Press && self.handle_split_key(event) {
             changed = true;
@@ -6515,8 +6726,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
 /// - `Dismiss` → 语义节点所在的浮层声明（沿元素身份路径的祖先匹配 `OverlayKey::new("root…")`）→
 ///   `OverlayWiring::dismiss_scope(scope, DismissReason::Escape, &mut focus, now)`（与键盘 Esc 同一路径）；
 ///   独立 `FocusScope` trap 对话框（不经浮层宿主）或关闭无消息时返回 `Rejected`；
-/// - `SetValueText` / `SetValueNumber` / `Increment` / `Decrement`：文本输入与滑块接线尚未合入本运行时，
-///   返回 `Rejected` 且无副作用。
+/// - `SetValueText` → 文本输入 `set_text_input_value`（按元素身份路径；走 `apply_set_value`：只读/禁用拒绝，
+///   相同值不改变不发消息，文本变化发一次 `on_change`）；
+/// - `SetValueNumber` / `Increment` / `Decrement`：滑块接线尚未合入本运行时，返回 `Rejected` 且无副作用。
 struct RuntimeCommandSink<'a, S: 'static, M: Clone + 'static> {
     core: &'a mut RuntimeCore<S, M>,
     /// 语义节点 → 元素身份路径（与挂载目标键同一编码）。
@@ -6608,7 +6820,8 @@ impl<S: 'static, M: Clone + 'static> SemanticCommandSink for RuntimeCommandSink<
                 let Some(runtime_key) = self.core.runtime_key_for_origin(&origin) else {
                     return ActionOutcome::Rejected;
                 };
-                let Some(focus_id) = self
+                // 焦点目标既可能是 Pressable，也可能是文本输入（同一 FocusModel 注册的 FocusRole::TextInput）。
+                let focus_id = self
                     .core
                     .mount
                     .targets
@@ -6619,7 +6832,15 @@ impl<S: 'static, M: Clone + 'static> SemanticCommandSink for RuntimeCommandSink<
                             && entry.key == runtime_key
                     })
                     .map(|entry| entry.focus_id.clone())
-                else {
+                    .or_else(|| {
+                        self.core
+                            .mount
+                            .text_input_places
+                            .iter()
+                            .find(|place| place.key == origin)
+                            .map(|place| place.focus_id.clone())
+                    });
+                let Some(focus_id) = focus_id else {
                     return ActionOutcome::Rejected;
                 };
                 if let Some(entry) = self
@@ -6636,8 +6857,10 @@ impl<S: 'static, M: Clone + 'static> SemanticCommandSink for RuntimeCommandSink<
                 match self.core.focus.focus(&focus_id, FocusCause::AssistiveTech) {
                     Ok(change) => {
                         if change.is_some() {
-                            // 焦点变化要同步状态层（焦点环/焦点可见性），并在下一帧重建语义树。
+                            // 焦点变化要同步状态层（焦点环/焦点可见性）、文本输入 on_focus/on_blur，
+                            // 并在下一帧重建语义树。
                             let _ = self.core.reconcile_layers();
+                            let _ = self.core.reconcile_text_input_focus(self.now, None);
                             self.changed = true;
                         }
                         ActionOutcome::Handled
@@ -6686,9 +6909,36 @@ impl<S: 'static, M: Clone + 'static> SemanticCommandSink for RuntimeCommandSink<
                 // 独立 FocusScope trap（未挂到浮层宿主）或浮层不可关闭：语义动作拒绝且无副作用。
                 ActionOutcome::Rejected
             }
-            // 文本输入与滑块命令：对应节点/接线尚未合入运行时，按待接线拒绝。
-            SemanticCommand::SetValueText { .. }
-            | SemanticCommand::SetValueNumber { .. }
+            // 文本输入 SetValue：按元素身份路径找活动输入，经 set_text_input_value 走 apply_set_value
+            // （只读/禁用/找不到目标拒绝且无副作用；相同文本不改变、不发 on_change；文本变化发一次 on_change）。
+            SemanticCommand::SetValueText { node, value } => {
+                let Some(origin) = self.node_origins.get(&node).cloned() else {
+                    return ActionOutcome::Rejected;
+                };
+                let Some(runtime_key) = self.core.runtime_key_for_origin(&origin) else {
+                    return ActionOutcome::Rejected;
+                };
+                let is_text_input = self
+                    .core
+                    .mount
+                    .text_input_places
+                    .iter()
+                    .any(|place| place.key == runtime_key);
+                if !is_text_input {
+                    return ActionOutcome::Rejected;
+                }
+                if self
+                    .core
+                    .set_text_input_value(&runtime_key, &value, self.now, None)
+                {
+                    self.changed = true;
+                    ActionOutcome::Handled
+                } else {
+                    ActionOutcome::Rejected
+                }
+            }
+            // 滑块数值/步进命令：对应节点/接线尚未合入运行时，按待接线拒绝。
+            SemanticCommand::SetValueNumber { .. }
             | SemanticCommand::Increment { .. }
             | SemanticCommand::Decrement { .. } => ActionOutcome::Rejected,
         }
@@ -6896,7 +7146,8 @@ fn resolve_scroll_frames<M: Clone + 'static>(
         let clip_rect = sanitize_viewport(node.geometry.effective_clip.unwrap_or(viewport_rect));
         let geometry = geometry_for_state(&mount.state, viewport_rect, &overlay);
         let frame = ScrollAreaFrame::new(mount.state.clone(), geometry.clone(), mount.scrollbar)
-            .with_visible_rect(clip_rect);
+            .with_visible_rect(clip_rect)
+            .with_box_path(mount.box_path.clone());
         let presence = frame.presence(now, tokens, reduced_motion);
         frames.push(frame);
         bars.push(ScrollBarLayer {
@@ -6927,6 +7178,12 @@ pub(crate) fn identity_path(parent: &str, index: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::assert_is_empty,
+        clippy::items_after_statements,
+        clippy::struct_excessive_bools
+    )]
+
     use std::any::Any;
 
     use super::*;
@@ -9056,6 +9313,8 @@ mod tests {
         read_only: bool,
         disabled: bool,
         duplicate: bool,
+        /// 语义视图是否处于错误态（invalid + error_message 关系 + 错误文本节点）。
+        error: bool,
         log: Vec<&'static str>,
     }
 
@@ -9069,6 +9328,7 @@ mod tests {
                 read_only: false,
                 disabled: false,
                 duplicate: false,
+                error: false,
                 log: Vec::new(),
             }
         }
@@ -9111,6 +9371,36 @@ mod tests {
         _sender: &MessageSender<&'static str>,
     ) {
         state.log.push(message);
+    }
+
+    /// 带语义附着（label/description/error 关系、required/invalid）的文本输入视图：
+    /// 字段框架产出的语义形状（顶层作用域 `window` 下相对 id：label/input/description/error）。
+    fn semantic_input_view(state: &InputApp) -> Element<&'static str> {
+        let mut input = TextInput::<&'static str>::new(state.input.clone())
+            .required(true)
+            .read_only(state.read_only)
+            .disabled(state.disabled)
+            .semantic_id("input")
+            .labelled_by("label")
+            .described_by("description")
+            .on_change("change")
+            .on_focus("focus")
+            .on_blur("blur");
+        if state.error {
+            input = input.invalid(true).error_message("error");
+        }
+        let mut stack = crate::layout::VStack::<&'static str>::new()
+            .child(Element::from(Text::label("收件人")).semantic_id("label"))
+            .child(input)
+            .child(Element::from(Text::caption("请填写")).semantic_id("description"));
+        if state.error {
+            stack = stack.child(
+                Element::from(Text::caption("不能为空"))
+                    .semantic_id("error")
+                    .semantic_live(crate::semantics::Live::Polite),
+            );
+        }
+        stack.into()
     }
 
     /// 固定规则 mock 塑形：ASCII/标点 8dp、空格 4dp、非 ASCII 16dp；行盒 20 高 / 15 基线。
@@ -9174,8 +9464,8 @@ mod tests {
     }
 
     /// 驱动一帧文本输入布局（求值 → 录制/工厂 → layout_frame_with 带环境），直到不再请求重排。
-    fn drive_input_frame(
-        core: &mut RuntimeCore<InputApp, &'static str>,
+    fn drive_input_frame<S: Clone + 'static>(
+        core: &mut RuntimeCore<S, &'static str>,
         io: &mut InputIo,
         now: Duration,
     ) {
@@ -9199,8 +9489,8 @@ mod tests {
     }
 
     /// 布局 + 处理所有入队消息（update → rebuild），直到没有待处理消息。
-    fn settle_input(
-        core: &mut RuntimeCore<InputApp, &'static str>,
+    fn settle_input<S: Clone + 'static>(
+        core: &mut RuntimeCore<S, &'static str>,
         io: &mut InputIo,
         now: Duration,
     ) {
@@ -9214,8 +9504,8 @@ mod tests {
     }
 
     /// 按下并释放指针（左键）于给定窗口 dp 点。
-    fn click_input(
-        core: &mut RuntimeCore<InputApp, &'static str>,
+    fn click_input<S: Clone + 'static>(
+        core: &mut RuntimeCore<S, &'static str>,
         io: &mut InputIo,
         position: Point,
         now: Duration,
@@ -9527,6 +9817,487 @@ mod tests {
             error.message()
         );
         assert!(core.current().is_some(), "失败重建不替换当前树");
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // 语义树读回 → SetValue → Focus → 只读拒绝的顺序场景展开。
+    fn text_input_cpu_semantics_tree_setvalue_focus_and_required_relations() {
+        use crate::semantics::{Action, ActionOutcome, ActionRequest, ActionValue, NodeId, Role};
+        let now = Duration::ZERO;
+        let mut app = InputApp::single("初始");
+        app.error = true;
+        let (mut core, _sender) = core_with(app, semantic_input_view, input_update);
+        let mut io = InputIo::new();
+        settle_input(&mut core, &mut io, now);
+        core.refresh_semantics().expect("文本输入语义树");
+        let snapshot = core.semantics_snapshot().expect("语义快照").clone();
+        let node = snapshot.node("window/input").expect("文本输入语义节点");
+        assert_eq!(node.role, Role::TextInput);
+        assert_eq!(node.value.as_deref(), Some("初始"));
+        assert_eq!(node.actions, vec![Action::SetValue, Action::Focus]);
+        assert!(
+            node.states.required && node.states.invalid,
+            "required/invalid 状态来自 TextInput 节点属性"
+        );
+        assert!(!node.states.read_only && !node.states.disabled);
+        assert_eq!(node.labelled_by, Some(NodeId::new("window/label")));
+        assert!(
+            node.described_by
+                .contains(&NodeId::new("window/description"))
+        );
+        assert_eq!(node.error_message, Some(NodeId::new("window/error")));
+        assert_eq!(
+            snapshot
+                .node("window/label")
+                .expect("标签文本节点")
+                .name
+                .as_deref(),
+            Some("收件人")
+        );
+        assert_eq!(
+            snapshot
+                .node("window/error")
+                .expect("错误文本节点")
+                .states
+                .live,
+            crate::semantics::Live::Polite
+        );
+        // 1) 语义 SetValue（UIA ValuePattern）：写值、走 apply_set_value → 一次 on_change、语义值刷新。
+        let request = ActionRequest::new("window/input", Action::SetValue)
+            .with_value(ActionValue::Text("新值".to_owned()));
+        assert_eq!(
+            core.dispatch_semantic_action(&request, now),
+            ActionOutcome::Handled
+        );
+        settle_input(&mut core, &mut io, now);
+        assert_eq!(core.state().expect("状态").input.text(), "新值");
+        assert_eq!(core.state().expect("状态").log, vec!["change"]);
+        core.refresh_semantics().expect("SetValue 后重建语义树");
+        let snapshot = core.semantics_snapshot().expect("语义快照").clone();
+        assert_eq!(
+            snapshot
+                .node("window/input")
+                .expect("输入节点")
+                .value
+                .as_deref(),
+            Some("新值"),
+            "值变化后语义快照刷新"
+        );
+        // 2) 相同值：已处理但不改文本、不发 on_change。
+        let log_len = core.state().expect("状态").log.len();
+        assert_eq!(
+            core.dispatch_semantic_action(&request, now),
+            ActionOutcome::Handled
+        );
+        settle_input(&mut core, &mut io, now);
+        assert_eq!(core.state().expect("状态").input.text(), "新值");
+        assert_eq!(
+            core.state().expect("状态").log.len(),
+            log_len,
+            "相同值不发 on_change"
+        );
+        // 3) 语义 Focus：焦点进入文本输入（同一 FocusModel），下一次键入直接进入该输入。
+        let focus = ActionRequest::new("window/input", Action::Focus);
+        assert_eq!(
+            core.dispatch_semantic_action(&focus, now),
+            ActionOutcome::Handled
+        );
+        settle_input(&mut core, &mut io, now);
+        assert_eq!(
+            core.state().expect("状态").log.last().copied(),
+            Some("focus")
+        );
+        core.refresh_semantics().expect("Focus 后重建语义树");
+        let snapshot = core.semantics_snapshot().expect("语义快照").clone();
+        assert!(
+            snapshot
+                .node("window/input")
+                .expect("输入节点")
+                .states
+                .focused,
+            "语义 Focus 后节点聚焦"
+        );
+        {
+            let mut env = io.env();
+            let _ = core.handle_key_with(KeyEvent::press(Key::Character('a')), now, Some(&mut env));
+        }
+        settle_input(&mut core, &mut io, now);
+        assert_eq!(
+            core.state().expect("状态").input.text(),
+            "新值a",
+            "语义 Focus 的焦点目标与键盘编辑共用同一 FocusModel"
+        );
+        // 4) 只读 + 禁用 + 无效：语义状态与 SetValue 拒绝（无副作用、不发消息）；多行 → MultilineTextInput。
+        let mut ro = InputApp::single("abc");
+        ro.read_only = true;
+        let (mut core_ro, _s) = core_with(ro, semantic_input_view, input_update);
+        settle_input(&mut core_ro, &mut io, now);
+        core_ro.refresh_semantics().expect("只读语义树");
+        let snapshot_ro = core_ro.semantics_snapshot().expect("只读语义快照").clone();
+        let node_ro = snapshot_ro.node("window/input").expect("只读输入节点");
+        assert!(node_ro.states.read_only && !node_ro.states.disabled);
+        assert_eq!(
+            core_ro.dispatch_semantic_action(&request, now),
+            ActionOutcome::Rejected,
+            "只读拒绝 SetValue"
+        );
+        settle_input(&mut core_ro, &mut io, now);
+        assert_eq!(core_ro.state().expect("状态").input.text(), "abc");
+        assert!(core_ro.state().expect("状态").log.is_empty());
+        // 禁用：节点不可达（语义树保留节点但 accessible=false），SetValue 拒绝。
+        let mut disabled = InputApp::single("abc");
+        disabled.disabled = true;
+        let (mut core_disabled, _s2) = core_with(disabled, semantic_input_view, input_update);
+        settle_input(&mut core_disabled, &mut io, now);
+        core_disabled.refresh_semantics().expect("禁用语义树");
+        let snapshot_disabled = core_disabled
+            .semantics_snapshot()
+            .expect("禁用语义快照")
+            .clone();
+        let node_disabled = snapshot_disabled
+            .node("window/input")
+            .expect("禁用输入节点");
+        assert!(
+            node_disabled.states.disabled,
+            "禁用状态进入语义节点（accessible 只表达可达性）"
+        );
+        assert_eq!(
+            core_disabled.dispatch_semantic_action(&request, now),
+            ActionOutcome::Rejected,
+            "禁用拒绝 SetValue"
+        );
+        assert!(core_disabled.state().expect("状态").log.is_empty());
+        // 多行输入 → Role::MultilineTextInput，动作仍为 SetValue/Focus。
+        let multi = TextInputState::multiline();
+        multi.set_text("行1\n行2");
+        struct MultiApp(TextInputState);
+        fn multi_view(app: &MultiApp) -> Element<&'static str> {
+            crate::layout::VStack::<&'static str>::new()
+                .child(Element::from(Text::label("正文")).semantic_id("label"))
+                .child(
+                    TextInput::<&'static str>::new(app.0.clone())
+                        .semantic_id("input")
+                        .labelled_by("label"),
+                )
+                .into()
+        }
+        fn multi_update(
+            _state: &mut MultiApp,
+            _message: &'static str,
+            _sender: &MessageSender<&'static str>,
+        ) {
+        }
+        let (mut core_multi, _s3) = core_with(MultiApp(multi), multi_view, multi_update);
+        for _ in 0..MAX_MOUNT_PASSES {
+            core_multi.evaluate_live(now);
+            let theme = core_multi.theme.clone();
+            let factory = io.factory(&theme);
+            let mut env = io.env();
+            let needs = core_multi
+                .layout_frame_with(
+                    GeometrySize::new(400.0, 300.0),
+                    Some(&factory),
+                    now,
+                    Some(&mut env),
+                )
+                .expect("多行布局");
+            if !needs {
+                break;
+            }
+        }
+        core_multi.refresh_semantics().expect("多行语义树");
+        let snapshot_multi = core_multi
+            .semantics_snapshot()
+            .expect("多行语义快照")
+            .clone();
+        let node_multi = snapshot_multi.node("window/input").expect("多行输入节点");
+        assert_eq!(node_multi.role, Role::MultilineTextInput);
+        assert_eq!(node_multi.value.as_deref(), Some("行1\n行2"));
+        assert_eq!(node_multi.actions, vec![Action::SetValue, Action::Focus]);
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // 行数高度（固定/自动增高/无约束）与滚动区域内焦点滚入的顺序场景。
+    fn text_input_cpu_rows_height_and_focus_reveal_in_scroll_area() {
+        let now = Duration::ZERO;
+        let theme = test_theme();
+        let line_height =
+            crate::typography::resolve_text_style(&theme, TextRole::Body, TextTone::Primary)
+                .line_height;
+        assert!(line_height > 0.0, "真实主题正文行高必须可解析");
+        let mut io = InputIo::new();
+        // 1) TextAreaHeight → TextInput::min_rows/max_rows：高度 = 行数 × 主题行高（组件层不读裸像素）。
+        #[derive(Clone)]
+        struct RowsApp {
+            state: TextInputState,
+            min: Option<u8>,
+            max: Option<u8>,
+        }
+        fn rows_view(app: &RowsApp) -> Element<&'static str> {
+            let mut input = TextInput::<&'static str>::new(app.state.clone());
+            if let Some(min) = app.min {
+                input = input.min_rows(min);
+            }
+            if let Some(max) = app.max {
+                input = input.max_rows(max);
+            }
+            input.into()
+        }
+        fn rows_update(
+            _state: &mut RowsApp,
+            _message: &'static str,
+            _sender: &MessageSender<&'static str>,
+        ) {
+        }
+        fn rows_height(app: RowsApp, io: &mut InputIo) -> f64 {
+            let now = Duration::ZERO;
+            let (mut core, _sender) = core_with(app, rows_view, rows_update);
+            for _ in 0..MAX_MOUNT_PASSES {
+                core.evaluate_live(now);
+                let theme = core.theme.clone();
+                let factory = io.factory(&theme);
+                let mut env = io.env();
+                let needs = core
+                    .layout_frame_with(
+                        GeometrySize::new(400.0, 300.0),
+                        Some(&factory),
+                        now,
+                        Some(&mut env),
+                    )
+                    .expect("行数布局");
+                if !needs {
+                    break;
+                }
+            }
+            core.frame()
+                .expect("场景")
+                .laid
+                .geometry
+                .border_box
+                .size
+                .height
+        }
+        let text = |lines: &[&str]| {
+            let state = TextInputState::multiline();
+            state.set_text(lines.join("\n"));
+            state
+        };
+        let fixed = rows_height(
+            RowsApp {
+                state: text(&["一", "二"]),
+                min: Some(3),
+                max: Some(3),
+            },
+            &mut io,
+        );
+        assert!(
+            (fixed - 3.0 * line_height).abs() < 1e-6,
+            "固定 3 行高度 = 3×行高（{line_height}）：{fixed}"
+        );
+        let min_clamped = rows_height(
+            RowsApp {
+                state: text(&["一", "二"]),
+                min: Some(2),
+                max: Some(4),
+            },
+            &mut io,
+        );
+        assert!(
+            (min_clamped - 2.0 * line_height).abs() < 1e-6,
+            "自动增高 2..4 行、2 行内容 = 2×行高：{min_clamped}"
+        );
+        let max_clamped = rows_height(
+            RowsApp {
+                state: text(&["一", "二", "三", "四", "五"]),
+                min: Some(2),
+                max: Some(4),
+            },
+            &mut io,
+        );
+        assert!(
+            (max_clamped - 4.0 * line_height).abs() < 1e-6,
+            "自动增高 2..4 行、5 行内容 = 4×行高（超出裁到上限）：{max_clamped}"
+        );
+        let hug = rows_height(
+            RowsApp {
+                state: text(&["一", "二"]),
+                min: None,
+                max: None,
+            },
+            &mut io,
+        );
+        assert!(
+            (hug - 2.0 * line_height).abs() < 1e-6,
+            "未设行数范围保持按内容行数：{hug}"
+        );
+        // 2) 焦点滚入：ScrollArea（视口 40×64dp）内 5 个单行输入；键盘焦点进入最末输入 → 祖先滚动链
+        //    最小必要下滚使其光标可见；回到第一个输入后滚回使光标可见（不居中）。
+        #[derive(Clone)]
+        struct ScrollApp {
+            scroll: crate::scroll::ScrollState,
+            inputs: Vec<TextInputState>,
+            log: Vec<&'static str>,
+        }
+        fn scroll_view(app: &ScrollApp) -> Element<&'static str> {
+            let mut content = crate::layout::VStack::<&'static str>::new().width(
+                crate::box_model::SizeRule::fill(crate::box_model::FillWeight::ONE),
+            );
+            for input in &app.inputs {
+                content =
+                    content.child(TextInput::<&'static str>::new(input.clone()).on_focus("focus"));
+            }
+            crate::scroll::ScrollArea::<&'static str>::new(app.scroll.clone())
+                .axis(crate::scroll::ScrollAxis::Vertical)
+                .width(crate::box_model::SizeRule::fixed(tokens::SPACE_10))
+                .height(crate::box_model::SizeRule::fixed(tokens::SPACE_9))
+                .child(content)
+                .into()
+        }
+        fn scroll_update(
+            state: &mut ScrollApp,
+            message: &'static str,
+            _sender: &MessageSender<&'static str>,
+        ) {
+            state.log.push(message);
+        }
+        let inputs: Vec<TextInputState> = (0..5)
+            .map(|index| {
+                let state = TextInputState::single_line();
+                state.set_text(format!("输入{index}"));
+                state
+            })
+            .collect();
+        let (mut core, _sender) = core_with(
+            ScrollApp {
+                scroll: crate::scroll::ScrollState::new(),
+                inputs,
+                log: Vec::new(),
+            },
+            scroll_view,
+            scroll_update,
+        );
+        settle_input(&mut core, &mut io, now);
+        let viewport_height = core
+            .scroll_frames
+            .first()
+            .expect("滚动区域挂载")
+            .geometry
+            .viewport
+            .size
+            .height;
+        assert!(viewport_height > 0.0 && viewport_height < 5.0 * line_height);
+        assert_eq!(core.state().expect("状态").scroll.offset().y, 0.0);
+        let owners: Vec<u64> = core
+            .mount
+            .text_inputs
+            .slots()
+            .iter()
+            .map(|slot| slot.owner)
+            .collect();
+        assert_eq!(owners.len(), 5);
+        let last = text_input_focus_id(owners[4]);
+        assert!(core.focus_for_tests(&last, crate::focus::FocusCause::Keyboard));
+        settle_input(&mut core, &mut io, now);
+        let offset = core.state().expect("状态").scroll.offset().y;
+        assert!(
+            offset > 0.0,
+            "焦点进入滚动区域底部的文本输入后滚入（offset={offset}）"
+        );
+        let expected_max = 5.0 * line_height - viewport_height;
+        assert!(
+            (offset - expected_max).abs() < 1.0,
+            "最小必要滚入到最末输入的光标（offset={offset}，上限约 {expected_max}）"
+        );
+        assert_eq!(core.state().expect("状态").log, vec!["focus"]);
+        // 焦点回到第一个输入：滚回使其光标可见（最小必要，不居中）。
+        let first = text_input_focus_id(owners[0]);
+        assert!(core.focus_for_tests(&first, crate::focus::FocusCause::Keyboard));
+        settle_input(&mut core, &mut io, now);
+        let offset = core.state().expect("状态").scroll.offset().y;
+        assert!(
+            offset.abs() < 1.0,
+            "回到顶部输入后滚回顶部（offset={offset}）"
+        );
+        let _ = theme;
+    }
+
+    #[test]
+    fn text_input_cpu_multiline_primary_enter_submits_once_without_newline() {
+        use crate::focus::Modifiers;
+        let now = Duration::ZERO;
+        let state = TextInputState::multiline();
+        state.set_text("正文");
+        #[derive(Clone)]
+        struct SubmitApp {
+            state: TextInputState,
+            log: Vec<&'static str>,
+        }
+        fn submit_view(app: &SubmitApp) -> Element<&'static str> {
+            crate::layout::VStack::<&'static str>::new()
+                .child(Element::from(Text::label("正文")).semantic_id("label"))
+                .child(
+                    TextInput::<&'static str>::new(app.state.clone())
+                        .semantic_id("input")
+                        .labelled_by("label")
+                        .on_change("change")
+                        .on_submit("submit")
+                        .on_focus("focus")
+                        .on_blur("blur"),
+                )
+                .into()
+        }
+        fn submit_update(
+            state: &mut SubmitApp,
+            message: &'static str,
+            _sender: &MessageSender<&'static str>,
+        ) {
+            state.log.push(message);
+        }
+        let (mut core, _sender) = core_with(
+            SubmitApp {
+                state: state.clone(),
+                log: Vec::new(),
+            },
+            submit_view,
+            submit_update,
+        );
+        let mut io = InputIo::new();
+        settle_input(&mut core, &mut io, now);
+        let owner = core.mount.text_inputs.slots()[0].owner;
+        assert!(core.focus_for_tests(
+            &text_input_focus_id(owner),
+            crate::focus::FocusCause::Keyboard
+        ));
+        settle_input(&mut core, &mut io, now);
+        // 普通 Enter：多行插入换行，不提交。
+        {
+            let mut env = io.env();
+            let _ = core.handle_key_with(KeyEvent::press(Key::Enter), now, Some(&mut env));
+        }
+        settle_input(&mut core, &mut io, now);
+        assert_eq!(state.text(), "正文\n");
+        assert_eq!(
+            core.state().expect("状态").log,
+            vec!["focus", "change"],
+            "多行普通 Enter 只发 on_change"
+        );
+        // 主修饰键+Enter：on_submit 一次，不插入换行、不改文本、不发 on_change。
+        {
+            let mut env = io.env();
+            let _ = core.handle_key_with(
+                KeyEvent::press(Key::Enter).with_modifiers(Modifiers::PRIMARY),
+                now,
+                Some(&mut env),
+            );
+        }
+        settle_input(&mut core, &mut io, now);
+        assert_eq!(state.text(), "正文\n", "Ctrl+Enter 不插入换行");
+        assert_eq!(
+            core.state().expect("状态").log,
+            vec!["focus", "change", "submit"],
+            "Ctrl+Enter 显式提交一次"
+        );
+        let _ = core;
     }
 
     #[test]

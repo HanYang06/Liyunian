@@ -1377,6 +1377,7 @@ impl TextInputState {
 /// 合并读取（外层 `Element::semantic_id` 等附着可覆盖 id/labelled_by/error_message 并追加 described_by）。
 /// `SemanticId` 是 `semantics` 的相对标识（非空、无 `/` 与空白）；名称/标签/说明/错误关系由字段组件通过
 /// 语义属性建立，本原语不设置名称。
+#[allow(clippy::struct_excessive_bools)] // disabled/read_only/invalid/required 是独立可同时成立的契约布尔属性。
 pub struct TextInput<M: Clone + 'static> {
     state: TextInputState,
     text_role: TextRole,
@@ -1385,6 +1386,9 @@ pub struct TextInput<M: Clone + 'static> {
     disabled: bool,
     read_only: bool,
     invalid: bool,
+    required: bool,
+    min_rows: Option<u8>,
+    max_rows: Option<u8>,
     on_change: Option<M>,
     on_submit: Option<M>,
     on_focus: Option<M>,
@@ -1405,6 +1409,9 @@ impl<M: Clone + 'static> TextInput<M> {
             disabled: false,
             read_only: false,
             invalid: false,
+            required: false,
+            min_rows: None,
+            max_rows: None,
             on_change: None,
             on_submit: None,
             on_focus: None,
@@ -1452,6 +1459,37 @@ impl<M: Clone + 'static> TextInput<M> {
     #[must_use]
     pub fn invalid(mut self, invalid: bool) -> Self {
         self.invalid = invalid;
+        self
+    }
+
+    /// 必填（语义 `states.required`；不改变编辑行为与文本）。
+    #[must_use]
+    pub fn required(mut self, required: bool) -> Self {
+        self.required = required;
+        self
+    }
+
+    /// 显式可访问名称（覆盖按 `labelled_by` 标签文本派生的名称；字段组件把可见标签文本传进来，
+    /// `show_label(false)` 隐藏可见标签时仍保留名称）。
+    #[must_use]
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.attrs.name = Some(name.into());
+        self
+    }
+
+    /// 最小可见行数（≥1；0 按 1）：多行输入至少按这么多行高布局（字段组件据 `TextAreaHeight` 设置）。
+    /// 单行输入忽略；高度由运行时按真实主题的正文行高换算（组件层不读裸像素）。
+    #[must_use]
+    pub fn min_rows(mut self, rows: u8) -> Self {
+        self.min_rows = Some(if rows == 0 { 1 } else { rows });
+        self
+    }
+
+    /// 最大可见行数（≥1；0 按 1；小于最小行数时按最小行数）：超过后内容裁剪，由外层字段/内部滚动承载。
+    /// 单行输入忽略；与 `min_rows` 一起表达 `TextAreaHeight` 的固定/自动增高高度范围。
+    #[must_use]
+    pub fn max_rows(mut self, rows: u8) -> Self {
+        self.max_rows = Some(if rows == 0 { 1 } else { rows });
         self
     }
 
@@ -1522,7 +1560,9 @@ impl<M: Clone + 'static> TextInput<M> {
 /// 由视图函数重新构造，父层句柄（`TextInputState`）的克隆保持同一缓冲区。节点自身携带 `SemanticAttrs`
 /// （`semantic_id`/`labelled_by`/`described_by`/`error_message`），运行时用 `interaction::semantic_attrs_of`
 /// 与外层语义附着合并读取（合并链的底层）。
-#[allow(dead_code)] // 运行时通过 downcast 读取句柄/属性/回调；运行时接线接入前暂无生产读取方。
+#[allow(dead_code)]
+// 运行时通过 downcast 读取句柄/属性/回调；运行时接线接入前暂无生产读取方。
+#[allow(clippy::struct_excessive_bools)] // 与 TextInput 同：disabled/read_only/invalid/required 独立成立。
 pub(crate) struct TextInputNode<M: Clone + 'static> {
     state: TextInputState,
     text_role: TextRole,
@@ -1531,6 +1571,9 @@ pub(crate) struct TextInputNode<M: Clone + 'static> {
     disabled: bool,
     read_only: bool,
     invalid: bool,
+    required: bool,
+    min_rows: Option<u8>,
+    max_rows: Option<u8>,
     on_change: Option<M>,
     on_submit: Option<M>,
     on_focus: Option<M>,
@@ -1580,6 +1623,24 @@ impl<M: Clone + 'static> TextInputNode<M> {
     #[must_use]
     pub(crate) fn invalid(&self) -> bool {
         self.invalid
+    }
+
+    /// 是否必填（语义 `states.required`）。
+    #[must_use]
+    pub(crate) fn required(&self) -> bool {
+        self.required
+    }
+
+    /// 最小可见行数（规范化后；未设置时为 `None`）。
+    #[must_use]
+    pub(crate) fn min_rows(&self) -> Option<u8> {
+        self.min_rows
+    }
+
+    /// 最大可见行数（规范化后；未设置时为 `None`）。
+    #[must_use]
+    pub(crate) fn max_rows(&self) -> Option<u8> {
+        self.max_rows
     }
 
     /// `on_change` 的无载荷消息（已提交文本改变时发一次）。
@@ -1634,6 +1695,9 @@ impl<M: Clone + 'static> From<TextInput<M>> for Element<M> {
             disabled: input.disabled,
             read_only: input.read_only,
             invalid: input.invalid,
+            required: input.required,
+            min_rows: input.min_rows,
+            max_rows: input.max_rows,
             on_change: input.on_change,
             on_submit: input.on_submit,
             on_focus: input.on_focus,

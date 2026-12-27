@@ -54,6 +54,9 @@ pub(crate) struct ScrollAreaFrame {
     /// 有效可见区域（窗口坐标，dp）：视口与祖先滚动区域可见区域的交集（没有被祖先裁掉时等于
     /// `geometry.viewport`）。指针链/命中只用它判断“指针是否真的落在这个滚动区域上”。
     pub(crate) visible_rect: Rect,
+    /// 该区域占位盒在 lowered Box 树里的子项索引路径（由运行时从 `ScrollMount::box_path` 填入）；
+    /// 焦点滚入按「目标盒路径是否位于本区域内容（`box_path + [0]`）之下」找祖先滚动链，不依赖目标当前是否可见。
+    pub(crate) box_path: Vec<usize>,
 }
 
 impl ScrollAreaFrame {
@@ -70,6 +73,7 @@ impl ScrollAreaFrame {
             geometry,
             visibility,
             visible_rect,
+            box_path: Vec::new(),
         }
     }
 
@@ -77,6 +81,13 @@ impl ScrollAreaFrame {
     #[must_use]
     pub(crate) fn with_visible_rect(mut self, visible_rect: Rect) -> Self {
         self.visible_rect = visible_rect;
+        self
+    }
+
+    /// 记录该区域的 lowered 占位盒路径（焦点滚入的祖先链按它匹配）。
+    #[must_use]
+    pub(crate) fn with_box_path(mut self, box_path: Vec<usize>) -> Self {
+        self.box_path = box_path;
         self
     }
 

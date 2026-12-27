@@ -25,8 +25,9 @@
 //! - `Text`：`TextRole::Heading` → `Role::Heading`，其余 `Role::Text`，name 是文本内容；空/仅空白文本不建节点（装饰或未成形内容）。
 //! - 其余元素（layout/Box/未知容器）：自身不建节点，按子元素顺序透传；带任意语义标记（id/scope/关系/live）时合成 `Role::Group` 节点，
 //!   承载语义 id、作用域根与关系（例如在布局容器上声明 `.semantic_id("field").semantic_scope()`）。
-//! - `Image` 节点、文本输入原语、浮层/滚动节点尚未合入 main：当前只经 `SemanticNodeExtras`（value/help/collection/range/level）与
-//!   `hidden`/`focus` 输入覆盖，运行时集成时按同一 `SemanticBuildInput` 接入。
+//! - 文本输入原语（`TextInputNode`）：单行 `TextInput`/多行 `MultilineTextInput`，状态取节点属性（只读/禁用/无效/必填），
+//!   动作 `SetValue` 与 `Focus`；名称/说明/错误关系来自语义附着（字段组件），当前值由运行时经 `SemanticNodeExtras::value` 提供。
+//! - 其余尚未接入的节点类别只经 `SemanticNodeExtras`（value/help/collection/range/level）与 `hidden`/`focus` 输入覆盖。
 //!
 //! # 焦点、模态、inert 与可见性
 //!
@@ -68,6 +69,7 @@ use crate::semantics::{
     TreeBuilder,
 };
 use crate::state as state_layer;
+use crate::text_input::TextInputNode;
 use crate::typography::TextRole;
 
 /// 语义树根节点的保留 id（合成 Window；顶层相对 id 的作用域前缀是 `window`）。
@@ -663,6 +665,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             "popup" => self.emit_popup(element, &attrs, parent, scope, path),
             "tooltip" => self.emit_tooltip(element, &attrs, parent, scope, path),
             "modal" => self.emit_modal(element, &attrs, parent, scope, path),
+            "text-input" => self.emit_text_input(element, &attrs, parent, scope, path),
             _ => {
                 if has_semantic_marks(&attrs) {
                     self.emit_group(element, &attrs, parent, scope, path, false)
@@ -810,6 +813,62 @@ impl<M: Clone + 'static> Walker<'_, M> {
             scope: scope.to_owned(),
         });
         // 激活原语的内容是展示子树：不再产生子语义节点（原子语义）。
+        Ok(())
+    }
+
+    /// 文本输入原语（`TextInputNode`）：单行 `Role::TextInput` / 多行 `Role::MultilineTextInput`。
+    ///
+    /// 状态取节点属性（`read_only`/`disabled`/`invalid`/`required`）并应用外层 `live`；动作固定为
+    /// `SetValue` 与 `Focus`（只读/禁用由语义派发层拒绝 `SetValue`，禁用节点不可激活）。名称/描述/错误关系
+    /// 来自节点的语义附着（字段组件写显式 `name(label)`，可见标签存在时另写 `labelled_by("label")`、
+    /// `described_by("description")`/`error_message("error")`）；当前值由运行时经 `SemanticBuildInput::extras`
+    /// （`value`）提供；输入原语没有子语义节点（原子语义）。
+    fn emit_text_input(
+        &mut self,
+        element: &Element<M>,
+        attrs: &SemanticAttrs,
+        parent: &NodeId,
+        scope: &str,
+        path: &str,
+    ) -> Result<(), UiError> {
+        let Some(node) = element.node().as_any().downcast_ref::<TextInputNode<M>>() else {
+            return Err(UiError::new("语义构建内部错误：text-input 节点无法读取"));
+        };
+        let role = if node.state().is_multiline() {
+            Role::MultilineTextInput
+        } else {
+            Role::TextInput
+        };
+        let id = self.alloc_id(attrs, scope, role)?;
+        self.record_origin(path, &id);
+        if self.input.hidden.contains(&id) {
+            return Ok(());
+        }
+        let states = States {
+            read_only: node.read_only(),
+            disabled: node.disabled(),
+            invalid: node.invalid(),
+            required: node.required(),
+            ..States::default()
+        };
+        let states = states_with_live(attrs, states);
+        let actions = crate::text_input_wiring::TextInputSemantics::ACTIONS.to_vec();
+        self.check_states(&id, role, &states)?;
+        self.check_actions(&id, role, &actions)?;
+        self.check_error_state(&id, attrs, &states)?;
+        self.push(RawSemanticNode {
+            id,
+            role,
+            parent: Some(parent.clone()),
+            name: attrs.name.clone(),
+            description: None,
+            states,
+            // 文本输入的当前值由运行时经 `SemanticBuildInput::extras`（`value`）提供。
+            value: None,
+            actions,
+            attrs: attrs.clone(),
+            scope: scope.to_owned(),
+        });
         Ok(())
     }
 
@@ -1437,7 +1496,19 @@ pub(crate) fn build_semantics<M: Clone + 'static>(
         if let Some(parent) = &node.parent {
             out = out.parent(parent.clone());
         }
-        if let Some(name) = &node.name {
+        // 可访问名称：显式名称优先；文本输入原语不设名称，按可访问名称计算取 `labelled_by` 指向的标签
+        // 文本（字段组件把可见标签 Text 标为 `semantic_id("label")` 并让输入指向它）。标签节点已通过
+        // 关系类型校验（静态文本）且存在；标签为空时仍按缺名称报可读诊断。
+        let derived_name = if matches!(node.role, Role::TextInput | Role::MultilineTextInput) {
+            labelled_by.as_ref().and_then(|target| {
+                raw.iter()
+                    .find(|candidate| &candidate.id == target)
+                    .and_then(|candidate| candidate.name.clone())
+            })
+        } else {
+            None
+        };
+        if let Some(name) = node.name.as_ref().or(derived_name.as_ref()) {
             out = out.name(name.clone());
         }
         if let Some(description) = &node.description {

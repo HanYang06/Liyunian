@@ -95,7 +95,7 @@ impl<M: Clone + 'static> TextField<M> {
         self
     }
 
-    /// 必填：标签后显示图形标记；required 语义状态待输入原语提供附着入口（见过程记录）。
+    /// 必填：标签后显示图形标记，并把 `TextInput::required(true)` 写入语义 `states.required`。
     #[must_use]
     pub fn required(mut self, required: bool) -> Self {
         self.required = required;
@@ -244,12 +244,17 @@ impl<M: Clone + 'static> Into<Element<M>> for TextField<M> {
             TextTone::Primary
         };
         let mut input = TextInput::<M>::new(self.state.clone())
+            .name(props.label.clone())
             .disabled(self.disabled)
             .read_only(self.read_only)
             .invalid(invalid)
+            .required(self.required)
             .tone(tone)
-            .semantic_id("input")
-            .labelled_by("label");
+            .semantic_id("input");
+        // 可见标签存在时同时建立 labelled_by 关系；show_label(false) 时标签节点省略，名称由显式 name 保留。
+        if props.show_label {
+            input = input.labelled_by("label");
+        }
         if let Some(placeholder) = self.placeholder {
             input = input.placeholder(placeholder);
         }
@@ -296,6 +301,6 @@ impl<M: Clone + 'static> Into<Element<M>> for TextField<M> {
         if let Some(icon) = self.trailing_icon {
             control = control.child(field_icon(icon, self.size, self.disabled));
         }
-        field_root(&props, control.into())
+        field_root(&props, control.into(), Some(self.state.clone()))
     }
 }

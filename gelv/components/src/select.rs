@@ -504,6 +504,6 @@ impl<V: Clone + PartialEq + 'static, M: Clone + 'static> Into<Element<M>> for Se
         if let Some(map) = self.on_open_change {
             popup = popup.on_open_change(move |request| map(request));
         }
-        field_root(&props, popup.into())
+        field_root(&props, popup.into(), None)
     }
 }

@@ -1559,6 +1559,10 @@ fn text_input_builder_exposes_only_semantic_controls() {
         "disabled",
         "read_only",
         "invalid",
+        "required",
+        "name",
+        "min_rows",
+        "max_rows",
         "on_change",
         "on_submit",
         "on_focus",
@@ -1583,6 +1587,7 @@ fn text_input_builder_exposes_only_semantic_controls() {
         "Into",
         "String",
         "bool",
+        "u8",
         "SemanticId",
     ]
     .into_iter()

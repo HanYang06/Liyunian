@@ -15,10 +15,11 @@ pub(crate) const TEXT_AREA_WRONG_STATE: &str =
 
 /// 文本域高度策略（闭集；行数为内容数值，不是样式长度）。
 ///
-/// `rows(n)` 固定可见行数（0 归一为 1）；`auto_grow(min_rows, max_rows)` 自动增高，min≥1、max≥min（夹取）。
+/// `rows(n)` 固定可见行数（0 归一为 1）；`auto_grow(min_rows, max_rows)` 自动增高到最大行数，min≥1、max≥min（夹取）。
 /// 可见行高取 `type.body` 行高、控件上下内边距取 `space.2`；固定行数高度 = 行数 × 行高 + 上下内边距。
-/// 当前 `TextInput` 原语尚无高度/行数参数，组件在 `Into` 时无法解析主题行高；行数规范化与像素公式已在
-/// crate 内 helper/单测实现，实际布局高度待文本输入原语/运行时接线补 `height`/`rows` 入口后应用（见过程记录）。
+/// 组件不读主题：`Into` 把行数范围交给 `TextInput::min_rows/max_rows`，运行时按真实主题 `type.<role>` 行高
+/// 换算输入叶的最小/最大高度（固定行数=恰为 n 行；自动增高=内容行数夹在 [min,max]；超出最大行数部分由内容盒裁剪，
+/// 内部滚动与 `ScrollState` 的集成见过程记录缺口）。
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TextAreaHeight {
@@ -72,7 +73,8 @@ impl TextAreaHeight {
 
 /// crate 内高度公式（测试与后续文本输入原语接线使用）：返回 `(最小高度 dp, 最大高度 dp)`。
 /// 固定行数为 `(h, h)`；自动增高为 `(min 行高度, max 行高度)`；行高取 `type.body`，上下内边距各 `space.2`。
-#[allow(dead_code)] // 文本输入原语尚无高度参数；先由 crate 单测与后续接线使用。
+#[allow(dead_code)]
+// 像素公式的独立校验/文档 helper；实际高度由运行时按同一公式（行数 × type.body 行高 + 上下 space.2）应用。
 #[must_use]
 pub(crate) fn text_area_range_dp(height: TextAreaHeight, theme: &gelv_ui::Theme) -> (f64, f64) {
     let line_height =
@@ -89,7 +91,7 @@ pub(crate) fn text_area_range_dp(height: TextAreaHeight, theme: &gelv_ui::Theme)
 ///
 /// 与 TextField 共用字段框架（label/description/error/required/disabled/show_label）；`state` 必须是
 /// `TextInputState::multiline()`（单行句柄是静态校验错误）。Enter 插入换行；`on_submit` 设置后由运行时的
-/// 多行显式提交规则（主修饰键+Enter）触发；默认无。高度策略见 [`TextAreaHeight`]（像素高度待原语接线）。
+/// 多行显式提交规则（主修饰键+Enter）触发；默认无。高度策略见 [`TextAreaHeight`]（行数范围交给运行时按主题行高换算）。
 #[allow(clippy::struct_excessive_bools)] // 字段契约的布尔属性（checked/indeterminate/disabled/invalid 等）逐个映射。
 pub struct TextArea<M: Clone + 'static> {
     label: String,
@@ -161,7 +163,7 @@ impl<M: Clone + 'static> TextArea<M> {
         self
     }
 
-    /// 必填：标签后显示图形标记；required 语义状态待输入原语提供附着入口。
+    /// 必填：标签后显示图形标记，并把 `TextInput::required(true)` 写入语义 `states.required`。
     #[must_use]
     pub fn required(mut self, required: bool) -> Self {
         self.required = required;
@@ -251,12 +253,19 @@ impl<M: Clone + 'static> Into<Element<M>> for TextArea<M> {
             TextTone::Primary
         };
         let mut input = TextInput::<M>::new(self.state.clone())
+            .name(props.label.clone())
             .disabled(self.disabled)
             .read_only(self.read_only)
             .invalid(invalid)
+            .required(self.required)
+            .min_rows(self.height.min_rows())
+            .max_rows(self.height.max_rows())
             .tone(tone)
-            .semantic_id("input")
-            .labelled_by("label");
+            .semantic_id("input");
+        // 可见标签存在时同时建立 labelled_by 关系；show_label(false) 时标签节点省略，名称由显式 name 保留。
+        if props.show_label {
+            input = input.labelled_by("label");
+        }
         if let Some(placeholder) = self.placeholder {
             input = input.placeholder(placeholder);
         }
@@ -290,7 +299,7 @@ impl<M: Clone + 'static> Into<Element<M>> for TextArea<M> {
             .border(border, tokens::BORDER_1)
             .child(input)
             .into();
-        field_root(&props, control)
+        field_root(&props, control, Some(self.state.clone()))
     }
 }
 
