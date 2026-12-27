@@ -135,3 +135,12 @@ theme-metrics §7.5 的截图验收与 §9 中依赖渲染的缩放、组件条�
 ## 先不做
 
 - 不写业务页面；不搭陈列室 UI（等 M3 选定底座）；不预研 HTML 邮件正文渲染（放到产品期）；不引入第二套 UI 框架。
+## 2026-12-27 收尾进度（待最终 gate → main + push）
+
+- [x] M6 五个样例：form（9c76f2b）、editor（645cd16）、workspace（ef259bf）、confirm（033f6c9）、mail（7d7a44c）；M6 验收记录（76e6113）、M4 路线图验收资料与 notes 索引（8e2cf99）
+- [x] 陈列室 `gelv/gallery`（e47d3c8）；性能预算冻结（0ba0830）；`scripts/dev` 基础设施与静默测试窗口（7e74a79、79ea033、dbe00cf）；闸门脚本与手册（56f5e24）；文档/API 审计（a4c1edf、eb1f4a6、2442f4a）；团队与 Git skill（4304344）
+- [x] 收尾修复：文本折行（0f5ced9）、Select（8f691f4 + 517568d 收尾）、滚动收尾（3f99c71）、语义收尾（ec5175f）、浮层内容收尾（1fb36ca、7417f55）、运行时收尾（9e15186）、动效与反馈（558b195）、gate-fix（5ba2bb4）、性能收尾/幽灵窗口修复（8c426e0）
+- [ ] 最终统一 gate：`scripts/dev/gelv-gate.ps1` 四项（fmt / clippy --workspace / cargo test --workspace --no-fail-fast / deny）在 `integrate` 快照（验证者 gate-verify，verify/batch-4）；修稳定失败后复跑
+- [ ] gate 通过后：`integrate` 并入 `main`（一个合并节点）、打 gate tag、push `origin`；更新 roadmap/todo/AGENTS 状态
+- [ ] 人工门禁（Pending，见 docs/notes/2026-12-27-a11y-gate.md、m4-acceptance）：真实 UIA/Narrator、微软拼音 IME、跨机基线、跨显示器 DPI、硬件延迟
+- [ ] 后续 backlog（非 gate 阻塞）：VirtualList 10k 性能基线重测写回 baseline.json（perf-baseline.ps1，修复后窗口离屏）、docs 真相同步（m4-api-audit 后设计文档回写 + check-docs.ps1）、`Frame` 未从 gelv_components 重导出、Tabs 空 key 校验、Select 展开列表组件级真实窗口测试（已加于 select-polish）等
