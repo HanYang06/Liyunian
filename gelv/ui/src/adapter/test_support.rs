@@ -101,7 +101,7 @@ pub(crate) struct HoldRaw {
 ///
 /// 帧推进用 1ms 执行器轮询让出事件循环（真实窗口需要平台循环出帧）；这不是用固定 sleep
 /// 推进格律时间——状态与动效时间只走可注入的 `Clock`。
-async fn wait_next_frame(
+pub(crate) async fn wait_next_frame(
     cx: &mut AsyncApp,
     any: AnyWindowHandle,
     since: Instant,
@@ -576,16 +576,23 @@ where
 }
 
 /// 步骤的可读描述（报告用）。
-fn describe_step(step: &InputStep) -> String {
+pub(crate) fn describe_step(step: &InputStep) -> String {
     match step {
         InputStep::Key(key) => format!("key:{key}"),
         InputStep::Click { x, y } => format!("click@{x:.1},{y:.1}"),
         InputStep::Scroll { x, y, dy } => format!("scroll@{x:.1},{y:.1}:{dy:.1}"),
+        InputStep::MoveTo { x, y } => format!("move_to@{x:.1},{y:.1}"),
+        InputStep::Hover { x, y } => format!("hover@{x:.1},{y:.1}"),
+        InputStep::PointerDown { x, y } => format!("pointer_down@{x:.1},{y:.1}"),
+        InputStep::PointerUp { x, y } => format!("pointer_up@{x:.1},{y:.1}"),
+        InputStep::ImeSetComposition(text) => format!("ime_set_composition:{text}"),
+        InputStep::ImeCommit(text) => format!("ime_commit:{text}"),
+        InputStep::ImeCancel => "ime_cancel".to_string(),
     }
 }
 
 /// 派发一步输入事件（键盘走 `dispatch_keystroke`，指针与滚轮走 `dispatch_event`）。
-fn dispatch_step(
+pub(crate) fn dispatch_step(
     cx: &mut AsyncApp,
     any: AnyWindowHandle,
     step: &InputStep,
@@ -656,6 +663,66 @@ fn dispatch_step(
                 true
             })
             .map_err(|error| UiError::new(format!("派发滚轮失败: {error:#}")))
+        }
+        InputStep::MoveTo { x, y } | InputStep::Hover { x, y } => {
+            let position = point(px(*x as f32 * app_scale), px(*y as f32 * app_scale));
+            any.update(cx, |_, window, cx| {
+                let _ = window.dispatch_event(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position,
+                        pressed_button: None,
+                        modifiers: Modifiers::default(),
+                    }),
+                    cx,
+                );
+                window.refresh();
+                true
+            })
+            .map_err(|error| UiError::new(format!("派发指针移动失败: {error:#}")))
+        }
+        InputStep::PointerDown { x, y } => {
+            let position = point(px(*x as f32 * app_scale), px(*y as f32 * app_scale));
+            any.update(cx, |_, window, cx| {
+                let _ = window.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Left,
+                        position,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    cx,
+                );
+                window.refresh();
+                true
+            })
+            .map_err(|error| UiError::new(format!("派发指针按下失败: {error:#}")))
+        }
+        InputStep::PointerUp { x, y } => {
+            let position = point(px(*x as f32 * app_scale), px(*y as f32 * app_scale));
+            any.update(cx, |_, window, cx| {
+                let _ = window.dispatch_event(
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        button: MouseButton::Left,
+                        position,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                    }),
+                    cx,
+                );
+                window.refresh();
+                true
+            })
+            .map_err(|error| UiError::new(format!("派发指针释放失败: {error:#}")))
+        }
+        InputStep::ImeSetComposition(_) | InputStep::ImeCommit(_) | InputStep::ImeCancel => {
+            // IME 步骤是纯输入表示：运行时尚无文本输入消费者（TextInput/IME 归一化未接入），
+            // 保留真实帧刷新以维持脚本节拍，但不假装已消费。
+            any.update(cx, |_, window, _| {
+                window.refresh();
+                false
+            })
+            .map_err(|error| UiError::new(format!("IME no-op 步骤刷新失败: {error:#}")))
         }
     }
 }
@@ -959,7 +1026,7 @@ async fn view_script_async<S: 'static, M: Clone + Send + 'static>(
 
 /// 等待视图宿主空闲：消息队列为空且帧计数连续 30 个 1ms 轮询不变（约 30ms 稳定窗口）。
 /// 不主动 `refresh_windows`：帧只能来自消息唤醒或输入导致的 `notify`，这样空闲 0 帧的断言才可信。
-async fn settle_view<M: Clone + Send + 'static>(
+pub(crate) async fn settle_view<M: Clone + Send + 'static>(
     cx: &mut AsyncApp,
     frames: &Rc<Cell<u64>>,
     sender: &MessageSender<M>,

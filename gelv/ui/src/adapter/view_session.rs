@@ -1,0 +1,615 @@
+//! 视图会话（ViewSession）的真实窗口驱动：独立 UI 线程运行 ViewHost 最小闭环运行时，测试线程经通道
+//! 多次发脚本/推进时钟/截图并读回状态与几何（仅 test-support）。
+//!
+//! 这里不修改 runtime.rs / adapter/view.rs：复用 RuntimeCore、ViewRoot、MessageSender 唤醒泵与
+//! test_support 的真实输入派发/settle。ViewGeometry 在 capture 时从 RuntimeCore::current() 以同一
+//! RenderContext 重算（Box 根/子 Box 路径；Text 根复用 render_text_scene 取 TextLayout 尺寸与基线），
+//! 语义快照暂为 None（语义层接入后填）。
+
+#![allow(
+    clippy::type_complexity,
+    clippy::too_many_arguments,
+    clippy::too_many_lines
+)]
+
+use std::cell::{Cell, RefCell};
+use std::future::Future;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use futures::StreamExt;
+use futures::channel::mpsc as futures_mpsc;
+use gpui::{AnyWindowHandle, App, AppContext as _, AsyncApp, QuitMode, WindowHandle};
+use gpui_platform::application;
+
+use crate::UiError;
+use crate::box_model::{LaidOutBox, Overflow};
+use crate::contract::{RenderContext, TextScene, TextSceneItem};
+use crate::element::Element;
+use crate::geometry::{Point, Rect};
+use crate::metrics::UiScale;
+use crate::motion::ReducedMotion;
+use crate::runtime::{MessageSender, RuntimeCore, ViewHostParts};
+use crate::testing::{
+    CapturedImage, InputScript, ViewCapture, ViewGeometry, ViewNodeGeometry, ViewNodeKind,
+    ViewScriptReport, ViewStepReport,
+};
+use crate::theme::Theme;
+use crate::time::{Clock, ManualClock};
+use crate::typography::FontCatalog;
+
+use super::app::{logical_size, render_text_scene, window_options};
+use super::fonts::{packaged_fonts_dir, register_packaged_fonts};
+use super::test_support::{describe_step, dispatch_step, settle_view, wait_next_frame};
+use super::view::ViewRoot;
+
+/// ViewSession 发往 UI 线程的命令（不携带页面状态/消息，脚本只含真实输入步骤）。
+enum SessionCommand {
+    /// 派发一个输入脚本（每步后等待运行时空闲）。
+    RunScript(InputScript),
+    /// 推进 ManualClock，并在核心有待处理工作/截止时间时刷新一帧。
+    AdvanceClock(Duration),
+    /// 捕获当前帧图像 + 几何 + 状态快照。
+    Capture,
+    /// 关闭窗口并退出 UI 线程。
+    Shutdown,
+}
+
+/// UI 线程回给测试线程的响应；状态 S 以克隆快照回传（ViewSession 的测试专用 Send 约束）。
+enum SessionReply<S> {
+    /// 会话初始化完成（窗口打开、首帧稳定）。
+    Ready(Result<(), UiError>),
+    /// run_script 结果与该步后的状态快照。
+    Script(Result<(ViewScriptReport, S), UiError>),
+    /// advance_clock 结果与该步后的状态快照。
+    Advance(Result<S, UiError>),
+    /// capture 结果与该步后的状态快照。
+    Capture(Result<(ViewCapture, S), UiError>),
+}
+
+/// 视图会话的原始句柄（crate 私有）：命令发送端、响应接收端、消息发送句柄与 UI 线程。
+pub(crate) struct ViewSessionRaw<S: Clone + Send + 'static, M: Clone + Send + 'static> {
+    commands: futures_mpsc::UnboundedSender<SessionCommand>,
+    responses: Receiver<SessionReply<S>>,
+    sender: MessageSender<M>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl<S: Clone + Send + 'static, M: Clone + Send + 'static> ViewSessionRaw<S, M> {
+    /// 启动独立 UI 线程并等待窗口首帧稳定；失败时等待 UI 线程退出并返回可读错误。
+    pub(crate) fn new(
+        theme: Theme,
+        ui_scale: UiScale,
+        reduced_motion: ReducedMotion,
+        clock: Arc<ManualClock>,
+        state: S,
+        view: Box<dyn Fn(&S) -> Element<M> + Send>,
+        update: Box<dyn FnMut(&mut S, M, &MessageSender<M>) + Send>,
+    ) -> Result<Self, UiError> {
+        let (command_tx, command_rx) = futures_mpsc::unbounded::<SessionCommand>();
+        let (reply_tx, reply_rx) = mpsc::channel::<SessionReply<S>>();
+        let sender = MessageSender::<M>::new();
+        let sender_for_ui = sender.clone();
+        let started = Instant::now();
+        let thread = thread::Builder::new()
+            .name("gelv-view-session".to_owned())
+            .spawn(move || {
+                let reply = reply_tx;
+                let reply_for_run = reply.clone();
+                application()
+                    .with_quit_mode(QuitMode::Explicit)
+                    .run(move |cx: &mut App| {
+                        let reply = reply_for_run;
+                        if let Err(error) = register_packaged_fonts(cx) {
+                            let _ = reply.send(SessionReply::Ready(Err(error)));
+                            cx.quit();
+                            return;
+                        }
+                        let sender_in_run = sender_for_ui.clone();
+                        let (wake_tx, mut wake_rx) = futures_mpsc::unbounded::<()>();
+                        sender_in_run.install_wake(Arc::new(move || {
+                            let _ = wake_tx.unbounded_send(());
+                        }));
+                        cx.spawn(async move |cx: &mut AsyncApp| {
+                            while wake_rx.next().await.is_some() {
+                                cx.update(gpui::App::refresh_windows);
+                            }
+                        })
+                        .detach();
+                        let initial = view(&state);
+                        if let Err(error) = initial
+                            .validate()
+                            .and_then(|()| crate::runtime::check_mountable(&initial))
+                        {
+                            let _ = reply.send(SessionReply::Ready(Err(error)));
+                            cx.quit();
+                            return;
+                        }
+                        let core_slot: Rc<RefCell<Option<Rc<RefCell<RuntimeCore<S, M>>>>>> =
+                            Rc::new(RefCell::new(None));
+                        let core_slot_in_open = Rc::clone(&core_slot);
+                        let mut update = update;
+                        let clock_dyn: Arc<dyn Clock + Send + Sync> = clock.clone();
+                        let clock_for_root = clock.clone();
+                        let parts = ViewHostParts {
+                            theme: theme.clone(),
+                            state,
+                            view: Box::new(move |state: &S| view(state)),
+                            update: Box::new(move |state, message, sender| {
+                                update(state, message, sender);
+                            }),
+                            app_scale: 1.0,
+                            reduced_motion,
+                            clock: clock_dyn,
+                            initial,
+                            sender: sender_in_run.clone(),
+                        };
+                        let theme_for_window = theme.clone();
+                        let runtime_error: Rc<RefCell<Option<Result<(), UiError>>>> =
+                            Rc::new(RefCell::new(None));
+                        let runtime_error_in_open = Rc::clone(&runtime_error);
+                        let frames = Rc::new(Cell::new(0u64));
+                        let frames_in_open = Rc::clone(&frames);
+                        let options = window_options(cx, "格律 — 视图会话测试窗口");
+                        let opening = cx.open_window(options, move |window, cx| {
+                            let core = Rc::new(RefCell::new(RuntimeCore::new(parts)));
+                            *core_slot_in_open.borrow_mut() = Some(Rc::clone(&core));
+                            let clock_for_root: Arc<dyn Clock + Send + Sync> = clock_for_root;
+                            cx.new(|cx| {
+                                ViewRoot::new(
+                                    core,
+                                    theme_for_window,
+                                    ui_scale,
+                                    clock_for_root,
+                                    runtime_error_in_open,
+                                    frames_in_open,
+                                    window,
+                                    cx,
+                                )
+                            })
+                        });
+                        let reply_for_task = reply.clone();
+                        let clock_for_task = clock;
+                        let theme_for_task = theme;
+                        let sender_for_task = sender_in_run;
+                        let core_slot_for_task = core_slot;
+                        let frames_for_task = frames;
+                        let runtime_error_for_task = runtime_error;
+                        cx.spawn(async move |cx: &mut AsyncApp| {
+                            view_session_async(
+                                opening,
+                                started,
+                                ui_scale,
+                                theme_for_task,
+                                clock_for_task,
+                                command_rx,
+                                reply_for_task,
+                                core_slot_for_task,
+                                frames_for_task,
+                                sender_for_task,
+                                runtime_error_for_task,
+                                cx,
+                            )
+                            .await;
+                            cx.update(|cx| cx.quit());
+                        })
+                        .detach();
+                    });
+            })
+            .map_err(|error| UiError::new(format!("启动视图会话 UI 线程失败: {error}")))?;
+        let mut raw = Self {
+            commands: command_tx,
+            responses: reply_rx,
+            sender,
+            thread: Some(thread),
+        };
+        match raw.responses.recv() {
+            Ok(SessionReply::Ready(Ok(()))) => Ok(raw),
+            Ok(SessionReply::Ready(Err(error))) => {
+                raw.shutdown();
+                Err(error)
+            }
+            Ok(_) => {
+                raw.shutdown();
+                Err(UiError::new("视图会话初始化响应异常"))
+            }
+            Err(_) => {
+                raw.shutdown();
+                Err(UiError::new("视图会话 UI 线程在首帧前退出"))
+            }
+        }
+    }
+
+    /// 消息发送句柄（克隆）。
+    pub(crate) fn sender(&self) -> MessageSender<M> {
+        self.sender.clone()
+    }
+
+    /// 派发脚本并等待 UI 线程返回报告与状态快照。
+    pub(crate) fn run_script(
+        &mut self,
+        script: &InputScript,
+    ) -> Result<(ViewScriptReport, S), UiError> {
+        self.commands
+            .unbounded_send(SessionCommand::RunScript(script.clone()))
+            .map_err(|_| UiError::new("视图会话 UI 线程已退出（无法派发脚本）"))?;
+        match self.recv_reply()? {
+            SessionReply::Script(result) => result,
+            _ => Err(UiError::new("视图会话响应与脚本命令不匹配")),
+        }
+    }
+
+    /// 推进时钟并等待 UI 线程返回状态快照。
+    pub(crate) fn advance_clock(&mut self, by: Duration) -> Result<S, UiError> {
+        self.commands
+            .unbounded_send(SessionCommand::AdvanceClock(by))
+            .map_err(|_| UiError::new("视图会话 UI 线程已退出（无法推进时钟）"))?;
+        match self.recv_reply()? {
+            SessionReply::Advance(result) => result,
+            _ => Err(UiError::new("视图会话响应与时钟命令不匹配")),
+        }
+    }
+
+    /// 捕获当前帧并等待 UI 线程返回图像/几何与状态快照。
+    pub(crate) fn capture(&mut self) -> Result<(ViewCapture, S), UiError> {
+        self.commands
+            .unbounded_send(SessionCommand::Capture)
+            .map_err(|_| UiError::new("视图会话 UI 线程已退出（无法捕获）"))?;
+        match self.recv_reply()? {
+            SessionReply::Capture(result) => result,
+            _ => Err(UiError::new("视图会话响应与捕获命令不匹配")),
+        }
+    }
+
+    /// 阻塞等待一个响应；UI 线程退出（发送端断开）时返回可读错误。
+    fn recv_reply(&self) -> Result<SessionReply<S>, UiError> {
+        self.responses
+            .recv()
+            .map_err(|_| UiError::new("视图会话 UI 线程已退出"))
+    }
+
+    /// 请求关闭并等待 UI 线程结束（幂等；Drop 与初始化失败共用）。
+    fn shutdown(&mut self) {
+        let _ = self.commands.unbounded_send(SessionCommand::Shutdown);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl<S: Clone + Send + 'static, M: Clone + Send + 'static> Drop for ViewSessionRaw<S, M> {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// UI 线程异步主体：打开窗口后等待首帧并响应命令，直到 Shutdown 或运行时致命错误。
+#[allow(clippy::too_many_arguments)]
+async fn view_session_async<S: Clone + Send + 'static, M: Clone + Send + 'static>(
+    opening: impl Future<Output = Result<WindowHandle<ViewRoot<S, M>>, anyhow::Error>>,
+    started: Instant,
+    ui_scale: UiScale,
+    theme: Theme,
+    clock: Arc<ManualClock>,
+    mut commands: futures_mpsc::UnboundedReceiver<SessionCommand>,
+    reply: Sender<SessionReply<S>>,
+    core_slot: Rc<RefCell<Option<Rc<RefCell<RuntimeCore<S, M>>>>>>,
+    frames: Rc<Cell<u64>>,
+    sender: MessageSender<M>,
+    runtime_error: Rc<RefCell<Option<Result<(), UiError>>>>,
+    cx: &mut AsyncApp,
+) {
+    let window = match opening.await {
+        Ok(window) => window,
+        Err(error) => {
+            let _ = reply.send(SessionReply::Ready(Err(UiError::new(format!(
+                "打开窗口失败: {error:#}"
+            )))));
+            return;
+        }
+    };
+    let any = AnyWindowHandle::from(window);
+    if let Err(error) = wait_next_frame(cx, any, started).await {
+        let _ = reply.send(SessionReply::Ready(Err(error)));
+        return;
+    }
+    if let Err(error) = settle_view(cx, &frames, &sender, &runtime_error).await {
+        let _ = reply.send(SessionReply::Ready(Err(error)));
+        return;
+    }
+    if let Some(Err(error)) = runtime_error.borrow_mut().take() {
+        let _ = reply.send(SessionReply::Ready(Err(error)));
+        return;
+    }
+    if let Err(error) = reply.send(SessionReply::Ready(Ok(()))) {
+        let _ = error;
+        return;
+    }
+    let mut catalog: Option<Arc<FontCatalog>> = None;
+    while let Some(command) = commands.next().await {
+        match command {
+            SessionCommand::RunScript(script) => {
+                let result = run_script_on_ui(
+                    cx,
+                    any,
+                    &ui_scale,
+                    &clock,
+                    &script,
+                    &frames,
+                    &sender,
+                    &runtime_error,
+                    &core_slot,
+                )
+                .await;
+                let result = finish_reply(result, &runtime_error, &core_slot);
+                let _ = reply.send(SessionReply::Script(result));
+                if is_fatal(&runtime_error) {
+                    break;
+                }
+            }
+            SessionCommand::AdvanceClock(by) => {
+                clock.advance(by);
+                let core = core_slot.borrow().as_ref().map(Rc::clone);
+                if let Some(core) = core {
+                    let now = clock.now();
+                    let needs = {
+                        let borrowed = core.borrow();
+                        borrowed.needs_frame() || borrowed.next_deadline(now).is_some()
+                    };
+                    if needs {
+                        if let Err(error) = any.update(cx, |_, window, _| window.refresh()) {
+                            let _ = reply.send(SessionReply::Advance(Err(UiError::new(format!(
+                                "刷新视图会话窗口失败: {error:#}"
+                            )))));
+                            break;
+                        }
+                        if let Err(error) = settle_view(cx, &frames, &sender, &runtime_error).await
+                        {
+                            let _ = reply.send(SessionReply::Advance(Err(error)));
+                            break;
+                        }
+                    }
+                }
+                let result =
+                    finish_reply(Ok(()), &runtime_error, &core_slot).map(|((), state)| state);
+                let _ = reply.send(SessionReply::Advance(result));
+                if is_fatal(&runtime_error) {
+                    break;
+                }
+            }
+            SessionCommand::Capture => {
+                if let Err(error) = settle_view(cx, &frames, &sender, &runtime_error).await {
+                    let _ = reply.send(SessionReply::Capture(Err(error)));
+                    break;
+                }
+                let capture =
+                    match capture_on_ui(cx, window, &theme, ui_scale, &core_slot, &mut catalog) {
+                        Ok(capture) => capture,
+                        Err(error) => {
+                            let _ = reply.send(SessionReply::Capture(Err(error)));
+                            break;
+                        }
+                    };
+                let state = snapshot_state(&core_slot)
+                    .ok_or_else(|| UiError::new("无法读回视图会话状态（运行时状态已被取出）"));
+                let result = match state {
+                    Ok(state) => {
+                        if let Some(Err(error)) = runtime_error.borrow_mut().take() {
+                            Err(error)
+                        } else {
+                            Ok((capture, state))
+                        }
+                    }
+                    Err(error) => Err(error),
+                };
+                let _ = reply.send(SessionReply::Capture(result));
+                if is_fatal(&runtime_error) {
+                    break;
+                }
+            }
+            SessionCommand::Shutdown => {
+                window
+                    .update(cx, |_, window, _| {
+                        window.remove_window();
+                    })
+                    .ok();
+                break;
+            }
+        }
+    }
+}
+
+/// 运行一个输入脚本（每步真实派发 + settle + 帧计数），返回逐步报告。
+async fn run_script_on_ui<S: Clone + Send + 'static, M: Clone + Send + 'static>(
+    cx: &mut AsyncApp,
+    any: AnyWindowHandle,
+    ui_scale: &UiScale,
+    clock: &Arc<ManualClock>,
+    script: &InputScript,
+    frames: &Rc<Cell<u64>>,
+    sender: &MessageSender<M>,
+    runtime_error: &Rc<RefCell<Option<Result<(), UiError>>>>,
+    core_slot: &Rc<RefCell<Option<Rc<RefCell<RuntimeCore<S, M>>>>>>,
+) -> Result<ViewScriptReport, UiError> {
+    let system_scale = any
+        .update(cx, |_, window, _| window.scale_factor())
+        .map_err(|error| UiError::new(format!("读取窗口缩放失败: {error:#}")))?;
+    let app_scale = ui_scale.app_scale(system_scale);
+    let _ = clock;
+    let mut steps = Vec::with_capacity(script.steps().len());
+    for step in script.steps() {
+        let frames_before = frames.get();
+        let description = describe_step(step);
+        let handled = dispatch_step(cx, any, step, app_scale)?;
+        settle_view(cx, frames, sender, runtime_error).await?;
+        if let Some(Err(error)) = runtime_error.borrow_mut().take() {
+            return Err(error);
+        }
+        if core_slot.borrow().is_none() {
+            return Err(UiError::new("运行时核心在脚本执行期间丢失"));
+        }
+        steps.push(ViewStepReport {
+            description,
+            handled,
+            frames_before,
+            frames_after: frames.get(),
+        });
+    }
+    Ok(ViewScriptReport {
+        steps,
+        frames: frames.get(),
+    })
+}
+
+/// 把命令结果与运行时错误/状态快照合并成响应：有运行时错误则返回错误；否则读取状态克隆。
+fn finish_reply<S: Clone + Send + 'static, M: Clone + Send + 'static, T>(
+    result: Result<T, UiError>,
+    runtime_error: &Rc<RefCell<Option<Result<(), UiError>>>>,
+    core_slot: &Rc<RefCell<Option<Rc<RefCell<RuntimeCore<S, M>>>>>>,
+) -> Result<(T, S), UiError> {
+    if let Some(Err(error)) = runtime_error.borrow_mut().take() {
+        return Err(error);
+    }
+    match result {
+        Ok(value) => {
+            let state = snapshot_state(core_slot)
+                .ok_or_else(|| UiError::new("无法读回视图会话状态（运行时状态已被取出）"))?;
+            Ok((value, state))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// 是否有已记录且尚未取走的运行时致命错误。
+fn is_fatal(runtime_error: &Rc<RefCell<Option<Result<(), UiError>>>>) -> bool {
+    matches!(runtime_error.borrow().as_ref(), Some(Err(_)))
+}
+
+/// 从运行时核心克隆当前应用状态。
+fn snapshot_state<S: Clone + Send + 'static, M: Clone + Send + 'static>(
+    core_slot: &Rc<RefCell<Option<Rc<RefCell<RuntimeCore<S, M>>>>>>,
+) -> Option<S> {
+    core_slot
+        .borrow()
+        .as_ref()
+        .and_then(|core| core.borrow().state().cloned())
+}
+
+/// 在 UI 线程捕获当前帧图像、重算元素几何并构造 ViewCapture（语义快照暂 None）。
+fn capture_on_ui<S: Clone + Send + 'static, M: Clone + Send + 'static>(
+    cx: &mut AsyncApp,
+    window: WindowHandle<ViewRoot<S, M>>,
+    theme: &Theme,
+    ui_scale: UiScale,
+    core_slot: &Rc<RefCell<Option<Rc<RefCell<RuntimeCore<S, M>>>>>>,
+    catalog: &mut Option<Arc<FontCatalog>>,
+) -> Result<ViewCapture, UiError> {
+    window
+        .update(cx, |_, window, _| {
+            let image = window
+                .render_to_image()
+                .map_err(|error| UiError::new(format!("读取视图会话画面失败: {error:#}")))?;
+            let system_scale = window.scale_factor();
+            let viewport_logical = logical_size(window.viewport_size());
+            let (root_box, root_text) = {
+                let core_rc = core_slot
+                    .borrow()
+                    .as_ref()
+                    .map(Rc::clone)
+                    .ok_or_else(|| UiError::new("运行时核心尚未建立"))?;
+                let borrowed = core_rc.borrow();
+                let current = borrowed.current();
+                (
+                    current.and_then(|element| element.as_box().cloned()),
+                    current.and_then(|element| element.as_text().cloned()),
+                )
+            };
+            if root_box.is_none() && root_text.is_none() {
+                return Err(UiError::new("运行时没有当前挂载元素"));
+            }
+            let render = RenderContext::new(theme, ui_scale, system_scale, viewport_logical);
+            let mut nodes = Vec::new();
+            if let Some(scene) = root_box {
+                let laid: LaidOutBox = render.layout(&scene);
+                collect_view_geometry(&mut nodes, &laid, "/");
+            } else if let Some(text) = root_text {
+                if catalog.is_none() {
+                    let built = FontCatalog::from_bundled_dir(packaged_fonts_dir())
+                        .map_err(|error| UiError::new(format!("加载排版字体目录失败: {error}")))?;
+                    *catalog = Some(Arc::new(built));
+                }
+                let scene = TextScene {
+                    items: vec![TextSceneItem {
+                        text,
+                        origin: Point::new(0.0, 0.0),
+                        max_width: Some(render.viewport_dp().width),
+                        clip: None,
+                    }],
+                };
+                let catalog_ref = catalog.as_ref().expect("字体目录刚刚准备");
+                let (_elements, reports) =
+                    render_text_scene(window, &render, theme, catalog_ref, &scene)?;
+                let layout = reports
+                    .first()
+                    .map(|report| &report.layout)
+                    .ok_or_else(|| UiError::new("Text 根排版报告缺失"))?;
+                let size = layout.size;
+                let rect = Rect::new(0.0, 0.0, size.width, size.height);
+                let has_baseline = layout.first_baseline.is_some();
+                nodes.push(ViewNodeGeometry {
+                    path: "/".to_owned(),
+                    kind: ViewNodeKind::Text,
+                    border_box: rect,
+                    padding_box: rect,
+                    content_box: rect,
+                    baseline: layout.first_baseline.unwrap_or(size.height),
+                    has_baseline,
+                    clip_rect: None,
+                    effective_clip: None,
+                    overflow: Overflow::default(),
+                });
+            }
+            let geometry = ViewGeometry {
+                profile: theme.profile().name().to_owned(),
+                ui_scale: ui_scale.effective(),
+                system_scale,
+                viewport_logical,
+                image_size: (image.width(), image.height()),
+                nodes,
+                overlays: Vec::new(),
+            };
+            Ok(ViewCapture {
+                image: CapturedImage::from_image(image),
+                geometry,
+                semantics: None,
+            })
+        })
+        .map_err(|error| UiError::new(format!("捕获视图会话画面失败: {error:#}")))?
+}
+
+/// 收集 Box 树的 ViewGeometry 节点（先序；根 /，子项 /0、/0/1...）。
+fn collect_view_geometry(nodes: &mut Vec<ViewNodeGeometry>, node: &LaidOutBox, path: &str) {
+    nodes.push(ViewNodeGeometry {
+        path: path.to_owned(),
+        kind: ViewNodeKind::Box,
+        border_box: node.geometry.border_box,
+        padding_box: node.geometry.padding_box,
+        content_box: node.geometry.content_box,
+        baseline: node.geometry.baseline,
+        has_baseline: node.geometry.has_baseline,
+        clip_rect: node.geometry.clip_rect,
+        effective_clip: node.geometry.effective_clip,
+        overflow: node.geometry.overflow,
+    });
+    for (index, child) in node.children.iter().enumerate() {
+        let child_path = if path == "/" {
+            format!("/{index}")
+        } else {
+            format!("{path}/{index}")
+        };
+        collect_view_geometry(nodes, child, &child_path);
+    }
+}
