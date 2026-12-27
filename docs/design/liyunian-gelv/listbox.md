@@ -12,7 +12,7 @@ Listbox 不拥有 Select 的触发控件、字段框架、弹出位置、打开�
 
 ## 2. 解剖与选项
 
-列表由 Listbox 容器与若干 Option 组成，对应 listbox 与 option 角色。每个选项由稳定的值、可见标签与可选禁用组成。值在列表内唯一，标签在同一列表内也唯一：重复值会让选中指向不明，重复标签会让活动项、typeahead 与读屏结果产生歧义，两者都是调用方的数据错误。列表可以没有选项，此时没有活动项，也没有可提交的值。
+列表由 Listbox 容器与若干 Option 组成，对应 listbox 与 option 角色。每个选项由稳定的值、可见标签与可选禁用组成。值在列表内唯一，标签在同一列表内也唯一：重复值会让选中指向不明，重复标签会让活动项、typeahead 与读屏结果产生歧义，两者都是调用方的数据错误。实现诊断按选项声明序号（从 1 起）写作 `Select 选项值重复：第 i 项与第 j 项` 与 `Select 选项标签重复：第 i 项与第 j 项（<标签原文>）`（重复标签按去空白后比较）；空标签是 `Select 选项标签不能为空（可访问名称来源）`，空选项集是 `Select 缺少选项`。列表可以没有选项，此时没有活动项，也没有可提交的值。
 
 选项是单行条目：标签不换行，空间不足时以省略号截断，可访问名称始终保留完整标签；列表宽度与最大宽度由 Select 与浮层的视口约束决定，需要完整标签时由触发控件或周边内容承担，不在选项里折成多行。选项行高不小于触发控件对应尺寸的 `size.control.*`，命中区覆盖整行。选中标记为图标集中的 `check` 图标，位于行首固定的标记槽内；所有选项都预留这个槽位，选中与否不改变文字起始位置。标记图标本身对辅助技术隐藏，选中由 option 的 selected 状态表达。v0 选项只有标签、选中标记与禁用状态，不带图标、说明或任意内容槽。
 
@@ -64,7 +64,7 @@ Typeahead 按可见标签匹配，不匹配 value、内部键、隐藏文本或�
 
 列表暴露 listbox 角色，名称与字段的可见标签一致（由 Select 的字段标签提供关系），不暴露 multiselectable；每个选项暴露 option 角色，名称来自完整可见标签。触发控件暴露 combobox 角色、expanded 状态、受控列表关系与当前值文本；列表打开期间焦点在列表中，活动项通过活动后代关系作为焦点项暴露，与视觉高亮同步。选项的 selected 状态只给已提交的选中项，禁用项暴露禁用状态；活动项不被读成 selected。
 
-选项总数与序号按逻辑选项完整暴露；虚拟化只实现视口附近选项时，总数、序号、选中与活动状态不因未实现或回收而丢失。列表打开时读屏随焦点进入活动项，方向键移动时读取新的活动项名称、位置与选中状态，不通过 live 区域播报每次移动；typeahead 不产生额外播报。提交后列表关闭、焦点回到触发控件，触发控件以新值文本被读出；取消不改变值。启用项暴露选择动作，与 Enter、Space、指针点击使用同一命令；禁用项没有选择动作；列表不暴露多选或取消选择动作。长标签被省略号截断时，可访问名称仍是完整标签；省略号不改变语义文本。
+选项总数与序号按逻辑选项完整暴露；虚拟化只实现视口附近选项时，总数、序号、选中与活动状态不因未实现或回收而丢失。列表打开时读屏随焦点进入活动项，方向键移动时读取新的活动项名称、位置与选中状态，不通过 live 区域播报每次移动；typeahead 不产生额外播报。提交后列表关闭、焦点回到触发控件，触发控件以新值文本被读出；取消不改变值。当前实现中触发控件暴露 `Role::ComboBox`、`expanded`、`required`/`read_only`/`disabled`/`invalid` 与当前值文本，但 `controls("listbox")` 关系尚未设置（列表在浮层内容语义树中，跨树关系待接）。启用项暴露选择动作，与 Enter、Space、指针点击使用同一命令；禁用项没有选择动作；列表不暴露多选或取消选择动作。长标签被省略号截断时，可访问名称仍是完整标签；省略号不改变语义文本。
 
 ## 8. 与 Select、Menu、VirtualList、ListRow 的边界
 
@@ -95,3 +95,20 @@ Typeahead 按可见标签匹配，不匹配 value、内部键、隐藏文本或�
 - 语义树快照核对 combobox 的 expanded 与列表关系、listbox 名称、option 的完整名称、selected、disabled 与活动项的焦点状态；总数与序号在虚拟化下正确，未实现项不丢计数；方向键移动不产生 live 播报；提交后焦点回到触发控件并读出值。
 - 一万项级列表滚动、键盘移动、typeahead 与提交稳定，每帧工作由可见数与 overscan 决定；选中与活动项按稳定值跨滚动与重排保留。
 - 四个主题、高对比与 100%–200% 缩放下选中、活动、禁用、焦点环、对比度与形状线索成立；长标签省略但语义名称完整；减少动态效果下高亮与选中即时成立。
+
+## 11. 当前实现边界
+
+`Select<V, M>` 是 `gelv_components` 中承载本契约的实现：`SelectOption<V>::new(value, label)` + `.disabled(bool)`；`Select::new(label, value: Option<V>, options)` 链式 `.placeholder`、`.description`、`.error`、`.required`、`.read_only`、`.disabled`、`.size`、`.show_label`、`.open`、`.on_change`、`.on_open_change`。触发控件是 `Pressable(Role::ComboBox)`，展开是 `Popup`（`focus_content(true)`、默认 Bottom/Start、外部点击关闭）里的 `FocusScope(Role::ListBox)` + `ScrollArea` + 选项列，选项是 `Pressable(Role::ListBoxOption)`，roving 配置为 `RovingFocus::new(Vertical, OnConfirm).wrap(true).home_end(true).typeahead(true)`；单次激活只产生一条页面消息：提交不同值且设了 `on_change` 时只发 `on_change(V)`（页面应同时把 `open` 置 false）；未设 `on_change` 或提交当前同值时只发 `on_open_change(false)`；Esc/外部点击/Tab 离开由浮层运行时发 `on_open_change(false)`；`read_only` 可聚焦但不请求打开、强制不展开，`disabled` 不聚焦、不请求打开、不产生事件且抑制错误。
+
+当前实现与本设计之间仍有下列缺口（设计保持不变，实现待补；记录于 `docs/notes/2026-12-27-components-select.md` 与后续运行记录）：
+
+- **初始活动项**：列表打开时焦点进入内容里 lowering 顺序最靠前的启用可聚焦项，尚不是“选中且启用项优先”；缺少初始焦点 hint/`FocusScope` 初始目标接点。
+- **关闭态 Up/Down 打开并前进一步**：未实现；`FocusModel` 对 ComboBox 没有方向键展开意图，`Pressable` 没有按键回调；关闭态只有 Enter/Space/指针打开。
+- **指针悬停把活动项设为持久**：未实现；悬停只有视觉底色，活动项仍由焦点/roving 决定，移出不清除也不改变活动项。
+- **typeahead 缓冲清空**：`KeyDispatcher` 实现 1 秒缓冲、忽略大小写前缀、同字符循环、非字符键/指针清空与禁用跳过，但浮层关闭/重开时尚未调用 `reset_typeahead`。
+- **活动项自动滚入**：`FocusModel` roving 移动活动项后尚未触发列表 `ScrollArea` 的最小必要滚入（运行时焦点滚入只覆盖基础树内的已注册 `Pressable` 与文本输入，浮层内容内目标不在此列）。
+- **大选项集虚拟化**：选项列当前全部一次实现（`ScrollArea` 包列，行高固定），未接 `VirtualList`；总数/序号/选中的集合语义（`Collection`）未写入 Listbox 选项语义。
+- **滚动位置保持**：`Select` 每次构建新建 `ScrollState`，重建会重置滚动位置。
+- **视觉与语义近似**：焦点环画在活动选项（`Pressable` 焦点环）而非列表容器边缘；列表容器 `Role::ListBox` 与选项 `Role::ListBoxOption`、名称、`selected`/`disabled` 已入语义树，但触发控件 `controls` 关系、活动后代的焦点映射未接；“悬停保留活动项”与容器焦点环未接。
+
+

@@ -49,7 +49,7 @@ Selection { anchor, focus }
 - 必要的滚动/行布局缓存，用来保证光标可见与候选框位置；
 - 明确的只读/启用属性不一定在这里，也可由组件属性传入；编辑状态本身不读业务数据。
 
-父层或组件上下文持有这个句柄。一个缓冲区同一时间只有一个所有者；不允许两个句柄隐式共享同一可编辑文本。
+父层或组件上下文持有这个句柄。一个缓冲区同一时间只有一个所有者；不允许两个句柄隐式共享同一可编辑文本。实现上 `TextInputState` 是 `Clone` 的共享句柄（内部共享一个 `TextInputModel`，`&self` 读取/写入、内部可变），`TextInputState::single_line()`/`multiline()` 创建单行/多行句柄，`text()`/`set_text()`/`replace_text_with_history()` 提供程序化访问；多个克隆是同一缓冲区的共享，不是两个所有者：同一个 `TextInputState` 被两个已挂载输入控件绑定时运行时给出挂载期诊断（可读 `UiError`），未挂载的 Adaptive 方案与未选中的 Tabs 面板不绑定句柄。`set_text` 用于程序初始化、清空用户历史，`replace_text_with_history` 作为一次可撤销事务改写文本（清除按钮、程序化替换用户可见文本用）。
 
 ## 3. 编辑流程
 
@@ -119,7 +119,7 @@ Selection { anchor, focus }
 - 组件属性提供 error/invalid 等状态时，只改变可访问性语义与视觉表现，不改文本，也不拦截下一次输入。
 - 校验发生在 on_change / on_submit 的应用消息处理里；结果回到下一次渲染的属性。
 - on_change 只在已提交文本改变时发；preedit 更新、纯移动光标、仅改变窗口大小不发。
-- 提交不是引擎行为：on_submit 由页面在合适时机发出，例如 Enter、按钮或失焦；组件只负责提供事件。
+- 提交不是引擎行为：on_submit 由页面在合适时机发出，例如 Enter、按钮或失焦；组件只负责提供事件。实现上 `TextField` 的单行 Enter 与 `TextArea` 的主修饰键+Enter 在运行时映射为 `on_submit` 消息（`on_change` 无载荷，应用读 `TextInputState::text()`）；失焦时按平台/组件规则提交或取消组字并清理会话。
 
 ## 7. 视觉与无障碍
 
@@ -152,4 +152,11 @@ Selection { anchor, focus }
 - 所有基本编辑命令、选区替换、剪贴板、撤销/重做与重做清空规则通过；历史分组可预测。
 - 字号缩放、窗口宽度变化、内部滚动后，光标仍能在正确位置显示与滚动到视野内。
 - 只读、禁用、错误、加载态下的焦点/选择/编辑行为正确；无障碍树暴露名称、值、选区和状态。
+
+## 11. 实现形态与当前边界
+
+- 纯内核：`gelv_ui::text_input` 的 `TextInputModel` 是值对象（`&mut self`），提供 `Selection`、`EditCommand`（插入/删除/按词/行首尾/上下行/选区/全选/剪切复制粘贴/撤销重做等）、`Composition`（preedit、caret/range）、`EditOutcome`（text/selection/composition 变化标记、`version`、`selection_version`、clipboard 侧输出）、`Motion` 与历史配置 `UNDO_MERGE_INTERVAL = 500ms`、`DEFAULT_UNDO_LIMIT = 100`；`TextInputModel::new`/`single_line`/`with_undo_limit`、`apply`/`set_selection`/`set_caret`/`begin_composition`/`update_preedit`/`commit_composition`/`cancel_composition`/`blur`/`set_text`/`replace_text_with_history`/事务入口（`begin_transaction`/`commit_transaction`/`abort_transaction`）。grapheme 边界、CRLF→LF 归一化、事务、历史分组与撤销重做清空规则由模型单元测试覆盖。
+- 原语与运行时：`TextInput<M>`（`new(state)`、`text_role`、`tone`、`placeholder`、`disabled`、`read_only`、`invalid`、`required`、`name`、`min_rows`、`max_rows`、`on_change`/`on_submit`/`on_focus`/`on_blur`、语义关系）经运行时 lowering 为 `text-input` 节点；`text_input_runtime`/`text_input_wiring`（crate 私有）把焦点、键盘、IME、指针选区、剪贴板与滚动接进同一个模型：`apply_ime` 处理组字开始/更新/提交/取消，提交作为一个事务写缓冲区并发一次 `on_change`，preedit 不写已提交缓冲；光标/选区/preedit 由适配层绘制（`color.selection.*`、`color.text.*`），IME 候选框/光标矩形取自聚焦输入的窗口坐标快照；多行 `TextAreaHeight` 经 `min_rows`/`max_rows` 映射为输入叶 min/max 高度（真实主题 `type.body` 行高），`on_submit` 仅由单行 Enter 或主修饰键+Enter 触发。
+- 语义：`TextInput` 节点暴露 `Role::TextInput`/`Role::MultilineTextInput`、显式名称（`name`，字段组件写入 label；`show_label(false)` 仍保留）、已提交文本值（不含 preedit）、`read_only`/`disabled`/`invalid`/`required` 状态与 `SetValue`/`Focus` 动作；`SetValue` 对只读/禁用拒绝，相同值不发消息，文本实际改变时发一次 `on_change`；`Focus` 语义动作走 `FocusModel`（`FocusCause::AssistiveTech`）并同步 `on_focus`。选区目前只作平台桥接点，语义模型没有选区字段（UIA TextPattern 选区读回未做）。
+- 当前边界：`TextArea` 自动增高超过最大行数后由输入内容盒裁剪，内部滚动（按句柄的纵向 `ScrollState` 接 `TextInputHost::scroll_state()`）尚未接；真实微软拼音等中文输入法人工门禁未完成（自动化覆盖 `apply_ime` 的组字/提交路径与 `EntityInputHandler` 路径）；`InputStep` 的 IME 步骤在统一测试派发中当前是显式 no-op，文本自动化覆盖走模型/平台路径；焦点最小滚入已覆盖聚焦输入的祖先 `ScrollArea` 链（`reveal_rect`），输入自身被 `max_rows` 裁剪的光标不触发外层滚动且内部滚动未接；清除按钮可聚焦，点击清除会把焦点从输入移到按钮（`on_blur` 一次）。
 

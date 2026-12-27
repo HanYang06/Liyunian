@@ -19,7 +19,7 @@
 
 - Token<T> 常量句柄、原 token、KV adapter、TokenStore、合并覆盖、类型转换、预热、缓存与完整错误。
 - 先支持这些 token 族：颜色、间距/尺寸、圆角、线宽、排版角色、阴影/抬升、动效时长与曲线、层级与透明度。
-- 浅色、深色、高对比主题；逻辑单位到物理像素的缩放；字号缩放；亚像素取整策略。
+- 浅色、深色、高对比主题；逻辑单位到物理像素的统一 UI 缩放（系统 DPI × 应用缩放，字号随统一缩放）；亚像素取整策略。
 - 页面拿不到裸样式入口。缺值就补 token，不能在页面里写魔法数字。
 
 ### 1.2 度量、Box 模型、布局与响应式
@@ -92,7 +92,7 @@
 
 - 展示：Text、Icon、Image、Surface、Divider
 - 操作：Button、IconButton
-- 输入：TextField、TextArea、Checkbox、Radio、Switch、Select
+- 输入：TextField、TextArea、Checkbox、RadioGroup（含 RadioOption）、Switch、Select（含 SelectOption）
 - 组织与集合：Tabs、ListRow、ScrollArea、VirtualList、SplitPane
 - 浮层与反馈：Tooltip、Menu、Popover、Dialog、Toast、Spinner、Progress、Badge
 

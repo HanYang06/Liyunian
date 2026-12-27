@@ -151,3 +151,10 @@ min_height, max_height
 - 100%、125%、150%、200% 缩放下几何取整不产生模糊的 1dp 双线或漂移。
 - 父级约束收紧时，溢出可检测且由滚动/裁剪处理，不偷改字体或图片宽高比。
 
+## 10. 实现形态与当前边界
+
+- 实现：`gelv_ui::box_model` 提供公开 `Box`（几何/表面样式构建器与 `Box::child(Box)` 子盒）、`SizeRule::{Hug, Fill(weight), Fixed(length)}`、`LeafMeasure` 叶测量扩展点、`ChildLayout` 子项布局扩展点、`Constraints`/`Overflow`/`LaidOutBox` 等；布局分 measure/arrange 两阶段并支持多轮收敛（子布局、Fill 分配夹取、min/max、滚动占位盒、网格与 Stack 排布）。`Box::elevation(Token<Elevation>)` 解析配对的 `surface`/`border`/阴影层，背景与边框只接受 `Token<Color>`；`Layout` 模式由布局原语设置（Stack/Grid/无），`Box::content` 用于文本/图像/文本输入等叶的测量内容盒。
+- 几何与命中：`LaidOutBox` 记录 border/padding/content box、基线、clip、overflow 与子项布局结果；命中测试与绘制共用这一份最终几何与有效裁剪（`clip` 沿 padding box 矩形，不切圆角；圆角只作用于背景/边框/阴影与自担内圆角内容），阴影与焦点环不参与布局与命中。`Overflow { width, height, unbounded_fill }` 报告主轴/交叉轴溢出与无界轴 Fill 诊断；`Fill` 在无界轴上是布局诊断，不静默猜尺寸。
+- 元素层：`Box` 作为 `Element<M>` 的无消息子树经 `From<Box>` 嵌入，`Box` 的子项仍是 `Box`（不直接包含 `Element` 子项）；需要容纳组件子树的容器由布局原语、`Frame<M>`、`Surface`/`ScrollArea`/`SplitPane`/`Adaptive` 等承担。`Text` 叶经 `TextMeasure`（实现 `LeafMeasure`）测量并按 `typography.md` 的换行上界记录；`ImageView` 叶、`IconGlyph` 槽与文本输入叶也以叶/占位形式参与同一 Box 协议。
+- 当前边界：圆角不裁剪子项（与设计一致）；Box 的 clip 只做矩形裁剪；内容溢出的具体处理由父级 `ScrollArea`/裁剪/布局策略决定；布局结果由运行时 `ViewGeometry`/既有 `GeometryReport` 只读导出（既有 16 张 Box 基线不变）。
+

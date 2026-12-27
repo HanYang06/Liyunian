@@ -147,3 +147,10 @@ JSON/TOML 的等价写法用 `$type` 与 `$ref`：
 - 复合值写法、字段类型与错误路径：[tokens.md](tokens.md) §3.7
 - 组件如何使用 elevation： [kernel-components.md](kernel-components.md)
 
+## 10. 实现形态与当前边界
+
+- 主题数据：`themes/base.css` 的四个 `elevation.*` 复合 token：`elevation.flat`（`shadow: []`、`surface: color.bg.canvas`、无 border）；`elevation.raised`（contact: offset_y 1dp/blur 2dp/spread 0dp + ambient: offset_y 4dp/blur 12dp/spread −2dp，`surface: color.bg.raised`、`border: color.border.subtle`）；`elevation.overlay`（contact: 2dp/4dp/0 + ambient: 8dp/24dp/−4dp，`surface: color.bg.overlay`、`border: color.border.subtle`）；`elevation.modal`（contact: 4dp/8dp/0 + ambient: 16dp/48dp/−8dp，`surface: color.bg.modal`、`border: color.border.subtle`）。阴影颜色只引用 `color.shadow.contact`/`color.shadow.ambient`（各 profile 以颜色 alpha 调整强度），四个 profile 共用几何配方。
+- 解析与绘制：抬升解析封在 `gelv/ui` 私有 `elevation` 模块，`Box::elevation(Token<Elevation>)`/`Frame::elevation`/`Surface` 的等级选择同时写入配对背景、边界与阴影层；适配层把解析出的多层外阴影交给 GPUI `BoxShadow`（`blur_radius` 即高斯 σ，偏移/正负 spread 与带 alpha 颜色按 token 值，逻辑单位）；阴影画在 border box 外、遵守本盒圆角、不被本盒 clip 裁掉但会被祖先矩形 clip 裁掉，不参与布局、滚动范围、命中与语义。表面自身背景、边框与阴影使用同一圆角几何；子内容不因父圆角被裁剪（需圆角内容自担内圆角或由上层遮罩处理）。
+- 对比度与主题：`color.bg.raised/overlay/modal` 与 `color.shadow.*` 由 `gelv/theme` 检查配对与对比度；高对比主题以更强边框/表面区分，阴影减弱由颜色 alpha 控制；`Surface` 组件按 flat/raised/overlay/modal 四档取配对 token，不单独拼装。
+- 当前边界：`elevation` 不用于 z 层级；浮层遮挡与输入优先级由 `overlay`/`layer.*` 管理；阴影复杂场景（圆角/缩放/裁剪父容器/滚动容器/嵌套浮层）的像素回归与 16 张 Box/文本/抬升基线由 `gelv/ui` 测试与 lead 统一验证覆盖；`Frame`/`Box` 的 clip 仍是矩形（不切圆角）。
+

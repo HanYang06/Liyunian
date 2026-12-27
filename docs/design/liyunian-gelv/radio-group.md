@@ -22,7 +22,7 @@ RadioGroup 让用户从一组互斥选项里选出一个值。组拥有当前值
 
 ## 3. 值与事件语义
 
-组的值是受控的、可空的稳定标识：value 为某个选项的值或没有选择。每个选项由稳定的值、可见标签与可选禁用组成；值在组内唯一，空值或重复值是调用方的数据错误。选中状态按值绑定，不按数组下标，重新渲染或选项重排后仍指向同一个值。当前值不在选项集合里时，组呈现为没有选中项，等待父层修正数据。
+组的值是受控的、可空的稳定标识：value 为某个选项的值或没有选择。每个选项由稳定的值、可见标签与可选禁用组成；值在组内唯一，空值或重复值是调用方的数据错误。公开类型是 `RadioGroup<V, M>`、`RadioOption<V>` 与 `RadioGroupDirection::{Vertical, Horizontal}`（`V: Clone + PartialEq + 'static`，不要求 `Debug`）；`RadioOption::new(value, label)` 可 `.disabled(bool)`，`RadioGroup::new(label, value: Option<V>, options)` 链式 `description`/`error`/`required`/`disabled`/`direction`/`size`/`on_change`。重复值诊断按选项声明序号写作 `RadioGroup 选项值重复：第 i 项与第 j 项`（从 1 起）；另有 `RadioGroup 缺少标签（可访问名称来源）`、`RadioGroup 缺少选项`、`RadioGroup 选项标签不能为空（可访问名称来源）`。当前值不在选项集合时呈现无选中，不报错。选中状态按值绑定，不按数组下标，重新渲染或选项重排后仍指向同一个值。当前值不在选项集合里时，组呈现为没有选中项，等待父层修正数据。
 
 值为空是合法状态：初始没有选择时不替用户预选任何一项，必填校验由父层在合适的时机把错误文字传给组。用户选择不同选项时，组发出一次 `on_change(next value)`；父层在下一次渲染把 value 设为该值，组才显示新的选中项。属性变化与普通重渲染不触发 `on_change`；父层没有接受新值时，选中显示保持旧值，焦点移动按下一节的规则进行。选中项被点击或按 Space 不产生事件，只有点选或选择另一个值才会改变值；没有取消选中的事件。
 
@@ -56,13 +56,13 @@ Space 选中当前焦点项：焦点项已选中时不产生事件，也不取�
 - **selected**：指示器显示内点并带有区别于未选中的外圈强调；同时暴露 checked 状态。选中同时有点形、边框与语义线索，不只靠颜色。
 - **focus-visible**：焦点环跟随当前焦点项绘制在命中区外缘或内缩位置，不改变布局、不被父级裁剪、不被悬停层盖掉；指针点击后是否显示环按焦点可见性规则。
 - **disabled**：项或整组的指示器与标签使用禁用语义角色，不绘制悬停、按下与焦点环，不接收指针与键盘；禁用仍清楚可辨，不能看起来像可操作。
-- **invalid**：由组级非空错误文字触发，与字段框架一致；错误同时有文字、图标与状态层，不只把指示器染红。校验错误不改变指示器或选项的命中带尺寸。
+- **invalid**：由组级非空错误文字触发，与字段框架一致；错误同时有文字、图标（装饰 `IconGlyph::Error` Sm/Danger）与状态层，不只把指示器染红。校验错误不改变指示器或选项的命中带尺寸。组错误文案用 `Text::caption` danger 带 `semantic_id("error")` 与 `semantic_live(Polite)`；禁用时错误被抑制、说明回到消息区。
 
 选中内点即时出现，不做跨项移动或弹跳动画；状态色与状态层的过渡遵守 [motion.md](motion.md)，减少动态效果下状态仍立即成立。必要的图形对比度按 [color-surfaces.md](color-surfaces.md)：指示器外圈与内点对背景至少 3:1，高对比主题至少 4.5:1；禁用态可低于门槛但保留禁用形态；焦点环至少 3:1。
 
 ## 6. 无障碍
 
-组暴露 radiogroup 角色，名称来自组标签；说明、错误、required、invalid 与 disabled 状态挂在组上。每个选项暴露 radio 角色，名称来自其可见标签，checked、disabled、focused 状态准确；指示器、标签与组标签的装饰部分不产生额外可读节点，组名不在每个选项名称里重复。选项的相对位置（第几项、共几项）随集合语义暴露，跳过禁用项不改变计数。
+组暴露 radiogroup 角色，名称来自组标签；说明、错误、required、invalid 与 disabled 状态挂在组上。每个选项暴露 radio 角色，名称来自其可见标签，checked、disabled、focused 状态准确；指示器、标签与组标签的装饰部分不产生额外可读节点，组名不在每个选项名称里重复。实现上组是 `FocusScope`（`Role::RadioGroup`，`required`/`invalid`/`disabled` 状态经 `FocusScope` 的状态入口写入，`invalid` 与 `error_message("error")` 成对成立；字段错误被禁用抑制时 `invalid=false`），每个选项是 `Pressable`（`Role::RadioButton`，`checked` 与 `selected` 都由受控 value 决定；未选中项绑定 `on_press_with` 发一次 `on_change(value)`，选中项不绑定激活）。选项的相对位置（第几项、共几项）的 `Collection` 集合语义尚未接线（当前语义快照只有角色/名称/状态/动作，不含位置计数），跳过禁用项不改变计数。
 
 所有项都留在语义树中，不因为不在 Tab 顺序而隐藏；语义树顺序等于选项声明顺序，也等于纵向或横向布局下的逻辑阅读顺序。读屏的虚拟光标可以逐项阅读，roving focus 只决定键盘 Tab 停靠点。启用项暴露选择动作，该动作与方向键、Space 和指针点击走同一条命令；禁用项没有选择动作；组本身不暴露选择或取消动作。
 
@@ -78,6 +78,7 @@ Space 选中当前焦点项：焦点项已选中时不产生事件，也不取�
 - 选项集合在组内是平的：不嵌套单选组、不提供分组标题、不提供多列排布；长选项集用 Select。选项没有说明、图标与任意内容槽。
 - 点击已选项不能清空；需要“无偏好/不选”时，调用方把它作为显式选项提供，语义由页面决定；必填校验不通过时只显示组错误，不自动改值。
 - 组不执行校验、异步加载、读业务数据；没有 loading、readOnly 或可搜索状态。
+- 当前实现边界：组标签点击不聚焦任何选项；选项位置/总数（Collection）语义尚未接；选项指示器用 Box 几何自绘（外圈 + 内点）而不取自图标集；roving 配置为 `RovingAxis::Both`、`FollowFocus`、`wrap(true)`、`home_end(false)`、`typeahead(false)`；整组禁用时 `disabled` 语义写入组状态、选项逐个禁用。真实 UIA/Narrator 人工门禁未完成。
 
 ## 8. 不变量
 

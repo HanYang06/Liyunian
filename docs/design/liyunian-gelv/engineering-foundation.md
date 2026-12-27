@@ -37,6 +37,8 @@
 - 视觉问题在陈列室发现并修，不依赖某个业务页面碰巧暴露。
 - 陈列室的打包不等于产品页面；发布构建不包含画廊入口。
 
+实现：独立 crate `gelv/gallery`（包名 `gelv-gallery`，开发入口 `cargo run -p gelv-gallery -- [--profile light|dark|light-high|dark-high] [--scale 100|125|150|200] [--section <id>] [--reduced-motion full|reduced]`），包含 11 个分节（概览、颜色、排版、操作、展示、输入、集合、媒体、反馈、指南、待补）、4×4 主题×缩放矩阵 cell 的截图/几何/语义基线与 Light@100 全分节基线、键盘/指针脚本、四 profile 对比度自动检查；只使用 `gelv_components`/`gelv_ui` 公开 API 与原语，不接入产品包。`ToastHost` 非 `Send` 等运行时缺口列在陈列室「待补」与 README 限制中。
+
 ## 3. 确定性测试环境
 
 截图与几何测试必须可重复：
@@ -48,6 +50,7 @@
 - 每次测试有固定随机种子；数据由 fixture 生成，截图与几何结果记录种子与配置。
 - 测试的输入通过统一的输入事件脚本（键盘、指针、IME 合成事件），不直接调用控件的私有方法跳到终态。
 - 失败时保留实际图像、差异图、布局树、事件日志与语义树快照，便于定位。
+- 实现：`test-support` 下的真实窗口默认离屏静默（无焦点工具窗口，位于屏幕外；`GELV_VISIBLE_WINDOWS=1` 时可见），一个测试二进制只启动一次 GPUI 应用（多次脚本复用会话）；`ViewSession<S, M>` 固定 1280×800 逻辑视口，显式注入主题/UiScale/ReducedMotion/ManualClock，`capture()` 返回 `ViewCapture { image, geometry, semantics }`，`write_failure_artifacts` 写 `actual.png`/`diff.png`/`geometry.json`/`semantics.json`/`report.txt`；`InputScript` 统一派发按键/点击/滚轮/指针移动/悬停/按下/释放/IME 步骤（IME 步骤当前为 no-op，真实中文输入走平台 IME 路径）；`ViewGeometry` 报告元素身份路径上的 border/padding/content box、基线、裁剪与浮层区域几何，既有 Box `GeometryReport` 与 16 张 Box 基线保持不变。
 
 ## 4. 测试层次
 
@@ -85,7 +88,7 @@
 - 键盘-only 脚本：表单、菜单选择、Tabs、列表、Dialog、浮层焦点归还。
 - 对比度自动检查：主题与状态组合（见 color-surfaces）、焦点环、必要图形。
 - 减少动态效果开启后的状态反馈与加载语义检查。
-- Windows UI Automation/Narrator 代表性冒烟作为里程碑门禁：真实窗口 UIA 覆盖名称、状态与 Invoke/Toggle 动作，Narrator 人工读屏保留为门禁；自动语义树不能完全替代真实读屏测试。
+- Windows UI Automation/Narrator 代表性冒烟作为里程碑门禁：真实窗口 UIA 覆盖名称、状态与 Invoke/Toggle 动作，Narrator 人工读屏保留为门禁；自动语义树不能完全替代真实读屏测试。实现上语义快照由 `ViewSession::capture().semantics`（真实窗口）与 `gelv/ui` CPU 语义测试导出，覆盖静态文本、`Pressable`/`FocusScope`、字段关系、`TextInput` 值/状态/`SetValue`/`Focus`、`Image`/图标 `Role::Image`、`VirtualList` Collection、浮层可见性/`Dialog`/Tooltip description、Toast 公告与按钮动作；`scripts/uia/uia_readback.ps1` 与 `#[ignore]` 的 `gelv/ui/tests/uia_gate.rs` 提供真实 UIA 读回脚手架（端到端真实 UIA 运行尚未在工人环境完成）；Narrator 与中文输入法人工门禁清单/记录模板见 `docs/notes/2026-12-27-a11y-gate.md` 与 `docs/notes/2026-12-27-uia-overlay.md`，当前均未完成，不得标为已通过。
 
 ### 4.5 集成样例
 
@@ -97,7 +100,7 @@
 - 删除确认等模态流（验证焦点陷阱、归还与危险操作）；
 - 大文本与中文编辑场景（验证 IME、排版与缩放）。
 
-样例只用于验证原语组合与 API 成立，不引入业务存储、网络或真实邮件协议。
+样例只用于验证原语组合与 API 成立，不引入业务存储、网络或真实邮件协议。实现：`gelv/samples`（包名 `gelv-samples`）当前包含已落地的 `samples::form`（设置/表单页：字段框架、TextField/TextArea/Select/RadioGroup/Checkbox/Switch/Button、校验/加载/Toast/撤销）、`samples::editor`（大文本与中文编辑：多点句柄、TextAreaHeight 行高、IME 提交路径、剪贴板/撤销、多行 Ctrl+Enter 提交、只读/禁用、外层滚动焦点滚入、150% 缩放）、`samples::workspace`（工作区三栏与面板：SplitPane/Adaptive/主题与缩放）与 `samples::confirm`（删除确认模态流：Dialog 危险确认 + Menu/Popover/Toast、焦点陷阱/初始/归还、键盘-only）；`samples::mail`（邮箱式多栏 + 虚拟列表）按路线图仍在推进。
 
 ## 5. 性能测量与预算
 
@@ -112,7 +115,7 @@
   5. 主题切换、应用缩放切换、浮层打开关闭的耗时。
 
 - 使用 release 构建，记录机器、构建配置、缩放、数据规模；不拿 debug 数据或合成事件的探针数字定预算。
-- 预算以“基准机器上的明确毫秒/内存数字”写进配置，由 release 基线实测确定，并在进入 M5 组件之前冻结；建立后新增版本超过预算或比基线退化超过约定阈值为失败。不能等到发布前才第一次测。
+- 预算以“基准机器上的明确毫秒/内存数字”写进配置，由 release 基线实测确定，并在组件开发前冻结；建立后新增版本超过预算或比基线退化超过约定阈值为失败。不能等到发布前才第一次测。实现：`gelv/ui/perf/baseline.json` 的 `budget.status = "frozen"`（42 项指标 + 13 项硬约束，release 三遍取中位数；时间类余量 2×、内存类 1.25×，`gelv/ui/scripts/perf-baseline.ps1 -Check` 回归检查失败退出非零）；harness 覆盖全场景、`ViewHost` 性能脚本、重排/重排计时辅助，历史保留首轮 Box 切片基线。
 - 目标硬约束：空闲时不持续渲染；活动动画才请求帧；虚拟列表每帧工作量由可见+overscan 决定，不随总项数线性增长。
 - 基准结果保留历史，以便看趋势；失败结果要能对比火焰图/分配/帧日志。
 
@@ -123,7 +126,7 @@
 - 关键契约有 compile-fail 测试：例如尝试从页面传裸颜色、裸 padding 必须不能编译。
 - API 增删改要同步改文档、陈列室与兼容性检查；公共 crate 按语义化版本管理，删除/重命名遵循弃用周期。
 - 基础能力只能通过格律公开 API 组合；上层产品组件不能被写进格律内核（避免耦合业务）。
-- 文档中的 token 名、组件名、能力名与代码中的导出名互相检查，避免“设计文档有、实现没有”或“实现有、文档没登记”。
+- 文档中的 token 名、组件名、能力名与代码中的导出名互相检查，避免“设计文档有、实现没有”或“实现有、文档没登记”。实现：`gelv/ui/tests/api_surface.rs` 与 `gelv/components/tests/api_surface.rs` 维护根导出名字快照、`PUBLIC_FILES` 源文件清单与裸样式白名单；`gelv/components/tests/compile_fail.rs` 用 trybuild 拒绝裸样式/错误入口；`gelv/gallery/tests/gallery_structure.rs` 校验分节、矩阵、CLI、token 刻度与全分节 view。设计文档名称与代码导出名的一次性交叉核对结果与遗留见 `docs/notes/2026-12-27-docs-sync.md`，当前不一致项已按实现事实修正。
 
 ## 7. 组件完成定义
 
