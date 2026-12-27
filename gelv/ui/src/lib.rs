@@ -24,6 +24,7 @@
 //! - [`layout`]：布局原语 [`HStack`]、[`VStack`]、[`Grid`]、[`Spacer`]、[`Adaptive`] 与 [`SplitPane`]，共享闭集/句柄 [`MainAxis`]、[`CrossAxis`]、[`SizeClass`]、[`GridTrack`]、[`SplitDirection`]、[`SplitRatio`]、[`SplitState`]；
 //! - [`AccessibleName`]：非空可访问名称（空/仅空白在构造期拒绝；模块私有、从根重导出）；
 //! - [`interaction`]：交互原语——[`InteractionState`]（组件内容闭包的只读状态快照）、[`Pressable`]（可激活原语：语义角色/名称/状态/语义关系、`on_press`/`on_press_with`、`focus_radius` token 与按状态求值的视觉闭包）与 [`FocusScope`]（roving 配置/模态陷阱/组语义）；以及任意 [`Element`] 上的语义附着（`semantic_id`/`semantic_scope`/关系/`semantic_live`，相对 [`SemanticId`]）；
+//! - [`overlays`]：浮层、锚定与层级——关闭原因/位置闭集（[`DismissReason`]、[`OverlayPlacement`]）、定位数学（`place_overlay`）、窗口级浮层宿主（`OverlayHost`）、Tooltip 显示模型（`TooltipState`）与 Toast 宿主模型（`ToastHostState`/`ToastHostModel`），以及冻结的公开原语 [`Popup`]/[`Modal`]/[`Tooltip`]/[`ToastHost`]；
 //! - [`semantics`]：平台无关的无障碍语义树模型（稳定节点 ID、闭集角色/状态/动作、关系、模态与 inert、动作分发与确定性快照）；
 //! - [`text_input`]：纯逻辑的文本输入编辑内核 [`TextInputModel`](text_input::TextInputModel)（grapheme 边界、选区、编辑命令、撤销重做、事务与输入法组字会话；接线由后续任务补）；
 //! - [`focus`]：平台无关的焦点/键盘/指针模型——窗口级焦点顺序与 roving/模态陷阱/归还回退、按键分发优先级与快捷键、指针捕获与拖拽状态机；
@@ -110,6 +111,7 @@ pub mod interaction;
 pub mod layout;
 pub mod metrics;
 pub mod motion;
+pub mod overlays;
 pub mod runtime;
 pub mod scroll;
 pub mod semantics;
@@ -134,6 +136,9 @@ pub use metrics::UiScale;
 pub use motion::{CompletedTransition, DurationRole, EasingCurve, EasingRole, Interpolate};
 pub use motion::{ReducedMotion, StandardTransition, Track, TransitionRuntime};
 pub use motion::{TransitionStatus, TransitionTiming, TransitionTokens, TransitionView};
+pub use overlays::{DismissReason, Modal, OverlayAlign, OverlayPlacement, OverlaySide};
+pub use overlays::{Popup, ToastEndReason, ToastHost, ToastHostState};
+pub use overlays::{ToastId, ToastSpec, ToastTone, Tooltip};
 pub use runtime::{MessageSender, ViewHost};
 pub use scroll::{ScrollAlign, ScrollAxis, ScrollBarVisibility, ScrollState};
 pub use scroll::{VirtualItemHeight, VirtualListState};

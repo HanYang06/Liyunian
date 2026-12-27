@@ -1,0 +1,47 @@
+error[E0603]: struct `ModalNode` is private
+ --> tests/ui/fail_overlays_private_node.rs:3:25
+  |
+3 | use gelv_ui::overlays::{ModalNode, PopupNode, ToastHostNode, TooltipNode};
+  |                         ^^^^^^^^^ private struct
+  |
+note: the struct `ModalNode` is defined here
+ --> src/overlays.rs
+  |
+  | pub(crate) struct ModalNode<M: Clone + 'static> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0603]: struct `PopupNode` is private
+ --> tests/ui/fail_overlays_private_node.rs:3:36
+  |
+3 | use gelv_ui::overlays::{ModalNode, PopupNode, ToastHostNode, TooltipNode};
+  |                                    ^^^^^^^^^ private struct
+  |
+note: the struct `PopupNode` is defined here
+ --> src/overlays.rs
+  |
+  | pub(crate) struct PopupNode<M: Clone + 'static> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0603]: struct `ToastHostNode` is private
+ --> tests/ui/fail_overlays_private_node.rs:3:47
+  |
+3 | use gelv_ui::overlays::{ModalNode, PopupNode, ToastHostNode, TooltipNode};
+  |                                               ^^^^^^^^^^^^^ private struct
+  |
+note: the struct `ToastHostNode` is defined here
+ --> src/overlays.rs
+  |
+  | pub(crate) struct ToastHostNode<M: Clone + 'static> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0603]: struct `TooltipNode` is private
+ --> tests/ui/fail_overlays_private_node.rs:3:62
+  |
+3 | use gelv_ui::overlays::{ModalNode, PopupNode, ToastHostNode, TooltipNode};
+  |                                                              ^^^^^^^^^^^ private struct
+  |
+note: the struct `TooltipNode` is defined here
+ --> src/overlays.rs
+  |
+  | pub(crate) struct TooltipNode<M: Clone + 'static> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
