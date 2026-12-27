@@ -165,34 +165,38 @@ fn pressables_inside_scrolled_content_hit_test_scroll_and_take_focus_in_order() 
     );
 
     // 5) Tab 顺序：先内容里的 Pressable（第 0..3 行），再滚动区域目标。
+    //    焦点仍停在第 3 步最后点击的第 1 行上（回顶不改变焦点）；一次 Tab 移到第 2 行（内容 y 48..72），
+    //    它比 64dp 视口底边多 8dp，焦点滚入按最小必要量把内容上滚 8dp——这是 Tab 的焦点滚入，
+    //    不是方向键造成的滚动。
     session.sender().send(Msg::ScrollTo(0.0));
     session.advance_clock(Duration::ZERO).expect("回顶");
     let _ = session
         .run_script(&InputScript::new().key("tab"))
-        .expect("Tab 聚焦第 0 行");
+        .expect("Tab 聚焦第 2 行");
+    let revealed = offset(&session);
+    assert!(
+        (revealed - 8.0).abs() < 1e-3,
+        "Tab 到第 2 行时焦点滚入最小滚动 8dp（72−64）：{revealed}"
+    );
     let _ = session
         .run_script(&InputScript::new().key("down"))
         .expect("Pressable 上方向键");
     assert_eq!(
         offset(&session),
-        0.0,
-        "焦点在 Pressable（非滚动上下文）上时方向键不滚动内容"
+        revealed,
+        "焦点在 Pressable（非滚动上下文）上时方向键不再滚动内容"
     );
+    // 再 Tab 两次：第 2 行 → 第 3 行 → 滚动区域目标；方向键此时由滚动目标消费。
     let _ = session
-        .run_script(
-            &InputScript::new()
-                .key("tab")
-                .key("tab")
-                .key("tab")
-                .key("tab"),
-        )
+        .run_script(&InputScript::new().key("tab").key("tab"))
         .expect("Tab 到滚动区域目标");
     let _ = session
         .run_script(&InputScript::new().key("down"))
         .expect("滚动区域方向键");
     assert!(
-        offset(&session) > 0.0,
-        "Tab 到滚动区域目标后方向键按行步长滚动内容：{}",
+        offset(&session) > revealed,
+        "Tab 到滚动区域目标后方向键按行步长滚动内容：{} → {}",
+        revealed,
         offset(&session)
     );
 }

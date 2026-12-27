@@ -7,7 +7,9 @@ publish = false
 
 # 其余 lint 与根工作区保持一致；`unsafe_code` 从 workspace 的 forbid 改为本 crate 级 deny，
 # 仅静默测试窗口的 Windows 离屏摆放辅助函数（`adapter/app.rs::place_window_offscreen`）处局部 allow
-# 一次 Win32 `SetWindowPos`/`ShowWindow` 调用（GPUI 0.3.0 未暴露移动窗口的安全 API）。
+# 一次 Win32 `SetWindowPos`/`ShowWindow` 调用（GPUI 0.3.0 未暴露移动窗口的安全 API），以及
+# `test-support` 会话收尾（`adapter/app.rs::release_mouse_capture`，仅测试支持特性编译）处局部 allow
+# 一次 Win32 `ReleaseCapture` 调用（GPUI 未暴露释放系统鼠标捕获的安全 API）。
 [lints.rust]
 unsafe_code = "deny"
 missing_docs = "warn"

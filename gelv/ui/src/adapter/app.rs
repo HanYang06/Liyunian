@@ -689,6 +689,28 @@ pub(crate) fn place_window_offscreen(window: &Window) {
 #[cfg(not(windows))]
 pub(crate) fn place_window_offscreen(_window: &Window) {}
 
+/// 测试会话收尾：在 UI 线程释放可能残留的系统鼠标捕获（仅 `test-support` 的 `ViewSession` 关闭路径调用）。
+///
+/// `ViewSession` 的合成指针事件经 `Window::dispatch_event` 直接派发，不经平台 `WM_LBUTTONDOWN`，本身不会
+/// 调用 `SetCapture`；但测试窗口仍是真实平台窗口，若运行期间有真实点击落到窗口、或平台捕获在中止/异常
+/// 路径残留，离屏窗口会继续截获整机鼠标点击。关闭会话时在窗口所属 UI 线程显式 `ReleaseCapture`（未持有
+/// 捕获时该调用为无操作），保证测试退出不会把系统鼠标留给已离屏的测试窗口。
+#[cfg(all(feature = "test-support", windows))]
+#[allow(unsafe_code)]
+pub(crate) fn release_mouse_capture() {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn ReleaseCapture() -> i32;
+    }
+    unsafe {
+        let _ = ReleaseCapture();
+    }
+}
+
+/// 非 Windows 平台（或未启用测试支持）无系统鼠标捕获可释放；保留同签名供测试会话无条件调用。
+#[cfg(all(feature = "test-support", not(windows)))]
+pub(crate) fn release_mouse_capture() {}
+
 /// 静默窗口：`open_window` 回调在 GPUI 创建并显示窗口之后、首帧绘制之前调用。
 ///
 /// GPUI 0.3.0 的 `WindowOptions` 只接受屏幕内的 `window_bounds`（显示器中心点检查失败会回退默认

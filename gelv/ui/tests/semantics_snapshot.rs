@@ -50,6 +50,7 @@ fn role_action_state_vocabulary_is_closed_and_stable() {
         "image",
         "text",
         "heading",
+        "scroll-view",
     ];
     let roles: Vec<&str> = Role::ALL.iter().map(|role| role.as_str()).collect();
     assert_eq!(roles, expected_roles, "角色闭集或字符串名变了");

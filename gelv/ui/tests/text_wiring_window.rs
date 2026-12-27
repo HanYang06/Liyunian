@@ -258,6 +258,7 @@ fn spacer(width: Token<gelv_token::Length>, height: Token<gelv_token::Length>) -
 
 fn input_element(state: &AppState) -> Element<Msg> {
     let input: TextInput<Msg> = TextInput::new(state.input.clone())
+        .name("输入")
         .placeholder("输入")
         .on_change(Msg::Change)
         .on_submit(Msg::Submit)

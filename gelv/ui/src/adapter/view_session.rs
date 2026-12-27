@@ -48,6 +48,15 @@ use super::fonts::{packaged_fonts_dir, register_packaged_fonts};
 use super::test_support::{describe_step, dispatch_step, settle_view, wait_next_frame};
 use super::view::ViewRoot;
 
+/// 初始化握手（窗口打开 + 首帧稳定）的等待上限：超时返回可读 `UiError` 并分离卡死的 UI 线程，
+/// 避免真实窗口测试在首帧阶段永久挂起（曾发生过：首帧语义作者错误导致 UI 线程不回复，测试进程
+/// 挂起超过 60 秒并阻塞整轮 gate）。
+const SESSION_READY_TIMEOUT: Duration = Duration::from_secs(60);
+/// 单条命令（脚本/推进时钟/捕获/语义动作）等待 UI 线程回复的上限；正常测试最慢一次回复在数秒内。
+const SESSION_REPLY_TIMEOUT: Duration = Duration::from_secs(120);
+/// 关闭时等待 UI 线程退出的上限；超时后分离线程，不让测试进程被卡死的线程永久拖住。
+const SESSION_SHUTDOWN_JOIN_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// ViewSession 发往 UI 线程的命令（不携带页面状态/消息，脚本只含真实输入步骤）。
 enum SessionCommand {
     /// 派发一个输入脚本（每步后等待运行时空闲）。
@@ -216,7 +225,7 @@ impl<S: Clone + Send + 'static, M: Clone + Send + 'static> ViewSessionRaw<S, M> 
             sender,
             thread: Some(thread),
         };
-        match raw.responses.recv() {
+        match raw.responses.recv_timeout(SESSION_READY_TIMEOUT) {
             Ok(SessionReply::Ready(Ok(()))) => Ok(raw),
             Ok(SessionReply::Ready(Err(error))) => {
                 raw.shutdown();
@@ -226,7 +235,14 @@ impl<S: Clone + Send + 'static, M: Clone + Send + 'static> ViewSessionRaw<S, M> 
                 raw.shutdown();
                 Err(UiError::new("视图会话初始化响应异常"))
             }
-            Err(_) => {
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                raw.shutdown();
+                Err(UiError::new(format!(
+                    "视图会话初始化超时（{} 秒内未稳定首帧）",
+                    SESSION_READY_TIMEOUT.as_secs()
+                )))
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
                 raw.shutdown();
                 Err(UiError::new("视图会话 UI 线程在首帧前退出"))
             }
@@ -246,7 +262,7 @@ impl<S: Clone + Send + 'static, M: Clone + Send + 'static> ViewSessionRaw<S, M> 
         self.commands
             .unbounded_send(SessionCommand::RunScript(script.clone()))
             .map_err(|_| UiError::new("视图会话 UI 线程已退出（无法派发脚本）"))?;
-        match self.recv_reply()? {
+        match self.recv_reply("脚本")? {
             SessionReply::Script(result) => result,
             _ => Err(UiError::new("视图会话响应与脚本命令不匹配")),
         }
@@ -257,7 +273,7 @@ impl<S: Clone + Send + 'static, M: Clone + Send + 'static> ViewSessionRaw<S, M> 
         self.commands
             .unbounded_send(SessionCommand::AdvanceClock(by))
             .map_err(|_| UiError::new("视图会话 UI 线程已退出（无法推进时钟）"))?;
-        match self.recv_reply()? {
+        match self.recv_reply("推进时钟")? {
             SessionReply::Advance(result) => result,
             _ => Err(UiError::new("视图会话响应与时钟命令不匹配")),
         }
@@ -268,7 +284,7 @@ impl<S: Clone + Send + 'static, M: Clone + Send + 'static> ViewSessionRaw<S, M> 
         self.commands
             .unbounded_send(SessionCommand::Capture)
             .map_err(|_| UiError::new("视图会话 UI 线程已退出（无法捕获）"))?;
-        match self.recv_reply()? {
+        match self.recv_reply("捕获")? {
             SessionReply::Capture(result) => result,
             _ => Err(UiError::new("视图会话响应与捕获命令不匹配")),
         }
@@ -283,24 +299,39 @@ impl<S: Clone + Send + 'static, M: Clone + Send + 'static> ViewSessionRaw<S, M> 
         self.commands
             .unbounded_send(SessionCommand::DispatchAction(request.clone()))
             .map_err(|_| UiError::new("视图会话 UI 线程已退出（无法派发语义动作）"))?;
-        match self.recv_reply()? {
+        match self.recv_reply("语义动作")? {
             SessionReply::Action(result) => result,
             _ => Err(UiError::new("视图会话响应与语义动作命令不匹配")),
         }
     }
 
-    /// 阻塞等待一个响应；UI 线程退出（发送端断开）时返回可读错误。
-    fn recv_reply(&self) -> Result<SessionReply<S>, UiError> {
-        self.responses
-            .recv()
-            .map_err(|_| UiError::new("视图会话 UI 线程已退出"))
+    /// 阻塞等待一个响应（最多 `SESSION_REPLY_TIMEOUT`）；UI 线程退出（发送端断开）或超时时返回可读错误。
+    fn recv_reply(&self, what: &str) -> Result<SessionReply<S>, UiError> {
+        match self.responses.recv_timeout(SESSION_REPLY_TIMEOUT) {
+            Ok(reply) => Ok(reply),
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(UiError::new(format!(
+                "等待视图会话响应超时（{what}，{} 秒）",
+                SESSION_REPLY_TIMEOUT.as_secs()
+            ))),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Err(UiError::new("视图会话 UI 线程已退出"))
+            }
+        }
     }
 
-    /// 请求关闭并等待 UI 线程结束（幂等；Drop 与初始化失败共用）。
+    /// 请求关闭并等待 UI 线程结束（幂等；Drop 与初始化失败共用）。最多等待
+    /// `SESSION_SHUTDOWN_JOIN_TIMEOUT`；超时则分离 UI 线程（进程退出时回收），不让挂起的线程拖住测试。
     fn shutdown(&mut self) {
         let _ = self.commands.unbounded_send(SessionCommand::Shutdown);
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            let deadline = Instant::now() + SESSION_SHUTDOWN_JOIN_TIMEOUT;
+            while !thread.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(10));
+            }
+            if thread.is_finished() {
+                let _ = thread.join();
+            }
+            // 未结束：drop JoinHandle 分离线程；测试以错误返回而不是永久挂起。
         }
     }
 }
@@ -476,6 +507,9 @@ async fn view_session_async<S: Clone + Send + 'static, M: Clone + Send + 'static
             }
         }
     }
+    // 测试路径收尾：无论正常关闭还是运行时出错结束命令循环，都在窗口所属 UI 线程释放可能残留的系统
+    // 鼠标捕获，避免离屏测试窗口把整机鼠标点击留在捕获状态（见 `app::release_mouse_capture`）。
+    super::app::release_mouse_capture();
 }
 
 /// 运行一个输入脚本（每步真实派发 + settle + 帧计数），返回逐步报告。
