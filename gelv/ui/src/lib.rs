@@ -23,10 +23,10 @@
 //! - [`scroll`]：滚动与虚拟化的平台无关纯模型与公开句柄 [`ScrollState`]（滚动链、锚定、滚动条几何/交互/显隐）与 [`VirtualListState`]（稳定 key、可变高度、实现/回收、按 key/index 定位与集合语义）；接线由后续任务补；
 //! - [`layout`]：布局原语 [`HStack`]、[`VStack`]、[`Grid`]、[`Spacer`]、[`Adaptive`] 与 [`SplitPane`]，共享闭集/句柄 [`MainAxis`]、[`CrossAxis`]、[`SizeClass`]、[`GridTrack`]、[`SplitDirection`]、[`SplitRatio`]、[`SplitState`]；
 //! - [`AccessibleName`]：非空可访问名称（空/仅空白在构造期拒绝；模块私有、从根重导出）；
+//! - [`interaction`]：交互原语——[`InteractionState`]（组件内容闭包的只读状态快照）、[`Pressable`]（可激活原语：语义角色/名称/状态/语义关系、`on_press`/`on_press_with`、`focus_radius` token 与按状态求值的视觉闭包）与 [`FocusScope`]（roving 配置/模态陷阱/组语义）；以及任意 [`Element`] 上的语义附着（`semantic_id`/`semantic_scope`/关系/`semantic_live`，相对 [`SemanticId`]）；
 //! - [`semantics`]：平台无关的无障碍语义树模型（稳定节点 ID、闭集角色/状态/动作、关系、模态与 inert、动作分发与确定性快照）；
 //! - [`text_input`]：纯逻辑的文本输入编辑内核 [`TextInputModel`](text_input::TextInputModel)（grapheme 边界、选区、编辑命令、撤销重做、事务与输入法组字会话；接线由后续任务补）；
 //! - [`focus`]：平台无关的焦点/键盘/指针模型——窗口级焦点顺序与 roving/模态陷阱/归还回退、按键分发优先级与快捷键、指针捕获与拖拽状态机；
-//! - [`runtime`]：视图宿主 [`ViewHost`] 与可克隆消息句柄 [`MessageSender`]（消息队列/批处理/帧步进、元素树根视图与真实输入事件归一化；最小切片当前只挂载 Box/Text，其余节点类别随后续子系统接入）；
 //! - [`runtime`]：视图宿主 [`ViewHost`] 与可克隆消息句柄 [`MessageSender`]（消息队列/批处理/帧步进、元素树根视图与真实输入事件归一化；最小切片当前只挂载 Box/Text，其余节点类别随后续子系统接入）；
 //! - `testing`（仅 `test-support` 特性；条件公开模块，故不作 intra-doc 链接）：真实窗口截图与几何读取、统一输入脚本、驻留测量；
 //! - [`Host`]：宿主入口，把显式主题与场景放进真实窗口运行。
@@ -47,7 +47,8 @@
 //! hover/pressed 角色，disabled 在中性表面用 `color.state.disabled`、在强调/危险表面用 `color.bg.disabled`，
 //! 前景用 `color.text.disabled`，不做整控件乘 opacity）。
 //! 页面不直接持有状态机或裸颜色；本模块不做 GPUI 绘制、焦点遍历或指针命中，事件来源与 Box/组件消费由
-//! 后续任务接线。
+//! 后续任务接线。公开的 [`interaction::InteractionState`] 是给组件内容闭包的只读状态快照（由 crate 私有
+//! 状态机状态与父层属性换算），与这里的 crate 私有状态机同名但不同层。
 //!
 //! # 最小示例
 //!
@@ -105,6 +106,7 @@ pub mod element;
 pub mod focus;
 pub mod geometry;
 pub mod image;
+pub mod interaction;
 pub mod layout;
 pub mod metrics;
 pub mod motion;
@@ -123,7 +125,9 @@ pub use accessible_name::AccessibleName;
 pub use box_model::{Box, SizeRule};
 pub use element::Element;
 pub use error::UiError;
+pub use focus::{RovingActivation, RovingAxis, RovingFocus};
 pub use host::Host;
+pub use interaction::{FocusScope, InteractionState, Pressable};
 pub use layout::{Adaptive, CrossAxis, Grid, GridTrack, HStack, MainAxis};
 pub use layout::{SizeClass, Spacer, SplitDirection, SplitPane, SplitRatio, SplitState, VStack};
 pub use metrics::UiScale;
@@ -133,6 +137,7 @@ pub use motion::{TransitionStatus, TransitionTiming, TransitionTokens, Transitio
 pub use runtime::{MessageSender, ViewHost};
 pub use scroll::{ScrollAlign, ScrollAxis, ScrollBarVisibility, ScrollState};
 pub use scroll::{VirtualItemHeight, VirtualListState};
+pub use semantics::SemanticId;
 pub use theme::Theme;
 pub use time::{Clock, ManualClock, SystemClock};
 pub use typography::{Text, TextAlign, TextOverflow, TextRole, TextTone, TextWrap};

@@ -1,0 +1,17 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail_interaction_raw_style.rs:6:23
+  |
+6 |         .focus_radius(4.0)
+  |          ------------ ^^^ expected `Token<Length>`, found floating-point number
+  |          |
+  |          arguments to this method are incorrect
+  |
+  = note: expected struct `gelv_token::token::Token<gelv_token::value::Length>`
+               found type `{float}`
+note: method defined here
+ --> src/interaction.rs
+  |
+  | impl<M: Clone + 'static> Pressable<M> {
+...
+  |     pub fn focus_radius(mut self, radius: Token<Length>) -> Self {
+  |            ^^^^^^^^^^^^

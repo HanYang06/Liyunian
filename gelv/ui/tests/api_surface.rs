@@ -31,7 +31,7 @@ fn read_public_file(name: &str) -> String {
 }
 
 /// 公共 API 所在的源文件清单；新增公开模块时必须把文件加进来。
-const PUBLIC_FILES: [&str; 21] = [
+const PUBLIC_FILES: [&str; 22] = [
     "lib.rs",
     "accessible_name.rs",
     "box_model.rs",
@@ -41,6 +41,7 @@ const PUBLIC_FILES: [&str; 21] = [
     "geometry.rs",
     "host.rs",
     "image.rs",
+    "interaction.rs",
     "layout.rs",
     "metrics.rs",
     "motion.rs",
@@ -56,7 +57,12 @@ const PUBLIC_FILES: [&str; 21] = [
 ];
 
 /// 样式面文件：公开原语/组件的构造器只能接受 token 句柄与闭集语义参数。
-const STYLE_SURFACE_FILES: [&str; 3] = ["box_model.rs", "layout.rs", "typography.rs"];
+const STYLE_SURFACE_FILES: [&str; 4] = [
+    "box_model.rs",
+    "interaction.rs",
+    "layout.rs",
+    "typography.rs",
+];
 
 /// 底座与底层绘制/语义桥 crate 的标识符（去掉注释/字符串后不得出现在公共文件里）。
 ///
@@ -429,6 +435,7 @@ fn export_list_matches_frozen_snapshot() {
         "focus",
         "geometry",
         "image",
+        "interaction",
         "layout",
         "metrics",
         "motion",
@@ -454,7 +461,9 @@ fn export_list_matches_frozen_snapshot() {
         "pub use box_model::{Box, SizeRule};",
         "pub use element::Element;",
         "pub use error::UiError;",
+        "pub use focus::{RovingActivation, RovingAxis, RovingFocus};",
         "pub use host::Host;",
+        "pub use interaction::{FocusScope, InteractionState, Pressable};",
         "pub use layout::{Adaptive, CrossAxis, Grid, GridTrack, HStack, MainAxis};",
         "pub use layout::{SizeClass, Spacer, SplitDirection, SplitPane, SplitRatio, SplitState, VStack};",
         "pub use metrics::UiScale;",
@@ -464,6 +473,7 @@ fn export_list_matches_frozen_snapshot() {
         "pub use runtime::{MessageSender, ViewHost};",
         "pub use scroll::{ScrollAlign, ScrollAxis, ScrollBarVisibility, ScrollState};",
         "pub use scroll::{VirtualItemHeight, VirtualListState};",
+        "pub use semantics::SemanticId;",
         "pub use theme::Theme;",
         "pub use time::{Clock, ManualClock, SystemClock};",
         "pub use typography::{Text, TextAlign, TextOverflow, TextRole, TextTone, TextWrap};",
@@ -624,6 +634,16 @@ fn style_surface_builders_only_accept_token_handles_and_closed_types() {
         "SplitRatio",
         "AccessibleName",
         "f32",
+        // 交互原语（interaction.rs）：token 句柄（Token<Length> 经 strip 掉）、闭集角色/状态/语义 id、
+        // 内容闭包与激活回调；不含裸数字/裸字符串/裸颜色。
+        "InteractionState",
+        "ToggleState",
+        "Role",
+        "SemanticId",
+        "Live",
+        "RovingFocus",
+        "Fn",
+        "static",
     ]
     .into_iter()
     .collect();
@@ -885,6 +905,78 @@ fn element_module_exports_only_element_and_keeps_node_protocol_crate_private() {
     assert!(!code.contains("pub fn as_box"));
     assert!(!code.contains("pub fn as_text"));
     assert!(!code.contains("pub trait ElementNode"));
+}
+
+#[test]
+fn interaction_module_exposes_only_primitives_and_keeps_nodes_crate_private() {
+    let code = strip_non_code(&read_public_file("interaction.rs"));
+    let top_level_pub: Vec<&str> = code
+        .lines()
+        .filter(|line| line.starts_with("pub "))
+        .map(str::trim)
+        .collect();
+    assert_eq!(
+        top_level_pub,
+        [
+            "pub struct InteractionState {",
+            "pub struct Pressable<M: Clone + 'static> {",
+            "pub struct FocusScope<M: Clone + 'static> {",
+        ],
+        "interaction.rs 的公开项只允许是 InteractionState/Pressable/FocusScope（节点类型保持 crate 私有）"
+    );
+    for needle in [
+        "pub trait ",
+        "pub enum ",
+        "pub type ",
+        "pub const ",
+        "pub static ",
+        "pub mod ",
+        "pub use ",
+    ] {
+        assert!(!code.contains(needle), "interaction.rs 不应出现 [{needle}]");
+    }
+    for internal in [
+        "struct SemanticWrapperNode<M: Clone + 'static> {",
+        "pub(crate) struct PressableNode<M: Clone + 'static> {",
+        "pub(crate) struct FocusScopeNode<M: Clone + 'static> {",
+        "pub(crate) struct SemanticAttrs {",
+        "pub(crate) struct InteractiveSemantics {",
+        "pub(crate) struct ScopeSemantics {",
+    ] {
+        assert!(code.contains(internal), "缺少内部类型 {internal}");
+    }
+    for accessor in [
+        "pub(crate) fn semantic_attrs_of<M: Clone + 'static>",
+        "pub(crate) fn focus_role_for(role: Role)",
+        "pub(crate) fn interaction_state_from_layer(",
+        "pub(crate) fn state_weights(state: &InteractionState)",
+    ] {
+        assert!(code.contains(accessor), "缺少 crate 内访问点 {accessor}");
+    }
+    for forbidden in [
+        "pub fn semantic_attrs_of",
+        "pub fn focus_role_for",
+        "pub fn interaction_state_from_layer",
+        "pub fn state_weights",
+        "pub struct PressableNode",
+        "pub struct FocusScopeNode",
+        "pub struct SemanticWrapperNode",
+        "pub struct SemanticAttrs",
+        "pub struct InteractiveSemantics",
+        "pub struct ScopeSemantics",
+    ] {
+        assert!(
+            !code.contains(forbidden),
+            "interaction.rs 不应公开 [{forbidden}]"
+        );
+    }
+    // Element 语义附着方法、Pressable/FocusScope 到 Element 的转换都在本模块；根重导出由导出快照守卫覆盖。
+    assert!(
+        code.contains("impl<M: Clone + 'static> Element<M> {"),
+        "应提供 Element 语义附着方法"
+    );
+    assert!(code.contains("impl<M: Clone + 'static> From<Pressable<M>> for Element<M>"));
+    assert!(code.contains("impl<M: Clone + 'static> From<FocusScope<M>> for Element<M>"));
 }
 
 #[test]

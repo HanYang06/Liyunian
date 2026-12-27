@@ -64,6 +64,7 @@ use std::fmt::{self, Write as _};
 
 use serde_json::{Map as JsonMap, Value as JsonValue};
 
+use crate::error::UiError;
 use crate::geometry::Rect;
 use crate::metrics::UiScale;
 
@@ -124,6 +125,99 @@ impl From<String> for NodeId {
 }
 
 impl From<&Self> for NodeId {
+    fn from(id: &Self) -> Self {
+        id.clone()
+    }
+}
+
+/// 相对语义标识：组件在自身语义作用域内声明的稳定相对 key（不是全局 [`NodeId`]，也不是焦点身份）。
+///
+/// 运行时把作用域路径前缀到相对 id（[`NodeId::child`]）得到全局唯一的 `NodeId`；`semantic_id`、
+/// `semantic_scope` 与 `labelled_by`/`described_by`/`error_message`/`controls` 存的也是相对标识，
+/// 作用域解析与关系目标校验由运行时完成（目标缺失/自指是挂载期诊断）。
+///
+/// # 校验规则
+///
+/// - 非空且去掉首尾空白后非空；
+/// - 不得包含 `/`（`/` 是作用域路径分隔符，保留给运行时前缀）；
+/// - 不得包含任何空白或控制字符。
+///
+/// 约定使用小写字母、数字与连字符（例如 `name`、`value`、`error`）；校验只拒绝会破坏路径或
+/// 可读性的字符，不强制小写，避免把组件作者已有的可读 key 判死。
+///
+/// 构造失败用可读中文 [`UiError`]；`From<&str>`/`From<String>` 是字面量便捷入口，非法值会带
+/// `#[track_caller]` panic（消息同 [`SemanticId::new`] 的错误文本），仿组件契约 §3.5 的
+/// `AccessibleName` 约定：动态文本走 `SemanticId::new(text)?`，字面量走 `.into()`。
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SemanticId(String);
+
+impl SemanticId {
+    /// 校验并构造相对语义标识。
+    ///
+    /// # Errors
+    ///
+    /// 空或仅空白、包含 `/`、包含空白或控制字符时返回 [`UiError`]（可读中文消息）。
+    pub fn new(id: impl Into<String>) -> Result<Self, UiError> {
+        let id = id.into();
+        validate_semantic_id(&id)?;
+        Ok(Self(id))
+    }
+
+    /// 相对标识文本。
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// 校验相对语义标识并给出可读中文错误。
+fn validate_semantic_id(id: &str) -> Result<(), UiError> {
+    if id.trim().is_empty() {
+        return Err(UiError::new("语义 id 不能为空或仅空白"));
+    }
+    if id.contains('/') {
+        return Err(UiError::new(format!(
+            "语义 id `{id}` 是相对标识，不得包含 '/'"
+        )));
+    }
+    if let Some(ch) = id.chars().find(|ch| ch.is_whitespace() || ch.is_control()) {
+        return Err(UiError::new(format!(
+            "语义 id `{id}` 不得包含空白或控制字符（发现 U+{:04X}）",
+            ch as u32
+        )));
+    }
+    Ok(())
+}
+
+impl fmt::Display for SemanticId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl AsRef<str> for SemanticId {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&str> for SemanticId {
+    /// 字面量便捷入口：非法值带调用位置 panic（消息同 [`SemanticId::new`] 的错误文本）。
+    #[track_caller]
+    fn from(id: &str) -> Self {
+        Self::new(id).unwrap_or_else(|error| panic!("{error}"))
+    }
+}
+
+impl From<String> for SemanticId {
+    /// 字面量便捷入口：非法值带调用位置 panic（消息同 [`SemanticId::new`] 的错误文本）。
+    #[track_caller]
+    fn from(id: String) -> Self {
+        Self::new(id).unwrap_or_else(|error| panic!("{error}"))
+    }
+}
+
+impl From<&Self> for SemanticId {
     fn from(id: &Self) -> Self {
         id.clone()
     }
