@@ -483,6 +483,8 @@ struct VirtualKernel<K: Clone + Eq + 'static, M: Clone + 'static> {
     reveal_initial_active: bool,
     // 初始活动项需要在首次布局后按实测视口最小滚入视野（`reveal_initial_active`；Hug 高度下窗口估计不等于实测）。
     pending_initial_reveal: bool,
+    // 是否已由布局回填过实测视口（`finish_layout`）；首帧求值用传入视口估计，之后用实测视口。
+    viewport_measured: bool,
     // 逻辑索引 → (key, 稳定 id)：同一索引同一 key 复用 id（滚动回收再回来身份路径不变）；越界清理。
     ids: BTreeMap<usize, (K, usize)>,
     // 下一个待分配 id（单调递增，不复用）。
@@ -515,6 +517,7 @@ impl<K: Clone + Eq + 'static, M: Clone + 'static> VirtualKernel<K, M> {
             labels: None,
             reveal_initial_active: false,
             pending_initial_reveal: false,
+            viewport_measured: false,
             ids: BTreeMap::new(),
             next_id: 0,
             current: Vec::new(),
@@ -577,6 +580,7 @@ impl<K: Clone + Eq + 'static, M: Clone + 'static> VirtualKernel<K, M> {
             theme,
             viewport,
             self.state.viewport(),
+            self.viewport_measured,
         );
         if self.state.viewport() != estimate {
             self.state.set_viewport(estimate);
@@ -758,6 +762,7 @@ impl<K: Clone + Eq + 'static, M: Clone + 'static> VirtualListRuntime<M> for Virt
     }
 
     fn finish_layout(&mut self, viewport: Size, heights: &[(usize, f64)]) -> bool {
+        self.viewport_measured = true;
         let old_total = self.state.total_height();
         let old_offset = self.state.offset();
         let old_viewport = self.state.viewport();
@@ -832,17 +837,29 @@ impl<K: Clone + Eq + 'static, M: Clone + 'static> VirtualListRuntime<M> for Virt
 
 /// 按视口规则估计视口尺寸（dp）：`Fixed(token)` 用主题长度；`Fill`/`Hug` 用传入视口对应轴；非正时沿用模型
 /// 当前视口（布局后用占位盒实测尺寸回填并收敛）。
+///
+/// `Fill` 在已有实测视口（`measured_viewport`）后按实测值估计：列表槽位由父布局决定，不等于整窗视口；
+/// 若每次求值都用整窗视口覆盖实测槽位，布局回填会每轮判定视口变化并请求重排，收敛在
+/// `MAX_MOUNT_PASSES` 上限内结束时最后一轮 lowering 的实现集合（语义/几何）会与回填后的真实实现集合不一致。
 fn estimate_viewport(
     width: SizeRule,
     height: SizeRule,
     theme: &Theme,
     viewport: Size,
     current: Size,
+    measured_viewport: bool,
 ) -> Size {
     let axis = |rule: SizeRule, available: f64, fallback: f64| -> f64 {
         let value = match rule {
             SizeRule::Fixed(token) => theme.snapshot().get(token).dp(),
-            SizeRule::Fill(_) => available,
+            // Fill：父布局已实测过槽位就用实测视口（首帧尚未布局时用传入视口作估计）；避免与回填互相覆盖。
+            SizeRule::Fill(_) => {
+                if measured_viewport {
+                    fallback
+                } else {
+                    available
+                }
+            }
             // Hug：实测视口回填后按当前视口估计（避免每帧在窗口高度与实测高度之间来回抖动）；首帧沿用窗口高度。
             SizeRule::Hug => {
                 if fallback.is_finite() && fallback > 0.0 {

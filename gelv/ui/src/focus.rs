@@ -8,7 +8,7 @@
 //! # 三块模型
 //!
 //! - [`FocusModel`]：窗口级焦点状态。焦点目标是稳定的 [`FocusId`]（运行时身份 key，不用坐标或下标）；
-//!   Tab/Shift+Tab 按注册（=逻辑阅读）顺序移动停靠点，不按 z 或坐标排序；复合控件用一个 [`FocusScope`]
+//!   Tab/Shift+Tab 按逻辑阅读顺序移动停靠点（运行时每帧按 lowering 顺序重排目标，卸载后重挂不漂移），不按 z 或坐标排序；复合控件用一个 [`FocusScope`]
 //!   表达 roving 焦点（[`RovingFocus`]：轴、FollowFocus/OnConfirm、环绕、Home/End、typeahead）；
 //!   带 `trap(true)` 的作用域是模态：背景目标对键盘/语义变为 inert，Tab 在模态内循环；作用域关闭时
 //!   焦点归还 `opener`；焦点目标被禁用/移除/卸载时按「roving 组入口 → 最近合法祖先 → 浮层打开者 →
@@ -886,6 +886,20 @@ impl FocusModel {
             FocusReason::Fallback
         };
         self.transition(Some(id.clone()), next, FocusCause::Programmatic, reason)
+    }
+
+    /// 按给定的逻辑顺序重排已注册目标：列出的目标按其出现顺序排在前，未列出的目标保持原相对顺序排在其后。
+    ///
+    /// 运行时每帧按 lowering（逻辑阅读）顺序同步目标：目标卸载后重新挂载（虚拟列表回收重建、条件分支）会
+    /// 重新注册到末尾；只保留首次注册顺序会让 Tab 顺序随回收漂移。只改顺序，不改焦点、作用域与目标属性。
+    pub fn reorder_targets(&mut self, order: &[FocusId]) {
+        let mut rank: BTreeMap<&FocusId, usize> = BTreeMap::new();
+        for (index, id) in order.iter().enumerate() {
+            rank.entry(id).or_insert(index);
+        }
+        // 稳定排序：列出的目标按给定顺序在前，未列出的按原相对顺序排在最后。
+        self.targets
+            .sort_by_key(|target| rank.get(&target.id).copied().unwrap_or(usize::MAX));
     }
 
     /// 启用/禁用目标；禁用当前焦点目标时立即按回退规则转移并返回变化。
@@ -3420,11 +3434,11 @@ fn valid_hit(hit: Option<PointerHit>) -> Option<PointerHit> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ActionId, FocusId, FocusRole, FocusTarget, ImeDisposition, Key, KeyChord, KeyEnvironment,
-        KeyEvent, KeyPhase, KeySource, Modifiers, PointerModel, PointerOptions, PointerStyle,
-        RovingAxis, RovingFocus, RovingStep, ScrollCommand, ShortcutRegistry, ShortcutScope,
-        TYPEAHEAD_WINDOW, is_text_editing_key, roving_step_for_key, scroll_command_for,
-        typeahead_match,
+        ActionId, FocusId, FocusModel, FocusRole, FocusTarget, ImeDisposition, Key, KeyChord,
+        KeyEnvironment, KeyEvent, KeyPhase, KeySource, Modifiers, PointerModel, PointerOptions,
+        PointerStyle, RovingAxis, RovingFocus, RovingStep, ScrollCommand, ShortcutRegistry,
+        ShortcutScope, TYPEAHEAD_WINDOW, is_text_editing_key, roving_step_for_key,
+        scroll_command_for, typeahead_match,
     };
 
     #[test]
@@ -3485,6 +3499,37 @@ mod tests {
                 .actions(&scoped, event.chord())
                 .map(<[ActionId]>::len),
             Some(1)
+        );
+    }
+
+    #[test]
+    fn reordered_targets_follow_lowering_order_and_keep_unlisted_after() {
+        let mut focus = FocusModel::new();
+        for id in ["list", "reply", "more"] {
+            let _ = focus.register_target(FocusTarget::new(id).role(FocusRole::Button));
+        }
+        // 列表项卸载后重挂：重新注册到末尾；按 lowering 顺序重排回工具栏之前。
+        let _ = focus.register_target(FocusTarget::new("item-0").role(FocusRole::Button));
+        focus.reorder_targets(&[
+            FocusId::new("reply"),
+            FocusId::new("more"),
+            FocusId::new("item-0"),
+            FocusId::new("list"),
+        ]);
+        let stops = |focus: &FocusModel| -> Vec<String> {
+            focus
+                .tab_stops()
+                .into_iter()
+                .map(|id| id.as_str().to_owned())
+                .collect()
+        };
+        assert_eq!(stops(&focus), vec!["reply", "more", "item-0", "list"]);
+        // 未列出的目标（如 Toast 按钮）保持原相对顺序排在最后。
+        let _ = focus.register_target(FocusTarget::new("toast").role(FocusRole::Button));
+        focus.reorder_targets(&[FocusId::new("item-0"), FocusId::new("reply")]);
+        assert_eq!(
+            stops(&focus),
+            vec!["item-0", "reply", "more", "list", "toast"]
         );
     }
 

@@ -17,9 +17,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, KeyBinding, Keystroke, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, QuitMode, ScrollDelta,
-    ScrollEvent, Window, WindowHandle, point, px,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, KeyBinding, KeyUpEvent, Keystroke, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, QuitMode,
+    ScrollDelta, ScrollEvent, Window, WindowHandle, point, px,
 };
 use gpui_platform::application;
 
@@ -594,7 +594,7 @@ pub(crate) fn describe_step(step: &InputStep) -> String {
     }
 }
 
-/// 派发一步输入事件（键盘走 `dispatch_keystroke`，指针与滚轮走 `dispatch_event`）。
+/// 派发一步输入事件（键盘走 `dispatch_keystroke` 再补同一击键的 `KeyUp`，指针与滚轮走 `dispatch_event`）。
 pub(crate) fn dispatch_step(
     cx: &mut AsyncApp,
     any: AnyWindowHandle,
@@ -605,8 +605,15 @@ pub(crate) fn dispatch_step(
         InputStep::Key(key) => {
             let keystroke = Keystroke::parse(key)
                 .map_err(|error| UiError::new(format!("按键语法无效 `{key}`: {error}")))?;
-            any.update(cx, |_, window, cx| window.dispatch_keystroke(keystroke, cx))
-                .map_err(|error| UiError::new(format!("派发按键失败: {error:#}")))
+            any.update(cx, |_, window, cx| {
+                let handled = window.dispatch_keystroke(keystroke.clone(), cx);
+                // GPUI 的 `dispatch_keystroke` 只派发 KeyDown；真实平台按键还有 KeyUp。运行时契约规定
+                // Button/ComboBox/ListBoxOption 的 Space 是按下挂起、释放激活，所以同一步里补发同一击键的
+                // KeyUp，走 `ViewRoot::on_key_up` 的释放阶段（与真实键盘一致；非 Space 的释放无副作用）。
+                let _ = window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+                handled
+            })
+            .map_err(|error| UiError::new(format!("派发按键失败: {error:#}")))
         }
         InputStep::Click { x, y } => {
             let position = point(px(*x as f32 * app_scale), px(*y as f32 * app_scale));
