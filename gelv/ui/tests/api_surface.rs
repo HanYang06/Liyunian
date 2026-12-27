@@ -57,7 +57,12 @@ const PUBLIC_FILES: [&str; 22] = [
 ];
 
 /// 样式面文件：公开原语/组件的构造器只能接受 token 句柄与闭集语义参数。
-const STYLE_SURFACE_FILES: [&str; 4] = ["box_model.rs", "interaction.rs", "layout.rs", "typography.rs"];
+const STYLE_SURFACE_FILES: [&str; 4] = [
+    "box_model.rs",
+    "interaction.rs",
+    "layout.rs",
+    "typography.rs",
+];
 
 /// 底座与底层绘制/语义桥 crate 的标识符（去掉注释/字符串后不得出现在公共文件里）。
 ///
