@@ -31,8 +31,8 @@
 //! 稳定（运行时空闲）；输入/滚动/切换延迟是真实输入或消息派发到下一帧回调；帧时间是连续刷新时的相邻
 //! 帧回调间隔；空闲帧数是空闲等待期间（不主动刷新）渲染的帧数。数据生成为固定种子的确定性序列。
 //! 本示例只使用 `gelv-ui` 公开 API（`gelv_ui::testing::{run_view_perf, measure_view_reflow, ...}`），
-//! 场景是纯 `gelv_ui` 原语组合（不依赖 `gelv_components`）；VirtualList 组件壳未合入时 10,000 项用
-//! `ScrollArea` + 10,000 个 Box 行等价，可变高度重排用 1,200 个可变长度中文 Text 行。
+//! 场景是纯 `gelv_ui` 原语组合（不依赖 `gelv_components`）；10,000 项列表用 `VirtualList`（固定行高 28dp、overscan 4，
+//! 只实现可见±overscan 行；键 = 索引 u32），可变高度重排用 300 个可变长度中文 Text 行。
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -47,12 +47,12 @@ use gelv_ui::{
     Box, Clock, CrossAxis, Element, Frame, HStack, InteractionState, MainAxis, ManualClock,
     MessageSender, OverlayAlign, OverlayPlacement, OverlaySide, Popup, Pressable, ScrollArea,
     ScrollState, SizeRule, Text, TextInput, TextInputState, TextTone, Theme, UiScale, VStack,
-    VirtualItemHeight, VirtualListState, tokens,
+    VirtualItemHeight, VirtualList, VirtualListState, tokens,
 };
 
 /// 固定随机种子（数据生成只用它，保证 3 次运行与后续复测同数据）。
 const SEED: u64 = 0x5EED_2026_1227;
-/// 10,000 项滚动列表的项数（10,000 项等价的当前实现：ScrollArea + 10,000 个 Box 行）。
+/// 10,000 项虚拟列表的项数（`VirtualList<u32, _>`：固定行高 28dp、overscan 4、只实现可见±overscan 行）。
 const LIST_ITEMS: usize = 10_000;
 /// 启动页面列表的项数。
 const STARTUP_ITEMS: usize = 200;
@@ -265,7 +265,7 @@ fn button<M: Clone + 'static>(label: &'static str, message: M) -> Element<M> {
     )
 }
 
-/// 列表行（28dp 高 Box，交替表面色）；`items` 由调用方给出（10,000 项等价场景）。
+/// 列表行（28dp 高 Box，交替表面色）；`items` 由调用方给出（启动页 ScrollArea 小列表用）。
 fn list_rows<M: Clone + 'static>(items: usize) -> Vec<Element<M>> {
     let mut rows = Vec::with_capacity(items);
     for index in 0..items {
@@ -284,7 +284,7 @@ fn list_rows<M: Clone + 'static>(items: usize) -> Vec<Element<M>> {
     rows
 }
 
-/// 纵向滚动列表（ScrollArea 填满父级剩余空间，内容 = `items` 个 28dp 行）。
+/// 纵向滚动列表（ScrollArea 填满父级剩余空间，内容 = `items` 个 28dp 行；启动页与 200 行等小列表用，非 10k 场景）。
 fn list_view<M: Clone + 'static>(scroll: ScrollState, items: usize) -> Element<M> {
     let content = VStack::<M>::new()
         .width(SizeRule::fill(FillWeight::ONE))
@@ -293,6 +293,32 @@ fn list_view<M: Clone + 'static>(scroll: ScrollState, items: usize) -> Element<M
         .width(SizeRule::fill(FillWeight::ONE))
         .height(SizeRule::fill(FillWeight::ONE))
         .child(content)
+        .into()
+}
+
+/// 虚拟列表（填满父级剩余空间）：`VirtualList<u32, M>`，`items` 项固定行高 28dp（`SPACE_7`）、overscan 4、
+/// 键 = 索引（u32）；运行时只对可见±overscan 项调用 `item`/`key_at` 并挂载，滚动/回收共享
+/// `VirtualListState<u32>::scroll_state()`（同一份 `ScrollState`，支持滚轮/滚动条/程序化动画）。
+fn virtual_list_view<M: Clone + 'static>(state: VirtualListState<u32>, items: usize) -> Element<M> {
+    VirtualList::<u32, M>::new(items, |index| u32::try_from(index).unwrap_or(u32::MAX))
+        .item(move |index| {
+            let background = if index % 2 == 0 {
+                tokens::BG_SURFACE
+            } else {
+                tokens::BG_SUBTLE
+            };
+            Element::from(
+                Box::new()
+                    .width(SizeRule::fill(FillWeight::ONE))
+                    .height(SizeRule::fixed(tokens::SPACE_7))
+                    .background(background),
+            )
+        })
+        .state(state)
+        .item_height(VirtualItemHeight::fixed(tokens::SPACE_7))
+        .overscan(4)
+        .width(SizeRule::fill(FillWeight::ONE))
+        .height(SizeRule::fill(FillWeight::ONE))
         .into()
 }
 
@@ -335,7 +361,8 @@ fn startup_page() -> Element<()> {
 
 #[derive(Clone)]
 struct ScrollModel {
-    scroll: ScrollState,
+    /// 虚拟列表状态（10,000 项，键 = 索引）；其内部共享 `ScrollState` 承载滚轮与程序化动画。
+    list: VirtualListState<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -355,7 +382,8 @@ fn scroll_update(
     match message {
         ScrollMsg::AnimatedScroll => {
             let tokens = gelv_ui::motion::TransitionTokens::from_theme(theme);
-            let _ = state.scroll.scroll_to_animated(
+            let scroll = state.list.scroll_state();
+            let _ = scroll.scroll_to_animated(
                 Point::new(0.0, 1200.0),
                 &tokens,
                 ReducedMotion::Full,
@@ -370,7 +398,8 @@ fn scroll_update(
 #[derive(Clone)]
 struct PagesState {
     page: u8,
-    inbox: ScrollState,
+    /// 收件箱页的虚拟列表状态（10,000 项，键 = 索引）。
+    inbox: VirtualListState<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -386,7 +415,7 @@ fn pages_update(state: &mut PagesState, message: PagesMsg, _sender: &MessageSend
 }
 
 /// 页面视图：顶部 48dp 标签条（两个 96×48 按钮：收件箱在 x 12..108、撰写在 x 116..212）+ 内容
-/// （页 0 = 10,000 项 ScrollArea；页 1 = 撰写表单）。点击坐标 (60, 24) / (164, 24)。
+/// （页 0 = 10,000 项 `VirtualList`；页 1 = 撰写表单）。点击坐标 (60, 24) / (164, 24)。
 fn pages_view(state: &PagesState) -> Element<PagesMsg> {
     let header = Frame::<PagesMsg>::row()
         .gap(tokens::SPACE_2)
@@ -398,7 +427,7 @@ fn pages_view(state: &PagesState) -> Element<PagesMsg> {
         .child(button::<PagesMsg>("收件箱", PagesMsg::Page(0)))
         .child(button::<PagesMsg>("撰写", PagesMsg::Page(1)));
     let body: Element<PagesMsg> = if state.page == 0 {
-        list_view::<PagesMsg>(state.inbox.clone(), LIST_ITEMS)
+        virtual_list_view::<PagesMsg>(state.inbox.clone(), LIST_ITEMS)
     } else {
         Frame::<PagesMsg>::column()
             .width(SizeRule::fill(FillWeight::ONE))
@@ -521,6 +550,7 @@ enum TypingViewMsg {
 /// TextInput 真实视图：顶部 28dp 留空，输入行从 (12,28) 起（左 12dp 垫盒）；输入框 96×48dp 以上区域可点击聚焦。
 fn typing_view(state: &TypingViewState) -> Element<TypingViewMsg> {
     let input: TextInput<TypingViewMsg> = TextInput::new(state.input.clone())
+        .name("输入内容")
         .placeholder("输入")
         .on_change(TypingViewMsg::Change)
         .on_submit(TypingViewMsg::Submit);
@@ -822,10 +852,12 @@ fn main() -> Result<(), std::boxed::Box<dyn std::error::Error>> {
             );
         }
         "scroll" => {
-            // 虚拟列表模型（纯 CPU）：同一视口下 total 10,000 与 total 200 的 realized 数量应相同（不随总项数增长）。
+            // 虚拟列表模型（纯 CPU，与组件同样固定行高 28dp/overscan 4）：同一视口下 total 10,000 与 total 200 的
+            // realized 数量应相同（不随总项数增长）。
             let model: VirtualListState<u32> = VirtualListState::new();
-            model.set_item_height(VirtualItemHeight::Estimated(tokens::SPACE_7), &theme);
+            model.set_item_height(VirtualItemHeight::fixed(tokens::SPACE_7), &theme);
             model.set_viewport(Size::new(1280.0, 600.0));
+            model.set_overscan(4);
             model.set_keys_unchecked(0..LIST_ITEMS as u32)?;
             let realized_big = model.realized().range().len();
             model.set_keys_unchecked(0..200_u32)?;
@@ -834,7 +866,7 @@ fn main() -> Result<(), std::boxed::Box<dyn std::error::Error>> {
             let clock = Arc::new(ManualClock::new());
             let clock_for_update = Arc::clone(&clock);
             let state = ScrollModel {
-                scroll: ScrollState::new(),
+                list: VirtualListState::new(),
             };
             let mut steps: Vec<ViewPerfStep<ScrollMsg>> = Vec::new();
             for _ in 0..12 {
@@ -864,7 +896,9 @@ fn main() -> Result<(), std::boxed::Box<dyn std::error::Error>> {
                 ReducedMotion::Full,
                 clock,
                 state,
-                |state: &ScrollModel| list_view::<ScrollMsg>(state.scroll.clone(), LIST_ITEMS),
+                |state: &ScrollModel| {
+                    virtual_list_view::<ScrollMsg>(state.list.clone(), LIST_ITEMS)
+                },
                 move |state: &mut ScrollModel,
                       message: ScrollMsg,
                       sender: &MessageSender<ScrollMsg>| {
@@ -912,6 +946,7 @@ fn main() -> Result<(), std::boxed::Box<dyn std::error::Error>> {
                 "{}",
                 serde_json::json!({
                     "mode": "scroll",
+                    "widget": "VirtualList<u32, _>",
                     "items": LIST_ITEMS,
                     "row_height_dp": 28.0,
                     "content_height_dp": LIST_ITEMS as f64 * 28.0,
@@ -946,7 +981,7 @@ fn main() -> Result<(), std::boxed::Box<dyn std::error::Error>> {
             let clock = Arc::new(ManualClock::new());
             let state = PagesState {
                 page: 0,
-                inbox: ScrollState::new(),
+                inbox: VirtualListState::new(),
             };
             // 页面切换重复 4 轮（每轮 撰写→收件箱）+ 末尾各一次 = 每方向 5 次点击样本；再测两页各 20 帧帧时间。
             let mut steps = vec![ViewPerfStep::Frames(20)];
@@ -1009,6 +1044,7 @@ fn main() -> Result<(), std::boxed::Box<dyn std::error::Error>> {
                 "{}",
                 serde_json::json!({
                     "mode": "pages",
+                    "inbox_widget": "VirtualList<u32, _>",
                     "first_frame_ms": report.first_frame_ms,
                     "ready_ms": report.ready_ms,
                     "system_scale": report.system_scale,
@@ -1019,7 +1055,7 @@ fn main() -> Result<(), std::boxed::Box<dyn std::error::Error>> {
                     "frame_intervals_ms": stats_json(&report.frame_intervals_ms),
                     "idle_warmup_frames": idle_warmup_frames,
                     "idle_steady_frames": idle_steady_frames,
-                    "steps_note": "frames:20(收件箱 10k) + 4 轮[click 撰写@(164,24) → click 收件箱@(60,24)] + frames:20(收件箱) + click 撰写 + frames:20(撰写) + click 收件箱 + idle:300ms + idle:800ms；每方向 5 次点击样本",
+                    "steps_note": "frames:20(收件箱 10k VirtualList) + 4 轮[click 撰写@(164,24) → click 收件箱@(60,24)] + frames:20(收件箱) + click 撰写 + frames:20(撰写) + click 收件箱 + idle:300ms + idle:800ms；每方向 5 次点击样本",
                     "steps": report.steps.iter().map(|step| serde_json::json!({ "description": step.description, "latency_ms": round2(step.latency_ms), "handled": step.handled, "frames": step.frames })).collect::<Vec<_>>()
                 })
             );
@@ -1193,14 +1229,16 @@ fn main() -> Result<(), std::boxed::Box<dyn std::error::Error>> {
                     };
                     let mut session = match scenario.as_str() {
                         "list10k" => {
-                            let scroll = ScrollState::new();
+                            let list = VirtualListState::new();
                             ViewSession::new(
                                 theme,
                                 ui_scale,
                                 ReducedMotion::Full,
                                 clock,
                                 (),
-                                move |_state: &()| list_view::<()>(scroll.clone(), LIST_ITEMS),
+                                move |_state: &()| {
+                                    virtual_list_view::<()>(list.clone(), LIST_ITEMS)
+                                },
                                 |_state: &mut (), _message: (), _sender: &MessageSender<()>| {},
                             )?
                         }
@@ -1247,6 +1285,7 @@ fn main() -> Result<(), std::boxed::Box<dyn std::error::Error>> {
                             "scenario": scenario,
                             "seconds": seconds,
                             "first_frame_ms": first_frame_ms,
+                            "list_widget": if scenario == "list10k" { "VirtualList" } else if scenario == "body" { "ScrollArea+Text" } else { "ScrollArea" },
                             "frames": total_frames,
                             "idle_warmup_frames": idle_warmup_frames,
                             "idle_frames": idle_frames,
