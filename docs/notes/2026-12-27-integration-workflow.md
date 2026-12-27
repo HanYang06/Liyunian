@@ -31,3 +31,9 @@
 - 正确前提：只有 `integrate` 的变更**确实影响自己**时才 rebase——与所改文件冲突、所消费的 API/依赖发生变化、或上游变化导致检查失败；并只调整受影响部分。
 - 上游前进但无关时：直接 `git merge --no-ff` 把任务分支合入 `integrate`；merge commit 的第二父提交与 merge-base 保留分支起点与开发时间。
 - 已更新：AGENTS.md（Working as a team、Development infrastructure 合并锁）、docs/roadmap.md、`.agents/skills/liyunian-git`、`.agents/skills/liyunian-team`。
+## Token 用量监控与按量轮换（2026-12-27 追加，用户要求）
+
+- 可见性：DSH 会话存储 `~/.dsh/sessions/--D-Project-Liyunian--/<session-id>/session.v4.jsonl.zstd`；每条 `assistant/message` 事件带 `data.usage {inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, totalTokens}`；子代理会话 `origin: subagent`、`parentSession` 指向 lead；lead 会话的 `subagent/catalog` 事件给出 childId → 成员名映射。Node 26（`zlib.zstdDecompressSync`）解压汇总即可得每成员累计 token。
+- 本轮实测（含 cacheRead 的 total）：theme-font 636M、theme-base 619M、iced-scout 589M、theme-tools 546M、gpui-scout 539M、token-core 498M、theme-color 463M、runtime-uia 350M、runtime-core 184M、verifier 140M；较新的 motion-feedback 117M、overlay-gaps 109M、api-contract 109M、docs-sync 87M、select-polish 71M、design-specs 44M；总计 5.10B。大头是 cacheRead（每步重传前缀），非缓存输入仅 1–2M/成员。
+- 规则：成员累计达到约 1–3 亿（或增长很快）即退休换新；老成员立即停止编辑/提交/合并/构建，保留 worktree/分支/未提交改动；由全新成员接手同一 worktree 继续收尾并合并；最终 gate 验证者也用新人。已在 `.agents/skills/liyunian-team` 记录方法。
+- 本轮轮换（2026-12-27 16:40 左右）：退休 theme-font/theme-tools/iced-scout/gpui-scout/theme-color/runtime-uia（另 theme-base/token-core 早已退休、verifier 留待最终 gate 换新）；新成员接手：finisher-scroll（m4-scroll-polish2 + m4-uia-semantics）、finisher-runtime（m4-runtime-polish + m4-perf-vlist）、finisher-mail（m6-sample-mail）、finisher-accept-m6（m6-accept + m4-acceptance）、finisher-accept-m5（m5-accept）。
