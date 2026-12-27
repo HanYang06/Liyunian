@@ -1,147 +1,2235 @@
 {
-  "schema": "gelv.ui.perf-baseline",
-  "schema_version": 1,
-  "measured_on": "2026-12-26",
-  "profile": "release",
-  "rust": "rustc 1.101.0 (4fe83d837 2026-12-22)",
-  "commit": "0f6ef54",
-  "machine": {
-    "os": "Microsoft Windows NT 10.0.26300.0",
-    "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
-    "logical_cores": 16,
-    "display_scale_note": "真实显示 125%（窗口 scale_factor=1.25）；有效 UiScale=1.0 通过应用缩放 0.8 得到"
-  },
-  "startup_ms": {
-    "runs": [
-      165.1,
-      181.7,
-      176.3
+    "schema": "gelv.ui.perf-baseline",
+    "schema_version": 2,
+    "measured_on": "2026-12-27",
+    "profile": "release",
+    "rust": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+    "commit": "038f545",
+    "machine": {
+        "os": "Microsoft Windows NT 10.0.26300.0",
+        "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "logical_cores": 16,
+        "display_scale_note": "真实显示 125%（窗口 scale_factor=1.25）；有效 UiScale=1.0 通过应用缩放 0.8 得到，窗口逻辑视口 1280×800 = 1600×1000dp"
+    },
+    "build": {
+        "command": "cargo build --release -p gelv-ui --example perf_baseline --locked",
+        "profile": "release",
+        "features": [
+            "test-support（经 dev-dependency 自引用启用，仅示例/测试）"
+        ],
+        "rustflags": null
+    },
+    "scale": {
+        "ui_scale": 1,
+        "system_scale": 1.25,
+        "viewport_logical": [
+            1280,
+            800
+        ],
+        "viewport_dp": [
+            1600,
+            1000
+        ]
+    },
+    "snapshot": {
+        "integrate": "7418aae",
+        "integrate_tip_at_measure": "89f9628",
+        "note": "integrate 7418aae 快照（已合入：m4-runtime-interaction / m4-scroll-wiring / m4-overlays-wiring-b / m4-overlays-content（浮层内容子树 RuntimeHook、Modal 焦点陷阱、嵌套浮层、Toast 交互与公告）/ m4-image-leaf / m4-runtime-uia / m5-icon-wiring / m5-image-component / m5-batch1..3 / m4-text-wiring 适配辅助等）；TextInput 节点运行时接线与 VirtualList 组件壳尚未合入（10,000 项用 ScrollArea+10,000 Box 行等价；可变高度重排用 300 个中文 Text 行）"
+    },
+    "dataset": {
+        "seed": 104372539626023,
+        "list_items": 10000,
+        "row_height_dp": 28,
+        "startup_items": 200,
+        "body_chars": 24000,
+        "reflow_items": 300,
+        "reflow_viewports": [
+            [
+                1600,
+                1000
+            ],
+            [
+                1024,
+                768
+            ],
+            [
+                800,
+                600
+            ],
+            [
+                1600,
+                1000
+            ]
+        ]
+    },
+    "passes": 3,
+    "metrics": {
+        "startup_avg_ms": {
+            "runs": [
+                314.75,
+                312.41,
+                316.47
+            ],
+            "min": 312.41,
+            "avg": 314.54,
+            "median": 314.75,
+            "max": 316.47
+        },
+        "startup_max_ms": {
+            "runs": [
+                329.93,
+                348.84,
+                330.46
+            ],
+            "min": 329.93,
+            "avg": 336.41,
+            "median": 330.46,
+            "max": 348.84
+        },
+        "startup_view_avg_ms": {
+            "runs": [
+                865.76,
+                900.26,
+                884.13
+            ],
+            "min": 865.76,
+            "avg": 883.38,
+            "median": 884.13,
+            "max": 900.26
+        },
+        "startup_view_max_ms": {
+            "runs": [
+                925.41,
+                936.66,
+                923.1
+            ],
+            "min": 923.1,
+            "avg": 928.39,
+            "median": 925.41,
+            "max": 936.66
+        },
+        "switch_worst_ms": {
+            "runs": [
+                12.58,
+                7.12,
+                6.7
+            ],
+            "min": 6.7,
+            "avg": 8.8,
+            "median": 7.12,
+            "max": 12.58
+        },
+        "input_latency_avg_ms": {
+            "runs": [
+                7.25,
+                9.5,
+                9.09
+            ],
+            "min": 7.25,
+            "avg": 8.61,
+            "median": 9.09,
+            "max": 9.5
+        },
+        "input_latency_p95_ms": {
+            "runs": [
+                14.66,
+                16.09,
+                14.2
+            ],
+            "min": 14.2,
+            "avg": 14.98,
+            "median": 14.66,
+            "max": 16.09
+        },
+        "input_frame_avg_ms": {
+            "runs": [
+                16.67,
+                16.68,
+                16.68
+            ],
+            "min": 16.67,
+            "avg": 16.68,
+            "median": 16.68,
+            "max": 16.68
+        },
+        "typing_key_avg_ms": {
+            "runs": [
+                8.03,
+                8.93,
+                10.05
+            ],
+            "min": 8.03,
+            "avg": 9,
+            "median": 8.93,
+            "max": 10.05
+        },
+        "typing_key_p95_ms": {
+            "runs": [
+                15.42,
+                14.27,
+                15.28
+            ],
+            "min": 14.27,
+            "avg": 14.99,
+            "median": 15.28,
+            "max": 15.42
+        },
+        "typing_ime_avg_ms": {
+            "runs": [
+                8.97,
+                11.07,
+                5.85
+            ],
+            "min": 5.85,
+            "avg": 8.63,
+            "median": 8.97,
+            "max": 11.07
+        },
+        "typing_replace_avg_ms": {
+            "runs": [
+                0.91,
+                0.83,
+                0.95
+            ],
+            "min": 0.83,
+            "avg": 0.9,
+            "median": 0.91,
+            "max": 0.95
+        },
+        "typing_frame_avg_ms": {
+            "runs": [
+                16.67,
+                16.66,
+                16.7
+            ],
+            "min": 16.66,
+            "avg": 16.68,
+            "median": 16.67,
+            "max": 16.7
+        },
+        "typing_view_empty_click_ms": {
+            "runs": [
+                6.89,
+                13.4,
+                12.91
+            ],
+            "min": 6.89,
+            "avg": 11.06,
+            "median": 12.91,
+            "max": 13.4
+        },
+        "typing_view_empty_key_avg_ms": {
+            "runs": [
+                6.22,
+                9.12,
+                10.08
+            ],
+            "min": 6.22,
+            "avg": 8.47,
+            "median": 9.12,
+            "max": 10.08
+        },
+        "typing_view_empty_key_p95_ms": {
+            "runs": [
+                16.36,
+                16.31,
+                16.32
+            ],
+            "min": 16.31,
+            "avg": 16.33,
+            "median": 16.32,
+            "max": 16.36
+        },
+        "typing_view_empty_handled_keys": {
+            "runs": [
+                25,
+                25,
+                25
+            ],
+            "min": 25,
+            "avg": 25,
+            "median": 25,
+            "max": 25
+        },
+        "typing_view_empty_frame_avg_ms": {
+            "runs": [
+                16.82,
+                16.78,
+                16.7
+            ],
+            "min": 16.7,
+            "avg": 16.77,
+            "median": 16.78,
+            "max": 16.82
+        },
+        "typing_view_empty_idle_steady_frames": {
+            "runs": [
+                0,
+                0,
+                0
+            ],
+            "min": 0,
+            "avg": 0,
+            "median": 0,
+            "max": 0
+        },
+        "typing_view_long_click_ms": {
+            "runs": [
+                35.78,
+                24.49,
+                21.66
+            ],
+            "min": 21.66,
+            "avg": 27.31,
+            "median": 24.49,
+            "max": 35.78
+        },
+        "typing_view_long_key_avg_ms": {
+            "runs": [
+                17.04,
+                14.01,
+                15.61
+            ],
+            "min": 14.01,
+            "avg": 15.56,
+            "median": 15.61,
+            "max": 17.04
+        },
+        "typing_view_long_key_p95_ms": {
+            "runs": [
+                16.66,
+                16.24,
+                25.6
+            ],
+            "min": 16.24,
+            "avg": 19.5,
+            "median": 16.66,
+            "max": 25.6
+        },
+        "typing_view_long_handled_keys": {
+            "runs": [
+                29,
+                29,
+                29
+            ],
+            "min": 29,
+            "avg": 29,
+            "median": 29,
+            "max": 29
+        },
+        "typing_view_long_frame_avg_ms": {
+            "runs": [
+                92.64,
+                84.19,
+                108.1
+            ],
+            "min": 84.19,
+            "avg": 94.98,
+            "median": 92.64,
+            "max": 108.1
+        },
+        "typing_view_long_idle_steady_frames": {
+            "runs": [
+                0,
+                0,
+                0
+            ],
+            "min": 0,
+            "avg": 0,
+            "median": 0,
+            "max": 0
+        },
+        "scroll_latency_avg_ms": {
+            "runs": [
+                11.73,
+                10.24,
+                12.29
+            ],
+            "min": 10.24,
+            "avg": 11.42,
+            "median": 11.73,
+            "max": 12.29
+        },
+        "scroll_latency_p95_ms": {
+            "runs": [
+                16.24,
+                14.47,
+                16.22
+            ],
+            "min": 14.47,
+            "avg": 15.65,
+            "median": 16.22,
+            "max": 16.24
+        },
+        "scroll_frame_avg_ms": {
+            "runs": [
+                64.43,
+                66.33,
+                70.61
+            ],
+            "min": 64.43,
+            "avg": 67.12,
+            "median": 66.33,
+            "max": 70.61
+        },
+        "scroll_frame_p95_ms": {
+            "runs": [
+                79.4,
+                78.01,
+                90.09
+            ],
+            "min": 78.01,
+            "avg": 82.5,
+            "median": 79.4,
+            "max": 90.09
+        },
+        "scroll_idle_warmup_frames": {
+            "runs": [
+                1,
+                1,
+                1
+            ],
+            "min": 1,
+            "avg": 1,
+            "median": 1,
+            "max": 1
+        },
+        "scroll_idle_steady_frames": {
+            "runs": [
+                0,
+                0,
+                0
+            ],
+            "min": 0,
+            "avg": 0,
+            "median": 0,
+            "max": 0
+        },
+        "scroll_animation_active_steps_with_frames": {
+            "runs": [
+                8,
+                8,
+                8
+            ],
+            "min": 8,
+            "avg": 8,
+            "median": 8,
+            "max": 8
+        },
+        "scroll_animation_active_frames": {
+            "runs": [
+                16,
+                16,
+                16
+            ],
+            "min": 16,
+            "avg": 16,
+            "median": 16,
+            "max": 16
+        },
+        "scroll_animation_after_done_frames": {
+            "runs": [
+                0,
+                0,
+                0
+            ],
+            "min": 0,
+            "avg": 0,
+            "median": 0,
+            "max": 0
+        },
+        "scroll_vlist_realized": {
+            "runs": [
+                23,
+                23,
+                23
+            ],
+            "min": 23,
+            "avg": 23,
+            "median": 23,
+            "max": 23
+        },
+        "scroll_vlist_bounded": {
+            "runs": [
+                1,
+                1,
+                1
+            ],
+            "min": 1,
+            "avg": 1,
+            "median": 1,
+            "max": 1
+        },
+        "pages_to_compose_avg_ms": {
+            "runs": [
+                9.77,
+                8.05,
+                8.33
+            ],
+            "min": 8.05,
+            "avg": 8.72,
+            "median": 8.33,
+            "max": 9.77
+        },
+        "pages_to_compose_p95_ms": {
+            "runs": [
+                16.26,
+                9.57,
+                14.49
+            ],
+            "min": 9.57,
+            "avg": 13.44,
+            "median": 14.49,
+            "max": 16.26
+        },
+        "pages_to_inbox_avg_ms": {
+            "runs": [
+                10.27,
+                8.36,
+                5.12
+            ],
+            "min": 5.12,
+            "avg": 7.92,
+            "median": 8.36,
+            "max": 10.27
+        },
+        "pages_to_inbox_p95_ms": {
+            "runs": [
+                15.73,
+                10.85,
+                6.2
+            ],
+            "min": 6.2,
+            "avg": 10.93,
+            "median": 10.85,
+            "max": 15.73
+        },
+        "pages_frame_inbox_avg_ms": {
+            "runs": [
+                96.52,
+                126.83,
+                95.73
+            ],
+            "min": 95.73,
+            "avg": 106.36,
+            "median": 96.52,
+            "max": 126.83
+        },
+        "pages_frame_compose_avg_ms": {
+            "runs": [
+                66.43,
+                99.11,
+                68.21
+            ],
+            "min": 66.43,
+            "avg": 77.92,
+            "median": 68.21,
+            "max": 99.11
+        },
+        "pages_idle_steady_frames": {
+            "runs": [
+                0,
+                0,
+                0
+            ],
+            "min": 0,
+            "avg": 0,
+            "median": 0,
+            "max": 0
+        },
+        "overlay_open_avg_ms": {
+            "runs": [
+                8.46,
+                14.56,
+                2.72
+            ],
+            "min": 2.72,
+            "avg": 8.58,
+            "median": 8.46,
+            "max": 14.56
+        },
+        "overlay_open_p95_ms": {
+            "runs": [
+                10.97,
+                16.52,
+                5.85
+            ],
+            "min": 5.85,
+            "avg": 11.11,
+            "median": 10.97,
+            "max": 16.52
+        },
+        "overlay_close_avg_ms": {
+            "runs": [
+                8.68,
+                11.87,
+                2.53
+            ],
+            "min": 2.53,
+            "avg": 7.69,
+            "median": 8.68,
+            "max": 11.87
+        },
+        "overlay_close_p95_ms": {
+            "runs": [
+                10.33,
+                13.96,
+                4.45
+            ],
+            "min": 4.45,
+            "avg": 9.58,
+            "median": 10.33,
+            "max": 13.96
+        },
+        "overlay_idle_steady_frames": {
+            "runs": [
+                0,
+                0,
+                0
+            ],
+            "min": 0,
+            "avg": 0,
+            "median": 0,
+            "max": 0
+        },
+        "reflow_avg_ms": {
+            "runs": [
+                682.76,
+                1176.61,
+                315.19
+            ],
+            "min": 315.19,
+            "avg": 724.85,
+            "median": 682.76,
+            "max": 1176.61
+        },
+        "reflow_max_ms": {
+            "runs": [
+                968.45,
+                1661.08,
+                439.22
+            ],
+            "min": 439.22,
+            "avg": 1022.92,
+            "median": 968.45,
+            "max": 1661.08
+        },
+        "memory_idle_ws_mb": {
+            "runs": [
+                125,
+                125,
+                125
+            ],
+            "min": 125,
+            "avg": 125,
+            "median": 125,
+            "max": 125
+        },
+        "memory_heavy_ws_mb": {
+            "runs": [
+                118.1,
+                118.3,
+                118.3
+            ],
+            "min": 118.1,
+            "avg": 118.23,
+            "median": 118.3,
+            "max": 118.3
+        },
+        "memory_list10k_ws_mb": {
+            "runs": [
+                158.1,
+                157.7,
+                158.1
+            ],
+            "min": 157.7,
+            "avg": 157.97,
+            "median": 158.1,
+            "max": 158.1
+        },
+        "memory_body_ws_mb": {
+            "runs": [
+                142.9,
+                142.7,
+                142.9
+            ],
+            "min": 142.7,
+            "avg": 142.83,
+            "median": 142.9,
+            "max": 142.9
+        },
+        "memory_idle_private_mb": {
+            "runs": [
+                109.1,
+                109.1,
+                109.1
+            ],
+            "min": 109.1,
+            "avg": 109.1,
+            "median": 109.1,
+            "max": 109.1
+        },
+        "memory_list10k_private_mb": {
+            "runs": [
+                151.7,
+                151.7,
+                151.7
+            ],
+            "min": 151.7,
+            "avg": 151.7,
+            "median": 151.7,
+            "max": 151.7
+        },
+        "memory_body_private_mb": {
+            "runs": [
+                132.3,
+                132.1,
+                132.3
+            ],
+            "min": 132.1,
+            "avg": 132.23,
+            "median": 132.3,
+            "max": 132.3
+        },
+        "hold_idle_warmup_frames": {
+            "runs": [
+                0,
+                0,
+                0
+            ],
+            "min": 0,
+            "avg": 0,
+            "median": 0,
+            "max": 0
+        },
+        "hold_idle_frames": {
+            "runs": [
+                0,
+                0,
+                0
+            ],
+            "min": 0,
+            "avg": 0,
+            "median": 0,
+            "max": 0
+        },
+        "hold_list10k_idle_frames": {
+            "runs": [
+                0,
+                0,
+                0
+            ],
+            "min": 0,
+            "avg": 0,
+            "median": 0,
+            "max": 0
+        },
+        "hold_body_idle_frames": {
+            "runs": [
+                0,
+                0,
+                0
+            ],
+            "min": 0,
+            "avg": 0,
+            "median": 0,
+            "max": 0
+        }
+    },
+    "startup_ms": {
+        "runs": [
+            308.6,
+            305.7,
+            329.9,
+            280.1,
+            308.2,
+            348.8,
+            306.4,
+            312.5,
+            330.5
+        ],
+        "min": 280.1,
+        "avg": 314.5,
+        "max": 348.8,
+        "first_run_ms": 308.6,
+        "hot_runs": [
+            305.7,
+            329.9,
+            280.1,
+            308.2,
+            348.8,
+            306.4,
+            312.5,
+            330.5
+        ],
+        "hot_min": 280.1,
+        "hot_avg": 315.3,
+        "hot_max": 348.8,
+        "note": "冷启动：进程 main 入口（解析参数前）到首次 on_next_frame 回调；3 遍 × 3 次独立进程 = 9 次，未清系统文件缓存（首次运行含 OS 文件缓存冷读）。热启动单列：排除首个进程（first_run_ms）后其余 8 次运行 hot_runs/hot_min/hot_avg/hot_max"
+    },
+    "startup_view_ms": {
+        "runs": [
+            925.4,
+            859.8,
+            812.1,
+            936.7,
+            882.2,
+            881.9,
+            852.8,
+            923.1,
+            876.5
+        ],
+        "min": 812.1,
+        "avg": 883.4,
+        "max": 936.7,
+        "first_run_ms": 925.4,
+        "hot_runs": [
+            859.8,
+            812.1,
+            936.7,
+            882.2,
+            881.9,
+            852.8,
+            923.1,
+            876.5
+        ],
+        "hot_min": 812.1,
+        "hot_avg": 878.1,
+        "hot_max": 936.7,
+        "note": "真实视图冷启动：进程 main 入口到 ViewSession 首帧稳定（首个可交互帧：启动页含标题/2 按钮/200 行 ScrollArea）；3 遍 × 3 次独立进程 = 9 次。热启动单列：排除首个进程后其余 8 次 hot_runs/hot_avg（OS 文件缓存预热后）"
+    },
+    "switch_ms": {
+        "runs_per_case": 3,
+        "cases": [
+            {
+                "name": "light-100",
+                "runs": [
+                    12.58,
+                    7.12,
+                    6.7
+                ],
+                "min": 6.7,
+                "avg": 8.8,
+                "max": 12.58
+            },
+            {
+                "name": "dark-100",
+                "runs": [
+                    3.92,
+                    0.25,
+                    0.1
+                ],
+                "min": 0.1,
+                "avg": 1.42,
+                "max": 3.92
+            },
+            {
+                "name": "light-high-100",
+                "runs": [
+                    6.88,
+                    0.57,
+                    2.13
+                ],
+                "min": 0.57,
+                "avg": 3.19,
+                "max": 6.88
+            },
+            {
+                "name": "dark-high-100",
+                "runs": [
+                    6.95,
+                    1.37,
+                    2.79
+                ],
+                "min": 1.37,
+                "avg": 3.7,
+                "max": 6.95
+            },
+            {
+                "name": "light-125",
+                "runs": [
+                    9.1,
+                    3.35,
+                    4.24
+                ],
+                "min": 3.35,
+                "avg": 5.56,
+                "max": 9.1
+            },
+            {
+                "name": "light-150",
+                "runs": [
+                    0.11,
+                    5.12,
+                    6.22
+                ],
+                "min": 0.11,
+                "avg": 3.82,
+                "max": 6.22
+            },
+            {
+                "name": "light-200",
+                "runs": [
+                    0.13,
+                    6.65,
+                    5.7
+                ],
+                "min": 0.13,
+                "avg": 4.16,
+                "max": 6.65
+            }
+        ],
+        "worst_avg_ms": 8.8,
+        "note": "主题/缩放切换：render_cases 改根视图主题+UiScale 到下一帧（不含截图读回）；含 4 profile + 有效 UiScale 1.0/1.25/1.5/2.0"
+    },
+    "input": {
+        "steps": 25,
+        "latency_ms": {
+            "avg": {
+                "runs": [
+                    7.25,
+                    9.5,
+                    9.09
+                ],
+                "min": 7.25,
+                "avg": 8.61,
+                "median": 9.09,
+                "max": 9.5
+            },
+            "p95": {
+                "runs": [
+                    14.66,
+                    16.09,
+                    14.2
+                ],
+                "min": 14.2,
+                "avg": 14.98,
+                "median": 14.66,
+                "max": 16.09
+            }
+        },
+        "frame_intervals_ms": {
+            "avg": {
+                "runs": [
+                    16.67,
+                    16.68,
+                    16.68
+                ],
+                "min": 16.67,
+                "avg": 16.68,
+                "median": 16.68,
+                "max": 16.68
+            }
+        },
+        "note": "输入探针（UiRoot：10 按键 a + 5 点击 + 5 滚轮）：派发到下一帧回调延迟；帧节拍为连续刷新 48 帧的相邻帧间隔（空场景≈16.7ms 软件刷新节拍）"
+    },
+    "typing": {
+        "keys": 20,
+        "ime_steps": 4,
+        "doc_chars": 24000,
+        "key_latency_ms": {
+            "avg": {
+                "runs": [
+                    8.03,
+                    8.93,
+                    10.05
+                ],
+                "min": 8.03,
+                "avg": 9,
+                "median": 8.93,
+                "max": 10.05
+            },
+            "p95": {
+                "runs": [
+                    15.42,
+                    14.27,
+                    15.28
+                ],
+                "min": 14.27,
+                "avg": 14.99,
+                "median": 15.28,
+                "max": 15.42
+            }
+        },
+        "ime_latency_ms": {
+            "avg": {
+                "runs": [
+                    8.97,
+                    11.07,
+                    5.85
+                ],
+                "min": 5.85,
+                "avg": 8.63,
+                "median": 8.97,
+                "max": 11.07
+            }
+        },
+        "replace_doc_ms": {
+            "avg": {
+                "runs": [
+                    0.91,
+                    0.83,
+                    0.95
+                ],
+                "min": 0.83,
+                "avg": 0.9,
+                "median": 0.91,
+                "max": 0.95
+            }
+        },
+        "frame_intervals_ms": {
+            "avg": {
+                "runs": [
+                    16.67,
+                    16.66,
+                    16.7
+                ],
+                "min": 16.66,
+                "avg": 16.68,
+                "median": 16.67,
+                "max": 16.7
+            }
+        },
+        "note": "输入探针 20 按键 + 4 IME 提交（IME 当前为显式 no-op，只测派发/帧延迟）+ TextInputState::replace_text_with_history 全量替换 24,000 字正文 8 次（非逐字键入；TextInput 运行时节点未接线，真实 IME 与逐字编辑延迟待接线后补测）"
+    },
+    "scroll": {
+        "items": 10000,
+        "row_height_dp": 28,
+        "content_height_dp": 280000,
+        "scroll_latency_ms": {
+            "avg": {
+                "runs": [
+                    11.73,
+                    10.24,
+                    12.29
+                ],
+                "min": 10.24,
+                "avg": 11.42,
+                "median": 11.73,
+                "max": 12.29
+            },
+            "p95": {
+                "runs": [
+                    16.24,
+                    14.47,
+                    16.22
+                ],
+                "min": 14.47,
+                "avg": 15.65,
+                "median": 16.22,
+                "max": 16.24
+            }
+        },
+        "frame_intervals_ms": {
+            "avg": {
+                "runs": [
+                    64.43,
+                    66.33,
+                    70.61
+                ],
+                "min": 64.43,
+                "avg": 67.12,
+                "median": 66.33,
+                "max": 70.61
+            },
+            "p95": {
+                "runs": [
+                    79.4,
+                    78.01,
+                    90.09
+                ],
+                "min": 78.01,
+                "avg": 82.5,
+                "median": 79.4,
+                "max": 90.09
+            }
+        },
+        "idle": {
+            "warmup_frames": {
+                "runs": [
+                    1,
+                    1,
+                    1
+                ],
+                "min": 1,
+                "avg": 1,
+                "median": 1,
+                "max": 1
+            },
+            "steady_frames": {
+                "runs": [
+                    0,
+                    0,
+                    0
+                ],
+                "min": 0,
+                "avg": 0,
+                "median": 0,
+                "max": 0
+            }
+        },
+        "animation": {
+            "active_steps_with_frames": {
+                "runs": [
+                    8,
+                    8,
+                    8
+                ],
+                "min": 8,
+                "avg": 8,
+                "median": 8,
+                "max": 8
+            },
+            "active_frames": {
+                "runs": [
+                    16,
+                    16,
+                    16
+                ],
+                "min": 16,
+                "avg": 16,
+                "median": 16,
+                "max": 16
+            },
+            "after_done_frames": {
+                "runs": [
+                    0,
+                    0,
+                    0
+                ],
+                "min": 0,
+                "avg": 0,
+                "median": 0,
+                "max": 0
+            }
+        },
+        "virtual_list_model": {
+            "total_items": 10000,
+            "realized": {
+                "runs": [
+                    23,
+                    23,
+                    23
+                ],
+                "min": 23,
+                "avg": 23,
+                "median": 23,
+                "max": 23
+            },
+            "small_total": 200,
+            "bounded_independent_of_total": true
+        },
+        "note": "10,000 项 ScrollArea + 10,000 个 28dp Box 行（非虚拟化等价）：12×滚轮 600dp 延迟 + 连续刷新 30 帧帧时间 + idle:300ms/warmup + idle:800ms/steady + 程序化滚动动画（send + 8×advance 16ms + 2×advance 2000ms + 4×advance 16ms）+ idle 300/800ms；VirtualListState 模型 realized 用同视口(1280×600, 28dp 估计高, overscan 4) 对 total=10,000 与 total=200 对比"
+    },
+    "pages": {
+        "clicks_per_direction": 5,
+        "switch_latency_ms": {
+            "to_compose": {
+                "avg": {
+                    "runs": [
+                        9.77,
+                        8.05,
+                        8.33
+                    ],
+                    "min": 8.05,
+                    "avg": 8.72,
+                    "median": 8.33,
+                    "max": 9.77
+                },
+                "p95": {
+                    "runs": [
+                        16.26,
+                        9.57,
+                        14.49
+                    ],
+                    "min": 9.57,
+                    "avg": 13.44,
+                    "median": 14.49,
+                    "max": 16.26
+                }
+            },
+            "to_inbox": {
+                "avg": {
+                    "runs": [
+                        10.27,
+                        8.36,
+                        5.12
+                    ],
+                    "min": 5.12,
+                    "avg": 7.92,
+                    "median": 8.36,
+                    "max": 10.27
+                },
+                "p95": {
+                    "runs": [
+                        15.73,
+                        10.85,
+                        6.2
+                    ],
+                    "min": 6.2,
+                    "avg": 10.93,
+                    "median": 10.85,
+                    "max": 15.73
+                }
+            }
+        },
+        "frame_time_ms": {
+            "inbox_10k": {
+                "runs": [
+                    96.52,
+                    126.83,
+                    95.73
+                ],
+                "min": 95.73,
+                "avg": 106.36,
+                "median": 96.52,
+                "max": 126.83
+            },
+            "compose": {
+                "runs": [
+                    66.43,
+                    99.11,
+                    68.21
+                ],
+                "min": 66.43,
+                "avg": 77.92,
+                "median": 68.21,
+                "max": 99.11
+            }
+        },
+        "idle_steady_frames": 0,
+        "note": "顶部 48dp 标签条（两个 96×48 按钮）+ 页 0 10,000 项 ScrollArea / 页 1 撰写表单：4 轮 撰写@(164,24)↔收件箱@(60,24) 点击 + 末尾各一次 = 每方向 5 次样本（每遍），到下一帧；帧时间为收件箱/撰写页各连续刷新 20 帧平均；idle:300ms/800ms"
+    },
+    "overlay": {
+        "rounds": 4,
+        "open_ms": {
+            "avg": {
+                "runs": [
+                    8.46,
+                    14.56,
+                    2.72
+                ],
+                "min": 2.72,
+                "avg": 8.58,
+                "median": 8.46,
+                "max": 14.56
+            },
+            "p95": {
+                "runs": [
+                    10.97,
+                    16.52,
+                    5.85
+                ],
+                "min": 5.85,
+                "avg": 11.11,
+                "median": 10.97,
+                "max": 16.52
+            }
+        },
+        "close_ms": {
+            "avg": {
+                "runs": [
+                    8.68,
+                    11.87,
+                    2.53
+                ],
+                "min": 2.53,
+                "avg": 7.69,
+                "median": 8.68,
+                "max": 11.87
+            },
+            "p95": {
+                "runs": [
+                    10.33,
+                    13.96,
+                    4.45
+                ],
+                "min": 4.45,
+                "avg": 9.58,
+                "median": 10.33,
+                "max": 13.96
+            }
+        },
+        "idle_steady_frames": 0,
+        "note": "Popup（触发者 64×32@(16,0)、内容 96×64、Bottom/Start）：4 轮 [click (32,16) 打开 → advance 16ms×2 + 500ms → click 外部 (800,500) 关闭 → advance 16ms×2 + 500ms]（每方向 4 次样本），每遍测 20 帧帧时间与 idle 300/800ms；该快照打开/关闭过渡的 advance 步不发帧（handled=false）"
+    },
+    "reflow": {
+        "items": 300,
+        "variable_height": true,
+        "layout_ms": {
+            "avg": {
+                "runs": [
+                    682.76,
+                    1176.61,
+                    315.19
+                ],
+                "min": 315.19,
+                "avg": 724.85,
+                "median": 682.76,
+                "max": 1176.61
+            },
+            "max": {
+                "runs": [
+                    968.45,
+                    1661.08,
+                    439.22
+                ],
+                "min": 439.22,
+                "avg": 1022.92,
+                "median": 968.45,
+                "max": 1661.08
+            }
+        },
+        "cases": [
+            {
+                "viewport": [
+                    1600,
+                    1000
+                ],
+                "runs": [
+                    605.36,
+                    772.87,
+                    439.22
+                ],
+                "min": 439.22,
+                "avg": 605.82,
+                "median": 605.36,
+                "max": 772.87
+            },
+            {
+                "viewport": [
+                    1024,
+                    768
+                ],
+                "runs": [
+                    528.24,
+                    1661.08,
+                    359.18
+                ],
+                "min": 359.18,
+                "avg": 849.5,
+                "median": 528.24,
+                "max": 1661.08
+            },
+            {
+                "viewport": [
+                    800,
+                    600
+                ],
+                "runs": [
+                    968.45,
+                    1287.4,
+                    280
+                ],
+                "min": 280,
+                "avg": 845.28,
+                "median": 968.45,
+                "max": 1287.4
+            },
+            {
+                "viewport": [
+                    1600,
+                    1000
+                ],
+                "runs": [
+                    629,
+                    985.09,
+                    182.34
+                ],
+                "min": 182.34,
+                "avg": 598.81,
+                "median": 629,
+                "max": 985.09
+            }
+        ],
+        "note": "300 个 2..14 词的可变长度中文 Text 行（行高随宽度折行变化）；每个目标视口做一次完整重排（求值/文本预排版/布局/场景重建，不绘制），随后刷新恢复真实窗口视口；视口为 dp"
+    },
+    "typing_view": {
+        "empty": {
+            "initial_chars": 0,
+            "handled_keys": 25,
+            "click_focus_ms": {
+                "avg": 11.06
+            },
+            "key_latency_ms": {
+                "avg": {
+                    "runs": [
+                        6.22,
+                        9.12,
+                        10.08
+                    ],
+                    "min": 6.22,
+                    "avg": 8.47,
+                    "median": 9.12,
+                    "max": 10.08
+                },
+                "p95": {
+                    "runs": [
+                        16.36,
+                        16.31,
+                        16.32
+                    ],
+                    "min": 16.31,
+                    "avg": 16.33,
+                    "median": 16.32,
+                    "max": 16.36
+                }
+            },
+            "frame_intervals_ms": {
+                "avg": {
+                    "runs": [
+                        16.82,
+                        16.78,
+                        16.7
+                    ],
+                    "min": 16.7,
+                    "avg": 16.77,
+                    "median": 16.78,
+                    "max": 16.82
+                }
+            },
+            "idle_steady_frames": 0
+        },
+        "long": {
+            "initial_chars": 2000,
+            "handled_keys": 29,
+            "click_focus_ms": {
+                "avg": 27.31
+            },
+            "key_latency_ms": {
+                "avg": {
+                    "runs": [
+                        17.04,
+                        14.01,
+                        15.61
+                    ],
+                    "min": 14.01,
+                    "avg": 15.56,
+                    "median": 15.61,
+                    "max": 17.04
+                },
+                "p95": {
+                    "runs": [
+                        16.66,
+                        16.24,
+                        25.6
+                    ],
+                    "min": 16.24,
+                    "avg": 19.5,
+                    "median": 16.66,
+                    "max": 25.6
+                }
+            },
+            "frame_intervals_ms": {
+                "avg": {
+                    "runs": [
+                        92.64,
+                        84.19,
+                        108.1
+                    ],
+                    "min": 84.19,
+                    "avg": 94.98,
+                    "median": 92.64,
+                    "max": 108.1
+                }
+            },
+            "idle_steady_frames": 0
+        },
+        "note": "真实视图 TextInput（§21 文本接线已合入 integrate）：click@(400,40) 聚焦 → 20×a + 5×b（长文档再加 4×backspace）逐键经真实 GPUI 文本输入路径（EntityInputHandler）→ on_change → 重建帧；每键测派发→下一帧；空输入 25 键 / 2,000 字中文正文 29 键；连续刷新 20 帧帧时间；idle 300/800ms。IME 组合输入/真实中文输入法仍是人工门禁（InputStep::Ime* 在运行时为显式 no-op）"
+    },
+    "memory_mb": {
+        "idle": {
+            "working_set_mb": {
+                "runs": [
+                    125,
+                    125,
+                    125
+                ],
+                "min": 125,
+                "avg": 125,
+                "max": 125
+            },
+            "private_mb": {
+                "runs": [
+                    109.1,
+                    109.1,
+                    109.1
+                ],
+                "min": 109.1,
+                "avg": 109.1,
+                "max": 109.1
+            },
+            "samples_last_pass": [
+                {
+                    "t_s": 2,
+                    "working_set_mb": 125.1,
+                    "private_mb": 109.1,
+                    "cpu_s": 0.3
+                },
+                {
+                    "t_s": 4,
+                    "working_set_mb": 125,
+                    "private_mb": 109.1,
+                    "cpu_s": 0.36
+                },
+                {
+                    "t_s": 6,
+                    "working_set_mb": 125,
+                    "private_mb": 109.1,
+                    "cpu_s": 0.41
+                },
+                {
+                    "t_s": 8,
+                    "working_set_mb": 125,
+                    "private_mb": 109.1,
+                    "cpu_s": 0.44
+                }
+            ],
+            "frames_last_pass": 3,
+            "idle_frames_last_pass": 0,
+            "first_frame_ms_last_pass": 748.4
+        },
+        "heavy": {
+            "working_set_mb": {
+                "runs": [
+                    118.1,
+                    118.3,
+                    118.3
+                ],
+                "min": 118.1,
+                "avg": 118.2,
+                "max": 118.3
+            },
+            "private_mb": {
+                "runs": [
+                    107,
+                    107.1,
+                    107
+                ],
+                "min": 107,
+                "avg": 107,
+                "max": 107.1
+            },
+            "samples_last_pass": [
+                {
+                    "t_s": 2,
+                    "working_set_mb": 122,
+                    "private_mb": 110.8,
+                    "cpu_s": 0.3
+                },
+                {
+                    "t_s": 4,
+                    "working_set_mb": 118.3,
+                    "private_mb": 107,
+                    "cpu_s": 0.61
+                },
+                {
+                    "t_s": 6,
+                    "working_set_mb": 118.3,
+                    "private_mb": 107,
+                    "cpu_s": 0.94
+                },
+                {
+                    "t_s": 8,
+                    "working_set_mb": 118.3,
+                    "private_mb": 107,
+                    "cpu_s": 1.22
+                }
+            ],
+            "frames_last_pass": 481,
+            "idle_frames_last_pass": null,
+            "first_frame_ms_last_pass": 252.7
+        },
+        "list10k": {
+            "working_set_mb": {
+                "runs": [
+                    158.1,
+                    157.7,
+                    158.1
+                ],
+                "min": 157.7,
+                "avg": 158,
+                "max": 158.1
+            },
+            "private_mb": {
+                "runs": [
+                    151.7,
+                    151.7,
+                    151.7
+                ],
+                "min": 151.7,
+                "avg": 151.7,
+                "max": 151.7
+            },
+            "samples_last_pass": [
+                {
+                    "t_s": 2,
+                    "working_set_mb": 159,
+                    "private_mb": 152.6,
+                    "cpu_s": 0.47
+                },
+                {
+                    "t_s": 4,
+                    "working_set_mb": 158.1,
+                    "private_mb": 151.7,
+                    "cpu_s": 0.47
+                },
+                {
+                    "t_s": 6,
+                    "working_set_mb": 158.1,
+                    "private_mb": 151.7,
+                    "cpu_s": 0.48
+                },
+                {
+                    "t_s": 8,
+                    "working_set_mb": 158.1,
+                    "private_mb": 151.7,
+                    "cpu_s": 0.53
+                }
+            ],
+            "frames_last_pass": 3,
+            "idle_frames_last_pass": 0,
+            "first_frame_ms_last_pass": 851.8
+        },
+        "body": {
+            "working_set_mb": {
+                "runs": [
+                    142.9,
+                    142.7,
+                    142.9
+                ],
+                "min": 142.7,
+                "avg": 142.8,
+                "max": 142.9
+            },
+            "private_mb": {
+                "runs": [
+                    132.3,
+                    132.1,
+                    132.3
+                ],
+                "min": 132.1,
+                "avg": 132.2,
+                "max": 132.3
+            },
+            "samples_last_pass": [
+                {
+                    "t_s": 2,
+                    "working_set_mb": 156.1,
+                    "private_mb": 145.5,
+                    "cpu_s": 1.47
+                },
+                {
+                    "t_s": 4,
+                    "working_set_mb": 142.9,
+                    "private_mb": 132.3,
+                    "cpu_s": 1.48
+                },
+                {
+                    "t_s": 6,
+                    "working_set_mb": 142.9,
+                    "private_mb": 132.3,
+                    "cpu_s": 1.5
+                },
+                {
+                    "t_s": 8,
+                    "working_set_mb": 142.9,
+                    "private_mb": 132.3,
+                    "cpu_s": 1.55
+                }
+            ],
+            "frames_last_pass": 2,
+            "idle_frames_last_pass": 0,
+            "first_frame_ms_last_pass": 1936.1
+        }
+    },
+    "budget": {
+        "status": "frozen",
+        "frozen_on": "2026-12-27",
+        "measured_on": "2026-12-27",
+        "measured_commit": "038f545",
+        "machine_cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+        "profile": "release",
+        "regression_threshold_pct": 100,
+        "memory_regression_threshold_pct": 20,
+        "rule": "预算 baseline = 基线 3 遍实测的中位数（抗单遍噪声）；max = ceil(中位基线 × 余量因子)（时间类 2.0、内存类 1.25）。每个 -Check 在同机 release 构建上重测（默认 3 遍取中位数；startup/startup_view 每遍各 3 次独立进程；-Passes 1 可快速检查但噪声大）：任一指标 current(median) > max 或 current > baseline × (1 + threshold_pct/100) 即失败（退出非零）；退化阈值：时间类指标默认 100%（相对基线 2×；对单遍噪声留足余量，固定 runner 后可收紧），其中长文档 TextInput 按键 avg/p95 例外放宽到 150%/400%（每键重排全文、对并发负载极敏感）；内存类指标 20%；硬约束项每一遍都必须满足：空闲/动画结束后稳态窗口渲染帧数 ≤ 2（hold 8s 窗口 ≤ 16，即 ≤2 帧/秒；其它 lane 真实窗口抢焦点会带来一次性激活帧，持续渲染约 60 帧/秒）、动画活动期 8 步全部有帧、hold 稳态空闲 ≤2 帧/秒、VirtualList realized 不随总项数增长、typing_view 按键全部 handled。本机非固定 CI runner、并发构建/省电模式会带来噪声，故以中位数与余量定预算；改预算须重新测量并更新本配置与记录。",
+        "metrics": {
+            "startup_avg_ms": {
+                "baseline": 314.75,
+                "max": 629.5,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "冷启动探针：进程入口到首次 on_next_frame 的平均（3 遍 × 3 次独立进程）"
+            },
+            "startup_max_ms": {
+                "baseline": 330.46,
+                "max": 660.92,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "冷启动探针单次最坏（3 遍 × 3 次）"
+            },
+            "startup_view_avg_ms": {
+                "baseline": 884.13,
+                "max": 1768.26,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "真实视图冷启动到首帧稳定（首个可交互帧，ViewSession 创建墙钟；3 遍 × 3 次）"
+            },
+            "startup_view_max_ms": {
+                "baseline": 925.41,
+                "max": 1850.82,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "真实视图冷启动到首帧稳定单次最坏"
+            },
+            "switch_worst_ms": {
+                "baseline": 7.12,
+                "max": 14.24,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "主题/缩放切换最坏用例（7 个 profile×scale 用例的 switch_ms 最大值）"
+            },
+            "input_latency_avg_ms": {
+                "baseline": 9.09,
+                "max": 18.18,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "输入探针派发→下一帧回调延迟平均（20 步：按键/点击/滚轮）"
+            },
+            "input_latency_p95_ms": {
+                "baseline": 14.66,
+                "max": 29.32,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "输入探针延迟 p95"
+            },
+            "input_frame_avg_ms": {
+                "baseline": 16.68,
+                "max": 33.36,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "连续刷新 48 帧的相邻帧回调间隔平均（空场景帧节拍/软件刷新上限约 16.7ms）"
+            },
+            "typing_key_avg_ms": {
+                "baseline": 8.93,
+                "max": 17.86,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "文本输入：按键 a 派发→下一帧平均"
+            },
+            "typing_key_p95_ms": {
+                "baseline": 15.28,
+                "max": 30.56,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "文本输入：按键延迟 p95"
+            },
+            "typing_ime_avg_ms": {
+                "baseline": 8.97,
+                "max": 17.95,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "文本输入：IME 提交步骤派发→下一帧平均（当前运行时 IME 为显式 no-op，仅测输入派发/帧延迟）"
+            },
+            "typing_replace_avg_ms": {
+                "baseline": 0.91,
+                "max": 1.82,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "长中文文档（24,000 字）TextInputState 全量替换 8 次平均"
+            },
+            "typing_frame_avg_ms": {
+                "baseline": 16.67,
+                "max": 33.35,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "文本输入会话连续刷新帧间隔平均"
+            },
+            "typing_view_empty_key_avg_ms": {
+                "baseline": 9.12,
+                "max": 18.24,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "真实视图 TextInput（空输入，click 聚焦后 25 键：a×20+b×5）按键派发→下一帧平均（真实 GPUI 文本输入路径 → on_change → 重建帧）"
+            },
+            "typing_view_empty_key_p95_ms": {
+                "baseline": 16.32,
+                "max": 32.64,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "真实视图 TextInput 空输入按键延迟 p95"
+            },
+            "typing_view_long_key_avg_ms": {
+                "baseline": 15.61,
+                "max": 39.03,
+                "threshold_pct": 150,
+                "headroom_factor": 2.5,
+                "unit": "ms",
+                "note": "真实视图 TextInput（2,000 字中文正文起始，29 键含 4 次 backspace）按键派发→下一帧平均（长文档每键重排全文，对并发负载极敏感，余量 2.5×/阈值 150%）"
+            },
+            "typing_view_long_key_p95_ms": {
+                "baseline": 16.66,
+                "max": 83.3,
+                "threshold_pct": 400,
+                "headroom_factor": 5,
+                "unit": "ms",
+                "note": "真实视图 TextInput 长文档按键延迟 p95（每遍 29 键的尾部分布在并发负载下可到中位基线 4–5×，余量 5×/阈值 400%；固定 runner 后收紧）"
+            },
+            "typing_view_empty_frame_avg_ms": {
+                "baseline": 16.78,
+                "max": 33.56,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "真实视图 TextInput 空输入连续刷新 20 帧帧间隔平均"
+            },
+            "typing_view_long_frame_avg_ms": {
+                "baseline": 92.64,
+                "max": 185.28,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "真实视图 TextInput 长文档连续刷新 20 帧帧间隔平均"
+            },
+            "scroll_latency_avg_ms": {
+                "baseline": 11.73,
+                "max": 23.46,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "10,000 项 ScrollArea 滚轮 12 次派发→下一帧平均"
+            },
+            "scroll_latency_p95_ms": {
+                "baseline": 16.22,
+                "max": 32.44,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "10,000 项滚轮延迟 p95"
+            },
+            "scroll_frame_avg_ms": {
+                "baseline": 66.33,
+                "max": 132.66,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "10,000 项列表连续刷新 30 帧的相邻帧回调间隔平均（10,000 行全量布局/绘制，非虚拟化）"
+            },
+            "scroll_frame_p95_ms": {
+                "baseline": 79.4,
+                "max": 158.81,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "10,000 项列表帧间隔 p95"
+            },
+            "pages_to_compose_avg_ms": {
+                "baseline": 8.33,
+                "max": 16.66,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "收件箱 10,000 项 → 撰写页：5 次点击到下一帧的平均（每遍）"
+            },
+            "pages_to_compose_p95_ms": {
+                "baseline": 14.49,
+                "max": 28.98,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "收件箱 10,000 项 → 撰写页：5 次点击延迟 p95（每遍）"
+            },
+            "pages_to_inbox_avg_ms": {
+                "baseline": 8.36,
+                "max": 16.72,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "撰写页 → 收件箱 10,000 项：5 次点击到下一帧的平均（每遍）"
+            },
+            "pages_to_inbox_p95_ms": {
+                "baseline": 10.85,
+                "max": 21.7,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "撰写页 → 收件箱 10,000 项：5 次点击延迟 p95（每遍）"
+            },
+            "pages_frame_inbox_avg_ms": {
+                "baseline": 96.52,
+                "max": 193.04,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "收件箱 10,000 项页连续刷新帧间隔平均"
+            },
+            "pages_frame_compose_avg_ms": {
+                "baseline": 68.21,
+                "max": 136.42,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "撰写页连续刷新帧间隔平均"
+            },
+            "overlay_open_avg_ms": {
+                "baseline": 8.46,
+                "max": 16.93,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "Popup 触发器点击打开到下一帧（含重建与浮层挂载）：4 轮平均（每遍）"
+            },
+            "overlay_open_p95_ms": {
+                "baseline": 10.97,
+                "max": 21.94,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "Popup 打开延迟 p95（每遍 4 次样本）"
+            },
+            "overlay_close_avg_ms": {
+                "baseline": 8.68,
+                "max": 17.36,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "Popup 外部点击关闭到下一帧：4 轮平均（每遍）"
+            },
+            "overlay_close_p95_ms": {
+                "baseline": 10.33,
+                "max": 20.66,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "Popup 关闭延迟 p95（每遍 4 次样本）"
+            },
+            "reflow_avg_ms": {
+                "baseline": 682.76,
+                "max": 1365.52,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "300 个可变高度中文 Text 行在 4 个目标视口的完整重排耗时平均（含文本预排版/布局/场景重建）"
+            },
+            "reflow_max_ms": {
+                "baseline": 968.45,
+                "max": 1936.9,
+                "threshold_pct": 100,
+                "headroom_factor": 2,
+                "unit": "ms",
+                "note": "同上单视口最坏"
+            },
+            "memory_idle_ws_mb": {
+                "baseline": 125,
+                "max": 156.25,
+                "threshold_pct": 20,
+                "headroom_factor": 1.25,
+                "unit": "MB",
+                "note": "空闲（启动页 200 行，不刷新）驻留 8s 的 WorkingSet64 末次采样"
+            },
+            "memory_heavy_ws_mb": {
+                "baseline": 118.3,
+                "max": 147.88,
+                "threshold_pct": 20,
+                "headroom_factor": 1.25,
+                "unit": "MB",
+                "note": "重负载 512 Box 持续每帧重绘 8s 的 WorkingSet64 末次采样"
+            },
+            "memory_list10k_ws_mb": {
+                "baseline": 158.1,
+                "max": 197.63,
+                "threshold_pct": 20,
+                "headroom_factor": 1.25,
+                "unit": "MB",
+                "note": "10,000 项 ScrollArea 驻留 8s 的 WorkingSet64 末次采样"
+            },
+            "memory_body_ws_mb": {
+                "baseline": 142.9,
+                "max": 178.63,
+                "threshold_pct": 20,
+                "headroom_factor": 1.25,
+                "unit": "MB",
+                "note": "24,000 字长中文正文 Text 驻留 8s 的 WorkingSet64 末次采样"
+            },
+            "memory_idle_private_mb": {
+                "baseline": 109.1,
+                "max": 136.38,
+                "threshold_pct": 20,
+                "headroom_factor": 1.25,
+                "unit": "MB",
+                "note": "空闲驻留的 PrivateMemorySize64 末次采样"
+            },
+            "memory_list10k_private_mb": {
+                "baseline": 151.7,
+                "max": 189.63,
+                "threshold_pct": 20,
+                "headroom_factor": 1.25,
+                "unit": "MB",
+                "note": "10,000 项列表驻留的 PrivateMemorySize64 末次采样"
+            },
+            "memory_body_private_mb": {
+                "baseline": 132.3,
+                "max": 165.38,
+                "threshold_pct": 20,
+                "headroom_factor": 1.25,
+                "unit": "MB",
+                "note": "长正文驻留的 PrivateMemorySize64 末次采样"
+            }
+        },
+        "hard_constraints": [
+            {
+                "name": "scroll.idle_steady_frames",
+                "metric": "scroll_idle_steady_frames",
+                "op": "le",
+                "value": 2,
+                "note": "动画结束并推进 2×2000ms 后的 800ms 空闲窗口渲染帧数 ≤ 2（单次窗口激活/收尾可带来至多 1–2 帧；持续渲染约 10–50 帧/800ms）"
+            },
+            {
+                "name": "pages.idle_steady_frames",
+                "metric": "pages_idle_steady_frames",
+                "op": "le",
+                "value": 2,
+                "note": "页面切换后 800ms 空闲窗口渲染帧数 ≤ 2（同上）"
+            },
+            {
+                "name": "overlay.idle_steady_frames",
+                "metric": "overlay_idle_steady_frames",
+                "op": "le",
+                "value": 2,
+                "note": "浮层关闭后 800ms 空闲窗口渲染帧数 ≤ 2（同上）"
+            },
+            {
+                "name": "hold.idle_frames",
+                "metric": "hold_idle_frames",
+                "op": "le",
+                "value": 16,
+                "note": "空闲驻留 8s 稳态窗口渲染帧数 ≤ 16（≤2 帧/秒；其它 lane 真实窗口测试抢焦点会让本窗口失活/激活产生一次性帧，持续渲染约 60 帧/秒）"
+            },
+            {
+                "name": "hold.list10k_idle_frames",
+                "metric": "hold_list10k_idle_frames",
+                "op": "le",
+                "value": 16,
+                "note": "10,000 项列表驻留 8s 稳态窗口渲染帧数 ≤ 16（同上）"
+            },
+            {
+                "name": "hold.body_idle_frames",
+                "metric": "hold_body_idle_frames",
+                "op": "le",
+                "value": 16,
+                "note": "长正文驻留 8s 稳态窗口渲染帧数 ≤ 16（同上）"
+            },
+            {
+                "name": "scroll.animation_active_steps_with_frames",
+                "metric": "scroll_animation_active_steps_with_frames",
+                "equals": 8,
+                "note": "程序化滚动动画活动期 8 个 advance_clock(16ms) 步骤每步都应请求帧（8 步全有帧）"
+            },
+            {
+                "name": "scroll.animation_after_done_frames",
+                "metric": "scroll_animation_after_done_frames",
+                "op": "le",
+                "value": 2,
+                "note": "动画结束后的 4 个 advance_clock(16ms) 步骤期间渲染帧数 ≤ 2（不请求帧；外部激活最多带来 1–2 帧）"
+            },
+            {
+                "name": "scroll.vlist_bounded_independent_of_total",
+                "metric": "scroll_vlist_bounded",
+                "equals": 1,
+                "note": "VirtualListState 同视口下 total=10,000 与 total=200 的 realized 数量相同（不随总项数增长）"
+            },
+            {
+                "name": "typing_view.empty_handled_keys",
+                "metric": "typing_view_empty_handled_keys",
+                "equals": 25,
+                "note": "真实视图 TextInput 空输入：25 个按键步骤都应由真实文本输入路径处理"
+            },
+            {
+                "name": "typing_view.long_handled_keys",
+                "metric": "typing_view_long_handled_keys",
+                "equals": 29,
+                "note": "真实视图 TextInput 长文档：29 个按键步骤（含 4 次 backspace）都应由真实文本输入路径处理"
+            },
+            {
+                "name": "typing_view.empty_idle_steady_frames",
+                "metric": "typing_view_empty_idle_steady_frames",
+                "op": "le",
+                "value": 2,
+                "note": "空输入键入后 800ms 空闲窗口渲染帧数 ≤ 2"
+            },
+            {
+                "name": "typing_view.long_idle_steady_frames",
+                "metric": "typing_view_long_idle_steady_frames",
+                "op": "le",
+                "value": 2,
+                "note": "长文档键入后 800ms 空闲窗口渲染帧数 ≤ 2"
+            }
+        ],
+        "notes": "性能预算冻结（M5 前，task-71）：release 构建、真实窗口（1280×800 逻辑视口、系统缩放 125%、有效 UiScale=1.0 → 1600×1000dp）。本机非固定 CI runner（同机同省电模式对比才有意义）；debug 数据不用于定预算。度量口径：时间类预算指标多为「每遍的分布统计（avg/p95）」再取 3 遍中位数作 baseline；单样本指标（页面切换、浮层开关、switch 用例、reflow 视口）取 3 遍中位数；内存取外部采样末次（8s）的 3 遍中位数。typing_view（真实视图 TextInput，§21 文本接线已合入 integrate）：空输入 25 键 / 2,000 字中文正文 29 键逐键派发→下一帧延迟与帧时间；InputStep::Ime* 仍为显式 no-op，真实中文输入法/组字仍是人工门禁，typing 模式里 24,000 字 TextInputState 全量替换只是模型侧代价。hold 场景的 idle_frames 为 warmup 500ms 之后的 8s 稳态空闲窗口帧数（首帧后的窗口激活/一次性收尾帧单列 idle_warmup_frames）。VirtualList 组件壳未合入：10,000 项用 ScrollArea+10,000 Box 行等价（非虚拟化，整表布局/绘制，scroll_frame_avg_ms 约 40–165ms/帧），VirtualListState 纯模型 realized 独立于总项数作为硬约束；VirtualList 合入后应新增虚拟列表帧时间/内存场景并复测（预期远低于当前等价场景）。"
+    },
+    "history": [
+        {
+            "schema": "gelv.ui.perf-baseline",
+            "schema_version": 1,
+            "measured_on": "2026-12-26",
+            "profile": "release",
+            "rust": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+            "commit": "0f6ef54",
+            "machine": {
+                "os": "Microsoft Windows NT 10.0.26300.0",
+                "cpu": "11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz",
+                "logical_cores": 16,
+                "display_scale_note": "真实显示 125%（窗口 scale_factor=1.25）；有效 UiScale=1.0 通过应用缩放 0.8 得到"
+            },
+            "startup_ms": {
+                "runs": [
+                    165.1,
+                    181.7,
+                    176.3
+                ],
+                "min": 165.1,
+                "avg": 174.4,
+                "max": 181.7,
+                "note": "进程 main 入口（解析参数前）到首次 on_next_frame 回调；未清系统文件缓存；不含主题 prepare 之外的额外预热"
+            },
+            "switch_ms": {
+                "mode": "switch",
+                "first_frame_ms": 170.5486,
+                "system_scale": 1.25,
+                "cases": [
+                    {
+                        "name": "light-100",
+                        "switch_ms": 9.4817
+                    },
+                    {
+                        "name": "dark-100",
+                        "switch_ms": 3.0576000000000003
+                    },
+                    {
+                        "name": "light-high-100",
+                        "switch_ms": 5.2974
+                    },
+                    {
+                        "name": "dark-high-100",
+                        "switch_ms": 7.037599999999999
+                    },
+                    {
+                        "name": "light-125",
+                        "switch_ms": 7.6671
+                    },
+                    {
+                        "name": "light-150",
+                        "switch_ms": 6.6813
+                    },
+                    {
+                        "name": "light-200",
+                        "switch_ms": 8.8655
+                    }
+                ]
+            },
+            "input": {
+                "mode": "input",
+                "first_frame_ms": 167.65540000000001,
+                "system_scale": 1.25,
+                "steps": 20,
+                "handled_steps": 20,
+                "latency_ms": {
+                    "avg": 8.560179999999999,
+                    "p50": 8.473400000000002,
+                    "p95": 15.514,
+                    "max": 15.6746
+                },
+                "frame_intervals_ms": {
+                    "avg": 16.60619787234042,
+                    "p50": 17.15010000000001,
+                    "p95": 18.376100000000065,
+                    "max": 18.98230000000001,
+                    "count": 47
+                }
+            },
+            "memory_mb": {
+                "idle": {
+                    "samples": [
+                        {
+                            "t_s": 2,
+                            "working_set_mb": 120.4,
+                            "private_mb": 101.6,
+                            "cpu_s": 0.19
+                        },
+                        {
+                            "t_s": 4,
+                            "working_set_mb": 120.4,
+                            "private_mb": 101.6,
+                            "cpu_s": 0.19
+                        },
+                        {
+                            "t_s": 6,
+                            "working_set_mb": 120.4,
+                            "private_mb": 101.6,
+                            "cpu_s": 0.19
+                        },
+                        {
+                            "t_s": 8,
+                            "working_set_mb": 120.4,
+                            "private_mb": 101.6,
+                            "cpu_s": 0.2
+                        }
+                    ],
+                    "frames": 0,
+                    "first_frame_ms": 208.6642
+                },
+                "heavy": {
+                    "samples": [
+                        {
+                            "t_s": 2,
+                            "working_set_mb": 129.3,
+                            "private_mb": 113.1,
+                            "cpu_s": 0.47
+                        },
+                        {
+                            "t_s": 4,
+                            "working_set_mb": 129.2,
+                            "private_mb": 113,
+                            "cpu_s": 0.73
+                        },
+                        {
+                            "t_s": 6,
+                            "working_set_mb": 129.2,
+                            "private_mb": 113,
+                            "cpu_s": 1.12
+                        },
+                        {
+                            "t_s": 8,
+                            "working_set_mb": 129.2,
+                            "private_mb": 113,
+                            "cpu_s": 1.42
+                        }
+                    ],
+                    "frames": 481,
+                    "first_frame_ms": 204.91119999999998
+                }
+            },
+            "scene_notes": "本切片原语只有 Box：空闲=一张卡片；重负载=512 个 Box 叠加并持续每帧重绘 8 秒；内存由 PowerShell 外部采样 WorkingSet64/PrivateMemorySize64",
+            "budget": {
+                "status": "pending",
+                "note": "按任务约定，正式预算配置待原语更完整后由 lead 按本基线实测冻结；M5 前冻结"
+            }
+        }
     ],
-    "min": 165.1,
-    "avg": 174.4,
-    "max": 181.7,
-    "note": "进程 main 入口（解析参数前）到首次 on_next_frame 回调；未清系统文件缓存；不含主题 prepare 之外的额外预热"
-  },
-  "switch_ms": {
-    "mode": "switch",
-    "first_frame_ms": 170.5486,
-    "system_scale": 1.25,
-    "cases": [
-      {
-        "name": "light-100",
-        "switch_ms": 9.4817
-      },
-      {
-        "name": "dark-100",
-        "switch_ms": 3.0576000000000003
-      },
-      {
-        "name": "light-high-100",
-        "switch_ms": 5.2974
-      },
-      {
-        "name": "dark-high-100",
-        "switch_ms": 7.037599999999999
-      },
-      {
-        "name": "light-125",
-        "switch_ms": 7.6671
-      },
-      {
-        "name": "light-150",
-        "switch_ms": 6.6813
-      },
-      {
-        "name": "light-200",
-        "switch_ms": 8.8655
-      }
-    ]
-  },
-  "input": {
-    "mode": "input",
-    "first_frame_ms": 167.65540000000001,
-    "system_scale": 1.25,
-    "steps": 20,
-    "handled_steps": 20,
-    "latency_ms": {
-      "avg": 8.560179999999999,
-      "p50": 8.473400000000002,
-      "p95": 15.514,
-      "max": 15.6746
-    },
-    "frame_intervals_ms": {
-      "avg": 16.60619787234042,
-      "p50": 17.15010000000001,
-      "p95": 18.376100000000065,
-      "max": 18.98230000000001,
-      "count": 47
-    }
-  },
-  "memory_mb": {
-    "idle": {
-      "samples": [
-        {
-          "t_s": 2,
-          "working_set_mb": 120.4,
-          "private_mb": 101.6,
-          "cpu_s": 0.19
-        },
-        {
-          "t_s": 4,
-          "working_set_mb": 120.4,
-          "private_mb": 101.6,
-          "cpu_s": 0.19
-        },
-        {
-          "t_s": 6,
-          "working_set_mb": 120.4,
-          "private_mb": 101.6,
-          "cpu_s": 0.19
-        },
-        {
-          "t_s": 8,
-          "working_set_mb": 120.4,
-          "private_mb": 101.6,
-          "cpu_s": 0.2
-        }
-      ],
-      "frames": 0,
-      "first_frame_ms": 208.6642
-    },
-    "heavy": {
-      "samples": [
-        {
-          "t_s": 2,
-          "working_set_mb": 129.3,
-          "private_mb": 113.1,
-          "cpu_s": 0.47
-        },
-        {
-          "t_s": 4,
-          "working_set_mb": 129.2,
-          "private_mb": 113.0,
-          "cpu_s": 0.73
-        },
-        {
-          "t_s": 6,
-          "working_set_mb": 129.2,
-          "private_mb": 113.0,
-          "cpu_s": 1.12
-        },
-        {
-          "t_s": 8,
-          "working_set_mb": 129.2,
-          "private_mb": 113.0,
-          "cpu_s": 1.42
-        }
-      ],
-      "frames": 481,
-      "first_frame_ms": 204.91119999999998
-    }
-  },
-  "scene_notes": "本切片原语只有 Box：空闲=一张卡片；重负载=512 个 Box 叠加并持续每帧重绘 8 秒；内存由 PowerShell 外部采样 WorkingSet64/PrivateMemorySize64",
-  "budget": {
-    "status": "pending",
-    "note": "按任务约定，正式预算配置待原语更完整后由 lead 按本基线实测冻结；M5 前冻结"
-  }
+    "notes": "schema_version 2：新增 startup_view_ms（含热启动单列 first_run_ms/hot_*）/ typing / typing_view / scroll / pages / overlay / reflow 场景、metrics 聚合表（每指标 runs/min/avg/max）、dataset/scale/build/snapshot 元数据、budget（冻结预算+硬约束）与 history（旧 baseline 文档整体保留）。内存由 PowerShell 外部采样 WorkingSet64/PrivateMemorySize64/CPU（每 2s 一次到 8s，取末次）；first_frame_ms_last_pass 为 hold 进程内首帧稳定墙钟（仅参考，非正式预算指标）。原有 startup_ms/switch_ms/input/memory_mb 字段保留并扩到 3 遍聚合。"
 }
