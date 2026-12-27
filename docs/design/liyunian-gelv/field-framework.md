@@ -62,13 +62,13 @@ message region     说明或错误，常驻至少一行高
 各状态的行为：
 
 - **default**：标签、控件、说明按语义角色呈现；消息区保留一行高度。
-- **hover、pressed、focus-visible**：属于控件自身的状态，字段框架不单独绘制；焦点环属于控件并完整可见，标签与消息区不参与悬停或按压。
+- **hover、pressed、focus-visible**：属于控件自身的状态，字段框架不单独绘制；焦点环属于控件并完整可见，由窗口级焦点层绘制、不被父级裁剪，标签与消息区不参与悬停或按压；`TextField`/`TextArea` 的文本输入目前只有光标与选区、不绘制控件焦点环（见 [focus-keyboard.md](focus-keyboard.md) 与 [docs/todo.md](../../todo.md) 的已知缺口），`Select` 触发控件与 `RadioGroup` 选项正常绘制焦点环。
 - **readOnly**：`TextField` 与 `TextArea` 的输入仍可获得焦点，可选择、复制、读出当前值，但不接受编辑，不触发 `on_change`，清除按钮不出现；`Select` 的触发控件可获得焦点，但不注册打开请求，浮层被强制保持关闭（父层传入 `open` 也不展开）；只读字段仍可校验，错误可以显示；只读与必填可以并存。
 - **disabled**：控件、标签与说明仍可见并带禁用语义；字段不获得焦点、不接收指针与键盘、不产生事件；清除动作不出现；禁用字段不参与校验，即使父层同时传入 error 也不显示错误、不暴露 invalid；说明在禁用时仍可读并作为描述；重新启用后按当时的属性恢复。
 - **invalid**：由有效错误触发；控件暴露 invalid 并关联错误文本；错误用 `color.text.danger` 语义色与文字表达，配错误图标，不只靠颜色；错误出现与变化的播报规则见下一节。`RadioGroup` 的 invalid 挂在组作用域上并显示在组消息区，不改变选项指示器或选项标签的外观与尺寸。
 - **required**：不是交互状态，可与上述状态叠加；必填指示始终可见（标签隐藏时由外层可见标签承担），语义层始终暴露 required。
 
-点击标签把焦点移到控件，不提交、不打开 `Select` 的列表。`TextField`/`TextArea` 的标签点击通过无角色 `Pressable::focus_text_input` 委托给绑定输入，不产生消息、不进 Tab 顺序；`Select` 的字段标签经 `LabelFocus::NextControl`（`Pressable::focus_next(true)`）把焦点移到同一容器内之后的触发控件而不打开列表；`RadioGroup` 组标签点击不聚焦任何选项。展开与选择属于 Select 自己的键盘行为和浮层生命周期。字段框架没有自己的输入键位与手势：文本编辑、Enter 提交、选择展开与指针选择都属于控件，框架只负责标签点击聚焦、焦点环与消息区的呈现，不抢占键。
+点击标签把焦点移到控件，不提交、不打开 `Select` 的列表。`TextField`/`TextArea` 的标签点击通过无角色 `Pressable::focus_text_input` 委托给绑定输入，不产生消息、不进 Tab 顺序；`Select` 的字段标签经 `LabelFocus::NextControl`（`Pressable::focus_next(true)`）把焦点移到同一容器内之后的触发控件而不打开列表；`RadioGroup` 组标签点击不聚焦任何选项。展开与选择属于 Select 自己的键盘行为和浮层生命周期。字段框架没有自己的输入键位与手势：文本编辑、Enter 提交、选择展开与指针选择都属于控件，框架只负责标签点击聚焦与消息区的呈现；焦点环由控件经窗口级焦点层绘制，`TextField`/`TextArea` 的文本输入只有光标与选区、不绘制控件焦点环，不抢占键。
 
 ## 5. 控件外框与颜色
 

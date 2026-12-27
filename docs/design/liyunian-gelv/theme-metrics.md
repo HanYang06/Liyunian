@@ -67,7 +67,7 @@
 - 布局计算全程使用逻辑单位与浮点数（f64 dp），中间步骤不按设备取整。
 - 物理像素 = 逻辑值 × 有效缩放。有效缩放由宿主把系统 DPI 缩放与应用缩放合成后传给格律，格律内部只用一个不可变值 `UiScale`：`系统 DPI × 应用缩放`。典型取值：100% → 1.0，125% → 1.25，150% → 1.5，200% → 2.0。
 - `UiScale` 的公开 API 包括 `UiScale::ONE`（1.0）、`new(effective: f32) -> Result<Self, UiError>`（拒绝非有限或非正数）、`from_app_scale(system_dpi: f32, app_scale: f32) -> Result<Self, UiError>`（任一参数或乘积非有限、非正时失败）、`recompute(self, previous_system_dpi: f32, new_system_dpi: f32, app_scale_override: Option<f32>) -> Result<Self, UiError>`、`effective() -> f32` 与 `app_scale(system_dpi: f32) -> f32`（`system_dpi` 非正时返回 0.0）；`Default` 为 `ONE`。`effective_f64()`、`app_scale_f64()`、`viewport_dp()`、`physical_px()`、`snap_len()`、`snap_rect()`、`border_px()`、`hairline_px()`、`radius_px()`、`to_logical()` 是 crate 内换算入口。
-- `UiScale::recompute` 保留原应用缩放（`None` 时用 `self.effective_f64() / previous_system_dpi` 反推）或采用给定的新应用缩放（`Some(scale)`），再按 `new_system_dpi × 应用缩放` 重新构造；任一参数非有限或非正、或新乘积非法时返回 `UiError`，原 `UiScale` 不受影响。它只做数值重算，不监听窗口事件、不修改窗口或布局。`Host::with_app_scale` 与 `ViewHost::with_app_scale` 在创建时给出应用缩放，非法值在 `run()` 时以 `UiError` 返回（消息以 `应用缩放必须是有限正数` 开头）；有效缩放由窗口创建时的系统 DPI 与应用缩放合成。窗口 DPI 或应用缩放变化后整窗重建布局约束是设计约束，重算使用同一个 `recompute` 公式。
+- `UiScale::recompute` 保留原应用缩放（`None` 时用 `self.effective_f64() / previous_system_dpi` 反推）或采用给定的新应用缩放（`Some(scale)`），再按 `new_system_dpi × 应用缩放` 重新构造；任一参数非有限或非正、或新乘积非法时返回 `UiError`，原 `UiScale` 不受影响。它只做数值重算，不监听窗口事件、不修改窗口或布局。`Host::with_app_scale` 与 `ViewHost::with_app_scale` 在创建时给出应用缩放，非法值在 `run()` 时以 `UiError` 返回（消息以 `应用缩放必须是有限正数` 开头）；有效缩放由窗口创建时的系统 DPI 与应用缩放合成。窗口 DPI 或应用缩放变化后整窗重建布局约束是设计约束，重算使用同一个 `recompute` 公式；当前适配层不监听窗口 DPI 变化，也不执行这一重建（见 [docs/todo.md](../../todo.md) 的已知缺口）。
 - 窗口逻辑坐标与物理坐标的关系：`应用缩放 = 有效缩放 / 系统 DPI`；`窗口逻辑像素 = dp × 应用缩放`；`物理像素 = 窗口逻辑像素 × 系统 DPI = dp × 有效缩放`。`viewport_dp(viewport_logical, system_dpi) = 窗口逻辑尺寸 / 应用缩放`，布局断点比较使用换算后的有效 dp 视口，不能只看窗口逻辑宽度。
 - 对齐到物理像素只发生在绘制边界：矩形边、线、图标与屏幕对齐处按设备像素取整；文字塑形与字形定位允许子像素。
 - 命中测试使用与实际绘制相同的最终几何，不另算一套。
@@ -83,7 +83,7 @@
 - `radius_px(radius_dp, box_width_px, box_height_px)`：先把负半径按 0 处理，`snap_len` 取整，再夹到 `min(宽, 高) / 2`（整数物理像素向下取整）；`radius.full = 999dp` 因此始终是完全圆，奇数边长也能夹住。
 - `to_logical(physical_px, system_dpi) = physical_px / system_dpi`，把物理像素换回窗口逻辑像素供绘图；阴影偏移、高斯标准差 sigma 与 spread 走 `dp × 应用缩放` 的阴影换算（`RenderContext::shadow_logical_px`）。
 
-所有缩放后的几何非负且有限；普通长度（`Length`）不接受负值，只有阴影偏移、`spread` 与字距使用单独的 `SignedLength`（见 [tokens.md](tokens.md) §3.7）。窗口跨不同 DPI 显示器时，整窗重建布局约束，不缩一部分组件；缩放导致布局放不下时，由布局层的 min/max 与滚动/换行解决，不用“整体缩到放得下”掩盖。命中测试与绘制共用同一份排布后的几何；语义尺寸不越过布局约束的极限，溢出由布局层的 min/max 与滚动/换行处理。
+所有缩放后的几何非负且有限；普通长度（`Length`）不接受负值，只有阴影偏移、`spread` 与字距使用单独的 `SignedLength`（见 [tokens.md](tokens.md) §3.7）。窗口跨不同 DPI 显示器时，设计约束是整窗重建布局约束，不缩一部分组件；当前窗口路径只在创建时由窗口系统 DPI 与应用缩放合成 `UiScale`，`UiScale::recompute` 与整窗重建尚未接到窗口事件（见 [docs/todo.md](../../todo.md) 的已知缺口）；缩放导致布局放不下时，由布局层的 min/max 与滚动/换行解决，不用“整体缩到放得下”掩盖。命中测试与绘制共用同一份排布后的几何；语义尺寸不越过布局约束的极限，溢出由布局层的 min/max 与滚动/换行处理。
 
 ### 4.3 缩放范围
 

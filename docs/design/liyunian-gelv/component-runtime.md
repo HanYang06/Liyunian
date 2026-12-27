@@ -1,4 +1,3 @@
-
 # 组件运行时与页面元素树
 
 相关文档：[component-api.md](component-api.md) · [ui-foundation.md](ui-foundation.md) · [engineering-foundation.md](engineering-foundation.md) · [box-model.md](box-model.md) · [layout-responsive.md](layout-responsive.md) · [typography.md](typography.md) · [text-input.md](text-input.md) · [focus-keyboard.md](focus-keyboard.md) · [accessibility.md](accessibility.md) · [overlays.md](overlays.md) · [scrolling.md](scrolling.md) · [motion.md](motion.md) · [kernel-components.md](kernel-components.md)
@@ -318,7 +317,7 @@ Toast 的运行时接线：每条可见且可交互的 Toast 把该条实际存�
 | 图像加载/失败 | 图像子系统完成解码或失败后、且来源仍挂载且未被替换，才产生回调；缓存命中挂载即 Loaded，无 Loading 帧；解码完成经共享唤醒回调请求一帧 | 每个来源请求至多一次 `on_load`/`on_error` |
 | Toast 动作/移除/公告 | 宿主激活动作按钮、某条结束或某条首次可见时 | 动作消息（若绑定）、`on_remove(ToastId, ToastEndReason)`、`Announce` 进入语义 live region |
 | 语义动作（UIA） | Invoke/Toggle/Select/Expand/Collapse/SetValue/Focus/Dismiss 经语义节点校验后派发到与指针/键盘相同的命令；不可达、inert、禁用、未声明动作或非法值被拒绝 | 与对应输入相同的消息；SetValue 文本变化发一次 `on_change` |
-| 窗口尺寸/DPI 变化 | 视口变化触发整窗重排并重新选择 Adaptive 方案；有效缩放为系统 DPI × 应用缩放，系统 DPI 变化用 `UiScale::recompute(previous_system_dpi, new_system_dpi, None)` 重算并整窗重建约束与布局，不做局部缩放 | 无业务消息；状态与句柄保留 |
+| 窗口尺寸变化 | 视口变化触发整窗重排并重新选择 Adaptive 方案；有效缩放为系统 DPI × 应用缩放，当前只在创建宿主时由窗口系统 DPI 与应用缩放合成。跨显示器 DPI 变化后以 `UiScale::recompute(previous_system_dpi, new_system_dpi, None)` 重算并整窗重建约束与布局是设计条款：`recompute` 只提供纯数值重算，适配层尚未监听 DPI 变化也未做整窗重建（见 [docs/todo.md](../../todo.md) 的已知缺口），不做局部缩放 | 无业务消息；状态与句柄保留 |
 
 disabled/loading 的控件不进入激活路径：不调用回调、不发消息、不移动焦点；loading 不销毁焦点与尺寸。disabled 目标不接收指针命中，也不产生可触发的语义动作。同一用户动作只产生一条消息（Toast 动作触发按 toast.md 另有移除通知的两条协议除外）；事件被消费后不再冒泡到全局快捷键。指针移动未改变 hover/活动目标、滚轮到边界、重复的失焦/聚焦尝试、注入时钟推进但没有到期工作等情形不产生帧请求与消息。系统光标样式取指针模型的角色（`Clickable` → 手形、`TextInput` → I 形、`Drag` → 拖动、`Default`/`Disabled` → 箭头；滚动条拖动中强制 `Drag`），在下一帧绘制期整窗设置，事件处理只更新指针模型并按需请求帧。
 
@@ -358,7 +357,8 @@ pub struct ViewHost<S: 'static, M: Clone + 'static> { /* 私有 */ }
 
 impl<S: 'static, M: Clone + 'static> ViewHost<S, M> {
     /// 显式主题、初始状态、纯视图函数与消息更新函数；默认应用缩放 1.0、SystemClock、
-    /// 减少动态效果取宿主对系统设置的读取。主题固定，运行期间不切换。
+    /// 默认减少动态效果为 `ReducedMotion::Full`（系统「减少动态效果」设置的读取尚未接入适配层），
+    /// 由 `with_reduced_motion` 显式覆盖。主题固定，运行期间不切换。
     pub fn new(
         theme: Theme,
         state: S,
@@ -390,9 +390,9 @@ impl<M: Clone + 'static> MessageSender<M> {
 
 **与 `Host` 共存**：`Host::new(theme, Box).with_app_scale(f32).run()` 是静态 Box 场景与原语夹具的入口，保持不变；`ViewHost` 是带消息的页面元素树入口。`Host` 不增加 view/update 方法，两个入口共用适配层的窗口选项、字体注册与主题/UiScale 处理，互不替代。
 
-**主题与 UiScale**：主题是宿主创建时注入的已预热快照，一个宿主运行期间不变；切换主题即换一份快照并重新创建宿主（「跟随系统外观」由应用外壳在创建宿主前选择 profile；陈列室与样例的多主题矩阵由分场会话用新主题重开窗口覆盖）。有效 `UiScale = 系统 DPI × app_scale`；系统 DPI 来自窗口，窗口 DPI 变化时适配层用 `UiScale::recompute(previous_system_dpi, new_system_dpi, None)` 重算并整窗重建约束与布局，不做局部缩放；应用缩放只在创建宿主时给出，默认 1.0，合法值是有限正数，`run` 在打开窗口前拒绝非有限或非正值并返回「应用缩放必须是有限正数，收到 {值}」。
+**主题与 UiScale**：主题是宿主创建时注入的已预热快照，一个宿主运行期间不变；切换主题即换一份快照并重新创建宿主（「跟随系统外观」由应用外壳在创建宿主前选择 profile；陈列室与样例的多主题矩阵由分场会话用新主题重开窗口覆盖）。有效 `UiScale = 系统 DPI × app_scale`；系统 DPI 来自窗口，在创建宿主时与 `app_scale` 合成（`UiScale::from_app_scale`）。`UiScale::recompute(previous_system_dpi, new_system_dpi, None)` 是提供数值重算的纯函数与钩子；跨显示器 DPI 变化后用 `recompute` 重算并整窗重建约束与布局是设计条款，当前适配层不监听 `WM_DPICHANGED`、也未做整窗重建（见 [docs/todo.md](../../todo.md) 的已知缺口），不做局部缩放；应用缩放只在创建宿主时给出，默认 1.0，合法值是有限正数，`run` 在打开窗口前拒绝非有限或非正值并返回「应用缩放必须是有限正数，收到 {值}」。
 
-**减少动态效果与时钟**：默认取宿主对系统「减少动态效果」设置的读取，`with_reduced_motion` 显式覆盖；确定性测试总是显式注入 `ReducedMotion` 与 `ManualClock`。时钟经 `Clock` 抽象注入，默认 `SystemClock`；时钟只驱动过渡运行时、状态层、滚动动画与 Toast/Tooltip 计时，不读系统墙钟做动画判定。减少动态效果不改变状态语义、焦点、命中区与 Toast 时长：过渡与退场立即成立（Toast 退场时长为 0），计时与暂停规则不变。
+**减少动态效果与时钟**：`ViewHost::new` 默认 `ReducedMotion::Full`，`with_reduced_motion` 显式覆盖；宿主对系统「减少动态效果」设置的读取尚未接入适配层（见 [docs/todo.md](../../todo.md) 的已知缺口）；确定性测试总是显式注入 `ReducedMotion` 与 `ManualClock`。时钟经 `Clock` 抽象注入，默认 `SystemClock`；时钟只驱动过渡运行时、状态层、滚动动画与 Toast/Tooltip 计时，不读系统墙钟做动画判定。减少动态效果不改变状态语义、焦点、命中区与 Toast 时长：过渡与退场立即成立（Toast 退场时长为 0），计时与暂停规则不变。
 
 **窗口与单窗口边界**：一个 `ViewHost` 打开一个可调整大小的真实窗口，初始逻辑视口 1280×800，窗口标题为「格律 — 页面」。窗口大小变化触发整窗重排与 `Adaptive` 重新选择，状态与句柄保留。窗口关闭后 `run` 返回 `Ok(())`，挂载树、消息队列、过渡与计时器随之释放，`MessageSender` 之后的投递是无操作。一个进程只启动一次 GPUI 应用；多窗口与多顶层（命令面板等）不在单窗口宿主的模型内：每个窗口各自拥有主题、UiScale、消息队列、浮层宿主与 Toast 队列，不共享可变全局状态。
 
@@ -402,7 +402,7 @@ impl<M: Clone + 'static> MessageSender<M> {
 
 ### 5.2 帧调度
 
-运行时只在有工作可做时请求帧；空闲时不轮询、不持续渲染，空闲窗口在一段时间内的帧数为 0。请求帧的来源是：输入事件改变了短暂状态（hover、pressed、focus-visible、拖拽）或产生了消息；消息队列非空（处理一批消息、更新状态、重建视图）；状态层过渡、浮层过渡、程序化滚动动画、`Activity`（Spinner/不定进度）等活动，`next_deadline` 取活动过渡与计时器的最早截止时间，每帧用注入的 `Clock` 调用 `tick(now)` 并执行完成动作（浮层退场结束卸载、焦点归还等）；计时器（Toast 自动消失与暂停/恢复、Tooltip 延迟、滚动条淡出、`on_scroll` 时间窗口）使用同一注入时钟；`MessageSender::send`、后台完成唤醒或适配层请求；窗口尺寸/DPI/缩放变化、图像解码完成或失败（仅仍挂载的来源）、语义动作。连续动画存在时（活动指示、状态层权重过渡、浮层过渡、程序化滚动动画）下一帧压在 `ANIMATION_FRAME_INTERVAL`（16ms）内，作为显示刷新的调度量子，而不是用户可见的动效时长；动效相位与时长只来自主题 `motion.*` token（活动指示用 `ProgressLoop`，`slow` + `linear`）。纯等待类截止时间（Toast 超时、Tooltip 延迟、滚动条淡出、`on_scroll` 时间窗口）不触发中间帧；空闲或减少动态效果下没有过渡帧。
+运行时只在有工作可做时请求帧；空闲时不轮询、不持续渲染，空闲窗口在一段时间内的帧数为 0。请求帧的来源是：输入事件改变了短暂状态（hover、pressed、focus-visible、拖拽）或产生了消息；消息队列非空（处理一批消息、更新状态、重建视图）；状态层过渡、浮层过渡、程序化滚动动画、`Activity`（Spinner/不定进度）等活动，`next_deadline` 取活动过渡与计时器的最早截止时间，每帧用注入的 `Clock` 调用 `tick(now)` 并执行完成动作（浮层退场结束卸载、焦点归还等）；计时器（Toast 自动消失与暂停/恢复、Tooltip 延迟、滚动条淡出、`on_scroll` 时间窗口）使用同一注入时钟；`MessageSender::send`、后台完成唤醒或适配层请求；窗口尺寸/缩放变化（跨显示器 DPI 变化按 §5.1 尚未接入）、图像解码完成或失败（仅仍挂载的来源）、语义动作。连续动画存在时（活动指示、状态层权重过渡、浮层过渡、程序化滚动动画）下一帧压在 `ANIMATION_FRAME_INTERVAL`（16ms）内，作为显示刷新的调度量子，而不是用户可见的动效时长；动效相位与时长只来自主题 `motion.*` token（活动指示用 `ProgressLoop`，`slow` + `linear`）。纯等待类截止时间（Toast 超时、Tooltip 延迟、滚动条淡出、`on_scroll` 时间窗口）不触发中间帧；空闲或减少动态效果下没有过渡帧。
 
 一帧由适配层驱动，顺序固定：
 
@@ -609,7 +609,7 @@ Toast 的运行时接线：Toast 不在普通布局里，不抢普通焦点；�
 
 页面只持有 `Element<M>`、应用状态与消息；页面不接触节点表示、运行时上下文、GPUI 类型、裸样式、裸颜色、裸尺寸或公共 trait object。元素树是私有节点上的不透明值，不能 `match`，不能用手工节点构造。消息是唯一从组件流向应用的数据；组件不同步等待业务结果，不读文件/网络，不改业务数据；异步工作由应用启动并经 `MessageSender<M>` 回投。没有全局可变状态、全局主题、全局时钟或全局消息总线；状态、主题、UiScale、过渡、队列、浮层与 Toast 都属于宿主实例；一个宿主对应一个窗口与一份固定主题，一个进程只启动一次 GPUI 应用，一个测试二进制只创建一个 `ViewSession`。
 
-重建只换视图描述，不重置父层句柄、焦点（可保持时）、滚动锚点、IME/选区、分隔比例与 Toast 生命周期；未选分支与被回收项不绑定、不布局、不命中、不进语义；失效回调不送达。校验是挂载的事务边界；disabled/loading 不激活、不发消息；同一用户动作只产生协议规定的一条消息（Toast 动作触发带移除通知的两条协议例外）。空闲不请求帧；只有输入、消息、活动过渡/动画/计时器、尺寸/DPI 变化、图像解码完成或异步唤醒才请求帧；过渡轨道与计时器都使用注入时钟；减少动态效果不改变语义、焦点、命中与计时，状态立即成立且不产生过渡帧。焦点、键盘、指针与语义（UIA）动作走同一份命令逻辑；语义树、几何、截图与事件日志可由确定性测试环境导出并回归。
+重建只换视图描述，不重置父层句柄、焦点（可保持时）、滚动锚点、IME/选区、分隔比例与 Toast 生命周期；未选分支与被回收项不绑定、不布局、不命中、不进语义；失效回调不送达。校验是挂载的事务边界；disabled/loading 不激活、不发消息；同一用户动作只产生协议规定的一条消息（Toast 动作触发带移除通知的两条协议例外）。空闲不请求帧；只有输入、消息、活动过渡/动画/计时器、尺寸/缩放变化（跨显示器 DPI 变化尚未接入，见 §5.1）、图像解码完成或异步唤醒才请求帧；过渡轨道与计时器都使用注入时钟；减少动态效果不改变语义、焦点、命中与计时，状态立即成立且不产生过渡帧。焦点、键盘、指针与语义（UIA）动作走同一份命令逻辑；语义树、几何、截图与事件日志可由确定性测试环境导出并回归。
 
 机制边界：
 

@@ -611,7 +611,7 @@ let scale = UiScale::from_app_scale(1.25, 1.5)?;
 let moved = scale.recompute(1.25, 1.5, None)?;
 ```
 
-`UiScale::new` 拒绝非有限或非正数（`UiScale 必须是有限正数，收到 ...`）；`from_app_scale` / `recompute` 对系统缩放、应用缩放与变化前值做同样校验（错误消息分别指出 `系统 DPI 缩放`、`应用缩放` 或 `变化前的系统 DPI 缩放`）。`ViewHost::with_app_scale` 的非法值在 `run()` 时报错而不是 panic；系统 DPI 来自窗口，窗口跨显示器 DPI 变化时适配层用 `recompute(previous_system_dpi, new_system_dpi, None)` 重算并整窗重建布局约束，不做局部缩放；应用缩放变化在创建宿主时给出。
+`UiScale::new` 拒绝非有限或非正数（`UiScale 必须是有限正数，收到 ...`）；`from_app_scale` / `recompute` 对系统缩放、应用缩放与变化前值做同样校验（错误消息分别指出 `系统 DPI 缩放`、`应用缩放` 或 `变化前的系统 DPI 缩放`）。`ViewHost::with_app_scale` 的非法值在 `run()` 时报错而不是 panic；系统 DPI 来自窗口，在创建宿主时与 `with_app_scale` 给出的应用缩放合成有效缩放；`recompute(previous_system_dpi, new_system_dpi, None)` 只做纯数值重算，跨显示器 DPI 变化后的重算与整窗重建布局约束（不做局部缩放）尚未接到窗口事件（见[待办](../todo.md)的已知缺口）；应用缩放变化在创建宿主时给出。
 
 测试里最容易困惑的是三个尺寸不是同一个坐标：
 
