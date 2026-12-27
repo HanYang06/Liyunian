@@ -31,7 +31,7 @@ fn read_public_file(name: &str) -> String {
 }
 
 /// 公共 API 所在的源文件清单；新增公开模块时必须把文件加进来。
-const PUBLIC_FILES: [&str; 22] = [
+const PUBLIC_FILES: [&str; 23] = [
     "lib.rs",
     "accessible_name.rs",
     "box_model.rs",
@@ -45,6 +45,7 @@ const PUBLIC_FILES: [&str; 22] = [
     "layout.rs",
     "metrics.rs",
     "motion.rs",
+    "overlays.rs",
     "runtime.rs",
     "scroll.rs",
     "semantics.rs",
@@ -439,6 +440,7 @@ fn export_list_matches_frozen_snapshot() {
         "layout",
         "metrics",
         "motion",
+        "overlays",
         "runtime",
         "scroll",
         "semantics",
@@ -470,6 +472,9 @@ fn export_list_matches_frozen_snapshot() {
         "pub use motion::{CompletedTransition, DurationRole, EasingCurve, EasingRole, Interpolate};",
         "pub use motion::{ReducedMotion, StandardTransition, Track, TransitionRuntime};",
         "pub use motion::{TransitionStatus, TransitionTiming, TransitionTokens, TransitionView};",
+        "pub use overlays::{DismissReason, Modal, OverlayAlign, OverlayPlacement, OverlaySide};",
+        "pub use overlays::{Popup, ToastEndReason, ToastHost, ToastHostState};",
+        "pub use overlays::{ToastId, ToastSpec, ToastTone, Tooltip};",
         "pub use runtime::{MessageSender, ViewHost};",
         "pub use scroll::{ScrollAlign, ScrollAxis, ScrollBarVisibility, ScrollState};",
         "pub use scroll::{VirtualItemHeight, VirtualListState};",
@@ -977,6 +982,100 @@ fn interaction_module_exposes_only_primitives_and_keeps_nodes_crate_private() {
     );
     assert!(code.contains("impl<M: Clone + 'static> From<Pressable<M>> for Element<M>"));
     assert!(code.contains("impl<M: Clone + 'static> From<FocusScope<M>> for Element<M>"));
+}
+
+#[test]
+fn overlays_module_keeps_nodes_private_and_public_surface_frozen() {
+    // overlays.rs 的公开项清单是冻结面：新增/删除公开名字必须评审并同步 lib.rs 导出、README 与编译样例。
+    // 浮层节点类型（PopupNode/ModalNode/TooltipNode/ToastHostNode）保持 pub(crate)，运行时在 crate 内
+    // 通过 Element::node().as_any().downcast_ref 分派，页面不能命名或构造它们。
+    let code = strip_non_code(&read_public_file("overlays.rs"));
+    let expected: BTreeSet<&str> = [
+        "DismissReason",
+        "OverlaySide",
+        "OverlayAlign",
+        "OverlayPlacement",
+        "OverlayInsets",
+        "PositionRequest",
+        "PositionResult",
+        "place_overlay",
+        "OverlayLayer",
+        "LayerValues",
+        "OverlayKey",
+        "OverlayState",
+        "OpenTrigger",
+        "OverlayFocusPolicy",
+        "OverlayOptions",
+        "DismissIntent",
+        "OverlayInfo",
+        "OverlayHost",
+        "TOOLTIP_SHOW_DELAY",
+        "TooltipPhase",
+        "TooltipState",
+        "TOAST_MAX_VISIBLE",
+        "TOAST_WAITING_CAPACITY",
+        "TOAST_MAX_DEFERRED",
+        "TOAST_CLOSE_LABEL",
+        "ToastEndReason",
+        "ToastId",
+        "ToastTone",
+        "ToastAction",
+        "ToastSpec",
+        "IntoToastSpec",
+        "ToastHostState",
+        "ToastHostConfig",
+        "ToastStatus",
+        "ToastInfo",
+        "ToastHostEvent",
+        "ToastHostModel",
+        "Popup",
+        "Modal",
+        "Tooltip",
+        "ToastHost",
+    ]
+    .into_iter()
+    .collect();
+    let mut found: BTreeSet<String> = BTreeSet::new();
+    for line in code.lines().filter(|line| line.starts_with("pub ")) {
+        let mut parts = line.split_whitespace();
+        let _pub_keyword = parts.next();
+        let _kind = parts.next();
+        if let Some(rest) = parts.next() {
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            found.insert(name);
+        }
+    }
+    let expected_owned: BTreeSet<String> = expected.iter().map(|name| (*name).to_owned()).collect();
+    assert_eq!(
+        found, expected_owned,
+        "overlays.rs 的公开项清单变了：新增/删除公开名字必须同步 api_surface 与 README 并评审"
+    );
+    for internal in [
+        "pub(crate) struct PopupNode",
+        "pub(crate) struct ModalNode",
+        "pub(crate) struct TooltipNode",
+        "pub(crate) struct ToastHostNode",
+    ] {
+        assert!(code.contains(internal), "缺少 crate 私有节点：{internal}");
+    }
+    for forbidden in [
+        "pub struct PopupNode",
+        "pub struct ModalNode",
+        "pub struct TooltipNode",
+        "pub struct ToastHostNode",
+        "pub fn from_node",
+        "pub fn node(&self)",
+        "pub fn as_any",
+        "pub trait ElementNode",
+    ] {
+        assert!(
+            !code.contains(forbidden),
+            "浮层节点协议不得公开：{forbidden}"
+        );
+    }
 }
 
 #[test]

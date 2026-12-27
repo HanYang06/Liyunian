@@ -153,3 +153,63 @@ Closed -> Opening（已测量定位，等待展示） -> Open -> Closing -> Clos
 - 进入/退出动效：[motion.md](motion.md)
 - 具体组件行为：[kernel-components.md](kernel-components.md)
 
+## 13. 公开原语 API（冻结）
+
+平台无关模型与公开原语位于 `gelv_ui::overlays`；共享闭集类型与四个原语从 crate 根重导出。实现与测试在 `gelv/ui/src/overlays.rs` 与 `gelv/ui/tests/overlays_*.rs`；M5 组件与运行时接线按这里的名字与语义组合。
+
+### 13.1 共享类型
+
+- `DismissReason`（`#[non_exhaustive]`）：`Escape` / `OutsidePress` / `TriggerActivated` / `AnchorLost` / `CloseButton` / `Programmatic`（`as_str`、`ALL`、`Display`）。
+- `OverlaySide`：`Top` / `Bottom` / `Left` / `Right`（`opposite`、`is_vertical`、`ALL`）；`OverlayAlign`：`Start` / `Center` / `End`。
+- `OverlayPlacement`：私有字段；`new(side, align)`、`side()`、`align()`；`Default` = Bottom/Start。
+- `ToastEndReason`：`Timeout` / `Dismissed` / `ActionTriggered` / `HostCleared`；`ToastId`：宿主分配身份（`value()`、`new(u64)` 供对照/测试、`Display`、`Hash`/`Ord`）。
+
+### 13.2 定位
+
+- `PositionRequest { anchor: Rect, overlay: Size, viewport: Size, insets: OverlayInsets, gap: f64, placement: OverlayPlacement }`（字段公开）；`new(anchor, overlay, viewport)` 给出零边距、零间距与默认位置；`.insets()`、`.gap()`、`.placement()`、`.with_theme(&Theme)`、`.place()`。
+- 安全边距与间距角色：视口安全边距 = `space.5`（16dp，四边），锚点间距 = `space.2`（4dp）；`OverlayInsets::from_theme(&Theme)` 与 `PositionRequest::with_theme` 从已预热主题快照读出；系统安全区由调用方并入 `insets`（dp）。
+- `place_overlay(&PositionRequest) -> PositionResult`（纯函数）：候选顺序 = 首选边与对齐（不平移）→ 对侧（不平移）→ 首选边交叉轴平移 → 对侧平移；第一个完整落在安全区内的候选胜出；都不行取与安全区可见交叠面积最大者（并列取先者）。结果含 `rect`（与安全区求交；放得下的零尺寸候选保留自身原点）、`side`、`align`、`flipped`、`shifted`、`max_size`（安全区尺寸，运行时限宽限高、内容内部滚动交给 ScrollArea）、`visible_area`。
+- 输入净化：视口/浮层宽高、间距、边距中非有限或负值按 0；锚点坐标非有限按 0、宽高按 0；锚点可在视口外。单位 dp，DPI/缩放不进入算法，由调用方换算。
+
+### 13.3 层级与宿主
+
+- `OverlayLayer { Base, Popover, Modal, Toast }`；`LayerValues`（私有字段；`DEFAULT` 0/100/200/300、`from_theme`、`new`、`value(layer)` 与各层 getter；非有限/负值回落缺省）。
+- `OverlayKey`（`new`、`as_str`、`From<&str>/From<String>`）；`OverlayState { Closed, Opening, Open, Closing }`；`OpenTrigger { Programmatic, Keyboard, Pointer { press_sequence } }`。
+- `OverlayOptions`：`popover()` / `modal()` / `toast()` / `tooltip()` / `new(layer)` + `.parent()`、`.interactive()`、`.dismiss_on_escape()`、`.dismiss_on_outside_press()`、`.close_on_anchor_lost()`、`.focus(OverlayFocusPolicy)` 与 getters；模态性由层决定，须与 `focus.trap` 一致。
+- `OverlayFocusPolicy`：`new()` + `.scope()`、`.parent_scope()`、`.trap()`、`.opener()`、`.initial()`、`.move_focus()`、`scope_for(&key)`（缺省 `overlay:<key>`）。
+- `OverlayHost::new(LayerValues)`：`open(key, options, anchor, position, trigger) -> Result<bool, UiError>`、`show(&key, &mut FocusModel) -> bool`、`request_dismiss(&key, reason, &mut FocusModel) -> Option<DismissIntent>`、`request_dismiss_for_scope(&scope, reason, &mut FocusModel)`、`close_descendants(&key, &mut FocusModel) -> Vec<DismissIntent>`、`finish_close(&key) -> bool`、`outside_press(point, press_sequence, &mut FocusModel)`、`anchor_lost(&key, &mut FocusModel)`、`reposition(&key, anchor, position) -> bool`、`set_interactive(&key, bool) -> bool`；查询 `state`、`info`、`effective_order`、`topmost`、`topmost_modal`、`background_inert`、`chain`、`descendants`、`semantic_visible`/`accessible`、`inert_overlays`、`can_receive_input`、`interactive_overlays`、`pointer_target`、`scope_for`、`key_for_scope`。
+- 排序：有效层 = max(自身层值, 父链层值)，按 (有效层值, 打开顺序) 升序；同层后开在上，子浮层总在父链之上；`effective_order` 含 Opening/Closing（绘制到 `finish_close`）。
+- 可见性与输入：语义可见 = Open 且（无模态、或位于最上层 Open 模态子树、或 Toast 层非交互信息型）；输入资格 = Open、`interactive`、语义可见，且非 Toast 位于“最上层可输入非 Toast 浮层 + 祖先链”，Toast 独立（模态下仅非交互信息型可见而不可输入）。模态打开时 `background_inert` 为真，`inert_overlays` 列出不可达项。
+- 生命周期：`open` 校验（空 key、模态与焦点陷阱一致、父存在且不成环）并登记 Opening；Opening/Open 再次 `open` 幂等（只写回锚点/定位，不改顺序/策略/触发来源）；Closing 再 `open` 中断退场（新打开顺序、清关闭原因、换触发来源、不叠加实例）；`show` 进入 Open 并建立焦点作用域；`request_dismiss` 仅对 Opening/Open 生效、按策略过滤 Escape/OutsidePress/AnchorLost、记录原因、关闭焦点作用域归还/回退、每个打开周期只返回一个意图；`close_descendants` 对 Opening/Open 子条目自上而下以 Programmatic 关闭；`finish_close` 移除 Closing；`reposition` 不改状态、顺序与焦点。
+- 防误触：`outside_press(point, press_sequence)` 以最上层输入链为准——链上任一 Pointer 打开序列等于本次 press 序列返回 None（同一次 press 的按下/释放不触发外部关闭）；点在链顶层内容或任一可输入浮层/Toast 表面返回 None；点在链上非模态浮层锚点返回 TriggerActivated（模态锚点按遮罩处理）；否则最上层允许外部点击关闭时返回 OutsidePress。
+- 焦点联动：模态 trap + opener + initial（缺省第一个启用成员）经 `FocusModel::open_scope`；非模态 `move_focus(true)` 同样进入内部，`move_focus(false)` 只登记作用域不移动焦点；Esc/Tab 离开由 `KeyDispatcher` 产生 `DismissOverlay { scope }`，运行时映射：Esc → Escape、Tab 离开非模态 → Programmatic；`request_dismiss_for_scope` 以当前焦点所在的最近浮层作用域解析（模态内嵌套 popover 先关嵌套层，再关模态）。
+
+### 13.4 Tooltip 显示模型
+
+`TooltipState::new()` / `with_delay`；`hover_enter(now)`（延迟 400ms = `TOOLTIP_SHOW_DELAY`，重复进入不重置）、`hover_leave`、`focus_enter`（立即 Visible）、`focus_leave`、`escape`、`anchor_lost`（均立即隐藏）、`tick(now)`、`phase`、`next_deadline`。同一时间最多一个 Tooltip 由运行时协调。
+
+### 13.5 Toast 宿主模型
+
+- `ToastTone { Info, Success, Warning, Danger }`（`live()`：前三个 Polite、Danger Assertive；`ALL`）；`ToastAction<M>`；`ToastSpec<M>`（`info/success/warning/danger(message)`、`new(tone, message)`、`.action(label, message)` 单槽后设覆盖、`.dismissible(bool)`，getter `tone`/`message`/`action_spec`/`action_label`/`is_dismissible`/`is_interactive`）；`IntoToastSpec<M>` trait（M5 `Toast<M>` 以本地类型实现，`ToastSpec` 提供恒等实现）。
+- `ToastHostState<M>`（Clone、共享窗口队列）：`new()`、`push(impl IntoToastSpec<M>)`、`clear()`；只入队操作，宿主在下一次 `tick` 按顺序处理（有待处理操作时 `next_deadline` 返回当前时刻）。
+- `ToastHostConfig`：`default_timeout` 4s、`action_timeout` 8s、`exit_duration` 缺省 90ms（motion.duration.fast，运行时可用主题值覆盖）、`reduced_motion`；`effective_exit` 在减少动态效果时为 0。只有动作延长到 8s，只有关闭按钮不延长。
+- `ToastHostModel<M: Clone>::new(state, config)`：`tick(now) -> Vec<ToastHostEvent<M>>`、`next_deadline()`、`set_hovered`、`set_focused`、`set_window_active`、`set_modal_open -> Vec<Event>`、`activate_action`、`dismiss`；查询 `visible_ids`（最早→最新）、`waiting_ids`、`deferred_ids`、`closing_ids`、`toast(id) -> ToastInfo`、`is_paused`、`config`、`is_modal_open`。
+- 常量 `TOAST_MAX_VISIBLE = 3`、`TOAST_WAITING_CAPACITY = 16`、`TOAST_MAX_DEFERRED = 3`、`TOAST_CLOSE_LABEL = "关闭通知"`。
+- 规则：可见 ≤3，等待 FIFO ≤16，满时在补位后丢弃最早等待项（HostCleared、不播报、不触发动作）；模态期间只有无动作且无关闭按钮的信息型可显示/播报/计时，交互式等待项被跳过不阻塞信息型；可见可交互 Toast 在模态打开时冻结剩余时长进入暂缓区（≤3，不占 16 队列），模态全关后优先于等待队列恢复、不重播；悬停/焦点/窗口失活暂停，全部解除后从剩余继续；等待/暂缓不计时；动作只发一次 Action 并以 ActionTriggered 结束（同次移除不另发关闭事件）；关闭按钮/Esc → Dismissed；宿主清理对所有条目（已 Closing 按原原因，其余 HostCleared）；结束立即 Closing、不可交互并立即腾出可见名额补位，退场结束才移除（减少动态效果立即移除）；首次进入可见时 Announce 一次（live 由 tone 唯一决定），等待/暂缓/重显/丢弃/移除都不播报。
+- 事件顺序（同一 tick）：上一 tick 的 Closing 到点 Removed → 可见超时（进入 Closing；退场为 0 时同 tick Removed）→ 按调用顺序消费投递句柄的 Push/Clear → 补位（暂缓项优先，再等待队列第一个可显示项；首次进入可见发 Announce）→ 等待队列超过 16 时丢弃最早等待项。`dismiss`/`activate_action` 结束后立即补位。
+- 运行时顺序：每帧先 `tick(now)` 推进时间，再调用状态变化方法（悬停/焦点/窗口/模态/投递）；`next_deadline` 参与调度。Esc 仅在焦点位于 Toast 内时由运行时映射为该条的 `dismiss`。
+
+### 13.6 公开原语（builder 名称冻结）
+
+| 原语 | 构造与链式调用 | 节点 kind / children | 静态诊断 | M5 映射 |
+| --- | --- | --- | --- | --- |
+| `Popup<M>` | `Popup::new(trigger)` + `.open(bool)`（默认 false）、`.content(impl Into<Element<M>>)`（必填）、`.placement(OverlayPlacement)`、`.dismiss_on_outside_press(bool)`（默认 true）、`.focus_content(bool)`（默认 false）、`.on_open_change(impl Fn(bool) -> M + 'static)`、`.on_dismiss(impl Fn(DismissReason) -> M + 'static)` | `"popup"` / [trigger, content?] | 缺 content：「Popup 缺少内容」 | Popover 一一对应；Menu/Select 用 `focus_content(true)`（激活、roving、typeahead 由 M5 内容节点负责） |
+| `Modal<M>` | `Modal::new(title, content)` + `.open(bool)`（默认 false）、`.description(impl Into<String>)`、`.show_close_button(bool)`（默认 false）、`.dismiss_on_escape(bool)`（默认 true）、`.dismiss_on_outside_press(bool)`（默认 true）、`.on_open_change(...)`、`.on_dismiss(...)` | `"modal"` / [content] | 空/空白标题：「Modal 标题不能为空（可访问名称来源）」 | Dialog：title 为可见标题兼可访问名称；可缺省的 body/actions 合成 content；关闭按钮名称「关闭」由 M5 渲染；初始焦点取 content 中首个可交互项（actions 顺序决定、破坏性动作放最后），也可用 `OverlayFocusPolicy::initial` 指定 |
+| `Tooltip<M>` | `Tooltip::new(trigger, text)` | `"tooltip"` / [trigger] | 空/空白文本：「Tooltip 提示文本不能为空」 | M5 Tooltip 是同一原语的组件壳；可见性瞬态由 `TooltipState` 驱动；文本作为触发者 description，不抢焦点、不可交互、不拦截 Esc |
+| `ToastHost<M>` | `ToastHost::new(state)` + `.on_remove(impl Fn(ToastId, ToastEndReason) -> M + 'static)` | `"toast-host"` / 无 | 无 | M5 ToastHost 是同一原语（可重导出/包装）；`Toast<M>` 转为 `ToastSpec<M>` 投递；Removed 事件映射 `on_remove` 消息，Action 事件直接发动作消息，Announce 映射 live region 子节点 |
+
+- 所有原语对任意 `M: Clone + 'static` 实现 `From<...> for Element<M>`（`.into()`）；节点类型保持 `pub(crate)`，运行时用 `element.node().as_any().downcast_ref::<PopupNode<M>>()` 等分派。
+- 回调组合：打开只发 `on_open_change(true)`（节点 `open_message`）；关闭请求由运行时凭 `DismissIntent` 调用节点 `dismiss_message(reason)`——设了 `on_dismiss` 只发 `on_dismiss(reason)`，否则发 `on_open_change(false)`；原语不改业务 `open`，父层持有并在下一次渲染传回。
+- `show` 只在首帧展示后调用（Opening → Open 同步建立焦点/语义）；`open` 后的布局测量 → `place_overlay` → 写回定位；锚点卸载调 `anchor_lost`；滚动、resize、布局变化、DPI 改变调 `reposition`。
+- Toast 区域在 `OverlayHost` 中作为 `OverlayOptions::toast()` 条目：模态打开时运行时把 `interactive` 设为 false（信息型在模态下仍语义可见），无模态且存在可交互 Toast 时设回 true；可交互 Toast 的控件追加在窗口焦点顺序末尾（`visible_ids` 顺序，每条内先动作后「关闭通知」）。
+
