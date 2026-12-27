@@ -2668,6 +2668,10 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         }
         // 未选 Adaptive 方案：按其元素身份子路径 `origin/{position}` 隐藏整棵语义子树。
         for adaptive in &self.mount.adaptives {
+            // 浮层内容树里的 Adaptive 路径相对内容树：不参与基础语义树的隐藏（语义接点后续扩展）。
+            if adaptive.tree.is_some() {
+                continue;
+            }
             let present = adaptive.present.iter().filter(|present| **present).count();
             for position in 0..present {
                 if Some(position) != adaptive.selected_position {
@@ -4085,8 +4089,19 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             } else {
                 Role::Text
             };
-            let box_path = runtime_semantics::origin_box_path(key);
-            let laid_path = translate_path(&box_path, &self.mount.adaptives);
+            // 浮层内容里的文本键带 `overlay:` 前缀、路径相对内容 laid 树：这里不按基础树查几何
+            // （避免误配到基础树同路径节点）；其几何由浮层内容场景自行绘制，语义几何待语义接点扩展。
+            let overlay_text = key.starts_with("overlay:");
+            let box_path = if overlay_text {
+                Vec::new()
+            } else {
+                runtime_semantics::origin_box_path(key)
+            };
+            let laid_path = if overlay_text {
+                None
+            } else {
+                translate_path(&box_path, &self.mount.adaptives)
+            };
             let rect = laid_path
                 .as_deref()
                 .and_then(|path| laid_node_at(laid, path))
@@ -4124,7 +4139,10 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 },
                 TargetKind::SplitDivider => SemanticRecordKind::Divider(entry.name.clone()),
             };
+            // 浮层内容目标：laid_path 相对内容 laid 树，不能拿基础 laid 树查矩形（会误配同路径节点）。
+            let overlay_target = entry.tree.is_some();
             let rect = match entry.kind {
+                TargetKind::Pressable if overlay_target => None,
                 TargetKind::Pressable => entry
                     .laid_path
                     .as_deref()
@@ -4159,7 +4177,12 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 continue;
             }
             let box_path = scope.box_path.clone();
-            let laid_path = translate_path(&box_path, &self.mount.adaptives);
+            // 浮层内容作用域同理：路径相对内容 laid 树，不按基础树翻译。
+            let laid_path = if scope.tree.is_some() {
+                None
+            } else {
+                translate_path(&box_path, &self.mount.adaptives)
+            };
             let rect = laid_path
                 .as_deref()
                 .and_then(|path| laid_node_at(laid, path))
@@ -4251,7 +4274,12 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 .get(key)
                 .cloned()
                 .unwrap_or_default();
-            let laid_path = translate_path(&box_path, &self.mount.adaptives);
+            // 浮层内容里的语义附着键带 `overlay:` 前缀、路径相对内容 laid 树：不按基础树翻译几何。
+            let laid_path = if key.starts_with("overlay:") {
+                None
+            } else {
+                translate_path(&box_path, &self.mount.adaptives)
+            };
             let rect = laid_path
                 .as_deref()
                 .and_then(|path| laid_node_at(laid, path))
@@ -4322,12 +4350,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     }
 
     /// 构建一帧的挂载结果：命中映射、状态层叠画、窗口级焦点环、图标项与文本项。
-    #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
-    // 场景由命中映射、叠画、焦点环、图标与文本项多段组成，顺序完整展开便于审查绘制层。
-    /// 构建一帧的挂载结果：命中映射、状态层叠画、窗口级焦点环与文本项。
-    #[allow(clippy::too_many_lines)]
-    // 场景由命中映射、叠画、焦点环与文本项四段组成，顺序完整展开便于审查绘制层。
-    #[allow(clippy::too_many_arguments)] // 场景输入（laid/文本路径/视口/分隔条/浮层内容场景与尺寸/嵌套锚点）都来自布局帧局部。
+    #[allow(clippy::too_many_lines, clippy::too_many_arguments)] // 场景由命中映射、叠画、焦点环、图标与文本项多段组成，顺序完整展开便于审查绘制层；输入（laid/文本路径/视口/分隔条/图标/浮层内容场景与尺寸/嵌套锚点）都来自布局帧局部。
     fn build_scene(
         &self,
         laid: LaidOutBox,
