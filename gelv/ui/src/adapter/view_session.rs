@@ -36,7 +36,7 @@ use crate::motion::ReducedMotion;
 use crate::runtime::{GeometryNode, GeometryNodeKind, MessageSender, RuntimeCore, ViewHostParts};
 use crate::testing::{
     CapturedImage, InputScript, ViewCapture, ViewGeometry, ViewNodeGeometry, ViewNodeKind,
-    ViewScriptReport, ViewStepReport,
+    ViewOverlayGeometry, ViewScriptReport, ViewStepReport,
 };
 use crate::theme::Theme;
 use crate::time::{Clock, ManualClock};
@@ -588,6 +588,45 @@ fn capture_on_ui<S: Clone + Send + 'static, M: Clone + Send + 'static>(
                 // 布局原语/交互等根：按元素身份路径报告几何，laid 路径用于取最终布局盒。
                 collect_core_geometry(&mut nodes, &laid, &geometry);
             }
+            // 浮层区域几何：宿主条目矩形（Popup/Modal/Tooltip，按绘制顺序）与 Toast 堆叠矩形
+            // （可见 + 关闭中，退场沿用旧矩形）；`toast` 区域与 `toast-item:*` 交互镜像条目不重复报告。
+            let overlays = {
+                let core_rc = core_slot.borrow().as_ref().map(Rc::clone);
+                let mut out: Vec<ViewOverlayGeometry> = Vec::new();
+                if let Some(core_rc) = core_rc {
+                    let core = core_rc.borrow();
+                    let wiring = core.overlays();
+                    let region = crate::overlays_wiring::toast_region_key();
+                    for key in wiring.host().effective_order() {
+                        if key == region
+                            || crate::overlays_wiring::parse_toast_item_key(&key).is_some()
+                        {
+                            continue;
+                        }
+                        if let Some(info) = wiring.host().info(&key) {
+                            out.push(ViewOverlayGeometry {
+                                path: key.as_str().to_owned(),
+                                rect: info.position.rect,
+                            });
+                        }
+                    }
+                    if let Some(model) = wiring.toast_model() {
+                        let mut ids = model.visible_ids();
+                        ids.extend(model.closing_ids());
+                        for id in ids {
+                            if let Some(rect) = wiring.toast_rect(id) {
+                                out.push(ViewOverlayGeometry {
+                                    path: crate::overlays_wiring::toast_item_key(id)
+                                        .as_str()
+                                        .to_owned(),
+                                    rect,
+                                });
+                            }
+                        }
+                    }
+                }
+                out
+            };
             let geometry = ViewGeometry {
                 profile: theme.profile().name().to_owned(),
                 ui_scale: ui_scale.effective(),
@@ -595,8 +634,7 @@ fn capture_on_ui<S: Clone + Send + 'static, M: Clone + Send + 'static>(
                 viewport_logical,
                 image_size: (image.width(), image.height()),
                 nodes,
-                // 浮层位置接点：浮层运行时挂接（overlays B）后在此填充窗口内矩形。
-                overlays: Vec::new(),
+                overlays,
             };
             Ok(ViewCapture {
                 image: CapturedImage::from_image(image),

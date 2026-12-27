@@ -84,7 +84,8 @@ pub(crate) enum OverlayPaintKind<'a, M: Clone + 'static> {
 
 /// 一项要绘制的浮层层内容（由运行时按 `OverlayHost::effective_order` 组装）。
 pub(crate) struct OverlayPaintItem<'a, M: Clone + 'static> {
-    /// 声明键（诊断用）。
+    /// 声明键（诊断用；绘制不消费，保留给失败产物/后续调试）。
+    #[allow(dead_code)]
     pub key: crate::overlays::OverlayKey,
     /// 最终窗口矩形（dp；Toast 项为堆叠布局矩形）。
     pub rect: Rect,
@@ -259,7 +260,8 @@ fn lower_content<M: Clone + 'static>(
     } else {
         Some(build_text_factory(window, render, theme, catalog, &texts)?)
     };
-    let mut root = layout::lower_element(content, factory.as_ref())?;
+    let mut hook = crate::overlays_wiring::OverlayLowerHook::permissive(factory.as_ref());
+    let mut root = layout::lower_element_with_hook(content, factory.as_ref(), &mut hook)?;
     if root.width.is_none() {
         root.width = Some(SizeRule::Hug);
     }

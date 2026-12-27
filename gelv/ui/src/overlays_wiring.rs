@@ -32,14 +32,21 @@
 //! Tooltip 延迟都在 `overlays` 模型里；本模块只做「节点声明 → 模型调用 → 消息/绘制数据」的接线与过渡进度。
 //! 过渡轨道用固定槽位（每类 8 个；`Track` 需要 `'static` 名称）；槽位用尽或减少动态效果时退化为立即完成。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::box_model::{
+    self, Box as GelvBox, ChildLayout, ChildMeasure, Constraints, IntrinsicSize, LaidOutBox,
+    Overflow, SizeRule,
+};
+use crate::contract::LayoutContext;
 use crate::element::Element;
+use crate::error::UiError;
 use crate::focus::{FocusId, FocusModel, ScopeId};
 use crate::geometry::{Point, Rect, Size};
+use crate::layout::{self, LowerStep, TextLeafFactory};
 use crate::motion::{
     DurationRole, ReducedMotion, StandardTransition, Track, TransitionRuntime, TransitionStatus,
     TransitionTokens,
@@ -279,6 +286,8 @@ struct Slot<M: Clone + 'static> {
     transition: Option<usize>,
     /// 焦点提示。
     hint: OverlayFocusHint,
+    /// 最近祖先浮层键（嵌套在父浮层内容子树里时用于父链排序与关闭连带）。
+    parent: Option<OverlayKey>,
 }
 
 /// 一条 ToastHost 声明快照（键、投递句柄、移除回调）。
@@ -292,7 +301,8 @@ type ToastHostDecl<M> = (
 struct ToastBinding<M: Clone + 'static> {
     /// 当前声明键。
     key: OverlayKey,
-    /// 投递句柄。
+    /// 投递句柄（与模型内同一句柄；保留身份供后续语义/焦点接线）。
+    #[allow(dead_code)]
     state: ToastHostState<M>,
     /// 移除回调映射。
     on_remove: Option<Rc<dyn Fn(ToastId, ToastEndReason) -> M>>,
@@ -302,7 +312,8 @@ struct ToastBinding<M: Clone + 'static> {
 
 /// 窗口级浮层接线（crate 私有纯逻辑状态机；见模块文档的帧内顺序）。
 pub(crate) struct OverlayWiring<M: Clone + 'static> {
-    /// 层值（来自主题快照）。
+    /// 层值（来自主题快照；保留给后续层序/语义查询）。
+    #[allow(dead_code)]
     layers: LayerValues,
     /// 视口安全边距与锚点间距（来自主题 token：space.5/space.2）。
     insets: OverlayInsets,
@@ -338,6 +349,10 @@ pub(crate) struct OverlayWiring<M: Clone + 'static> {
     announcements: Vec<ToastAnnouncement>,
     /// 窗口是否激活（失活时 Toast 计时暂停）。
     window_active: bool,
+    /// 最近一次可见 Toast 的布局矩形（退场绘制与命中沿用）；按模型存活条目保留。
+    toast_rects: BTreeMap<ToastId, Rect>,
+    /// 当前指针悬停的 Toast（表面内暂停计时）。
+    toast_hovered: BTreeSet<ToastId>,
 }
 
 impl<M: Clone + 'static> OverlayWiring<M> {
@@ -375,6 +390,8 @@ impl<M: Clone + 'static> OverlayWiring<M> {
             toast_exiting: BTreeSet::new(),
             announcements: Vec::new(),
             window_active: true,
+            toast_rects: BTreeMap::new(),
+            toast_hovered: BTreeSet::new(),
         }
     }
 
@@ -386,6 +403,7 @@ impl<M: Clone + 'static> OverlayWiring<M> {
 
     /// 当前层值。
     #[must_use]
+    #[allow(dead_code)]
     pub(crate) fn layers(&self) -> LayerValues {
         self.layers
     }
@@ -398,6 +416,7 @@ impl<M: Clone + 'static> OverlayWiring<M> {
 
     /// 当前未消费的 Toast 公告（首次进入可见堆叠；供语义/live region 接线）。
     #[must_use]
+    #[allow(dead_code)]
     pub(crate) fn announcements(&self) -> &[ToastAnnouncement] {
         &self.announcements
     }
@@ -408,6 +427,7 @@ impl<M: Clone + 'static> OverlayWiring<M> {
     }
 
     /// 设置窗口激活状态（失活时 Toast 计时暂停）。
+    #[allow(dead_code)]
     pub(crate) fn set_window_active(&mut self, active: bool) {
         self.window_active = active;
         if let Some(toast) = self.toast.as_mut() {
@@ -422,6 +442,7 @@ impl<M: Clone + 'static> OverlayWiring<M> {
     }
 
     /// 设置触发者/初始焦点提示（运行时在重建后按交互目标身份映射调用）。
+    #[allow(dead_code)]
     pub(crate) fn set_focus_hint(&mut self, key: &OverlayKey, hint: OverlayFocusHint) {
         if let Some(slot) = self.slots.get_mut(key) {
             slot.hint = hint;
@@ -429,6 +450,7 @@ impl<M: Clone + 'static> OverlayWiring<M> {
     }
 
     /// 设置当前帧悬停/焦点所在的 Tooltip 声明键（运行时按指针命中触发者与焦点目标计算）。
+    #[allow(dead_code)]
     pub(crate) fn set_tooltip_inputs(
         &mut self,
         hovered: Option<OverlayKey>,
@@ -451,9 +473,11 @@ impl<M: Clone + 'static> OverlayWiring<M> {
     ) -> Vec<M> {
         let mut messages = Vec::new();
         let mut present: BTreeSet<OverlayKey> = BTreeSet::new();
+        let all_keys: BTreeSet<OverlayKey> = declarations.iter().map(|d| d.key.clone()).collect();
         let mut toast_host: Option<ToastHostDecl<M>> = None;
         for declaration in declarations {
             let key = declaration.key;
+            let parent = nearest_ancestor_key(&key, &all_keys);
             present.insert(key.clone());
             match declaration.kind {
                 OverlayKind::ToastHost { state, on_remove } => {
@@ -466,6 +490,7 @@ impl<M: Clone + 'static> OverlayWiring<M> {
                     match self.slots.get_mut(&key) {
                         Some(slot) => {
                             slot.kind = kind;
+                            slot.parent.clone_from(&parent);
                             slot.declared_open = false;
                             if let Some(anchor) = anchor {
                                 slot.anchor = Some(anchor);
@@ -481,6 +506,7 @@ impl<M: Clone + 'static> OverlayWiring<M> {
                                     anchor,
                                     transition: None,
                                     hint: OverlayFocusHint::default(),
+                                    parent: None,
                                 },
                             );
                         }
@@ -497,6 +523,7 @@ impl<M: Clone + 'static> OverlayWiring<M> {
                     match self.slots.get_mut(&key) {
                         Some(slot) => {
                             slot.kind = kind;
+                            slot.parent.clone_from(&parent);
                             slot.declared_open = open;
                             if !open {
                                 slot.awaiting_reopen = false;
@@ -515,6 +542,7 @@ impl<M: Clone + 'static> OverlayWiring<M> {
                                     anchor,
                                     transition: None,
                                     hint: OverlayFocusHint::default(),
+                                    parent: None,
                                 },
                             );
                         }
@@ -710,6 +738,7 @@ impl<M: Clone + 'static> OverlayWiring<M> {
 
     /// 某声明的当前 Tooltip 阶段（非 Tooltip 返回 None）。
     #[must_use]
+    #[allow(dead_code)]
     pub(crate) fn tooltip_phase(&self, key: &OverlayKey) -> Option<TooltipPhase> {
         self.tooltips.get(key).map(TooltipState::phase)
     }
@@ -766,6 +795,7 @@ impl<M: Clone + 'static> OverlayWiring<M> {
             return false;
         };
         let anchor = slot.anchor;
+        let parent = slot.parent.clone();
         let options = match &slot.kind {
             OverlayKind::Popup {
                 dismiss_on_outside_press,
@@ -779,11 +809,15 @@ impl<M: Clone + 'static> OverlayWiring<M> {
                 if let Some(initial) = &slot.hint.initial {
                     policy = policy.initial(initial.clone());
                 }
-                OverlayOptions::popover()
+                let mut options = OverlayOptions::popover()
                     .dismiss_on_outside_press(*dismiss_on_outside_press)
                     .close_on_anchor_lost(true)
                     .interactive(true)
-                    .focus(policy)
+                    .focus(policy);
+                if let Some(parent) = &parent {
+                    options = options.parent(parent.clone());
+                }
+                options
             }
             OverlayKind::Modal {
                 dismiss_on_escape,
@@ -797,11 +831,15 @@ impl<M: Clone + 'static> OverlayWiring<M> {
                 if let Some(initial) = &slot.hint.initial {
                     policy = policy.initial(initial.clone());
                 }
-                OverlayOptions::modal()
+                let mut options = OverlayOptions::modal()
                     .dismiss_on_escape(*dismiss_on_escape)
                     .dismiss_on_outside_press(*dismiss_on_outside_press)
                     .close_on_anchor_lost(false)
-                    .focus(policy)
+                    .focus(policy);
+                if let Some(parent) = &parent {
+                    options = options.parent(parent.clone());
+                }
+                options
             }
             OverlayKind::Tooltip { .. } => OverlayOptions::tooltip(),
             OverlayKind::ToastHost { .. } => return false,
@@ -1210,6 +1248,36 @@ impl<M: Clone + 'static> OverlayWiring<M> {
     /// 模态打开时一律非交互（交互式 Toast 由 ToastHostModel 暂缓）；离开可见的条目立即移除并归还焦点作用域。
     pub(crate) fn sync_toast_items(&mut self, rects: &[(ToastId, Rect)], focus: &mut FocusModel) {
         let modal_open = self.host.background_inert();
+        // 记录可见 Toast 矩形；保留模型里仍存活的 Closing 项旧矩形（退场绘制沿用），移除已结束项。
+        let live_ids: BTreeSet<ToastId> = match &self.toast {
+            Some(binding) => binding
+                .model
+                .visible_ids()
+                .into_iter()
+                .chain(binding.model.closing_ids())
+                .collect(),
+            None => BTreeSet::new(),
+        };
+        self.toast_rects.retain(|id, _| live_ids.contains(id));
+        for (id, rect) in rects {
+            self.toast_rects.insert(*id, *rect);
+        }
+        let visible_ids: BTreeSet<ToastId> = match &self.toast {
+            Some(binding) => binding.model.visible_ids().into_iter().collect(),
+            None => BTreeSet::new(),
+        };
+        let stale: Vec<ToastId> = self
+            .toast_hovered
+            .iter()
+            .filter(|id| !visible_ids.contains(*id))
+            .copied()
+            .collect();
+        for id in stale {
+            self.toast_hovered.remove(&id);
+            if let Some(binding) = self.toast.as_mut() {
+                binding.model.set_hovered(id, false);
+            }
+        }
         let mut items: Vec<(ToastId, Rect, bool)> = Vec::new();
         if let Some(binding) = &self.toast {
             for (id, rect) in rects {
@@ -1292,6 +1360,145 @@ impl<M: Clone + 'static> OverlayWiring<M> {
             .and_then(|binding| binding.model.toast(id))
     }
 
+    /// 某声明是否为模态（Modal；用于内容测量/绘制时选择覆盖层表面与内边距）。
+    #[must_use]
+    pub(crate) fn declaration_modal(&self, key: &OverlayKey) -> bool {
+        matches!(
+            self.slots.get(key).map(|slot| &slot.kind),
+            Some(OverlayKind::Modal { .. })
+        )
+    }
+
+    /// 视口安全区尺寸（Popup/Modal 内容测量与安全区布局的最大宽高）。
+    #[must_use]
+    pub(crate) fn safe_size(&self, viewport: Size) -> Size {
+        safe_rect(viewport, self.insets).size
+    }
+
+    /// 某 Toast 最近一次布局的矩形（窗口坐标 dp；不存在为 None）。
+    #[must_use]
+    pub(crate) fn toast_rect(&self, id: ToastId) -> Option<Rect> {
+        self.toast_rects.get(&id).copied()
+    }
+
+    /// 指针点落在哪条可见 Toast 的哪一部分（关闭/动作按钮命中优先于表面）。
+    #[must_use]
+    pub(crate) fn toast_hit(&self, point: Point) -> Option<ToastHit> {
+        let mut surface: Option<ToastId> = None;
+        for (id, rect) in &self.toast_rects {
+            let Some(info) = self.toast_info(*id) else {
+                continue;
+            };
+            if info.status != ToastStatus::Visible || !rect.contains(point) {
+                continue;
+            }
+            if toast_close_rect(*rect, &info).is_some_and(|close| close.contains(point)) {
+                return Some(ToastHit::Close(*id));
+            }
+            if toast_action_rect(*rect, &info).is_some_and(|action| action.contains(point)) {
+                return Some(ToastHit::Action(*id));
+            }
+            surface = Some(*id);
+        }
+        surface.map(ToastHit::Surface)
+    }
+
+    /// 指针点处悬停的 Tooltip 声明键：触发者锚点包含该点、且当前没有模态遮挡（有模态时只允许落在可交互
+    /// 浮层内容/Toast 表面上的点，即模态内容里的触发者）。
+    #[must_use]
+    pub(crate) fn hovered_tooltip_at(&self, point: Point) -> Option<OverlayKey> {
+        let modal_open = self.host.background_inert();
+        if modal_open && self.host.pointer_target(point).is_none() {
+            return None;
+        }
+        let mut found: Option<OverlayKey> = None;
+        for (key, slot) in &self.slots {
+            if !matches!(slot.kind, OverlayKind::Tooltip { .. }) {
+                continue;
+            }
+            if self
+                .tooltips
+                .get(key)
+                .is_some_and(|state| state.phase() != TooltipPhase::Hidden)
+                || self.host.state(key) != OverlayState::Closed
+            {
+                if slot.anchor.is_some_and(|anchor| anchor.contains(point)) {
+                    found = Some(key.clone());
+                }
+            } else if slot.anchor.is_some_and(|anchor| anchor.contains(point)) {
+                found = Some(key.clone());
+            }
+        }
+        found
+    }
+
+    /// 指针位置变化（带时钟）：先在旧悬停状态下把计时推进到 `now`（结清到此刻的经过时长），再切换悬停输入；
+    /// 返回要发送的消息（可能没有）。否则冻结时钟下长时间悬停后离开会把整段停驻时间算进倒计时。
+    pub(crate) fn pointer_hover_at(
+        &mut self,
+        now: Duration,
+        point: Option<Point>,
+        focus: &mut FocusModel,
+    ) -> (bool, Vec<M>) {
+        let messages = self.tick(now, focus);
+        let changed = self.pointer_hover(point);
+        (changed, messages)
+    }
+
+    /// 窗口激活状态变化（带时钟）：先在旧状态下把计时推进到 `now`，再切换窗口激活（失活暂停/恢复继续）；
+    /// 返回要发送的消息（可能没有）。
+    pub(crate) fn set_window_active_at(
+        &mut self,
+        active: bool,
+        now: Duration,
+        focus: &mut FocusModel,
+    ) -> Vec<M> {
+        let messages = self.tick(now, focus);
+        self.window_active = active;
+        messages
+    }
+
+    /// 指针位置变化（移动/离开）：更新 Tooltip 悬停输入与 Toast 悬停（暂停计时）；返回是否需要重绘/帧。
+    pub(crate) fn pointer_hover(&mut self, point: Option<Point>) -> bool {
+        let mut changed = false;
+        let hovered_tip = point.and_then(|point| self.hovered_tooltip_at(point));
+        if hovered_tip != self.tooltip_hover {
+            self.tooltip_hover = hovered_tip;
+            changed = true;
+        }
+        let hovered: BTreeSet<ToastId> = match point {
+            Some(point) => self
+                .toast_rects
+                .iter()
+                .filter(|(id, rect)| {
+                    rect.contains(point)
+                        && self
+                            .toast_info(**id)
+                            .is_some_and(|info| info.status == ToastStatus::Visible)
+                })
+                .map(|(id, _)| *id)
+                .collect(),
+            None => BTreeSet::new(),
+        };
+        if hovered != self.toast_hovered {
+            let exiting: Vec<ToastId> = self.toast_hovered.difference(&hovered).copied().collect();
+            let entering: Vec<ToastId> = hovered.difference(&self.toast_hovered).copied().collect();
+            for id in exiting {
+                if let Some(binding) = self.toast.as_mut() {
+                    binding.model.set_hovered(id, false);
+                }
+            }
+            for id in entering {
+                if let Some(binding) = self.toast.as_mut() {
+                    binding.model.set_hovered(id, true);
+                }
+            }
+            self.toast_hovered = hovered;
+            changed = true;
+        }
+        changed
+    }
+
     /// 分配浮层过渡槽位（空槽；没有则 None）。
     fn free_overlay_slot(&self) -> Option<usize> {
         self.overlay_tracks.iter().position(Option::is_none)
@@ -1366,6 +1573,17 @@ impl<M: Clone + 'static> OverlayWiring<M> {
             self.toast_tracks[index] = None;
         }
     }
+}
+
+/// 指针落在 Toast 的哪一部分（适配层/运行时按此分发动作激活、关闭与表面悬停）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ToastHit {
+    /// Toast 表面（非按钮；不关闭，仅悬停暂停计时）。
+    Surface(ToastId),
+    /// 动作按钮（激活动作一次并按 ActionTriggered 结束）。
+    Action(ToastId),
+    /// 关闭按钮（Dismissed）。
+    Close(ToastId),
 }
 
 /// Toast 区域条目的保留键（供查询/绘制跳过或命中）。
@@ -1523,6 +1741,236 @@ pub(crate) fn toast_close_rect(rect: Rect, info: &ToastInfo) -> Option<Rect> {
         TOAST_CLOSE_SIZE_DP,
         TOAST_CLOSE_SIZE_DP,
     ))
+}
+
+/// 最近祖先浮层键：声明键按路径分层（`root/0/0` 的祖先键依次是 `root/0`、`root`）；返回集合中最长的
+/// 真前缀键（嵌套在父浮层内容子树里的子浮层据此继承父链层级与关闭连带）。
+fn nearest_ancestor_key(key: &OverlayKey, all: &BTreeSet<OverlayKey>) -> Option<OverlayKey> {
+    let mut path = key.as_str();
+    while let Some(position) = path.rfind('/') {
+        path = &path[..position];
+        if path.is_empty() {
+            break;
+        }
+        let candidate = OverlayKey::new(path);
+        if all.contains(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// 基础布局 lowering 中会遇到的浮层声明键（与 `collect_overlay_declarations` 同一路径规则，但跳过浮层内容
+/// 子树：Popup/Tooltip 只走触发者，Modal/ToastHost 不进入内容）。顺序即基础 lowering 遇到浮层节点的顺序。
+///
+/// 限制：`Adaptive` 只 lowering 选中方案，未选中方案里的浮层声明会让键队列与 lowering 相遇顺序错位；
+/// 浮层应放在 Adaptive 方案之外（页面级浮层）或各方案同构位置。
+#[must_use]
+pub(crate) fn base_overlay_keys<M: Clone + 'static>(root: &Element<M>) -> VecDeque<OverlayKey> {
+    let mut out = VecDeque::new();
+    base_overlay_keys_walk(root, "root", &mut out);
+    out
+}
+
+/// 递归收集基础 lowering 顺序的浮层键（见 [`base_overlay_keys`]）。
+fn base_overlay_keys_walk<M: Clone + 'static>(
+    element: &Element<M>,
+    path: &str,
+    out: &mut VecDeque<OverlayKey>,
+) {
+    let any = element.node().as_any();
+    if let Some(node) = any.downcast_ref::<PopupNode<M>>() {
+        out.push_back(OverlayKey::new(path));
+        base_overlay_keys_walk(node.trigger(), &format!("{path}/0"), out);
+        return;
+    }
+    if let Some(node) = any.downcast_ref::<TooltipNode<M>>() {
+        out.push_back(OverlayKey::new(path));
+        base_overlay_keys_walk(node.trigger(), &format!("{path}/0"), out);
+        return;
+    }
+    if any.downcast_ref::<ModalNode<M>>().is_some()
+        || any.downcast_ref::<ToastHostNode<M>>().is_some()
+    {
+        out.push_back(OverlayKey::new(path));
+        return;
+    }
+    for (index, child) in element.node().children().iter().enumerate() {
+        base_overlay_keys_walk(child, &format!("{path}/{index}"), out);
+    }
+}
+
+/// 触发者锚点观测布局：单子项透明包装，把子项最终 border box（窗口坐标 dp）写入共享槽。
+///
+/// 不改变测量/排布结果（measure/arrange 与默认显式单子项布局等价），只在 arrange 时记录子项几何；重复布局
+/// 以最后一次为准。ChildLayout 要求 Send+Sync，记录槽用 Arc<Mutex<Option<Rect>>>。
+struct AnchorProbe {
+    anchor: Arc<Mutex<Option<Rect>>>,
+}
+
+impl ChildLayout for AnchorProbe {
+    fn measure(
+        &self,
+        children: &[GelvBox],
+        content: Constraints,
+        ctx: &LayoutContext<'_>,
+    ) -> ChildMeasure {
+        let Some(child) = children.first() else {
+            return ChildMeasure {
+                size: Size::default(),
+                baseline: None,
+                intrinsic: IntrinsicSize::default(),
+                overflow: Overflow::default(),
+            };
+        };
+        let constraints = Constraints {
+            min_width: 0.0,
+            max_width: content.available_width,
+            min_height: 0.0,
+            max_height: content.available_height,
+            available_width: content.available_width,
+            available_height: content.available_height,
+        };
+        let measured = box_model::measure_box(child, constraints, ctx);
+        ChildMeasure {
+            size: Size::new(measured.size.width, measured.size.height),
+            baseline: measured.has_baseline.then_some(measured.baseline),
+            intrinsic: measured.intrinsic,
+            overflow: measured.overflow,
+        }
+    }
+
+    fn arrange(
+        &self,
+        children: &[GelvBox],
+        content_box: Rect,
+        inherited_clip: Option<Rect>,
+        ctx: &LayoutContext<'_>,
+    ) -> Vec<LaidOutBox> {
+        let Some(child) = children.first() else {
+            return Vec::new();
+        };
+        let constraints = Constraints {
+            min_width: 0.0,
+            max_width: content_box.size.width,
+            min_height: 0.0,
+            max_height: content_box.size.height,
+            available_width: content_box.size.width,
+            available_height: content_box.size.height,
+        };
+        let measured = box_model::measure_box(child, constraints, ctx);
+        let child_rect = Rect::new(
+            content_box.origin.x,
+            content_box.origin.y,
+            measured.size.width,
+            measured.size.height,
+        );
+        let laid = box_model::arrange_box(child, child_rect, &measured, inherited_clip, ctx);
+        if let Ok(mut guard) = self.anchor.lock() {
+            *guard = Some(laid.geometry.border_box);
+        }
+        vec![laid]
+    }
+}
+
+/// 把触发者 Box 用 [`AnchorProbe`] 包住并登记观测槽（键 → 锚点）：尺寸规则沿用子项，布局等价于子项本身。
+pub(crate) fn wrap_overlay_anchor(
+    key: Option<OverlayKey>,
+    child: GelvBox,
+    anchors: &mut BTreeMap<OverlayKey, Arc<Mutex<Option<Rect>>>>,
+) -> GelvBox {
+    let Some(key) = key else {
+        return child;
+    };
+    let anchor: Arc<Mutex<Option<Rect>>> = Arc::new(Mutex::new(None));
+    anchors.insert(key, Arc::clone(&anchor));
+    let mut marker = GelvBox::new();
+    marker.width = child.width;
+    marker.height = child.height;
+    marker.layout = Some(Arc::new(AnchorProbe { anchor }));
+    marker.children = vec![child];
+    marker
+}
+
+/// 从观测槽收集已记录的锚点（键 → 窗口坐标矩形 dp；仅在布局完成后读取有效）。
+#[must_use]
+pub(crate) fn collect_overlay_anchors(
+    probes: &BTreeMap<OverlayKey, Arc<Mutex<Option<Rect>>>>,
+) -> BTreeMap<OverlayKey, Rect> {
+    probes
+        .iter()
+        .filter_map(|(key, probe)| {
+            probe
+                .lock()
+                .ok()
+                .and_then(|guard| *guard)
+                .map(|rect| (key.clone(), rect))
+        })
+        .collect()
+}
+
+/// Modal/ToastHost 在基础布局里的占位 Box：零尺寸、出流（不占据流内空间、不参与内容尺寸/基线）。
+/// 浮层内容由窗口级浮层宿主层单独测量/绘制，不参与基础布局。
+#[must_use]
+pub(crate) fn overlay_placeholder_box() -> GelvBox {
+    GelvBox::new()
+        .width(SizeRule::fixed(crate::tokens::SPACE_0))
+        .height(SizeRule::fixed(crate::tokens::SPACE_0))
+        .out_of_flow(crate::tokens::SPACE_0, crate::tokens::SPACE_0)
+}
+
+/// 浮层内容 lowering hook（适配层 `adapter/overlays` 降低浮层内容子树时用）：Popup/Tooltip 降为其触发者，
+/// Modal/ToastHost 降为零尺寸占位；其他节点交回默认 lowering（内容里的交互节点需运行时 `RuntimeHook`，
+/// 当前内容 lowering 不支持，会报「未知节点类别」）。基础布局由运行时 `RuntimeHook` 统一处理浮层节点。
+pub(crate) struct OverlayLowerHook<'a> {
+    /// 文本叶工厂（递归 lowering 触发者/内容时复用）。
+    factory: Option<&'a TextLeafFactory>,
+}
+
+impl<'a> OverlayLowerHook<'a> {
+    /// 宽松 hook（内容子树 lowering：嵌套浮层按触发者/占位规则降低，不记录锚点）。
+    #[must_use]
+    pub(crate) fn permissive(factory: Option<&'a TextLeafFactory>) -> Self {
+        Self { factory }
+    }
+
+    /// 把触发者按同一 hook 递归 lower 成 Box（触发者内容视为浮层节点的内容子树，身份路径加 `Content`）。
+    fn lower_child<M: Clone + 'static>(
+        &mut self,
+        child: &Element<M>,
+        box_path: &[usize],
+        access: &[LowerStep],
+    ) -> Result<GelvBox, UiError> {
+        let factory = self.factory.cloned();
+        let mut child_access = access.to_vec();
+        child_access.push(LowerStep::Content);
+        layout::lower_element_at(child, factory.as_ref(), box_path, &child_access, self)
+    }
+}
+
+impl<M: Clone + 'static> layout::LowerHook<M> for OverlayLowerHook<'_> {
+    fn lower(
+        &mut self,
+        element: &Element<M>,
+        box_path: &[usize],
+        access: &[LowerStep],
+    ) -> Result<Option<GelvBox>, UiError> {
+        let any = element.node().as_any();
+        if let Some(node) = any.downcast_ref::<PopupNode<M>>() {
+            let child = self.lower_child(node.trigger(), box_path, access)?;
+            return Ok(Some(child));
+        }
+        if let Some(node) = any.downcast_ref::<TooltipNode<M>>() {
+            let child = self.lower_child(node.trigger(), box_path, access)?;
+            return Ok(Some(child));
+        }
+        if any.downcast_ref::<ModalNode<M>>().is_some()
+            || any.downcast_ref::<ToastHostNode<M>>().is_some()
+        {
+            return Ok(Some(overlay_placeholder_box()));
+        }
+        Ok(None)
+    }
 }
 
 #[cfg(test)]
