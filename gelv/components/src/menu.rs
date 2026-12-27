@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use gelv_ui::icons::IconGlyph;
 use gelv_ui::overlays::DismissReason;
-use gelv_ui::semantics::Role;
+use gelv_ui::semantics::{Collection, Role};
 use gelv_ui::{
     CrossAxis, Element, FocusScope, Frame, IconSize, InteractionState, OverlayPlacement,
     Popup as UiPopup, Pressable, RovingActivation, RovingAxis, RovingFocus, SizeRule, Text,
@@ -272,6 +272,12 @@ impl<K: Clone + Eq + 'static, M: Clone + 'static> Into<Element<M>> for Menu<K, M
             }
         }
         let on_select = self.on_select;
+        let total_items = self
+            .items
+            .iter()
+            .filter(|entry| matches!(entry, MenuEntry::Item(_)))
+            .count();
+        let mut item_index = 0_usize;
         let mut children: Vec<Element<M>> = Vec::new();
         for entry in self.items {
             match entry {
@@ -298,7 +304,10 @@ impl<K: Clone + Eq + 'static, M: Clone + 'static> Into<Element<M>> for Menu<K, M
                     .name(item.label)
                     .disabled(item.disabled)
                     .focusable(!item.disabled)
+                    // 菜单项集合位置（分隔线不计入总数）；与菜单容器的 Collection::container(total) 对齐。
+                    .collection(Collection::item(total_items, item_index))
                     .focus_radius(CONTROL_RADIUS);
+                    item_index += 1;
                     if !item.disabled
                         && let Some(map) = &on_select
                     {
@@ -322,6 +331,7 @@ impl<K: Clone + Eq + 'static, M: Clone + 'static> Into<Element<M>> for Menu<K, M
             .role(Role::Menu)
             .roving(roving)
             .trap(false)
+            .collection(Collection::container(total_items))
             .semantic_id("menu")
             .into();
         let mut popup = UiPopup::new(self.trigger)

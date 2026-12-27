@@ -153,6 +153,8 @@ impl SemanticGeometry for BoundsTable {
 pub(crate) struct SemanticNodeExtras {
     /// 当前值（文本输入/组合框；`Node::value`）。
     pub(crate) value: Option<String>,
+    /// 描述覆盖（运行时状态产生的可读描述，如图像加载失败「无法加载图片」；`Node::description`）。
+    pub(crate) description: Option<String>,
     /// 帮助文本（`Node::help`）。
     pub(crate) help: Option<String>,
     /// 集合位置（虚拟列表的容器/项，0 起索引）。
@@ -458,6 +460,8 @@ struct RawSemanticNode {
     actions: Vec<Action>,
     attrs: SemanticAttrs,
     scope: String,
+    /// 由语义构建层自动附加的 controls 目标（浮层触发者 → 内容根；已是全局 NodeId，不再走相对 id 解析）。
+    extra_controls: Vec<NodeId>,
 }
 
 /// 遍历期构建器状态。
@@ -723,6 +727,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             actions: Vec::new(),
             attrs: attrs.clone(),
             scope: scope.to_owned(),
+            extra_controls: Vec::new(),
         });
         for (index, child) in element.node().children().iter().enumerate() {
             let child_path = if content_slot {
@@ -771,6 +776,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             actions: Vec::new(),
             attrs: attrs.clone(),
             scope: scope.to_owned(),
+            extra_controls: Vec::new(),
         });
         Ok(())
     }
@@ -827,6 +833,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             actions: semantics.actions,
             attrs: attrs.clone(),
             scope: scope.to_owned(),
+            extra_controls: Vec::new(),
         });
         // 激活原语的内容是展示子树：不再产生子语义节点（原子语义）。
         Ok(())
@@ -887,6 +894,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             actions,
             attrs: attrs.clone(),
             scope: scope.to_owned(),
+            extra_controls: Vec::new(),
         });
         Ok(Some(id))
     }
@@ -943,6 +951,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             actions,
             attrs: attrs.clone(),
             scope: scope.to_owned(),
+            extra_controls: Vec::new(),
         });
         Ok(())
     }
@@ -1007,6 +1016,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             actions: semantics.actions,
             attrs: attrs.clone(),
             scope: scope.to_owned(),
+            extra_controls: Vec::new(),
         });
         for child in element.node().children() {
             self.walk(child, &id, &child_scope, &content_origin(path))?;
@@ -1056,6 +1066,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
                 actions: Vec::new(),
                 attrs: attrs.clone(),
                 scope: scope.to_owned(),
+                extra_controls: Vec::new(),
             });
             (id, child_scope)
         } else {
@@ -1108,6 +1119,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             actions: Vec::new(),
             attrs: SemanticAttrs::default(),
             scope: scope.to_owned(),
+            extra_controls: Vec::new(),
         });
         Ok(())
     }
@@ -1152,6 +1164,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             actions: Vec::new(),
             attrs: attrs.clone(),
             scope: scope.to_owned(),
+            extra_controls: Vec::new(),
         });
         Ok(())
     }
@@ -1197,6 +1210,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             actions: Vec::new(),
             attrs: attrs.clone(),
             scope: scope.to_owned(),
+            extra_controls: Vec::new(),
         });
         Ok(())
     }
@@ -1237,6 +1251,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             actions: Vec::new(),
             attrs: attrs.clone(),
             scope: scope.to_owned(),
+            extra_controls: Vec::new(),
         });
         Ok(OverlayParent::Group(id, child_scope))
     }
@@ -1264,7 +1279,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             OverlayParent::Group(id, child_scope) => (id, child_scope),
         };
         // 触发者：暴露展开状态（expanded，由 Popup 的 open 同步）；触发者子树内首个支持 expanded 的语义节点消费，
-        // 未消费时不泄漏到内容或后续兄弟。
+        // 未消费时不泄漏到内容或后续兄弟。遍历后再按「声明打开且内容未被隐藏」校正（闭合/隐藏内容不算展开）。
         let saved_expanded = self.pending_expanded.take();
         self.pending_expanded = Some(node.open);
         let trigger_start = self.raw.len();
@@ -1278,6 +1293,23 @@ impl<M: Clone + 'static> Walker<'_, M> {
         trigger_result?;
         let trigger_id = self.raw.get(trigger_start).map(|raw| raw.id.clone());
         let content_path = child_origin(path, 1);
+        let trigger_end = self.raw.len();
+        // 触发者 expanded 取「声明打开且内容未被隐藏」；闭合浮层内容不 lowering 时也不会被当作可见。
+        let content_visible =
+            node.open && node.content().is_some() && !self.origin_hidden(&content_path);
+        let expanded_role = self.raw[trigger_start..trigger_end]
+            .iter()
+            .position(|candidate| {
+                matches!(
+                    candidate.role,
+                    Role::Button | Role::ComboBox | Role::Menu | Role::ListBox
+                )
+            })
+            .map(|offset| trigger_start + offset);
+        if let Some(index) = expanded_role {
+            self.raw[index].states.expanded = Some(content_visible);
+        }
+        let content_start = self.raw.len();
         if let Some(content) = node.content() {
             self.walk(content, &node_parent, &child_scope, &content_path)?;
         }
@@ -1299,6 +1331,17 @@ impl<M: Clone + 'static> Walker<'_, M> {
                 && !self.raw[trigger_index].attrs.controls.contains(&rel_id)
             {
                 self.raw[trigger_index].attrs.controls.push(rel_id);
+            }
+        }
+        if content_visible && self.raw.len() > content_start {
+            // controls 的目标必须是可控制的非静态文本节点（role 关系校验）：取内容子树里第一个非 Text/Heading 节点；
+            // 纯文本内容的浮层不建 controls 关系（只报告 expanded）。
+            let content_root = self.raw[content_start..]
+                .iter()
+                .find(|candidate| !matches!(candidate.role, Role::Text | Role::Heading))
+                .map(|candidate| candidate.id.clone());
+            if let (Some(index), Some(content_root)) = (expanded_role, content_root) {
+                self.raw[index].extra_controls.push(content_root);
             }
         }
         Ok(())
@@ -1388,6 +1431,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             actions,
             attrs: attrs.clone(),
             scope: scope.to_owned(),
+            extra_controls: Vec::new(),
         });
         self.walk(node.content(), &id, &child_scope, &child_origin(path, 0))
     }
@@ -1454,6 +1498,7 @@ pub(crate) fn build_semantics<M: Clone + 'static>(
         actions: Vec::new(),
         attrs: SemanticAttrs::default(),
         scope: ROOT_ID.to_owned(),
+        extra_controls: Vec::new(),
     });
     walker.walk(root, &root_id, ROOT_ID, "/")?;
     // 实时公告（Toast 等 live region）：Window 根下的 Text 节点，名称=公告文本、states.live=语气；
@@ -1488,6 +1533,7 @@ pub(crate) fn build_semantics<M: Clone + 'static>(
             actions: Vec::new(),
             attrs: SemanticAttrs::default(),
             scope: ROOT_ID.to_owned(),
+            extra_controls: Vec::new(),
         });
     }
     // Toast 可交互按钮（动作/关闭）：Window 根下的 Button 节点（名称=标签；动作 Invoke/Focus）。
@@ -1519,6 +1565,7 @@ pub(crate) fn build_semantics<M: Clone + 'static>(
             actions: vec![Action::Invoke, Action::Focus],
             attrs: SemanticAttrs::default(),
             scope: ROOT_ID.to_owned(),
+            extra_controls: Vec::new(),
         });
     }
     let raw = std::mem::take(&mut walker.raw);
@@ -1584,6 +1631,11 @@ pub(crate) fn build_semantics<M: Clone + 'static>(
         for rel in &node.attrs.controls {
             controls.push(resolve(rel, "controls")?);
         }
+        for target in &node.extra_controls {
+            if !controls.contains(target) {
+                controls.push(target.clone());
+            }
+        }
         resolved.push((labelled_by, described_by, error_message, controls));
     }
 
@@ -1633,7 +1685,17 @@ pub(crate) fn build_semantics<M: Clone + 'static>(
         for action in &node.actions {
             out = out.action(*action);
         }
+        // 语义附着上的集合位置与范围值（组件在 Pressable/FocusScope 上声明）；运行时 extras 可覆盖。
+        if let Some(collection) = node.attrs.collection {
+            out = out.collection(collection);
+        }
+        if let Some(range) = node.attrs.range {
+            out = out.range(range);
+        }
         if let Some(extra) = input.extras.get(&node.id) {
+            if let Some(description) = &extra.description {
+                out = out.description(description.clone());
+            }
             if let Some(value) = &extra.value {
                 out = out.value(value.clone());
             }
@@ -3161,5 +3223,166 @@ mod tests {
             trigger_node.controls.is_empty(),
             "静态文本内容不作 controls 目标（关系类型规则）"
         );
+    }
+
+    #[test]
+    fn component_attrs_supply_collection_range_and_popup_trigger_expanded_controls() {
+        // 1) 进度/不确定进度：FocusScope::range 写入语义 range（value=None 表示不确定态）。
+        let progress: Element<Msg> = FocusScope::new(Box::new())
+            .role(Role::Progress)
+            .name("上传进度")
+            .range(RangeValue::new(0.5, 0.0, 1.0))
+            .into();
+        let spinner: Element<Msg> = FocusScope::new(Box::new())
+            .role(Role::Progress)
+            .name("加载中")
+            .range(RangeValue::indeterminate(0.0, 1.0))
+            .into();
+        // 2) 集合位置：单选组的容器与项（setsize + 0 起索引）。
+        let option = |label: &str, index: usize| -> Element<Msg> {
+            let pressable: Pressable<Msg> = pressable()
+                .role(Role::RadioButton)
+                .name(label)
+                .checked(ToggleState::Off)
+                .collection(Collection::item(3, index));
+            pressable.into()
+        };
+        let group: Element<Msg> = FocusScope::new(
+            VStack::<Msg>::new()
+                .child(option("甲", 0))
+                .child(option("乙", 1))
+                .child(option("丙", 2)),
+        )
+        .role(Role::RadioGroup)
+        .name("选项")
+        .collection(Collection::container(3))
+        .into();
+        let root: Element<Msg> = VStack::<Msg>::new()
+            .child(progress)
+            .child(spinner)
+            .child(group)
+            .into();
+        let runtime = build_ok(&root);
+        let snapshot = runtime.snapshot();
+        let progress = snapshot.node("window/progress-1").expect("Progress 节点");
+        assert_eq!(progress.role, Role::Progress);
+        assert_eq!(progress.name.as_deref(), Some("上传进度"));
+        assert_eq!(progress.range, Some(RangeValue::new(0.5, 0.0, 1.0)));
+        assert!(progress.actions.is_empty(), "Progress 无闭集动作");
+        let spinner = snapshot.node("window/progress-2").expect("Spinner 节点");
+        assert_eq!(spinner.name.as_deref(), Some("加载中"));
+        assert_eq!(
+            spinner.range,
+            Some(RangeValue::indeterminate(0.0, 1.0)),
+            "不定进度 value=None 表达不确定态"
+        );
+        let group = snapshot.node("window/radio-group-1").expect("单选组");
+        assert_eq!(group.role, Role::RadioGroup);
+        assert_eq!(group.name.as_deref(), Some("选项"));
+        assert_eq!(group.collection, Some(Collection::container(3)));
+        let first = snapshot.node("window/radio-button-1").expect("第一个选项");
+        assert_eq!(first.role, Role::RadioButton);
+        assert_eq!(first.name.as_deref(), Some("甲"));
+        assert_eq!(first.collection, Some(Collection::item(3, 0)));
+        assert_eq!(first.states.checked, Some(ToggleState::Off));
+        assert_eq!(first.actions, vec![Action::Select, Action::Focus]);
+        let third = snapshot.node("window/radio-button-3").expect("第三个选项");
+        assert_eq!(third.collection, Some(Collection::item(3, 2)));
+        // 3) 运行时 extras 的描述覆盖（失败图像「无法加载图片」路径）。
+        let mut input = SemanticBuildInput::default();
+        input.extras.insert(
+            NodeId::new("window/progress-1"),
+            SemanticNodeExtras {
+                description: Some("无法加载图片".to_owned()),
+                ..SemanticNodeExtras::default()
+            },
+        );
+        let overridden = build(&root, &input).expect("extras 描述覆盖");
+        assert_eq!(
+            overridden
+                .snapshot()
+                .node("window/progress-1")
+                .expect("Progress")
+                .description
+                .as_deref(),
+            Some("无法加载图片")
+        );
+        // 4) Popup 触发者自动得到展开状态与 controls 关系（内容可见时），内容隐藏时只保留折叠态。
+        let trigger: Pressable<Msg> = pressable()
+            .role(Role::Button)
+            .name("打开菜单")
+            .semantic_id("trigger");
+        // 选项语义（Select 展开内容同型）：selected/disabled/集合位置与动作。
+        let list_option =
+            |label: &str, selected: bool, disabled: bool, index: usize| -> Element<Msg> {
+                let option: Pressable<Msg> = pressable()
+                    .role(Role::ListBoxOption)
+                    .name(label)
+                    .selected(selected)
+                    .disabled(disabled)
+                    .collection(Collection::item(3, index));
+                option.into()
+            };
+        let content: Element<Msg> = FocusScope::new(
+            VStack::<Msg>::new()
+                .child(list_option("甲", true, false, 0))
+                .child(list_option("乙", false, true, 1))
+                .child(list_option("丙", false, false, 2)),
+        )
+        .role(Role::ListBox)
+        .name("选项列表")
+        .collection(Collection::container(3))
+        .semantic_id("listbox")
+        .into();
+        let popup: Element<Msg> = crate::overlays::Popup::new(trigger)
+            .open(true)
+            .content(content)
+            .into();
+        let root: Element<Msg> = VStack::<Msg>::new().child(popup).into();
+        let open = build_ok(&root);
+        let snapshot = open.snapshot();
+        let trigger = snapshot.node("window/trigger").expect("触发者");
+        assert_eq!(
+            trigger.states.expanded,
+            Some(true),
+            "展开时触发者 expanded=true"
+        );
+        assert_eq!(
+            trigger.controls,
+            vec![NodeId::new("window/listbox")],
+            "展开时触发者 controls 指向内容根"
+        );
+        let listbox = snapshot.node("window/listbox").expect("内容 ListBox");
+        assert_eq!(listbox.role, Role::ListBox);
+        assert_eq!(listbox.collection, Some(Collection::container(3)));
+        let option = |name: &str| {
+            snapshot
+                .nodes()
+                .iter()
+                .find(|node| node.role == Role::ListBoxOption && node.name.as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("缺少选项 {name}"))
+        };
+        let first = option("甲");
+        assert_eq!(first.states.selected, Some(true), "选中项 selected=true");
+        assert_eq!(first.states.disabled, false);
+        assert_eq!(first.collection, Some(Collection::item(3, 0)));
+        assert_eq!(first.actions, vec![Action::Select, Action::Focus]);
+        let disabled = option("乙");
+        assert!(disabled.states.disabled, "禁用项 disabled=true");
+        assert_eq!(disabled.states.selected, Some(false));
+        assert_eq!(disabled.collection, Some(Collection::item(3, 1)));
+        assert_eq!(option("丙").collection, Some(Collection::item(3, 2)));
+        let mut closed = SemanticBuildInput::default();
+        closed.hidden_origins.insert("/0/1".to_owned());
+        let closed = build(&root, &closed).expect("关闭状态语义树");
+        let snapshot = closed.snapshot();
+        let trigger = snapshot.node("window/trigger").expect("触发者");
+        assert_eq!(
+            trigger.states.expanded,
+            Some(false),
+            "关闭时触发者 expanded=false"
+        );
+        assert!(trigger.controls.is_empty(), "关闭时不建悬空 controls 关系");
+        assert!(snapshot.node("window/listbox").is_none());
     }
 }

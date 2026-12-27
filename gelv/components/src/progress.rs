@@ -4,14 +4,15 @@
 //! 名称（覆盖 `name`）；`value(f64)` 为 `0.0..=1.0` 的归一化进度（NaN 归 0、越界夹取）；`indeterminate(true)`
 //! 进入不定模式（静态显示约 1/3 的强调段；循环动画待动效运行时接点）。高度随 `ControlSize`：
 //! Sm/Md/Lg = `space.1/space.2/space.3`（2/4/8dp）；轨道 `bg.subtle`，进度段用 `StatusTone` 语义色。
-//! 进度值/范围（value/max/valuenow）语义待 `FocusScope` 能力扩展或运行时语义桥接（当前只挂 role + 名称）。
+//! 进度值/范围语义：`FocusScope::range(RangeValue)` 把归一化值写入语义 `range`（min=0、max=1、now=value；
+//! `indeterminate(true)` 时 `value=None` 表达不确定态；不伪造百分比）。
 //! 不定模式与确定模式的填充段都使用 `FillWeight` 权重分配（轨道内水平 Fill 子项按权重比例分配剩余空间），
 //! 不涉及像素/百分比裸样式值。
 
 use gelv_token::{Length, Token};
 
 use gelv_ui::box_model::FillWeight;
-use gelv_ui::semantics::Role;
+use gelv_ui::semantics::{RangeValue, Role};
 use gelv_ui::{AccessibleName, Box, Element, FocusScope, Frame, SizeRule, Text, TextTone, tokens};
 
 use crate::ControlSize;
@@ -142,9 +143,16 @@ impl<M: Clone + 'static> Into<Element<M>> for Progress {
         }
         content = content.child(track);
 
+        // 归一化进度值域 0..=1；不确定态用 `RangeValue::indeterminate`（value=None），不伪造百分比。
+        let range = if self.indeterminate {
+            RangeValue::indeterminate(0.0, 1.0)
+        } else {
+            RangeValue::new(self.value, 0.0, 1.0)
+        };
         FocusScope::new(content)
             .role(Role::Progress)
             .name(accessible_name)
+            .range(range)
             .trap(false)
             .into()
     }

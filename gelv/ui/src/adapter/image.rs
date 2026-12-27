@@ -361,6 +361,16 @@ impl<M: Clone + 'static> ImageStage<M> {
         std::mem::take(&mut self.messages)
     }
 
+    /// Error 状态图像项的身份键（根图像键为 `root`；布局内叶为元素身份路径）：运行时据此把失败图像的
+    /// 语义节点描述为「无法加载图片」。
+    pub(crate) fn failed_keys(&self) -> Vec<String> {
+        self.items
+            .iter()
+            .filter(|item| item.mount.state() == ImageState::Error)
+            .map(|item| item.key.clone())
+            .collect()
+    }
+
     /// Error 状态图像项的窗口几何（dp）：border box 与有效裁剪（供错误占位图标/文案绘制）。
     pub(crate) fn error_items(&self) -> Vec<ImageErrorItem> {
         self.items

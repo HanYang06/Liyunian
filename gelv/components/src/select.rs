@@ -35,7 +35,7 @@
 use std::rc::Rc;
 
 use gelv_ui::icons::IconGlyph;
-use gelv_ui::semantics::Role;
+use gelv_ui::semantics::{Collection, Role};
 use gelv_ui::{
     CrossAxis, Element, FocusScope, Frame, Icon, IconSize, InteractionState, MainAxis,
     OverlayAlign, OverlayPlacement, OverlaySide, Popup as UiPopup, Pressable, RovingActivation,
@@ -406,6 +406,7 @@ impl<V: Clone + PartialEq + 'static, M: Clone + 'static> Into<Element<M>> for Se
             invalid,
         };
         let trigger_spec = Rc::new(trigger_spec);
+        let total_options = self.options.len();
         let mut trigger =
             Pressable::<M>::new(move |state| trigger_content(trigger_spec.as_ref(), &state))
                 .role(Role::ComboBox)
@@ -430,6 +431,10 @@ impl<V: Clone + PartialEq + 'static, M: Clone + 'static> Into<Element<M>> for Se
         }
         if invalid {
             trigger = trigger.error_message("error");
+        }
+        // 展开且列表可见时触发者 controls 指向 listbox（关闭时列表不在语义树中，不建悬空关系）。
+        if open {
+            trigger = trigger.controls("listbox");
         }
         // 触发控件只负责“请求打开”：Enter/Space 激活与点击同走 on_open_change(true)；打开时点击触发按钮由
         // 浮层 TriggerActivated 关闭请求走 on_open_change(false)。禁用/只读不注册打开请求。
@@ -460,6 +465,7 @@ impl<V: Clone + PartialEq + 'static, M: Clone + 'static> Into<Element<M>> for Se
                 .selected(is_selected)
                 .disabled(option.disabled)
                 .focusable(!option.disabled)
+                .collection(Collection::item(total_options, index))
                 .focus_radius(tokens::RADIUS_2);
             if !option.disabled {
                 let differs = current_value.as_ref() != Some(&option.value);
@@ -490,6 +496,7 @@ impl<V: Clone + PartialEq + 'static, M: Clone + 'static> Into<Element<M>> for Se
             .name(self.label.clone())
             .roving(roving)
             .trap(false)
+            .collection(Collection::container(total_options))
             .semantic_id("listbox")
             .into();
         let mut popup = UiPopup::new(trigger)

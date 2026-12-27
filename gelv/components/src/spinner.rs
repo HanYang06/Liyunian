@@ -4,11 +4,11 @@
 //!（Sm 16 / Md 20 / Lg 24dp，见 `control_size.rs`）。减少动态效果下静态可辨（静态视觉本身即可辨认）。
 //! 动画（循环旋转帧调度）当前未接线：本任务不改运行时，不建全局计时器；待动效运行时/主题帧调度接点后补。
 //! 语义：`FocusScope`（role Progress，名称必填 `AccessibleName`，空/仅空白名称按 `AccessibleName` 规则
-//! panic）；运行时语义树接入后由 FocusScope 名称承载 spinner 的可读名称（进度值/范围语义待补）。
+//! panic）；名称承载 spinner 的可读名称，`range=RangeValue::indeterminate(0..1)` 表达不确定进度（无确定值）。
 
 use gelv_token::{Color, Token};
 
-use gelv_ui::semantics::Role;
+use gelv_ui::semantics::{RangeValue, Role};
 use gelv_ui::{
     AccessibleName, Box, CrossAxis, Element, FocusScope, Frame, MainAxis, SizeRule, tokens,
 };
@@ -103,6 +103,8 @@ impl<M: Clone + 'static> Into<Element<M>> for Spinner {
         FocusScope::new(ring)
             .role(Role::Progress)
             .name(self.name.as_str().to_owned())
+            // 不定进度：范围 0..1、无当前值（value=None 表达不确定态）。
+            .range(RangeValue::indeterminate(0.0, 1.0))
             .trap(false)
             .into()
     }

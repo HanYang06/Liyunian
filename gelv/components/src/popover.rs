@@ -4,12 +4,14 @@
 //! 打开状态由父层持有（`.open(bool)` 默认 false）；触发者自带 `on_press` 由页面负责切换 open；
 //! `on_open_change(true)` 的打开归属由页面/组件决定（组件不代发打开消息，只把原语的关闭请求映射回来：
 //! 设了 `on_dismiss` 时只发 `on_dismiss(reason)`，否则发 `on_open_change(false)`）。
-//! 触发者 `expanded`/`controls` 语义与内容交互节点需运行时内容接线（记录缺口）。
+//! 触发者 `expanded` 状态与 `controls` 关系由运行时 Popup 语义自动补齐（内容可见时 controls 指向内容根）；
+//! 内容包一层 `FocusScope`（role Pane，不陷阱/无 roving）作为稳定内容根，内部交互节点由运行时内容 lowering 挂载。
 
 use std::rc::Rc;
 
 use gelv_ui::overlays::DismissReason;
-use gelv_ui::{Element, OverlayPlacement, Popup as UiPopup};
+use gelv_ui::semantics::Role;
+use gelv_ui::{Element, FocusScope, OverlayPlacement, Popup as UiPopup};
 
 /// Popover 组件：触发者 + 必填内容 + 父层打开状态 + 关闭请求回调。
 ///
@@ -102,6 +104,9 @@ impl<M: Clone + 'static> Into<Element<M>> for Popover<M> {
         let Some(content) = self.content else {
             return Element::diagnostic("Popover 缺少内容");
         };
+        // 内容根包一层语义 Pane（不陷阱/无 roving 的 FocusScope）：浮层触发者的 controls 指向该内容根，
+        // 内容内交互节点仍走运行时 overlay 内容 lowering；FocusScope 布局透明，不改变内容尺寸/位置。
+        let content: Element<M> = FocusScope::new(content).role(Role::Pane).into();
         let mut popup = UiPopup::new(self.trigger)
             .open(self.open)
             .content(content)
