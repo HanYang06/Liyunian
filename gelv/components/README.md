@@ -23,11 +23,10 @@
 ## 语义色与状态（决定，详见过程记录）
 
 - **变体色只在语义 token 里选**（color-surfaces §5）：不混色、不做亮度变换、不读主题模式。
-  - `primary`：`accent.default` → hover `accent.hover` → pressed `accent.pressed`；文字/图标 `OnAccent`（`color.text.onaccent`）；disabled：`bg.disabled` + `text.disabled`，无边框。
-  - `danger`：`danger.default` → `danger.hover` → `danger.pressed`；文字/图标 `OnAccent`；disabled 同上。
-  - `secondary`：默认 `bg.surface` + `border.default`（1dp）；hover/pressed 用共享状态层 token `color.state.hover` / `color.state.pressed`；文字 `Primary`；disabled：`bg.disabled` + `border.subtle` + `text.disabled`。
-  - `quiet`：默认无背景/无边框；hover/pressed 用 `color.state.hover` / `color.state.pressed`；disabled：无背景 + `text.disabled`。
-  - 状态优先级：disabled 常驻（不绘制 hover/pressed）；loading 阻止激活并保持默认色（忙态由静态圆点表达，不绘制 hover/pressed）；pressed 优先于 hover。焦点环由运行时焦点层按 `Pressable::focus_radius(radius.3)` 绘制，不进内容闭包。
+  - 有底色的变体（`primary`/`danger`/`secondary`）内容闭包只选**基础表面**与文字 tone；hover/pressed/disabled 的**背景**由运行时 Pressable 状态层叠画：`primary` 基础 `accent.default`（强调表面：hover `accent.hover`、pressed `accent.pressed`、disabled `bg.disabled`）；`danger` 基础 `danger.default`（hover/pressed/disabled 用危险组角色与 `bg.disabled`）；`secondary` 基础 `bg.surface` + 边框 `border.default`/`border.1`（中性表面：hover/pressed/disabled 叠 `state.hover`/`state.pressed`/`state.disabled`；disabled 边框 `border.subtle`）。内容闭包不再把背景换成 hover/pressed token，避免与状态层重复叠色（状态层是唯一状态着色路径）。
+  - `quiet`：无默认背景/边框，运行时不叠状态层；内容闭包直接按 `InteractionState` 选 `color.state.hover`/`color.state.pressed`（pressed 优先于 hover；disabled/loading 无背景）。
+  - 文字/图标 tone：`primary`/`danger` 用 `OnAccent`（`color.text.onaccent`）；`secondary`/`quiet` 用 `Primary`；disabled 一律 `TextTone::Disabled`（`color.text.disabled`）。图标 tone 与标签一致。
+  - 状态优先级：disabled 常驻（运行时不绘制 hover/pressed）；loading 阻止激活、保持基础表面（不绘制 hover/pressed；忙态由静态圆点表达）；pressed 优先于 hover。焦点环由运行时焦点层按 `Pressable::focus_radius(radius.3)` 绘制，不进内容闭包。
 - **Badge**：neutral = `bg.subtle` + Secondary；accent/success/warning/danger = 对应 `*.default` 表面 + OnAccent 文字；状态点与文本同色、4dp、装饰隐藏。
 - **Surface**：只选 `elevation.*` 等级；配对背景/边框/阴影由 `Base::elevation`（`gelv_ui::elevation`）解析，不单独拼背景色与阴影。
 - **Divider**：线宽 `border.1`、颜色 `border.default`；默认 Separator 语义（`FocusScope` + `Role::Separator`，不参与焦点、无动作），`decorative(true)` 不建语义节点。
@@ -39,7 +38,7 @@
 - `tests/component_tokens.rs`：`ControlSize`/`IconSize` → 真实主题 token（`size.control.sm/md/lg` 28/32/40dp、`size.icon.sm/md/lg` 16/20/24dp、`size.hit.min` 24dp；四 profile）与全部变体在四主题下静态校验。
 - `tests/compile_fail.rs` + `tests/ui/*`（trybuild）：`fail_batch1_raw_style.rs`（裸颜色/裸尺寸/裸 padding/裸圆角/不存在样式入口/字符串 tone）、`fail_icon_button_missing_name.rs`（缺可访问名称）、`pass_batch1_public_api.rs`。
 - 单元测试（`src/lib.rs`）：palette 语义组 token/状态优先级/disabled/loading；`ControlSize`→`size.control.*`/`size.icon.*` 与按钮度量（height=control token、padding_x=space.4、gap=space.2、radius=radius.3、hit_min=size.hit.min）；Surface 四等级→`elevation.*`；Badge 五变体；Icon 14 关联常量与 `IconName` 变体一一对应；错误表。
-- 行为测试（真实窗口：点击/Enter/Space 激活、disabled/loading 不激活、IconButton 命中区尺寸、hover/pressed 像素）**待运行时 interaction 挂载（`Pressable` 消费 / LowerHook）合入后补**：当前 main 的运行时尚未挂载 `Pressable`/`Frame` 交互；组件已按契约产出 `Pressable` + 语义属性，待接线任务完成后用 `ViewSession`/`ViewHost` 覆盖。`Frame`（`gelv_ui::layout` 新增带样式行/列容器）已接入 `layout::lower_element`，可被后续运行时 lowering 直接降为带样式的 Box + Stack 布局。
+- 行为测试（`tests/component_behavior.rs`，真实窗口 `ViewSession`，1 项，约 13s）：`Button`/`IconButton` 的指针点击激活（各自恰好一次）、IconButton 命中区（Md 32dp 正方形：左缘内 3dp 命中、右缘外 2dp 不命中）、disabled/loading 点击不激活、`primary` 悬停像素 = `accent.hover`、按下像素 = `accent.pressed`、disabled 危险按钮 = `bg.disabled`、loading secondary 保持 `bg.surface`、键盘 Tab→Enter 激活 Button 与 IconButton（名称不参与激活）、激活重建后继续可激活。`InputScript::key` 走 GPUI `dispatch_keystroke`（无独立按下/释放事件步骤），Pressable 的 Space「内部释放才激活」由运行时键层与 `gelv_ui` 的交互/焦点模型测试覆盖，未在本文件重复。`IconGlyph` 目前在运行时 lowering 中是图标槽尺寸的空白盒（见限制），行为测试不核对图标像素。
 
 ## 命令（worktree 根目录）
 
@@ -49,18 +48,19 @@ cargo test -p gelv-components --test component_api_samples
 cargo test -p gelv-components --test component_tokens
 cargo test -p gelv-components --test api_surface
 cargo test -p gelv-components --test compile_fail
+cargo test -p gelv-components --test component_behavior   # 真实窗口行为（ViewSession）
 cargo clippy -p gelv-components --all-targets --all-features --locked -- -D warnings
 cargo fmt --all -- --check
 ```
 
 ## 限制与后续接点
 
-- **运行时交互未接**：`Button`/`IconButton` 已生成 `Pressable`（role Button、名称、disabled/loading、on_press、focus_radius）与内容闭包；点击/键盘激活、disabled/loading 阻断、重复触发阻止、焦点环绘制、语义树输出（含 busy/disabled 状态）由运行时 interaction/语义接线消费 `Pressable` 完成；本批不阻塞。
-- **IconGlyph 语义**：`IconGlyph` 节点（`gelv_ui::icons`，`kind = "icon-glyph"`）当前只存图标/尺寸/tone/装饰性/可访问名称，crate 内 `icon_glyph_of` 可读；装饰性图标语义隐藏（节点无固有语义），信息性图标按 Image 角色 + 名称暴露需语义运行时新增分支（UIA/运行时接线任务）；信息性缺名是静态诊断。
-- **Frame 语义/兼容**：`gelv_ui::layout::Frame` 不产生语义节点（语义构建器透明穿过），已接入 `layout::lower_element`；运行时 LowerHook 在交互接线批次接入 `Pressable`/`FocusScope` 时需同时识别 `Frame` 与 `IconGlyph` 节点（`kind = "frame"` / `"icon-glyph"`）。
+- **运行时交互已接（main `3757d1c`）**：`Button`/`IconButton` 生成的 `Pressable` 由运行时消费，行为测试 `tests/component_behavior.rs` 真实窗口覆盖点击/Enter、disabled/loading、hover/pressed 像素、命中区与重建；Space「内部释放才激活」与重复触发阻止由运行时键层/焦点模型测试覆盖（InputScript 无按键释放步骤）。
+- **IconGlyph 运行时接点**：`icon-glyph` 节点已由 `layout::lower_inner` 降为图标槽尺寸（`size.icon.*`）的空白盒，保证含图标的组件树可挂载与命中/布局正确；**图标实际绘制未接**（运行时绘制层需调用 `adapter::icon::paint_icon`/`icon_element`，并在 `adapter/view` 挂载图标切片）；装饰性图标的语义隐藏保持；信息性图标按 Image 角色 + 名称的语义树输出需语义运行时新增分支（`semantics_runtime` 目前只处理 text/pressable/focus_scope）。信息性缺名是静态诊断。
+- **Frame 运行时**：`Frame` 已接入 `layout::lower_inner`（在 `LowerHook::lower` 返回 `None` 之后处理），降为带样式 Box + `StackLayout`/`FrameLayout`；运行时的 `LowerHook` 当前只接管 wrap/focus_scope/pressable，`Frame` 走 `lower_inner` 分支，子元素按 `LowerStep::Child(i)` 记身份路径。`Frame`/`IconGlyph` 的语义透明/槽位规则如上。
 - **loading 表达**：批 4 `Spinner` 之前用静态 8dp 圆点（图标槽大小、居中、装饰隐藏）；不旋转图标本体、不改变按钮尺寸。
 - **Tooltip**：`IconButton::tooltip` 只记录文本（crate 内 `tooltip_text()`）；Tooltip 原语在批 4/浮层接线，不作为可访问名称的替代。
 - **Text 的 max_lines(0)**：契约错误表要求静态校验 `Text 的 max_lines 必须 ≥ 1`，当前 `gelv_ui` 的 `Text` 节点尚未实现该诊断（排版算法把 0 夹到 1）；属 M4 排版/元素原语缺口，本批不重复造壳，随 `gelv_ui` 修正后组件自动获得。
 - **Image 组件缺口**：`Image`/`ImageSource`/`ImageFit` 不在本批（M4 图像节点与适配绘制存在但 Image 组件壳未交付），页面暂不能经 `gelv_components` 使用 `Image`；按 lead 计划在后续批/任务补。
-- **语义色叠层限制**：`Frame`/`Box` 只有单层背景，secondary/quiet 的 hover/pressed 用共享状态层 token（`color.state.hover/pressed`，带 alpha 的覆盖色）直接作为背景，而不是在 `bg.surface` 上叠一层状态色；这是当前原语能力下的语义近似，待运行时状态层绘制（`state`/绘制层）接入后可改为在组件表面之上叠状态层。
+- **状态着色路径**：hover/pressed/disabled 背景由运行时 Pressable 状态层叠画（`view` 的 `StateOverlay`），组件内容闭包只给基础表面；quiet 无背景故在闭包里直接选 `state.*`。这是当前原语（`Pressable` 状态层 + `Frame`/`Box` 单层背景）下的统一口径；若未来去除运行时状态层，需要把 hover/pressed/disabled 背景选择移回组件内容闭包（palette 单点改动）。
 - **布局原语重导出范围**：本批重导出 `HStack`/`VStack`/`Grid`/`GridTrack`/`Spacer`/`Adaptive`/`SplitPane` 与相关闭集、`Text` 家族、`Box`/`SizeRule`/`tokens`/`Element`/`AccessibleName`/`UiError` 与 `box_model`；`ScrollArea`/`ScrollState` 等其余页面名字随后续批补齐。

@@ -1811,6 +1811,14 @@ fn lower_inner<M: Clone + 'static>(
     if let Some(block) = hook.lower(element, box_path, access)? {
         return Ok(block);
     }
+    // 低层图标元素：先降为图标槽尺寸的空白盒（尺寸由 size.icon.* 决定），保证含图标的组件树可挂载。
+    // 真实图标绘制（adapter::icon::paint_icon/icon_element）与 Image 语义待运行时绘制/语义接线任务接入。
+    if let Some(glyph) = crate::icons::icon_glyph_of(element) {
+        let side = glyph.glyph_size().token();
+        return Ok(Box::new()
+            .width(SizeRule::fixed(side))
+            .height(SizeRule::fixed(side)));
+    }
     if let Some(node) = any.downcast_ref::<FrameNode<M>>() {
         let frame = &node.frame;
         let child_fill = match frame.axis {
@@ -1870,7 +1878,6 @@ fn lower_inner<M: Clone + 'static>(
         }
         root.children = boxes;
         return Ok(root);
-    }
     }
     Err(UiError::new(format!(
         "布局 lowering 尚不支持元素节点类别：{}",

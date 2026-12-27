@@ -170,42 +170,37 @@ mod tests {
     #[test]
     fn button_palette_selects_semantic_group_tokens_by_state() {
         use crate::palette::{ControlVariant, control_palette};
-        // primary：强调组三态 + onaccent 文字；disabled 用 bg.disabled + text.disabled。
-        let default = control_palette(ControlVariant::Primary, false, false, false, false);
-        assert_eq!(default.background, Some(tokens::ACCENT_DEFAULT));
-        assert_eq!(default.text, TextTone::OnAccent);
-        let hovered = control_palette(ControlVariant::Primary, false, false, true, false);
-        assert_eq!(hovered.background, Some(tokens::ACCENT_HOVER));
-        let pressed = control_palette(ControlVariant::Primary, false, false, true, true);
-        assert_eq!(
-            pressed.background,
-            Some(tokens::ACCENT_PRESSED),
-            "pressed 优先于 hover"
-        );
-        let loading = control_palette(ControlVariant::Primary, false, true, true, true);
-        assert_eq!(
-            loading.background,
-            Some(tokens::ACCENT_DEFAULT),
-            "loading 不绘制 hover/pressed"
-        );
-        let disabled = control_palette(ControlVariant::Primary, true, false, true, true);
-        assert_eq!(disabled.background, Some(tokens::BG_DISABLED));
-        assert_eq!(disabled.text, TextTone::Disabled);
-        assert_eq!(disabled.border, None);
-        // danger：危险组 hover/pressed。
-        assert_eq!(
-            control_palette(ControlVariant::Danger, false, false, false, false).background,
-            Some(tokens::DANGER_DEFAULT)
-        );
-        assert_eq!(
-            control_palette(ControlVariant::Danger, false, false, true, false).background,
-            Some(tokens::DANGER_HOVER)
-        );
-        assert_eq!(
-            control_palette(ControlVariant::Danger, false, false, true, true).background,
-            Some(tokens::DANGER_PRESSED)
-        );
-        // secondary/quiet：中性表面 hover/pressed 用共享状态层 token；默认无/有表面。
+        // primary/danger/secondary：内容闭包只选基础表面与文字 tone；hover/pressed/disabled 背景由运行时
+        // Pressable 状态层叠画（强调/危险用语义组 hover/pressed 角色与 bg.disabled；中性用 state.*），
+        // 内容闭包不能重复换 hover/pressed token（否则与状态层叠两次色）。
+        for (variant, base) in [
+            (ControlVariant::Primary, tokens::ACCENT_DEFAULT),
+            (ControlVariant::Danger, tokens::DANGER_DEFAULT),
+        ] {
+            let default = control_palette(variant, false, false, false, false);
+            assert_eq!(default.background, Some(base));
+            assert_eq!(default.text, TextTone::OnAccent);
+            assert_eq!(default.border, None);
+            let hovered = control_palette(variant, false, false, true, false);
+            assert_eq!(
+                hovered.background,
+                Some(base),
+                "hover 背景由运行时状态层按语义组角色叠画"
+            );
+            let pressed = control_palette(variant, false, false, true, true);
+            assert_eq!(pressed.background, Some(base));
+            let loading = control_palette(variant, false, true, true, true);
+            assert_eq!(loading.background, Some(base));
+            let disabled = control_palette(variant, true, false, true, true);
+            assert_eq!(
+                disabled.background,
+                Some(base),
+                "disabled 背景由运行时状态层渐变到 bg.disabled"
+            );
+            assert_eq!(disabled.text, TextTone::Disabled);
+            assert_eq!(disabled.border, None);
+        }
+        // secondary：默认/悬停/按下都用 bg.surface（状态层叠 state.hover/pressed/disabled）；禁用边框弱化。
         let secondary = control_palette(ControlVariant::Secondary, false, false, false, false);
         assert_eq!(secondary.background, Some(tokens::BG_SURFACE));
         assert_eq!(
@@ -213,20 +208,37 @@ mod tests {
             Some((tokens::BORDER_DEFAULT, tokens::BORDER_1))
         );
         assert_eq!(secondary.text, TextTone::Primary);
+        for (hovered, pressed) in [(true, false), (true, true)] {
+            let state = control_palette(ControlVariant::Secondary, false, false, hovered, pressed);
+            assert_eq!(state.background, Some(tokens::BG_SURFACE));
+            assert_eq!(state.text, TextTone::Primary);
+        }
+        let secondary_disabled =
+            control_palette(ControlVariant::Secondary, true, false, true, true);
+        assert_eq!(secondary_disabled.background, Some(tokens::BG_SURFACE));
         assert_eq!(
-            control_palette(ControlVariant::Secondary, false, false, true, false).background,
-            Some(tokens::STATE_HOVER)
+            secondary_disabled.border,
+            Some((tokens::BORDER_SUBTLE, tokens::BORDER_1))
         );
-        assert_eq!(
-            control_palette(ControlVariant::Secondary, false, false, true, true).background,
-            Some(tokens::STATE_PRESSED)
-        );
+        assert_eq!(secondary_disabled.text, TextTone::Disabled);
+        // quiet：没有背景让运行时叠状态层，内容闭包直接按 InteractionState 选 state.hover/pressed。
         let quiet = control_palette(ControlVariant::Quiet, false, false, false, false);
         assert_eq!(quiet.background, None);
         assert_eq!(quiet.border, None);
+        assert_eq!(quiet.text, TextTone::Primary);
         assert_eq!(
             control_palette(ControlVariant::Quiet, false, false, true, false).background,
             Some(tokens::STATE_HOVER)
+        );
+        assert_eq!(
+            control_palette(ControlVariant::Quiet, false, false, true, true).background,
+            Some(tokens::STATE_PRESSED),
+            "pressed 优先于 hover"
+        );
+        assert_eq!(
+            control_palette(ControlVariant::Quiet, false, true, true, true).background,
+            None,
+            "loading 不绘制 hover/pressed"
         );
         let quiet_disabled = control_palette(ControlVariant::Quiet, true, false, true, true);
         assert_eq!(quiet_disabled.background, None);

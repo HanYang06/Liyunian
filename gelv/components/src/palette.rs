@@ -80,86 +80,59 @@ pub(crate) fn control_palette(
     hovered: bool,
     pressed: bool,
 ) -> ControlPalette {
-    if disabled {
-        return match variant {
-            ControlVariant::Primary | ControlVariant::Danger => ControlPalette {
-                background: Some(tokens::BG_DISABLED),
-                border: None,
-                text: TextTone::Disabled,
-            },
-            ControlVariant::Secondary => ControlPalette {
-                background: Some(tokens::BG_DISABLED),
-                border: Some((tokens::BORDER_SUBTLE, tokens::BORDER_1)),
-                text: TextTone::Disabled,
-            },
-            ControlVariant::Quiet => ControlPalette {
-                background: None,
-                border: None,
-                text: TextTone::Disabled,
-            },
-        };
-    }
-    let active = !loading && (hovered || pressed);
+    // 有底色的变体（primary/danger/secondary）只选**基础表面**与文字 tone：hover/pressed/disabled 的背景
+    // 由运行时状态层（Pressable 状态层：强调/危险用语义组 hover/pressed 角色、中性表面用 state.*）叠画，
+    // 内容闭包若再换成 hover/pressed token 会与状态层重复叠色。quiet 没有背景，运行时不叠状态层，
+    // 由内容闭包直接按 InteractionState 选择 state.hover/state.pressed（无重复）。
+    let text = if disabled {
+        TextTone::Disabled
+    } else {
+        match variant {
+            ControlVariant::Primary | ControlVariant::Danger => TextTone::OnAccent,
+            ControlVariant::Secondary | ControlVariant::Quiet => TextTone::Primary,
+        }
+    };
     match variant {
-        ControlVariant::Primary => {
-            let background = if !active {
-                tokens::ACCENT_DEFAULT
-            } else if pressed {
-                tokens::ACCENT_PRESSED
-            } else {
-                tokens::ACCENT_HOVER
-            };
-            ControlPalette {
-                background: Some(background),
-                border: None,
-                text: TextTone::OnAccent,
-            }
-        }
-        ControlVariant::Danger => {
-            let background = if !active {
-                tokens::DANGER_DEFAULT
-            } else if pressed {
-                tokens::DANGER_PRESSED
-            } else {
-                tokens::DANGER_HOVER
-            };
-            ControlPalette {
-                background: Some(background),
-                border: None,
-                text: TextTone::OnAccent,
-            }
-        }
-        ControlVariant::Secondary => {
-            let background = if !active {
-                tokens::BG_SURFACE
-            } else if pressed {
-                tokens::STATE_PRESSED
-            } else {
-                tokens::STATE_HOVER
-            };
-            ControlPalette {
-                background: Some(background),
-                border: Some((tokens::BORDER_DEFAULT, tokens::BORDER_1)),
-                text: TextTone::Primary,
-            }
-        }
+        ControlVariant::Primary => ControlPalette {
+            background: Some(tokens::ACCENT_DEFAULT),
+            border: None,
+            text,
+        },
+        ControlVariant::Danger => ControlPalette {
+            background: Some(tokens::DANGER_DEFAULT),
+            border: None,
+            text,
+        },
+        ControlVariant::Secondary => ControlPalette {
+            background: Some(tokens::BG_SURFACE),
+            border: Some((
+                if disabled {
+                    tokens::BORDER_SUBTLE
+                } else {
+                    tokens::BORDER_DEFAULT
+                },
+                tokens::BORDER_1,
+            )),
+            text,
+        },
         ControlVariant::Quiet => {
-            let background = if !active {
+            let background = if disabled || loading {
                 None
             } else if pressed {
                 Some(tokens::STATE_PRESSED)
-            } else {
+            } else if hovered {
                 Some(tokens::STATE_HOVER)
+            } else {
+                None
             };
             ControlPalette {
                 background,
                 border: None,
-                text: TextTone::Primary,
+                text,
             }
         }
     }
 }
-
 /// 静态忙态指示（批 4 `Spinner` 之前的静态表达）：图标槽大小的居中圆点，装饰性隐藏，不旋转图标。
 #[must_use]
 pub(crate) fn busy_indicator<M: Clone + 'static>(icon: IconSize, tone: TextTone) -> Element<M> {
