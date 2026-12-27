@@ -34,10 +34,12 @@ fn api_sealing_compile_failures_hold() {
     cases.compile_fail("tests/ui/fail_layout_raw_gap.rs");
     cases.compile_fail("tests/ui/fail_layout_raw_width.rs");
     cases.compile_fail("tests/ui/fail_accessible_name_private.rs");
+    cases.compile_fail("tests/ui/fail_interaction_raw_style.rs");
     cases.pass("tests/ui/pass_box_public_api.rs");
     cases.pass("tests/ui/pass_text_public_api.rs");
     cases.pass("tests/ui/pass_element_public_api.rs");
     cases.pass("tests/ui/pass_layout_public_api.rs");
+    cases.pass("tests/ui/pass_interaction_public_api.rs");
     cases.compile_fail("tests/ui/fail_runtime_update_shape.rs");
     cases.pass("tests/ui/pass_runtime_public_api.rs");
 }
