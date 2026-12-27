@@ -15,3 +15,4 @@
 - 仓库根是标准的 Cargo workspace：`cargo check`、`cargo test`、`cargo run` 都可以直接在根目录运行。
 - 提交前的完整检查使用标准 Cargo 命令：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`、`cargo test --workspace --locked`、`cargo deny check`。
 - Token 运行时 crate 在 `gelv/token/`，是根 workspace 的成员。
+- 开发治理脚本在 `scripts/dev/`（构建锁/合并锁、进程治理、日志聚合与查询，见 [scripts/dev/README.md](scripts/dev/README.md)）；测试窗口在 `test-support` 构建下默认离屏静默，设置 `GELV_VISIBLE_WINDOWS=1` 可恢复可见。
