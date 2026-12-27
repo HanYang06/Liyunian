@@ -1,7 +1,7 @@
 # 浮层接线收尾记录（m4-overlays-content：内容子树 RuntimeHook、Modal 焦点、Toast 交互、嵌套浮层）
 
 - 日期：2026-12-27；任务板 task-66（Timeline tree-d6410adbbe657be9 / m4-overlays-content）；owner iced-scout。
-- 分支 / worktree：`task/m4-overlays-content`（`D:/Project/Liyunian-worktrees/m4-overlays-content`），从 main `3e05f08`（含 overlays B）切出；按新流程回报前 `git rebase integrate`。
+- 分支 / worktree：`task/m4-overlays-content`（`D:/Project/Liyunian-worktrees/m4-overlays-content`），从 main `3e05f08`（含 overlays B）切出；按新流程已 `git rebase integrate`：先到 `094b67f`（含 runtime-uia、text-input、icon、image 等 lane；内核冲突已按双方保留合并），随后 integrate 前进到 `bd0c89d`（M5 批 4 浮层与反馈组件合并）再次 rebase 无冲突。
 - 写作用域：`gelv/ui/src/overlays_wiring.rs`、`runtime.rs`、`adapter/view.rs`、`adapter/overlays.rs`、`tests/overlays_wiring_content*.rs`、README §22、本记录；未改 `adapter/view_session.rs`、`layout.rs`、公开 API、其它 lane 语义与基线。
 
 ## 1. 交付
@@ -9,7 +9,7 @@
 ### 1.1 浮层内容子树接入 RuntimeHook（`runtime.rs` / `overlays_wiring.rs` / `adapter/overlays.rs` / `adapter/view.rs`）
 
 - 运行时在 `layout_frame` 里新增 `layout_overlay_contents`：对所有顶层与内容内浮层内容（`overlay_content_keys`：Popup 有 content / Modal，按声明收集顺序）用与基础树**同一个 `RuntimeHook`** lowering：`target_prefix = "overlay:<key>"`，内容内交互目标/作用域身份为 `overlay:<key>/<元素身份路径>`（`Pressable` 焦点/指针 ID = `focus:/pointer:` + 该键；`FocusScope` 作用域 = `scope:` + 该键），`scope_stack` 初始为 `overlay:<key>` 焦点作用域（与 `OverlayFocusPolicy::scope_for` 同一 id，由 `overlays_wiring::overlay_scope_id` 给出）；`overlay_key = Some(key)` 让 `Pressable`/`FocusScope` 条目带 `tree` 标记。
-- 内容里可嵌套的节点 = 当前 main 的 `RuntimeHook` 支持的节点：`Box`/`Text`/布局原语（含 `Adaptive`，内容树内按 `record.tree == Some(key)` 独立解析选中方案的 laid 路径）/`Pressable`/`FocusScope`/`SemanticWrapper`，以及浮层节点本身（嵌套 Popup/Tooltip 触发者内联降低并观测锚点；Modal/ToastHost 占位）。`ScrollArea`、`SplitPane` 在浮层内容内返回可读 `UiError`（「浮层内容内暂不支持 ScrollArea/SplitPane」），待各自运行时协议支持多 laid 树后再接；`TextInput`/`Image`/`IconGlyph` 等尚未进入 `RuntimeHook` 的节点按「未知节点类别」报错（随对应 lane 合入自然可用）。
+- 内容里可嵌套的节点 = `RuntimeHook` 支持的节点：`Box`/`Text`/布局原语（含 `Adaptive`，内容树内按 `record.tree == Some(key)` 独立解析选中方案的 laid 路径）/`Pressable`/`FocusScope`/`SemanticWrapper`，以及浮层节点本身（嵌套 Popup/Tooltip 触发者内联降低并观测锚点；Modal/ToastHost 占位）。`ScrollArea`、`SplitPane` 在浮层内容内返回可读 `UiError`（「浮层内容内暂不支持 ScrollArea/SplitPane」），待各自运行时协议支持多 laid 树后再接。rebase 到 integrate `094b67f` 后，`RuntimeHook` 已含 `TextInput`/`Image`/`IconGlyph` 的 lowering 分支：它们在浮层内容内会完成布局（不再报未知类别），但内容 laid 树内的解析/绘制/输入/语义未接入——`resolve_text_inputs`/图像解析/`resolve_icons` 只针对基础 laid 树（`resolve_icons` 按 `overlay:` 前缀跳过内容内图标记录，避免误配到基础树同路径节点），内容内 `TextInput` 不可聚焦/无绘制，内容内 `Image`/`IconGlyph` 不绘制、无图像/图标语义记录。
 - `evaluate_live` 与 `layout_frame` 同序：基础树求值（Popup/Tooltip 只走触发者，Modal/ToastHost 跳过）后按 `overlay_content_keys` 对每个内容树用同一前缀求值 Pressable 内容闭包与收集文本；`layout_overlay_contents` 的文本切片按同一顺序消费 `live_texts`（内容路径先序）。
 - 每个浮层内容测量：约束 `max = 安全区 - 表面内边距×2`（`Theme` space.4=12dp，`OverlayWiring::safe_size` = 视口 - 16dp 边距），`inner_size = min(measured, max)`，总尺寸 `= measured + 24` 夹到安全区（供 `position_for` 的 `overlay_content_sizes`）；laid 树以内容根为 (0,0)（`box_model::layout` + 内容 `inner_size` 视口）。内容根宽高未指定时按 `Hug`（与 B 阶段一致）。
 - 内容内交互目标只在「当前元素树声明 `open=true`」或「宿主条目 Opening/Open」时激活（`live`）：打开首帧（接线槽 `declared_open` 尚未更新的那一帧）也能注册目标、计算 `initial` 并在 `complete_open → OverlayHost::show` 里 `open_scope`；未打开/关闭后的内容目标不进入焦点顺序/命中/状态层。`declared` 取自本帧 `collect_overlay_declarations` 的 `open` 值（本帧重建后的新值），并回退接线槽/宿主状态。
@@ -38,25 +38,32 @@
 - 嵌套锚点：`layout_overlay_contents` 在内容 layout 后 `collect_overlay_anchors` 得到父内容**局部**矩形，存入 `OverlayContentLayout.nested_anchors` → `FrameScene::overlay_nested_anchors`（嵌套声明键 → (父浮层键, 局部矩形)）；适配层 `overlay_elements_for_frame` 在 `sync_declarations` 前按父浮层宿主矩形 + 12dp 表面内边距递归换算成窗口坐标并入锚点表（父已处于 Opening/Open/Closing；多层由外向内迭代）。
 - 层序/父链：`sync_declarations` 的 `nearest_ancestor_key` 对嵌套键给出父声明（如 `root/3/0/0` → `root/3`），`complete_open` 带 `.parent(parent)`；`effective_layer`/`effective_order` 使子浮层在父之上（绘制与命中都按宿主有效顺序）；父 Modal 关闭时 `dismiss_scope` 的 `close_descendants` 先以 `Programmatic` 关闭子浮层并发消息、再发父的关闭消息；子浮层外部点击只关闭子浮层（top 策略）并把焦点归还它在父内容里的触发者；嵌套内容自身也由运行时 `RuntimeHook` 挂载（内容内按钮可点/可键盘激活、焦点作用域=overlay:<nested key>、opener=父内容里的触发者）。
 
-### 1.5 公告与语义记录接点（供 m4-uia 语义树构建消费；runtime-uia 语义构建尚未合入 main，故本任务只留接口与记录）
+### 1.5 公告与语义记录接点（供 m4-uia 语义树构建消费；rebase 后 integrate 已含 runtime-uia，但内容记录映射仍为接点）
 
-- `RuntimeCore::semantic_records()`（既有）现在自然包含浮层内容里的 `Pressable`/`FocusScope`/语义附着记录：键带 `overlay:<key>/` 前缀（如 `overlay:root/3/0`、`overlay:root/3/0/0/0`），`tree` 关闭/未打开时不 active、不出现；`box_path`/`laid_path` 是相对该浮层内容树的路径（内容内目标与基础树同一套记录形态）。语义构建接点：按 `overlay_visibility()` 的 `semantic_visible`/`can_receive_input` 决定浮层子树可见/可达；模态打开时 `background_inert()` 使后台节点 inert（FocusModel trap/overlay host 既有），被模态遮挡的浮层后代不再出现在 `can_receive_input`；`topmost_modal`/`chain` 可用于父子关系。
+- `RuntimeCore::semantic_records()`（既有）现在包含浮层内容里的 `Pressable`/`FocusScope`/文本/语义附着记录：键带 `overlay:<key>/` 前缀（如 `overlay:root/3/0`、`overlay:root/3/0/0/0`），关闭/未打开时不 active、不出现；`box_path`/`laid_path` 是相对该浮层内容树的路径。为避免误配基础 laid 树同路径节点，浮层内容记录的几何单独处理：目标/作用域/附着的 `rect` 为 None（目标保留相对内容树的 `laid_path`），文本键带前缀且 `box_path` 为空、`laid_path`/`rect` 为 None。rebase 后 `runtime-uia` 语义树构建的 origin 编码（元素树路径，如 `/3/1/0`）不含 `overlay:` 前缀，故内容内目标/文本的语义树焦点、状态、几何与 UIA 动作尚未端到端接通（`semantic_frame` 中内容 Adaptive 也不参与基础 `hidden_origins`）。语义构建接点：按 `overlay_visibility()` 的 `semantic_visible`/`can_receive_input` 决定浮层子树可见/可达；模态打开时 `background_inert()` 使后台节点 inert（FocusModel trap/overlay host 既有），被模态遮挡的浮层后代不再出现在 `can_receive_input`；`topmost_modal`/`chain` 可用于父子关系。
 - `RuntimeCore::overlay_visibility() -> Vec<OverlayVisibility { key, parent, modal, semantic_visible, can_receive_input, state }>`（按宿主有效顺序）：给语义树/UIA 构建隐藏与 inert 状态用；`background_inert()` 在 `RuntimeCore::overlays().host()` 可读。
 - 公告：适配层每帧把接线 `take_announcements()` 转入 `RuntimeCore.overlay_announcements`（`push/take/overlay_announcements` 访问器，pub(crate)）；模型只在 Toast 首次进入可见堆叠发 Announce，不重复播报；语气→polite/assertive 由 `ToastAnnouncement { id, tone, live, message }` 提供。语义树/live region 一次 `take_overlay_announcements()` 消费。
 - Tooltip 作为触发者 description：`OverlayWiring::tooltip_text(key)` 可取值，但触发者→可访问描述的语义挂接（`described_by`/description）需语义树构建侧按声明键对应触发者目标，本任务未在运行时内硬接（记录为接点；`overlay_visibility` 中 Tooltip 非交互、不可接收输入）。
+
+### 1.6 rebase 到 integrate（`094b67f`，随后 `bd0c89d`）后的合并要点
+
+- 冲突按双方保留解决：`RuntimeHook` 字段（`image_intrinsics` 与 `overlay_key`/`target_prefix`/`trigger_focus`）、`lower` 的图像叶分支 + 内容前缀键、`layout_frame`（`reconcile_text_input_focus`/`resolve_icons`/`icon_items` 与浮层内容 lowering/场景构建按顺序共存）、`handle_key_with`（文本输入与 Toast Esc 兜底/`activate_focus_target(now)` 合并；`handle_key` 仍为测试包装）、`build_scene` 参数（`icon_items` + `overlay_contents`/`overlay_content_sizes`/`overlay_nested_anchors`）、`adapter/view.rs` 的 `on_mouse_down` `Overlay` 分支（用 `self.core.borrow()` 取命中与 `handle_pointer`），其余自动合并。
+- 内容环境合并后续注意事项：`layout_frame` 中 `resolve_text_inputs`、图像解析在浮层内容 lowering **之前**，`resolve_icons` 在之后（因此按 `overlay:` 前缀跳过内容图标）；`begin_pass` 每轮清空 `input_sightings`/`images`/`icons`/`adaptives`，内容内这些记录不会跨帧累积或误配基础树；`sync_focus`/`rebuild_semantic_records` 用浮层内容 lowering 后的 `seen_targets`/`seen_scopes` 克隆并传入 `laid`/`splits`，`overlay_focus_hint`/Toast 焦点目标/`reconcile_after_overlay` 与 integrate 既有 `set_ui_scale`/`set_viewport_dp` 并存。
+- 内容文本键：`eval_walk` 的 `text_keys` 随 `prefix` 加前缀（基础树保持原键），使 `live_texts`/`live_text_keys` 平行；`rebuild_semantic_records` 对 `overlay:` 前缀的文本/目标/作用域/附着不按基础树翻译几何（见 §1.5）。
 
 ## 2. 测试（真实窗口）
 
 - `tests/overlays_wiring_content.rs`：Popup 内容内 Pressable 指针点击/Enter 激活→消息→重建内容保持/身份稳定（焦点环仍在原按钮）；非模态 Popup `focus_content(true)` 初始焦点在内容首个按钮（焦点环像素）；Tab 离开 Popup 按 Programmatic 关闭（唯一消息）且焦点继续到窗口下一个 Tab 停靠点（尾按钮焦点环）；Modal 内容首个可聚焦项初始焦点、Tab 在 trap 内循环、Shift+Tab 逆序、Enter 激活内容按钮、遮罩点击（dismiss_on_outside_press=false）不关/不产消息/焦点不变、Esc 经 KeyDispatcher DismissOverlay(Escape) 唯一关闭、焦点归还打开 Modal 的基础按钮（焦点环像素）。
 - `tests/overlays_wiring_content_toast.rs`（ReducedMotion）：Tab 顺序=基础按钮→Toast 动作→Toast 关闭；焦点在 Toast 动作按钮上推进 9s 不超时（聚焦暂停）；Enter 动作→动作消息先于 Removed(ActionTriggered)（减少动态效果退场 0）；关闭按钮 Enter→Removed(Dismissed) 且无动作消息；Toast 动作按钮上 Esc→Removed(Dismissed) 无动作消息；最终无 Toast 残留。
 - `tests/overlays_wiring_content_nested.rs`：Modal 内容内 Popup（声明键 `root/3/0/0`）锚点相对内容内触发者（局部 (0,0,64,24) → 窗口内偏移 +4dp）、在父之上（几何顺序/绘制/命中）、内容内按钮可点出消息、外部点击只关嵌套（OutsidePress）父保持、焦点回到内容内触发者（随后 Enter 在触发者上再次打开嵌套验证）；Esc 在模态 trap 内关闭父 Modal 并连带关闭子浮层（先子 Programmatic、后父 Escape 消息各一条，全部移除，焦点归还打开 Modal 的基础按钮焦点环）。
-- 既有真实窗口测试：`overlays_wiring`、`overlays_wiring_reduced`（几何路径断言同步为触发者 `/2/c`、`/3/c`）、`overlays_content_toast`/`content`/`nested` 均通过；`overlays_position/host/toast/elements`、`api_surface`、`runtime_core`、`runtime_layout`、`view_session`、`lib overlays`（17）、`lib runtime`（46）通过；`runtime_interaction` 为已知真实鼠标环境抖动（main 上同样偶发，不阻塞），本任务各阶段单独通过过。
+- 合并前（main `3e05f08` 基线上）既有真实窗口测试：`overlays_wiring`、`overlays_wiring_reduced`（几何路径断言同步为触发者 `/2/c`、`/3/c`）、`overlays_position/host/toast/elements`、`api_surface`、`runtime_core`、`runtime_layout`、`view_session`、`lib overlays`（17）、`lib runtime`（46）通过；`runtime_interaction` 为已知真实鼠标环境抖动（main 上同样偶发，不阻塞）。
+- rebase 到 integrate `094b67f` 后：`cargo fmt --all -- --check`、`cargo clippy -p gelv-ui --all-targets --all-features --locked -- -D warnings` 通过；`cargo test -p gelv-ui --lib` 332 passed；三份收尾真实窗口测试（`overlays_wiring_content`/`_toast`/`_nested`）各 1 passed（`--test-threads=1`）。随后再次 rebase 到 `bd0c89d`（无冲突），复跑基本检查与三份收尾真实窗口测试（见回报）；其余真实窗口/全量测试按新流程由 lead 统一跑。
 
 ## 3. 已知限制与遗留（关闭本节即后续任务）
 
-1. 浮层内容内的 `ScrollArea`/`SplitPane` 返回可读诊断暂不支持（滚动/分栏运行时当前只服务基础 laid 树；`TextInput`/`Image`/`IconGlyph` 等尚未进 `RuntimeHook` 的节点随对应 lane 合入自然支持）。`Adaptive` 内文本在内容树内的 `live_texts` 对齐沿用基础树同一假设（多方案文本同基础树限制）。
+1. 浮层内容内的 `ScrollArea`/`SplitPane` 返回可读诊断暂不支持（滚动/分栏运行时当前只服务基础 laid 树）。rebase 后 `RuntimeHook` 已有 `TextInput`/`Image`/`IconGlyph` 分支：它们在内容内可布局，但内容 laid 树内的解析/绘制/输入/语义未接入（内容内 `TextInput` 不可聚焦/不绘制，`Image`/`IconGlyph` 不绘制、无语义记录；`resolve_icons` 按 `overlay:` 前缀跳过内容图标）。`Adaptive` 内文本在内容树内的 `live_texts` 对齐沿用基础树同一假设（多方案文本同基础树限制）。
 2. Toast 动作/关闭按钮可键盘 Tab/Enter/Space/Esc 与指针点击，但尚未绘制焦点环/状态层（按钮视觉为 v0 文案表面）；模态下可交互 Toast 暂缓（非交互信息型仍可显示/播报），焦点目标只同步 visible 条目。
-3. `Tooltip` 对触发者 `description` 语义的挂接（触发者目标→描述）待语义树构建侧按声明键/触发者身份完成；live region：公告暂存已保留且不重复播报，具体的 polite/assertive 区域与 `ToastAnnouncement` 子节点由 `m4-uia` 语义树消费；`overlay_visibility`/`semantic_records` 为接点（runtime-uia 语义构建未合入 main 前未做端到端断言）。
+3. `Tooltip` 对触发者 `description` 语义的挂接（触发者目标→描述）待语义树构建侧按声明键/触发者身份完成；live region：公告暂存已保留且不重复播报，具体的 polite/assertive 区域与 `ToastAnnouncement` 子节点由语义树侧消费；`overlay_visibility`/`semantic_records` 为接点。rebase 后 integrate 已含 `runtime-uia`，但 `overlay:` 前缀键与元素树 origin 尚未映射，且内容记录几何为空：内容内焦点/状态/几何/UIA 动作/live region 消费未做端到端断言，仍需语义树侧按 `overlay_visibility` + 声明键扩展 origin 映射后再接。
 4. 嵌套浮层：锚点按父浮层**窗口矩形 + 内边距 + 父内容局部矩形**换算，仅支持父浮层处于宿主 Opening/Open/Closing 的嵌套（父未登记时子延后打开）；嵌套 `Tooltip` 作为触发者描述的语义不在本次；嵌套在浮层内容里的 `Adaptive`/`FocusScope` 的 trap 归还等沿用同一运行时管线（未单独测 trap 嵌套）。
 5. 焦点提示覆盖：Modal opener 取「触发者目标（有触发者子树时）」否则「打开瞬间当前焦点目标」；若 M5 以不聚焦方式程序化打开 Modal 且无焦点目标，opener 为 None（关闭后按 FocusModel 默认回退）。Popup 的 opener 取触发者子树首个焦点目标。
 6. Toast 退场/动作的 `Removed` 在减少动态效果下立即发出（ToastHostConfig effective_exit=0），完整动态效果下退场 90ms 后发出；真实窗口测试两条路径均断言（B 阶段 reduced 测试 → toast 测试分别覆盖）。
