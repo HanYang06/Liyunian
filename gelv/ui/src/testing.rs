@@ -1480,6 +1480,12 @@ pub enum ViewNodeKind {
     Text,
     /// SplitPane 的合成视觉分隔条（`<split-key>#divider` 身份，另提供 div 的 border box 几何）。
     Divider,
+    /// 图像叶节点（`ImageView` 元素；几何为 lowering 后的图像盒）。
+    Image,
+    /// 图标字形节点（`IconGlyph` 元素；几何为 lowering 后的图标盒）。
+    Icon,
+    /// 滚动区域节点（`ScrollArea` 占位盒；内容子树按 laid 子项 0 继续，滚动条见 `ViewGeometry::scrollbars`）。
+    Scroll,
 }
 
 /// 一个视图元素的几何（逻辑 dp）：路径身份、border/padding/content box、基线、裁剪与溢出。
@@ -1530,6 +1536,9 @@ impl ViewNodeGeometry {
                 ViewNodeKind::Box => "box",
                 ViewNodeKind::Text => "text",
                 ViewNodeKind::Divider => "divider",
+                ViewNodeKind::Image => "image",
+                ViewNodeKind::Icon => "icon",
+                ViewNodeKind::Scroll => "scroll",
             },
             "border_box": view_rect_json(self.border_box),
             "padding_box": view_rect_json(self.padding_box),
@@ -1558,7 +1567,34 @@ pub struct ViewOverlayGeometry {
     pub rect: Rect,
 }
 
-/// 视图元素树几何报告：按元素身份路径报告 Box/Text/Divider 几何（布局原语、交互子树与 Text 叶）；
+/// 滚动条几何：某个滚动区域当前帧的纵向/横向 overlay 滚动条（窗口坐标 dp）。
+///
+/// `path` 为 `<滚动区域身份路径>#scrollbar-v` 或 `#scrollbar-h`（`area` 为滚动区域元素身份路径）；
+/// `track`/`thumb` 为滚动条轨道与 thumb 矩形，`clip_rect` 为该区域有效可见区域；`visible`/`opacity`
+/// 是本帧的显隐策略结果（`Hidden`/`Auto` 淡出）。纵向在前、横向在后；不可滚动轴没有条目；
+/// 浮层内容内的滚动条不在此报告（见 `overlays()` 与浮层内容几何）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct ViewScrollbarGeometry {
+    /// 滚动条条目身份路径（`<area>#scrollbar-v` / `<area>#scrollbar-h`）。
+    pub path: String,
+    /// 所属滚动区域元素身份路径。
+    pub area: String,
+    /// 滚动条方向。
+    pub orientation: crate::scroll::ScrollBarOrientation,
+    /// 轨道矩形（dp，窗口坐标）。
+    pub track: Rect,
+    /// thumb 矩形（dp，窗口坐标）。
+    pub thumb: Rect,
+    /// 滚动区域有效可见区域（dp，窗口坐标）。
+    pub clip_rect: Rect,
+    /// 本帧是否应绘制/可命中。
+    pub visible: bool,
+    /// 本帧透明度 `0.0..=1.0`（淡出中按主题曲线递减）。
+    pub opacity: f64,
+}
+
+/// 视图元素树几何报告：按元素身份路径报告 Box/Text/Divider/Image/Icon/Scroll 几何（布局原语、交互子树、
+/// Text 叶、图像/图标叶与滚动区域）；
 /// 与既有 Box 场景的 GeometryReport 完全独立，不改变其字段或 16 张基线。几何单位为逻辑 dp；
 /// 捕获图像为物理像素（`image_size`），物理像素与 dp 的换算沿用既有 `UiScale`/系统 DPI 口径。
 /// `overlays` 报告浮层宿主条目、Toast 条目与已定位浮层内容元素几何（见 [`ViewOverlayGeometry`]）；
@@ -1572,6 +1608,7 @@ pub struct ViewGeometry {
     pub(crate) image_size: (u32, u32),
     pub(crate) nodes: Vec<ViewNodeGeometry>,
     pub(crate) overlays: Vec<ViewOverlayGeometry>,
+    pub(crate) scrollbars: Vec<ViewScrollbarGeometry>,
 }
 
 impl ViewGeometry {
@@ -1623,6 +1660,18 @@ impl ViewGeometry {
         &self.overlays
     }
 
+    /// 滚动条几何（基础树滚动区域的纵向/横向 overlay 滚动条，按滚动区域先序、纵向在前）。
+    #[must_use]
+    pub fn scrollbars(&self) -> &[ViewScrollbarGeometry] {
+        &self.scrollbars
+    }
+
+    /// 按身份路径查找滚动条条目（`<area>#scrollbar-v` / `#scrollbar-h`）。
+    #[must_use]
+    pub fn scrollbar(&self, path: &str) -> Option<&ViewScrollbarGeometry> {
+        self.scrollbars.iter().find(|bar| bar.path == path)
+    }
+
     /// 导出为稳定 JSON 值（几何失败产物用）。
     #[must_use]
     pub fn to_json(&self) -> serde_json::Value {
@@ -1640,6 +1689,21 @@ impl ViewGeometry {
                 serde_json::json!({
                     "path": overlay.path,
                     "rect": view_rect_json(overlay.rect),
+                })
+            }).collect::<Vec<_>>(),
+            "scrollbars": self.scrollbars.iter().map(|bar| {
+                serde_json::json!({
+                    "path": bar.path,
+                    "area": bar.area,
+                    "orientation": match bar.orientation {
+                        crate::scroll::ScrollBarOrientation::Vertical => "vertical",
+                        _ => "horizontal",
+                    },
+                    "track": view_rect_json(bar.track),
+                    "thumb": view_rect_json(bar.thumb),
+                    "clip_rect": view_rect_json(bar.clip_rect),
+                    "visible": bar.visible,
+                    "opacity": bar.opacity,
                 })
             }).collect::<Vec<_>>(),
         })

@@ -57,7 +57,7 @@ default / hover / pressed / focus-visible / disabled / selected / loading / inva
 
 - 作用：展示静态纯文本；由排版层排版，`gelv_components` 原样重导出 `gelv_ui::Text`。
 - 构造：`Text::heading/title/body/bodystrong/label/caption/code(impl Into<String>)`，对应七种 `type.*` 角色。
-- 可调：tone（`TextTone`：primary、secondary、muted、disabled、onAccent、inverse、danger 等语义色；`onAccent` 取 `color.text.onaccent`）、align（Start/Center/End）、wrap（NoWrap/Word/Anywhere）、`max_lines`（`max_lines(0)` 归一为至少一行）、overflow（Clip/Ellipsis）。
+- 可调：tone（`TextTone`：primary、secondary、muted、disabled、onAccent、inverse、danger 等语义色；`onAccent` 取 `color.text.onaccent`）、align（Start/Center/End）、wrap（NoWrap/Word/Anywhere）、`max_lines`（`max_lines(0)` 是非法值：经 `Element::validate()` 报「Text 的 max_lines 必须 ≥ 1」；直接排版对 0 按 1 行夹取）、overflow（Clip/Ellipsis）。
 - 事件：无；不可聚焦；不接受编辑输入。需要可编辑用文本输入组件，需要可点击用 Button。
 - 无障碍：静态文本由运行时显式建立 `Text`/`Heading` 语义节点（GPUI 不自动暴露绘制文字）；`Text` 原语不提供装饰性隐藏，需要装饰性隐藏的文字由组件不上语义节点或使用装饰图标。Tone 不改变语义角色，disabled tone 不能替代真正禁用控件。
 - 布局与绘制：`Text` 作为 `ViewHost` 根由适配层按视口宽绘制；布局内的 `Text` 叶由运行时 `TextMeasure` 排版并记录换行上界，绘制使用同一上界与 f64 应用缩放重排（见 typography.md §5）。

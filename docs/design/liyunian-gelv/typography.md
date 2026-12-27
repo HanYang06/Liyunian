@@ -92,7 +92,7 @@ JSON/TOML 的等价写法是 `$type = "text-style"` 的对象，引用写成 `$r
 - 可选的最大宽度约束；
 - 换行策略：NoWrap、Word、Anywhere；
 - 对齐：Start、Center、End（v0 不提供两端对齐）；
-- 最大行数（可选；`Text::max_lines(n)` 与 `TextLayoutRequest::max_lines(n)` 把 0 归一为 1，即至少保留一行）；
+- 最大行数（可选；`Text::max_lines(n)` 的 `0` 是非法值：`Element::validate()` 触发静态诊断「Text 的 max_lines 必须 ≥ 1」；`Text::request`/`TextLayoutRequest::max_lines(n)` 对 0 按 1 行夹取，即至少保留一行，避免非法值进入行截断算法）；
 - 溢出策略：Clip 或 Ellipsis；
 - 是否保留换行符（段落文本保留；单行标签不保留）。
 
@@ -145,7 +145,7 @@ JSON/TOML 的等价写法是 `$type = "text-style"` 的对象，引用写成 `$r
 Text 是排版层暴露的展示组件：
 
 - 语义构造器：Text::heading、Text::title、Text::body、Text::bodystrong、Text::label、Text::caption、Text::code（与 type.* 角色映射）。
-- 可调项只限：tone、align、wrap strategy、max_lines、overflow；不允许直接设置字体族、字号、字重、行高、字距。`max_lines(0)` 归一为至少一行。`Text` 提供 `content()`、`role()` 只读访问与 `request(max_width)`/`plan(&FontCatalog, &Theme)`/`layout(...)` 排版入口，不提供 tone/align getter，也不提供装饰性隐藏；静态文本语义由运行时按节点显式建立（见 accessibility.md）。
+- 可调项只限：tone、align、wrap strategy、max_lines、overflow；不允许直接设置字体族、字号、字重、行高、字距。`max_lines(0)` 按契约静态校验失败（`Element::validate()` 报「Text 的 max_lines 必须 ≥ 1」），直接排版（`request`/`layout`）对 0 按 1 行夹取。`Text` 提供 `content()`、`role()` 只读访问与 `request(max_width)`/`plan(&FontCatalog, &Theme)`/`layout(...)` 排版入口，不提供 tone/align getter，也不提供装饰性隐藏；静态文本语义由运行时按节点显式建立（见 accessibility.md）。
 - 不接收回车提交、焦点或编辑事件；它只是可读文字。
 - 文本为空时的处理由调用方决定；Text 不自动显示占位符。
 

@@ -836,6 +836,8 @@ pub(crate) fn scroll_placeholder<M: Clone + 'static>(
 /// 绘制，不再单独出内容层）。
 #[derive(Clone)]
 pub(crate) struct ScrollBarLayer {
+    /// 所属滚动区域的身份键（基础树为元素身份路径，如 `/1`；浮层内容内带 `overlay:<key>` 前缀）。
+    pub(crate) key: String,
     /// 有效可见区域（视口与祖先可见区域的交集；与 `frame.visible_rect` 相同）。
     pub(crate) clip_rect: Rect,
     /// 本帧滚动区域几何（视口/内容/偏移/滚动条轨道与 thumb，窗口坐标）。

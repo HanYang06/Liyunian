@@ -1674,10 +1674,13 @@ impl Text {
         self
     }
 
-    /// 设置最大行数（0 按 1 行处理）。
+    /// 设置最大行数。
+    ///
+    /// `0` 是非法值：保留在 `Text` 上，由 `Element::validate()` 报「Text 的 max_lines 必须 ≥ 1」；
+    /// 直接排版（`request`/`layout`）对 0 按 1 行处理，不让非法值进入行截断算法。
     #[must_use]
     pub fn max_lines(mut self, lines: usize) -> Self {
-        self.max_lines = Some(lines.max(1));
+        self.max_lines = Some(lines);
         self
     }
 
@@ -1686,6 +1689,11 @@ impl Text {
     pub fn overflow(mut self, overflow: TextOverflow) -> Self {
         self.overflow = overflow;
         self
+    }
+
+    /// 原始设置的最大行数（未夹取；`Some(0)` 表示待静态校验的非法值）。
+    pub(crate) fn raw_max_lines(&self) -> Option<usize> {
+        self.max_lines
     }
 
     /// 文本内容。
@@ -1712,7 +1720,7 @@ impl Text {
             text: self.content.clone(),
             align: self.align,
             wrap: self.wrap,
-            max_lines: self.max_lines,
+            max_lines: self.max_lines.map(|lines| lines.max(1)),
             overflow: self.overflow,
             preserve_newlines: !matches!(self.wrap, TextWrap::NoWrap),
             max_width,
