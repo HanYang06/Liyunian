@@ -1,0 +1,2047 @@
+//! 图像资源子系统：来源句柄、元数据、后台解码、取消、每窗口内存缓存、失败记录与拟合几何。
+//!
+//! 设计依据见 [image-assets.md](../../../docs/design/liyunian-gelv/image-assets.md)。这里只做资源层：
+//! 来源是显式传入的不透明 [`ImageSource`]（稳定 id + version + 字节提供者/已解码结果），
+//! 组件不打开文件、不解析路径、不发网络请求；像素解码在 UI 线程之外的有界工作池中完成。
+//!
+//! v0 支持的光栅格式是 PNG、JPEG、静态 WebP 与 GIF；格式按内容识别，不按扩展名猜测；GIF 与
+//! 动画 WebP/APNG 只显示首帧，动图不播放。受限 SVG 子集留给下一步的图像任务，本模块把 SVG
+//! 与其它未支持格式统一拒绝为解码错误。
+//!
+//! 颜色约定：解码结果是**直通 alpha** 的 sRGB RGBA8 缓冲（`ImageBitmap::rgba8`），不做线性化、
+//! 预乘或主题着色；绘制层按 color-surfaces §2 的 sRGB 编码值 source-over 与背景合成。
+//!
+//! # 每窗口模型
+//!
+//! [`ImageRuntime`] 是一个窗口私有的运行时：它拥有有界的后台解码工作池、请求表、已解码内存缓存
+//! 与失败记录，不写磁盘、不跨窗口共享，也没有任何全局可变状态。调用方（宿主或 M5 Image 组件）
+//! 在 UI 线程上 [`mount`](ImageRuntime::mount) / [`unmount`](ImageRuntime::unmount) /
+//! [`set_source`](ImageRuntime::set_source) / [`set_visible`](ImageRuntime::set_visible)，每帧或按需
+//! 调用 [`poll`](ImageRuntime::poll)（非阻塞）或 [`poll_wait`](ImageRuntime::poll_wait)（测试/无事件
+//! 循环宿主用）收集完成结果，再读取句柄的 [`state`](ImageRuntime::state)、
+//! [`bitmap`](ImageRuntime::bitmap)、[`metadata`](ImageRuntime::metadata) 与
+//! [`take_event`](ImageRuntime::take_event)。每个来源请求最多交付一次 [`ImageEvent`]。
+//!
+//! 缓存以请求键（来源 id/version + 所选变体内容哈希 + 密度 + 最大目标像素）为条目，按已解码字节
+//! 上限做 LRU 淘汰；正在显示的条目被引用固定，不参与淘汰。失败按来源 id/version 记录，
+//! 不自动重试；新来源标识或 [`clear_failures`](ImageRuntime::clear_failures) 后才重新请求。
+
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fmt;
+use std::io::Cursor;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use ::image::{ImageFormat as RasterFormat, ImageReader, Limits};
+
+use crate::UiError;
+use crate::geometry::{Rect, Size};
+
+// ---------- 公共纯值类型 ----------
+
+/// 按内容识别出的 v0 光栅格式。
+///
+/// 格式识别只看字节魔数，不看文件名或扩展名；SVG 不在 v0 的 [`ImageSource`] 解码范围内。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ImageFormat {
+    /// PNG（含 APNG 时只取首帧）。
+    Png,
+    /// JPEG。
+    Jpeg,
+    /// WebP（动画 WebP 只取首帧）。
+    WebP,
+    /// GIF（动画 GIF 只取首帧）。
+    Gif,
+}
+
+impl ImageFormat {
+    /// 按内容魔数识别格式；未知、截断或不支持的格式返回 `None`。
+    ///
+    /// 识别 PNG 签名、JPEG `FF D8 FF`、`GIF87a`/`GIF89a` 与 `RIFF....WEBP`；不看扩展名。
+    #[must_use]
+    pub fn detect(bytes: &[u8]) -> Option<Self> {
+        const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        if bytes.starts_with(&PNG_SIGNATURE) {
+            return Some(Self::Png);
+        }
+        if bytes.len() >= 3 && bytes[..3] == [0xFF, 0xD8, 0xFF] {
+            return Some(Self::Jpeg);
+        }
+        if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+            return Some(Self::Gif);
+        }
+        if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+            return Some(Self::WebP);
+        }
+        None
+    }
+}
+
+/// 像素尺寸（物理像素）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PixelSize {
+    width: u32,
+    height: u32,
+}
+
+impl PixelSize {
+    /// 用宽高构造像素尺寸（允许 0，解码结果要求非零）。
+    #[must_use]
+    pub const fn new(width: u32, height: u32) -> Self {
+        Self { width, height }
+    }
+
+    /// 宽度（物理像素）。
+    #[must_use]
+    pub const fn width(self) -> u32 {
+        self.width
+    }
+
+    /// 高度（物理像素）。
+    #[must_use]
+    pub const fn height(self) -> u32 {
+        self.height
+    }
+}
+
+/// Image 的内部状态（不可交互，不参与焦点）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ImageState {
+    /// 没有来源；保留布局盒子，不产生占位或语义节点。
+    Empty,
+    /// 像素未就绪；显示中性占位表面。
+    Loading,
+    /// 像素就绪；按 [`ImageFit`] 绘制。
+    Loaded,
+    /// 来源不可用、格式不支持、超限或解码失败；显示失败占位。
+    Error,
+}
+
+/// 一次来源请求最多交付一次的结果事件。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ImageEvent {
+    /// `loading → loaded` 首次成立（包括来自缓存）时交付一次。
+    Load,
+    /// `loading → error` 首次成立时交付一次。
+    Error,
+}
+
+/// Image 内容的适合模式（闭集语义）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ImageFit {
+    /// 填满盒子并保持比例，超出部分按盒子裁剪。
+    Cover,
+    /// 完整放入盒子并保持比例，空余由外层透明或语义表面承担。
+    Contain,
+    /// 原尺寸的受限模式：按固有逻辑尺寸显示，不放大，放不下时等比缩小。
+    Original,
+}
+
+/// Image 拟合几何：返回内容矩形（dp，相对 Image 盒子左上角）。
+///
+/// `box_size` 是调用方在像素就绪前确定的布局盒子（由布局/组件给出）；`intrinsic` 是固有逻辑
+/// 尺寸（清单元数据、缓存元数据或回退纵横比换出的尺寸）。本函数不读取解码状态，因此状态切换
+/// 不会改变盒子或拟合输入。
+///
+/// - Cover：内容矩形可能超出盒子（原点为负），绘制层必须裁剪到盒子（并遵守圆角裁剪）；
+/// - Contain：内容矩形完整位于盒子内并居中，保持纵横比；
+/// - Original：在 Contain 的基础上不放大超过固有尺寸。
+///
+/// # Errors
+///
+/// 盒子或固有尺寸含非有限、零或负分量时返回 [`UiError`]。
+pub fn fit_image(fit: ImageFit, box_size: Size, intrinsic: Size) -> Result<Rect, UiError> {
+    validate_size(box_size, "Image 布局盒子")?;
+    validate_size(intrinsic, "图像固有逻辑尺寸")?;
+    let scale_x = box_size.width / intrinsic.width;
+    let scale_y = box_size.height / intrinsic.height;
+    let scale = match fit {
+        ImageFit::Cover => scale_x.max(scale_y),
+        ImageFit::Contain => scale_x.min(scale_y),
+        ImageFit::Original => 1.0_f64.min(scale_x).min(scale_y),
+    };
+    let width = intrinsic.width * scale;
+    let height = intrinsic.height * scale;
+    Ok(Rect::new(
+        (box_size.width - width) / 2.0,
+        (box_size.height - height) / 2.0,
+        width,
+        height,
+    ))
+}
+
+/// 已解码图像的元数据。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImageMetadata {
+    pixel_size: PixelSize,
+    logical_size: Size,
+    density: f32,
+    format: Option<ImageFormat>,
+}
+
+impl ImageMetadata {
+    /// 解码结果（或预解码位图）的像素尺寸；带目标像素上限时是栅格化后的尺寸。
+    #[must_use]
+    pub const fn pixel_size(self) -> PixelSize {
+        self.pixel_size
+    }
+
+    /// 固有逻辑尺寸（dp）。来自清单声明；未声明时是像素尺寸 / 变体密度。
+    #[must_use]
+    pub const fn logical_size(self) -> Size {
+        self.logical_size
+    }
+
+    /// 实际解码变体的像素密度（例如 2.0 表示 2 倍图）。
+    #[must_use]
+    pub const fn density(self) -> f32 {
+        self.density
+    }
+
+    /// 渲染来源的格式；由调用方直接提供已解码位图时为 `None`。
+    #[must_use]
+    pub const fn format(self) -> Option<ImageFormat> {
+        self.format
+    }
+}
+
+/// 图像请求选项：参与请求键的目标密度与最大目标像素。
+///
+/// 选项只影响解码/栅格化，不改变来源标识，也不决定布局盒子。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImageRequestOptions {
+    density: f32,
+    max_pixels: Option<PixelSize>,
+}
+
+impl ImageRequestOptions {
+    /// 默认请求：密度 1.0（1 像素 = 1dp），不限制目标像素。
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            density: 1.0,
+            max_pixels: None,
+        }
+    }
+
+    /// 设置变体选择与密度解释使用的密度（例如有效 UiScale）。
+    ///
+    /// # Errors
+    ///
+    /// 密度非有限或非正数时返回 [`UiError`]。
+    pub fn with_density(mut self, density: f32) -> Result<Self, UiError> {
+        validate_density(density)?;
+        self.density = density;
+        Ok(self)
+    }
+
+    /// 设置最大目标像素盒：解码结果超过时等比缩小到盒内，不放大。
+    ///
+    /// # Errors
+    ///
+    /// 任一边为 0 时返回 [`UiError`]。
+    pub fn with_max_pixels(mut self, width: u32, height: u32) -> Result<Self, UiError> {
+        if width == 0 || height == 0 {
+            return Err(UiError::new("最大目标像素盒的宽高必须大于 0"));
+        }
+        self.max_pixels = Some(PixelSize::new(width, height));
+        Ok(self)
+    }
+
+    /// 当前密度。
+    #[must_use]
+    pub const fn density(self) -> f32 {
+        self.density
+    }
+
+    /// 当前最大目标像素盒；`None` 表示不限制。
+    #[must_use]
+    pub const fn max_pixels(self) -> Option<PixelSize> {
+        self.max_pixels
+    }
+}
+
+impl Default for ImageRequestOptions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// 已解码位图：直通 alpha 的 sRGB RGBA8 缓冲。
+///
+/// 像素不被着色、不随主题变化、不做线性化或预乘；绘制层按 sRGB 编码值 source-over 将其叠到
+/// 背景上。克隆只是共享同一份缓冲（引用计数），不复制像素。
+#[derive(Clone)]
+pub struct ImageBitmap {
+    inner: Arc<BitmapInner>,
+}
+
+struct BitmapInner {
+    pixel_size: PixelSize,
+    rgba: Box<[u8]>,
+}
+
+impl ImageBitmap {
+    /// 用行优先的 RGBA8 缓冲构造位图。
+    ///
+    /// # Errors
+    ///
+    /// 宽高为 0，或缓冲长度不等于 `宽 × 高 × 4` 时返回 [`UiError`]。
+    pub fn from_rgba8(width: u32, height: u32, rgba: impl Into<Vec<u8>>) -> Result<Self, UiError> {
+        if width == 0 || height == 0 {
+            return Err(UiError::new("位图宽高必须大于 0"));
+        }
+        let rgba = rgba.into();
+        let expected = u64::from(width)
+            .checked_mul(u64::from(height))
+            .and_then(|pixels| pixels.checked_mul(4))
+            .and_then(|bytes| usize::try_from(bytes).ok())
+            .ok_or_else(|| UiError::new("位图尺寸超出可寻址内存范围"))?;
+        if rgba.len() != expected {
+            return Err(UiError::new(format!(
+                "位图缓冲长度不符：{width}×{height} 需要 {expected} 字节，收到 {}",
+                rgba.len()
+            )));
+        }
+        Ok(Self {
+            inner: Arc::new(BitmapInner {
+                pixel_size: PixelSize::new(width, height),
+                rgba: rgba.into_boxed_slice(),
+            }),
+        })
+    }
+
+    /// 像素尺寸。
+    #[must_use]
+    pub fn pixel_size(&self) -> PixelSize {
+        self.inner.pixel_size
+    }
+
+    /// 宽度（像素）。
+    #[must_use]
+    pub fn width(&self) -> u32 {
+        self.inner.pixel_size.width
+    }
+
+    /// 高度（像素）。
+    #[must_use]
+    pub fn height(&self) -> u32 {
+        self.inner.pixel_size.height
+    }
+
+    /// 行优先 RGBA8 像素（直通 alpha，sRGB 编码值）。
+    #[must_use]
+    pub fn rgba8(&self) -> &[u8] {
+        &self.inner.rgba
+    }
+
+    /// 解码后像素缓冲的字节数（缓存预算按它计）。
+    #[must_use]
+    pub fn byte_len(&self) -> usize {
+        self.inner.rgba.len()
+    }
+}
+
+impl fmt::Debug for ImageBitmap {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ImageBitmap")
+            .field("pixel_size", &self.inner.pixel_size)
+            .field("byte_len", &self.inner.rgba.len())
+            .finish()
+    }
+}
+
+// ---------- ImageSource ----------
+
+/// 不透明图像来源句柄：稳定 id + version、不可变内容与可选元数据。
+///
+/// 一个来源对应确定的字节内容或预解码位图；相同 id/version 必须始终对应同一份内容，字节变化
+/// 需要新的 id 或 version。来源可以携带多个密度变体（共享同一逻辑尺寸），运行时按请求密度
+/// 选择覆盖需求的最近变体。句柄不可变，克隆只增加引用计数；Image 离开树时最后一个引用释放。
+#[derive(Clone)]
+pub struct ImageSource {
+    inner: Arc<SourceInner>,
+}
+
+struct SourceInner {
+    id: String,
+    version: u64,
+    logical_size: Option<Size>,
+    /// 按密度升序排列，至少一个变体。
+    variants: Vec<Variant>,
+    content_hash: u64,
+}
+
+#[derive(Clone)]
+struct Variant {
+    density: f32,
+    payload: VariantPayload,
+    content_hash: u64,
+}
+
+#[derive(Clone)]
+enum VariantPayload {
+    /// 尚未解码的编码字节（PNG/JPEG/WebP/GIF）。
+    Encoded(Arc<[u8]>),
+    /// 调用方已经解码好的位图。
+    Decoded(ImageBitmap),
+}
+
+impl ImageSource {
+    /// 用一个编码字节变体（密度 1.0）创建来源。
+    ///
+    /// # Errors
+    ///
+    /// id 为空或全空白时返回 [`UiError`]。字节内容是否可解码在请求时判定（错误进入 error 状态）。
+    pub fn from_bytes(
+        id: impl Into<String>,
+        version: u64,
+        bytes: impl Into<Vec<u8>>,
+    ) -> Result<Self, UiError> {
+        let id = validate_source_id(id.into())?;
+        let bytes: Arc<[u8]> = Arc::from(bytes.into().into_boxed_slice());
+        Self::assemble(
+            id,
+            version,
+            None,
+            vec![Variant {
+                density: 1.0,
+                payload: VariantPayload::Encoded(bytes),
+                content_hash: 0,
+            }],
+        )
+    }
+
+    /// 用已解码位图创建来源（不再经过后台解码工作池）。
+    ///
+    /// # Errors
+    ///
+    /// id 为空或全空白，或密度非有限/非正数时返回 [`UiError`]。
+    pub fn from_decoded(
+        id: impl Into<String>,
+        version: u64,
+        bitmap: ImageBitmap,
+        density: f32,
+    ) -> Result<Self, UiError> {
+        let id = validate_source_id(id.into())?;
+        validate_density(density)?;
+        Self::assemble(
+            id,
+            version,
+            None,
+            vec![Variant {
+                density,
+                payload: VariantPayload::Decoded(bitmap),
+                content_hash: 0,
+            }],
+        )
+    }
+
+    /// 追加一个编码字节的密度变体（例如 2 倍图）；已有来源的句柄保持不变。
+    ///
+    /// # Errors
+    ///
+    /// 密度非有限/非正数或与已有变体重复时返回 [`UiError`]。
+    pub fn with_variant(self, density: f32, bytes: impl Into<Vec<u8>>) -> Result<Self, UiError> {
+        validate_density(density)?;
+        if self
+            .inner
+            .variants
+            .iter()
+            .any(|variant| (variant.density - density).abs() < f32::EPSILON)
+        {
+            return Err(UiError::new(format!(
+                "来源 `{}` 已有密度为 {density} 的变体",
+                self.inner.id
+            )));
+        }
+        let mut variants = self.inner.variants.clone();
+        variants.push(Variant {
+            density,
+            payload: VariantPayload::Encoded(Arc::from(bytes.into().into_boxed_slice())),
+            content_hash: 0,
+        });
+        Self::assemble(
+            self.inner.id.clone(),
+            self.inner.version,
+            self.inner.logical_size,
+            variants,
+        )
+    }
+
+    /// 声明清单里的固有逻辑尺寸（dp）；未声明时逻辑尺寸由像素尺寸 / 变体密度得到。
+    ///
+    /// # Errors
+    ///
+    /// 宽高非有限或非正数时返回 [`UiError`]。
+    pub fn with_logical_size(self, logical_size: Size) -> Result<Self, UiError> {
+        validate_size(logical_size, "来源固有逻辑尺寸")?;
+        Self::assemble(
+            self.inner.id.clone(),
+            self.inner.version,
+            Some(logical_size),
+            self.inner.variants.clone(),
+        )
+    }
+
+    fn assemble(
+        id: String,
+        version: u64,
+        logical_size: Option<Size>,
+        mut variants: Vec<Variant>,
+    ) -> Result<Self, UiError> {
+        for variant in &variants {
+            validate_density(variant.density)?;
+        }
+        variants.sort_by(|left, right| {
+            left.density
+                .partial_cmp(&right.density)
+                .unwrap_or(Ordering::Equal)
+        });
+        for pair in variants.windows(2) {
+            if (pair[0].density - pair[1].density).abs() < f32::EPSILON {
+                return Err(UiError::new(format!(
+                    "来源 `{id}` 的密度变体重复：{}",
+                    pair[0].density
+                )));
+            }
+        }
+        for variant in &mut variants {
+            variant.content_hash = hash_variant(variant.density, &variant.payload);
+        }
+        let content_hash = hash_source(&variants);
+        Ok(Self {
+            inner: Arc::new(SourceInner {
+                id,
+                version,
+                logical_size,
+                variants,
+                content_hash,
+            }),
+        })
+    }
+
+    /// 稳定的来源标识。
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.inner.id
+    }
+
+    /// 来源版本；与 id 一起组成来源身份。
+    #[must_use]
+    pub fn version(&self) -> u64 {
+        self.inner.version
+    }
+
+    /// 内容哈希（FNV-1a 64 位）：由按密度排序的全部变体（密度 + 字节或像素）决定，
+    /// 相同内容得到相同哈希，用于打包清单与资源层去重。
+    #[must_use]
+    pub fn content_hash(&self) -> u64 {
+        self.inner.content_hash
+    }
+
+    /// 清单元数据里声明的固有逻辑尺寸（dp）；未声明时为 `None`。
+    #[must_use]
+    pub fn logical_size(&self) -> Option<Size> {
+        self.inner.logical_size
+    }
+
+    /// 所有密度变体的密度（升序）。
+    #[must_use]
+    pub fn density_variants(&self) -> Vec<f32> {
+        self.inner
+            .variants
+            .iter()
+            .map(|variant| variant.density)
+            .collect()
+    }
+
+    /// 选出覆盖请求密度的最小变体；没有更大变体时退回最大密度。
+    fn variant_for_density(&self, density: f32) -> &Variant {
+        self.inner
+            .variants
+            .iter()
+            .find(|variant| variant.density >= density)
+            .unwrap_or_else(|| {
+                // 一定至少有一个变体；用最后一个（最大密度）兜底。
+                self.inner
+                    .variants
+                    .last()
+                    .unwrap_or(&self.inner.variants[0])
+            })
+    }
+}
+
+impl PartialEq for ImageSource {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+            || (self.inner.id == other.inner.id
+                && self.inner.version == other.inner.version
+                && self.inner.content_hash == other.inner.content_hash)
+    }
+}
+
+impl Eq for ImageSource {}
+
+impl fmt::Debug for ImageSource {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ImageSource")
+            .field("id", &self.inner.id)
+            .field("version", &self.inner.version)
+            .field("content_hash", &self.inner.content_hash)
+            .field("logical_size", &self.inner.logical_size)
+            .field("density_variants", &self.density_variants())
+            .finish()
+    }
+}
+
+// ---------- 校验与哈希 ----------
+
+fn validate_source_id(id: String) -> Result<String, UiError> {
+    if id.trim().is_empty() {
+        return Err(UiError::new("ImageSource 的 id 不得为空或全空白"));
+    }
+    Ok(id)
+}
+
+fn validate_density(density: f32) -> Result<(), UiError> {
+    if !density.is_finite() || density <= 0.0 {
+        return Err(UiError::new(format!(
+            "图像密度必须是有限正数，收到 {density}"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_size(size: Size, label: &str) -> Result<(), UiError> {
+    if !size.width.is_finite()
+        || !size.height.is_finite()
+        || size.width <= 0.0
+        || size.height <= 0.0
+    {
+        return Err(UiError::new(format!(
+            "{label}的宽高必须是有限正数，收到 {}×{}",
+            size.width, size.height
+        )));
+    }
+    Ok(())
+}
+
+const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+/// FNV-1a 64 位更新：确定性、无随机种子、跨平台一致。
+fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    hash
+}
+
+/// 计算一个变体的内容哈希（密度 + 字节内容或已解码像素）。
+fn hash_variant(density: f32, payload: &VariantPayload) -> u64 {
+    let mut hash = fnv1a_update(FNV_OFFSET_BASIS, &density.to_le_bytes());
+    match payload {
+        VariantPayload::Encoded(bytes) => {
+            hash = fnv1a_update(hash, &(bytes.len() as u64).to_le_bytes());
+            fnv1a_update(hash, bytes)
+        }
+        VariantPayload::Decoded(bitmap) => {
+            hash = fnv1a_update(hash, &bitmap.width().to_le_bytes());
+            hash = fnv1a_update(hash, &bitmap.height().to_le_bytes());
+            fnv1a_update(hash, bitmap.rgba8())
+        }
+    }
+}
+
+/// 来源的整体内容哈希：按密度排序后的各变体哈希与变体数量。
+fn hash_source(variants: &[Variant]) -> u64 {
+    let mut hash = fnv1a_update(FNV_OFFSET_BASIS, &(variants.len() as u64).to_le_bytes());
+    for variant in variants {
+        hash = fnv1a_update(hash, &variant.content_hash.to_le_bytes());
+    }
+    hash
+}
+
+// ---------- 运行时配置 ----------
+
+/// [`ImageRuntime`] 的资源上限与工作池配置。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImageRuntimeConfig {
+    cache_byte_limit: usize,
+    max_concurrent_decodes: usize,
+    max_source_bytes: usize,
+    max_dimension: u32,
+    max_pixels: u64,
+}
+
+impl ImageRuntimeConfig {
+    /// 默认已解码内存缓存上限：32 MiB。
+    pub const DEFAULT_CACHE_BYTES: usize = 32 * 1024 * 1024;
+    /// 默认后台解码并发（工作线程数）：2。
+    pub const DEFAULT_MAX_CONCURRENT_DECODES: usize = 2;
+    /// 默认单个来源编码字节上限：64 MiB。
+    pub const DEFAULT_MAX_SOURCE_BYTES: usize = 64 * 1024 * 1024;
+    /// 默认单边最大像素：8192。
+    pub const DEFAULT_MAX_DIMENSION: u32 = 8192;
+    /// 默认最大像素数：16,777,216（约 4096×4096）。
+    pub const DEFAULT_MAX_PIXELS: u64 = 16 * 1024 * 1024;
+
+    /// 用默认限制构造配置。
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            cache_byte_limit: Self::DEFAULT_CACHE_BYTES,
+            max_concurrent_decodes: Self::DEFAULT_MAX_CONCURRENT_DECODES,
+            max_source_bytes: Self::DEFAULT_MAX_SOURCE_BYTES,
+            max_dimension: Self::DEFAULT_MAX_DIMENSION,
+            max_pixels: Self::DEFAULT_MAX_PIXELS,
+        }
+    }
+
+    /// 设置已解码缓存字节上限（0 表示不保留未被显示引用的缓存）。
+    #[must_use]
+    pub const fn with_cache_byte_limit(mut self, bytes: usize) -> Self {
+        self.cache_byte_limit = bytes;
+        self
+    }
+
+    /// 设置后台解码并发（工作线程数）。
+    #[must_use]
+    pub const fn with_max_concurrent_decodes(mut self, count: usize) -> Self {
+        self.max_concurrent_decodes = count;
+        self
+    }
+
+    /// 设置单个来源的编码字节上限。
+    #[must_use]
+    pub const fn with_max_source_bytes(mut self, bytes: usize) -> Self {
+        self.max_source_bytes = bytes;
+        self
+    }
+
+    /// 设置单边最大像素与最大像素数。
+    #[must_use]
+    pub const fn with_decode_limits(mut self, max_dimension: u32, max_pixels: u64) -> Self {
+        self.max_dimension = max_dimension;
+        self.max_pixels = max_pixels;
+        self
+    }
+
+    /// 已解码缓存字节上限。
+    #[must_use]
+    pub const fn cache_byte_limit(self) -> usize {
+        self.cache_byte_limit
+    }
+
+    /// 后台解码并发（工作线程数）。
+    #[must_use]
+    pub const fn max_concurrent_decodes(self) -> usize {
+        self.max_concurrent_decodes
+    }
+
+    /// 单个来源编码字节上限。
+    #[must_use]
+    pub const fn max_source_bytes(self) -> usize {
+        self.max_source_bytes
+    }
+
+    /// 单边最大像素。
+    #[must_use]
+    pub const fn max_dimension(self) -> u32 {
+        self.max_dimension
+    }
+
+    /// 最大像素数。
+    #[must_use]
+    pub const fn max_pixels(self) -> u64 {
+        self.max_pixels
+    }
+
+    fn validate(self) -> Result<(), UiError> {
+        if self.max_concurrent_decodes == 0 || self.max_concurrent_decodes > 32 {
+            return Err(UiError::new(format!(
+                "后台解码并发必须在 1..=32 内，收到 {}",
+                self.max_concurrent_decodes
+            )));
+        }
+        if self.max_source_bytes == 0 {
+            return Err(UiError::new("单个来源编码字节上限必须大于 0"));
+        }
+        if self.max_dimension == 0 || self.max_pixels == 0 {
+            return Err(UiError::new("解码尺寸/像素上限必须大于 0"));
+        }
+        Ok(())
+    }
+}
+
+impl Default for ImageRuntimeConfig {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ---------- 测试用可控解码闸门（仅 test-support） ----------
+
+/// 测试专用的解码闸门：让后台解码工作线程在进入解码前阻塞，直到 [`release`](Self::release)。
+///
+/// 只在 `test-support` 特性下存在，供真实运行时测试验证“UI 线程不阻塞”、并发合并与取消/陈旧
+/// 结果；生产构建没有任何闸门。通过 [`ImageRuntime::with_test_gate`] 安装到运行时。
+#[cfg(feature = "test-support")]
+#[derive(Clone, Default)]
+pub struct ImageDecodeGate {
+    inner: Arc<GateState>,
+}
+
+#[cfg(feature = "test-support")]
+#[derive(Default)]
+struct GateState {
+    state: Mutex<GateInner>,
+    cv: Condvar,
+}
+
+#[cfg(feature = "test-support")]
+#[derive(Default)]
+struct GateInner {
+    open: bool,
+    reached: usize,
+}
+
+#[cfg(feature = "test-support")]
+impl ImageDecodeGate {
+    /// 新建一个初始关闭的闸门（后台解码会在进入解码前等待）。
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 重新关闭闸门：之后到达的解码线程会阻塞，直到再次 [`release`](Self::release)。
+    pub fn close(&self) {
+        let mut inner = lock(&self.inner.state);
+        inner.open = false;
+    }
+
+    /// 打开闸门并唤醒所有等待中的解码线程；之后到达的线程直接通过。
+    pub fn release(&self) {
+        let mut inner = lock(&self.inner.state);
+        inner.open = true;
+        self.inner.cv.notify_all();
+    }
+
+    /// 已到达解码闸门的线程累计数（包括已放行的）。
+    #[must_use]
+    pub fn reached(&self) -> usize {
+        lock(&self.inner.state).reached
+    }
+
+    /// 在 `timeout` 内等待累计到达数至少为 `count`；超时返回 `false`。
+    #[must_use]
+    pub fn wait_reached(&self, count: usize, timeout: Duration) -> bool {
+        if count == 0 {
+            return true;
+        }
+        let deadline = std::time::Instant::now() + timeout;
+        let mut inner = lock(&self.inner.state);
+        loop {
+            if inner.reached >= count {
+                return true;
+            }
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            let (next, _timeout) = self
+                .inner
+                .cv
+                .wait_timeout(inner, deadline - now)
+                .unwrap_or_else(PoisonError::into_inner);
+            inner = next;
+        }
+    }
+
+    /// 工作线程到达闸门并等待放行。
+    pub(crate) fn arrive_and_wait(&self) {
+        let mut inner = lock(&self.inner.state);
+        inner.reached += 1;
+        self.inner.cv.notify_all();
+        while !inner.open {
+            inner = self
+                .inner
+                .cv
+                .wait(inner)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+#[cfg(feature = "test-support")]
+type GateSlot = Option<ImageDecodeGate>;
+#[cfg(not(feature = "test-support"))]
+type GateSlot = ();
+
+fn wait_for_gate(gate: &GateSlot) {
+    #[cfg(feature = "test-support")]
+    {
+        if let Some(gate) = gate {
+            gate.arrive_and_wait();
+        }
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        let _ = gate;
+    }
+}
+
+// ---------- 句柄与轮询报告 ----------
+
+/// 运行时本地的 Image 句柄（Copy）；卸载或复用槽位后旧句柄失效。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ImageHandle {
+    index: usize,
+    generation: u32,
+}
+
+/// 一次 [`ImageRuntime::poll`] / [`poll_wait`](ImageRuntime::poll_wait) 的摘要。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ImagePoll {
+    completed_jobs: usize,
+    changed_handles: Vec<ImageHandle>,
+}
+
+impl ImagePoll {
+    /// 本次轮询实际应用到存活请求的解码完成数（取消/陈旧完成不计）。
+    #[must_use]
+    pub const fn completed_jobs(&self) -> usize {
+        self.completed_jobs
+    }
+
+    /// 本次轮询因完成而改变状态或事件的句柄。
+    #[must_use]
+    pub fn changed_handles(&self) -> &[ImageHandle] {
+        &self.changed_handles
+    }
+}
+
+// ---------- 内部状态 ----------
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct SourceKey {
+    id: String,
+    version: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct RequestKey {
+    source: SourceKey,
+    variant_hash: u64,
+    density_bits: u32,
+    max_pixels: Option<(u32, u32)>,
+}
+
+#[derive(Clone, Debug)]
+struct DecodedPayload {
+    bitmap: ImageBitmap,
+    metadata: ImageMetadata,
+}
+
+struct Job {
+    job_id: u64,
+    key: RequestKey,
+    source: SourceKey,
+    bytes: Arc<[u8]>,
+    density: f32,
+    declared_logical: Option<Size>,
+    options: ImageRequestOptions,
+    cancelled: Arc<AtomicBool>,
+}
+
+struct CompletedJob {
+    job_id: u64,
+    key: RequestKey,
+    source: SourceKey,
+    result: Result<DecodedPayload, UiError>,
+}
+
+#[derive(Default)]
+struct JobQueue {
+    jobs: VecDeque<Job>,
+    shutdown: bool,
+}
+
+struct WorkerShared {
+    queue: Mutex<JobQueue>,
+    cv: Condvar,
+    sender: Sender<CompletedJob>,
+    config: ImageRuntimeConfig,
+    gate: GateSlot,
+}
+
+struct CacheEntry {
+    bitmap: ImageBitmap,
+    metadata: ImageMetadata,
+    bytes: usize,
+    pins: usize,
+    last_used: u64,
+}
+
+#[derive(Default)]
+struct Cache {
+    entries: HashMap<RequestKey, CacheEntry>,
+    total_bytes: usize,
+    tick: u64,
+}
+
+struct InflightJob {
+    job_id: u64,
+    subscribers: Vec<usize>,
+    cancelled: Arc<AtomicBool>,
+}
+
+struct HandleSlot {
+    generation: u32,
+    mounted: bool,
+    visible: bool,
+    source: Option<ImageSource>,
+    options: ImageRequestOptions,
+    state: ImageState,
+    request: Option<RequestKey>,
+    job_id: Option<u64>,
+    bitmap: Option<ImageBitmap>,
+    metadata: Option<ImageMetadata>,
+    event: Option<ImageEvent>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn request_key(source: &ImageSource, options: ImageRequestOptions) -> RequestKey {
+    let variant = source.variant_for_density(options.density());
+    RequestKey {
+        source: SourceKey {
+            id: source.id().to_owned(),
+            version: source.version(),
+        },
+        variant_hash: variant.content_hash,
+        density_bits: options.density().to_bits(),
+        max_pixels: options
+            .max_pixels()
+            .map(|size| (size.width(), size.height())),
+    }
+}
+
+/// 每窗口的图像运行时：后台解码池、请求合并、取消、内存缓存、失败记录与事件轮询。
+///
+/// 运行时不是全局资源，也不跨窗口共享。它只做资源与状态管理，不接触 GPUI、窗口系统或绘制；
+/// M5 的 Image 组件与适配层把它的状态、位图和几何接到界面。
+pub struct ImageRuntime {
+    config: ImageRuntimeConfig,
+    shared: Arc<WorkerShared>,
+    completion_rx: Receiver<CompletedJob>,
+    workers: Vec<JoinHandle<()>>,
+    handles: Vec<HandleSlot>,
+    free_slots: Vec<usize>,
+    inflight: HashMap<RequestKey, InflightJob>,
+    cache: Cache,
+    failures: HashSet<SourceKey>,
+    next_job_id: u64,
+}
+
+impl ImageRuntime {
+    /// 用默认配置创建工作池与空的每窗口缓存。
+    ///
+    /// # Errors
+    ///
+    /// 工作线程创建失败时返回 [`UiError`]。
+    pub fn new() -> Result<Self, UiError> {
+        Self::with_config(ImageRuntimeConfig::new())
+    }
+
+    /// 用给定配置创建工作池与空的每窗口缓存。
+    ///
+    /// # Errors
+    ///
+    /// 配置非法（并发不在 1..=32、尺寸/字节上限为 0）或工作线程创建失败时返回 [`UiError`]。
+    pub fn with_config(config: ImageRuntimeConfig) -> Result<Self, UiError> {
+        Self::create(config, GateSlot::default())
+    }
+
+    /// 测试专用：在工作池上安装一个可控解码闸门（仅 `test-support` 特性）。
+    ///
+    /// # Errors
+    ///
+    /// 配置非法或工作线程创建失败时返回 [`UiError`]。
+    #[cfg(feature = "test-support")]
+    pub fn with_test_gate(
+        config: ImageRuntimeConfig,
+        gate: ImageDecodeGate,
+    ) -> Result<Self, UiError> {
+        Self::create(config, Some(gate))
+    }
+
+    fn create(config: ImageRuntimeConfig, gate: GateSlot) -> Result<Self, UiError> {
+        config.validate()?;
+        let (sender, completion_rx) = mpsc::channel();
+        let shared = Arc::new(WorkerShared {
+            queue: Mutex::new(JobQueue::default()),
+            cv: Condvar::new(),
+            sender,
+            config,
+            gate,
+        });
+        let mut workers = Vec::with_capacity(config.max_concurrent_decodes);
+        for index in 0..config.max_concurrent_decodes {
+            let worker_shared = Arc::clone(&shared);
+            match thread::Builder::new()
+                .name(format!("gelv-image-{index}"))
+                .spawn(move || worker_loop(&worker_shared))
+            {
+                Ok(worker) => workers.push(worker),
+                Err(error) => {
+                    {
+                        let mut queue = lock(&shared.queue);
+                        queue.shutdown = true;
+                        queue.jobs.clear();
+                        shared.cv.notify_all();
+                    }
+                    for worker in workers {
+                        let _ = worker.join();
+                    }
+                    return Err(UiError::new(format!("创建图像解码工作线程失败：{error}")));
+                }
+            }
+        }
+        Ok(Self {
+            config,
+            shared,
+            completion_rx,
+            workers,
+            handles: Vec::new(),
+            free_slots: Vec::new(),
+            inflight: HashMap::new(),
+            cache: Cache::default(),
+            failures: HashSet::new(),
+            next_job_id: 0,
+        })
+    }
+
+    /// 当前配置（只读副本）。
+    #[must_use]
+    pub const fn config(&self) -> ImageRuntimeConfig {
+        self.config
+    }
+
+    /// 挂载一个 Image：创建句柄并立即从缓存/失败记录/进行中的同键请求决定初始状态。
+    ///
+    /// 缓存命中时句柄直接处于 [`ImageState::Loaded`] 并排入一次 [`ImageEvent::Load`]；
+    /// 否则为 [`ImageState::Loading`] 并（在需要时）排队一个后台解码请求。
+    #[must_use]
+    pub fn mount(&mut self, source: ImageSource, options: ImageRequestOptions) -> ImageHandle {
+        let index = if let Some(index) = self.free_slots.pop() {
+            let slot = &mut self.handles[index];
+            slot.generation = slot.generation.wrapping_add(1).max(1);
+            slot.mounted = true;
+            slot.visible = true;
+            slot.source = Some(source);
+            slot.options = options;
+            slot.state = ImageState::Loading;
+            slot.request = None;
+            slot.job_id = None;
+            slot.bitmap = None;
+            slot.metadata = None;
+            slot.event = None;
+            index
+        } else {
+            let index = self.handles.len();
+            self.handles.push(HandleSlot {
+                generation: 1,
+                mounted: true,
+                visible: true,
+                source: Some(source),
+                options,
+                state: ImageState::Loading,
+                request: None,
+                job_id: None,
+                bitmap: None,
+                metadata: None,
+                event: None,
+            });
+            index
+        };
+        let handle = ImageHandle {
+            index,
+            generation: self.handles[index].generation,
+        };
+        self.start_request(index);
+        handle
+    }
+
+    /// 卸载一个 Image：释放来源引用、取消未完成请求、解除缓存固定并丢弃未交付事件。
+    ///
+    /// 卸载后该句柄的所有查询返回 `None`/`false`，不会再收到任何回调事件。返回该句柄此前是否有效。
+    pub fn unmount(&mut self, handle: ImageHandle) -> bool {
+        let Some(index) = self.valid_index(handle) else {
+            return false;
+        };
+        self.release_request(index);
+        let slot = &mut self.handles[index];
+        slot.mounted = false;
+        slot.visible = false;
+        slot.source = None;
+        slot.state = ImageState::Empty;
+        slot.event = None;
+        self.free_slots.push(index);
+        true
+    }
+
+    /// 切换来源（`None` 回到 empty）；旧请求被取消，旧结果与旧事件不会落到新来源。
+    ///
+    /// 传入与当前身份相同的来源是空操作（不重启请求、不重复交付事件）。返回句柄是否有效。
+    pub fn set_source(&mut self, handle: ImageHandle, source: Option<ImageSource>) -> bool {
+        let Some(index) = self.valid_index(handle) else {
+            return false;
+        };
+        if self.handles[index].source == source {
+            return true;
+        }
+        self.release_request(index);
+        let slot = &mut self.handles[index];
+        slot.source = source;
+        slot.state = if slot.source.is_some() {
+            ImageState::Loading
+        } else {
+            ImageState::Empty
+        };
+        if slot.visible && slot.source.is_some() {
+            self.start_request(index);
+        }
+        true
+    }
+
+    /// 修改请求选项（密度/目标像素）；键变化时取消旧请求并重新开始。
+    ///
+    /// 与当前选项相同是空操作。返回句柄是否有效。
+    pub fn set_request_options(
+        &mut self,
+        handle: ImageHandle,
+        options: ImageRequestOptions,
+    ) -> bool {
+        let Some(index) = self.valid_index(handle) else {
+            return false;
+        };
+        if self.handles[index].options == options {
+            return true;
+        }
+        self.release_request(index);
+        let slot = &mut self.handles[index];
+        slot.options = options;
+        slot.state = if slot.source.is_some() {
+            ImageState::Loading
+        } else {
+            ImageState::Empty
+        };
+        if slot.visible && slot.source.is_some() {
+            self.start_request(index);
+        }
+        true
+    }
+
+    /// 设置可见性：隐藏时取消请求、释放缓存固定并丢弃像素；再次可见时按缓存/解码重新请求。
+    ///
+    /// 隐藏不是交互状态，只是虚拟化回收/不可见时的取消路径。返回句柄是否有效。
+    pub fn set_visible(&mut self, handle: ImageHandle, visible: bool) -> bool {
+        let Some(index) = self.valid_index(handle) else {
+            return false;
+        };
+        if self.handles[index].visible == visible {
+            return true;
+        }
+        if !visible {
+            self.release_request(index);
+            let slot = &mut self.handles[index];
+            slot.visible = false;
+            slot.event = None;
+            slot.state = if slot.source.is_some() {
+                ImageState::Loading
+            } else {
+                ImageState::Empty
+            };
+            return true;
+        }
+        self.handles[index].visible = true;
+        self.handles[index].state = if self.handles[index].source.is_some() {
+            ImageState::Loading
+        } else {
+            ImageState::Empty
+        };
+        if self.handles[index].source.is_some() {
+            self.start_request(index);
+        }
+        true
+    }
+
+    /// 查询句柄当前状态；句柄无效或已卸载时为 `None`。
+    #[must_use]
+    pub fn state(&self, handle: ImageHandle) -> Option<ImageState> {
+        self.slot(handle).map(|slot| slot.state)
+    }
+
+    /// 查询已就绪位图（`Loaded` 时为 `Some`）；共享同一份引用计数缓冲。
+    #[must_use]
+    pub fn bitmap(&self, handle: ImageHandle) -> Option<ImageBitmap> {
+        self.slot(handle).and_then(|slot| slot.bitmap.clone())
+    }
+
+    /// 查询已解码元数据（`Loaded` 时为 `Some`）。
+    #[must_use]
+    pub fn metadata(&self, handle: ImageHandle) -> Option<ImageMetadata> {
+        self.slot(handle).and_then(|slot| slot.metadata)
+    }
+
+    /// 取走当前请求待交付的事件；每个请求最多一次，取走后再次调用为 `None`。
+    pub fn take_event(&mut self, handle: ImageHandle) -> Option<ImageEvent> {
+        let index = self.valid_index(handle)?;
+        self.handles[index].event.take()
+    }
+
+    /// 轮询已完成的解码并应用到存活请求（非阻塞）。
+    ///
+    /// 不依赖事件循环；宿主可以在每帧调用。返回本次应用的完成数与变化句柄。
+    pub fn poll(&mut self) -> ImagePoll {
+        self.drain_completions(None)
+    }
+
+    /// 最多等待 `timeout` 让至少一个解码完成，再排空其余完成（测试/无事件循环宿主用）。
+    ///
+    /// 超时未完成时返回空摘要；这不是轮询的必需路径，普通渲染循环使用 [`poll`](Self::poll)。
+    pub fn poll_wait(&mut self, timeout: Duration) -> ImagePoll {
+        match self.completion_rx.recv_timeout(timeout) {
+            Ok(first) => self.drain_completions(Some(first)),
+            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => ImagePoll::default(),
+        }
+    }
+
+    /// 当前缓存的已解码字节总数（显示中的固定条目也计入）。
+    #[must_use]
+    pub const fn cache_bytes(&self) -> usize {
+        self.cache.total_bytes
+    }
+
+    /// 当前缓存条目数。
+    #[must_use]
+    pub fn cache_entry_count(&self) -> usize {
+        self.cache.entries.len()
+    }
+
+    /// 某个来源 + 请求选项是否命中已解码缓存（不改变 LRU 顺序）。
+    #[must_use]
+    pub fn is_cached(&self, source: &ImageSource, options: ImageRequestOptions) -> bool {
+        let key = request_key(source, options);
+        self.cache.entries.contains_key(&key)
+    }
+
+    /// 读取已缓存元数据（布局前可查询固有尺寸，不改变 LRU 顺序）。
+    #[must_use]
+    pub fn cached_metadata(
+        &self,
+        source: &ImageSource,
+        options: ImageRequestOptions,
+    ) -> Option<ImageMetadata> {
+        let key = request_key(source, options);
+        self.cache.entries.get(&key).map(|entry| entry.metadata)
+    }
+
+    /// 清空未被显示固定（`pins == 0`）的缓存条目；返回移除的条目数。
+    ///
+    /// 显示中的条目固定不淘汰，仍由对应 Image 在卸载/隐藏/切换时释放；宿主退出登录等隐私清空
+    /// 场景应先卸载 Image 再调用本方法（或使用 [`clear`](Self::clear)）。
+    pub fn clear_cache(&mut self) -> usize {
+        let before = self.cache.entries.len();
+        self.cache.entries.retain(|_, entry| entry.pins > 0);
+        self.cache.total_bytes = self.cache.entries.values().map(|entry| entry.bytes).sum();
+        before - self.cache.entries.len()
+    }
+
+    /// 清除全部失败记录；返回被清除的来源数。之后同一坏来源会重新请求解码。
+    pub fn clear_failures(&mut self) -> usize {
+        let count = self.failures.len();
+        self.failures.clear();
+        count
+    }
+
+    /// 清空可清空的缓存并清除全部失败记录；返回移除的缓存条目数。
+    pub fn clear(&mut self) -> usize {
+        let removed = self.clear_cache();
+        self.failures.clear();
+        removed
+    }
+
+    fn valid_index(&self, handle: ImageHandle) -> Option<usize> {
+        let slot = self.handles.get(handle.index)?;
+        (slot.mounted && slot.generation == handle.generation).then_some(handle.index)
+    }
+
+    fn slot(&self, handle: ImageHandle) -> Option<&HandleSlot> {
+        let slot = self.handles.get(handle.index)?;
+        (slot.mounted && slot.generation == handle.generation).then_some(slot)
+    }
+
+    /// 开始（或从缓存/失败记录/进行中请求解析）当前槽位的请求。调用前旧请求必须已释放。
+    fn start_request(&mut self, index: usize) {
+        let Some(slot) = self.handles.get(index) else {
+            return;
+        };
+        if !slot.mounted || !slot.visible {
+            return;
+        }
+        let Some(source) = slot.source.clone() else {
+            self.handles[index].state = ImageState::Empty;
+            return;
+        };
+        let options = slot.options;
+        let source_key = SourceKey {
+            id: source.id().to_owned(),
+            version: source.version(),
+        };
+        if self.failures.contains(&source_key) {
+            let slot = &mut self.handles[index];
+            slot.state = ImageState::Error;
+            slot.event = Some(ImageEvent::Error);
+            slot.request = None;
+            slot.job_id = None;
+            slot.bitmap = None;
+            slot.metadata = None;
+            return;
+        }
+        let key = request_key(&source, options);
+        if let Some((bitmap, metadata)) = self.cache.touch(&key) {
+            self.cache.pin(&key);
+            let slot = &mut self.handles[index];
+            slot.state = ImageState::Loaded;
+            slot.bitmap = Some(bitmap);
+            slot.metadata = Some(metadata);
+            slot.request = Some(key);
+            slot.job_id = None;
+            slot.event = Some(ImageEvent::Load);
+            self.evict_to_budget();
+            return;
+        }
+        if let Some(inflight) = self.inflight.get_mut(&key) {
+            inflight.subscribers.push(index);
+            let job_id = inflight.job_id;
+            let slot = &mut self.handles[index];
+            slot.state = ImageState::Loading;
+            slot.request = Some(key);
+            slot.job_id = Some(job_id);
+            slot.bitmap = None;
+            slot.metadata = None;
+            slot.event = None;
+            return;
+        }
+        let variant = source.variant_for_density(options.density()).clone();
+        match variant.payload {
+            VariantPayload::Decoded(bitmap) => {
+                let logical_size = source.logical_size().unwrap_or_else(|| {
+                    Size::new(
+                        f64::from(bitmap.width()) / f64::from(variant.density),
+                        f64::from(bitmap.height()) / f64::from(variant.density),
+                    )
+                });
+                let metadata = ImageMetadata {
+                    pixel_size: bitmap.pixel_size(),
+                    logical_size,
+                    density: variant.density,
+                    format: None,
+                };
+                self.cache.insert(key.clone(), bitmap.clone(), metadata, 1);
+                let slot = &mut self.handles[index];
+                slot.state = ImageState::Loaded;
+                slot.bitmap = Some(bitmap);
+                slot.metadata = Some(metadata);
+                slot.request = Some(key);
+                slot.job_id = None;
+                slot.event = Some(ImageEvent::Load);
+                self.evict_to_budget();
+            }
+            VariantPayload::Encoded(bytes) => {
+                let job_id = self.next_job_id;
+                self.next_job_id = self.next_job_id.wrapping_add(1);
+                let cancelled = Arc::new(AtomicBool::new(false));
+                let job = Job {
+                    job_id,
+                    key: key.clone(),
+                    source: source_key,
+                    bytes,
+                    density: variant.density,
+                    declared_logical: source.logical_size(),
+                    options,
+                    cancelled: Arc::clone(&cancelled),
+                };
+                self.inflight.insert(
+                    key.clone(),
+                    InflightJob {
+                        job_id,
+                        subscribers: vec![index],
+                        cancelled,
+                    },
+                );
+                {
+                    let slot = &mut self.handles[index];
+                    slot.state = ImageState::Loading;
+                    slot.request = Some(key);
+                    slot.job_id = Some(job_id);
+                    slot.bitmap = None;
+                    slot.metadata = None;
+                    slot.event = None;
+                }
+                {
+                    let mut queue = lock(&self.shared.queue);
+                    queue.jobs.push_back(job);
+                    self.shared.cv.notify_one();
+                }
+            }
+        }
+    }
+
+    /// 释放句柄当前的请求订阅、进行中/已完成像素、缓存固定与未交付事件（不改 `mounted`/`visible`）。
+    fn release_request(&mut self, index: usize) {
+        let Some(slot) = self.handles.get(index) else {
+            return;
+        };
+        let request = slot.request.clone();
+        let job_id = slot.job_id;
+        let was_loaded = slot.state == ImageState::Loaded;
+        if let Some(key) = request {
+            if let Some(job_id) = job_id
+                && let Some(inflight) = self.inflight.get_mut(&key)
+                && inflight.job_id == job_id
+            {
+                inflight
+                    .subscribers
+                    .retain(|&subscriber| subscriber != index);
+                if inflight.subscribers.is_empty() {
+                    inflight.cancelled.store(true, AtomicOrdering::Release);
+                    self.inflight.remove(&key);
+                }
+            }
+            if was_loaded {
+                self.cache.unpin(&key);
+            }
+        }
+        if let Some(slot) = self.handles.get_mut(index) {
+            slot.request = None;
+            slot.job_id = None;
+            slot.bitmap = None;
+            slot.metadata = None;
+            slot.event = None;
+        }
+        if was_loaded {
+            self.evict_to_budget();
+        }
+    }
+
+    fn drain_completions(&mut self, first: Option<CompletedJob>) -> ImagePoll {
+        let mut report = ImagePoll::default();
+        if let Some(completion) = first {
+            apply_completion(self, completion, &mut report);
+        }
+        loop {
+            match self.completion_rx.try_recv() {
+                Ok(completion) => apply_completion(self, completion, &mut report),
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+            }
+        }
+        report
+    }
+
+    /// 在未固定（`pins == 0`）条目中淘汰最久未使用的，直到回到字节预算内或无可淘汰项。
+    fn evict_to_budget(&mut self) {
+        while self.cache.total_bytes > self.config.cache_byte_limit {
+            let candidate = self
+                .cache
+                .entries
+                .iter()
+                .filter(|(_, entry)| entry.pins == 0)
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(key, _)| key.clone());
+            let Some(key) = candidate else {
+                break;
+            };
+            if let Some(entry) = self.cache.entries.remove(&key) {
+                self.cache.total_bytes = self.cache.total_bytes.saturating_sub(entry.bytes);
+            }
+        }
+    }
+}
+
+impl Drop for ImageRuntime {
+    fn drop(&mut self) {
+        {
+            let mut queue = lock(&self.shared.queue);
+            queue.shutdown = true;
+            queue.jobs.clear();
+            self.shared.cv.notify_all();
+        }
+        for worker in self.workers.drain(..) {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Cache {
+    /// 命中时更新 LRU 时间并返回位图/元数据克隆；未命中不修改任何条目。
+    fn touch(&mut self, key: &RequestKey) -> Option<(ImageBitmap, ImageMetadata)> {
+        self.tick = self.tick.wrapping_add(1);
+        let entry = self.entries.get_mut(key)?;
+        entry.last_used = self.tick;
+        Some((entry.bitmap.clone(), entry.metadata))
+    }
+
+    /// 插入已解码条目并指定初始固定引用数（显示中的句柄数）。
+    fn insert(
+        &mut self,
+        key: RequestKey,
+        bitmap: ImageBitmap,
+        metadata: ImageMetadata,
+        pins: usize,
+    ) {
+        self.tick = self.tick.wrapping_add(1);
+        let bytes = bitmap.byte_len();
+        if let Some(old) = self.entries.insert(
+            key,
+            CacheEntry {
+                bitmap,
+                metadata,
+                bytes,
+                pins,
+                last_used: self.tick,
+            },
+        ) {
+            self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
+        }
+        self.total_bytes = self.total_bytes.saturating_add(bytes);
+    }
+
+    /// 给条目增加一个显示固定引用。
+    fn pin(&mut self, key: &RequestKey) {
+        if let Some(entry) = self.entries.get_mut(key) {
+            entry.pins += 1;
+        }
+    }
+
+    /// 释放一个显示固定引用；条目本身留给 LRU 淘汰或后续复用。
+    fn unpin(&mut self, key: &RequestKey) {
+        if let Some(entry) = self.entries.get_mut(key) {
+            entry.pins = entry.pins.saturating_sub(1);
+        }
+    }
+}
+
+/// 把一次完成的解码应用到仍订阅它的句柄；陈旧/取消的完成被静默丢弃。
+fn apply_completion(runtime: &mut ImageRuntime, completion: CompletedJob, report: &mut ImagePoll) {
+    let Some(inflight) = runtime.inflight.remove(&completion.key) else {
+        return;
+    };
+    if inflight.job_id != completion.job_id {
+        return;
+    }
+    if inflight.cancelled.load(AtomicOrdering::Acquire) {
+        return;
+    }
+    let active: Vec<usize> = inflight
+        .subscribers
+        .into_iter()
+        .filter(|&index| {
+            runtime.handles.get(index).is_some_and(|slot| {
+                slot.mounted
+                    && slot.job_id == Some(completion.job_id)
+                    && slot.request.as_ref() == Some(&completion.key)
+            })
+        })
+        .collect();
+    if active.is_empty() {
+        return;
+    }
+    report.completed_jobs += 1;
+    match completion.result {
+        Ok(payload) => {
+            runtime.cache.insert(
+                completion.key,
+                payload.bitmap.clone(),
+                payload.metadata,
+                active.len(),
+            );
+            for index in active {
+                let slot = &mut runtime.handles[index];
+                slot.state = ImageState::Loaded;
+                slot.bitmap = Some(payload.bitmap.clone());
+                slot.metadata = Some(payload.metadata);
+                slot.job_id = None;
+                slot.event = Some(ImageEvent::Load);
+                report.changed_handles.push(ImageHandle {
+                    index,
+                    generation: slot.generation,
+                });
+            }
+            runtime.evict_to_budget();
+        }
+        Err(_error) => {
+            runtime.failures.insert(completion.source);
+            for index in active {
+                let slot = &mut runtime.handles[index];
+                slot.state = ImageState::Error;
+                slot.bitmap = None;
+                slot.metadata = None;
+                slot.request = None;
+                slot.job_id = None;
+                slot.event = Some(ImageEvent::Error);
+                report.changed_handles.push(ImageHandle {
+                    index,
+                    generation: slot.generation,
+                });
+            }
+        }
+    }
+}
+
+// ---------- 后台工作池与默认光栅解码 ----------
+
+fn worker_loop(shared: &WorkerShared) {
+    loop {
+        let job = {
+            let mut queue = lock(&shared.queue);
+            loop {
+                if queue.shutdown {
+                    return;
+                }
+                if let Some(job) = queue.jobs.pop_front() {
+                    break job;
+                }
+                queue = shared
+                    .cv
+                    .wait(queue)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+        };
+        if job.cancelled.load(AtomicOrdering::Acquire) {
+            continue;
+        }
+        wait_for_gate(&shared.gate);
+        if job.cancelled.load(AtomicOrdering::Acquire) {
+            continue;
+        }
+        let result = decode_job(&shared.config, &job);
+        if job.cancelled.load(AtomicOrdering::Acquire) {
+            continue;
+        }
+        let completion = CompletedJob {
+            job_id: job.job_id,
+            key: job.key,
+            source: job.source,
+            result,
+        };
+        if shared.sender.send(completion).is_err() {
+            return;
+        }
+    }
+}
+
+/// 默认光栅解码：按内容识别格式、限制尺寸/像素/内存、只取首帧、转 RGBA8 并按需等比缩小。
+fn decode_job(config: &ImageRuntimeConfig, job: &Job) -> Result<DecodedPayload, UiError> {
+    let bytes = job.bytes.as_ref();
+    if bytes.len() > config.max_source_bytes {
+        return Err(UiError::new(format!(
+            "图像编码字节数 {} 超过上限 {}",
+            bytes.len(),
+            config.max_source_bytes
+        )));
+    }
+    let format = ImageFormat::detect(bytes).ok_or_else(|| {
+        UiError::new("不支持的图像格式：按内容识别仅支持 PNG、JPEG、WebP 与 GIF 首帧")
+    })?;
+    let raster_format = match format {
+        ImageFormat::Png => RasterFormat::Png,
+        ImageFormat::Jpeg => RasterFormat::Jpeg,
+        ImageFormat::WebP => RasterFormat::WebP,
+        ImageFormat::Gif => RasterFormat::Gif,
+    };
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(config.max_dimension);
+    limits.max_image_height = Some(config.max_dimension);
+    limits.max_alloc = Some(config.max_pixels.saturating_mul(4));
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), raster_format);
+    reader.limits(limits);
+    let decoded = catch_unwind(AssertUnwindSafe(|| reader.decode()))
+        .map_err(|_payload| UiError::new("图片解码器异常终止，来源被拒绝"))?
+        .map_err(|error| {
+            let message = match error {
+                ::image::ImageError::Limits(_) => {
+                    format!("图片超过解码限制（尺寸/像素/内存上限）：{error}")
+                }
+                other => format!("图片解码失败：{other}"),
+            };
+            UiError::new(message)
+        })?;
+    let source_width = decoded.width();
+    let source_height = decoded.height();
+    if source_width == 0 || source_height == 0 {
+        return Err(UiError::new("图片尺寸为 0，来源被拒绝"));
+    }
+    let pixel_count = u64::from(source_width).saturating_mul(u64::from(source_height));
+    if source_width > config.max_dimension
+        || source_height > config.max_dimension
+        || pixel_count > config.max_pixels
+    {
+        return Err(UiError::new(format!(
+            "图片尺寸 {source_width}×{source_height} 超过解码上限（单边 {}，像素 {}）",
+            config.max_dimension, config.max_pixels
+        )));
+    }
+    // 归一为直通 alpha 的 sRGB RGBA8；GIF/动画 WebP/APNG 的读取器只返回首帧，不播放动图。
+    let rgba = decoded.into_rgba8();
+    let (output_width, output_height, output_rgba) =
+        resize_to_target(rgba, source_width, source_height, job.options.max_pixels());
+    let bitmap = ImageBitmap::from_rgba8(output_width, output_height, output_rgba.into_raw())?;
+    let logical_size = job.declared_logical.unwrap_or_else(|| {
+        Size::new(
+            f64::from(source_width) / f64::from(job.density),
+            f64::from(source_height) / f64::from(job.density),
+        )
+    });
+    Ok(DecodedPayload {
+        bitmap,
+        metadata: ImageMetadata {
+            pixel_size: PixelSize::new(output_width, output_height),
+            logical_size,
+            density: job.density,
+            format: Some(format),
+        },
+    })
+}
+
+/// 若设置了最大目标像素盒，等比缩小到盒内（不放大）；返回输出尺寸与像素。
+fn resize_to_target(
+    rgba: ::image::RgbaImage,
+    width: u32,
+    height: u32,
+    max_pixels: Option<PixelSize>,
+) -> (u32, u32, ::image::RgbaImage) {
+    let Some(target) = max_pixels else {
+        return (width, height, rgba);
+    };
+    if width <= target.width() && height <= target.height() {
+        return (width, height, rgba);
+    }
+    let scale = (f64::from(target.width()) / f64::from(width))
+        .min(f64::from(target.height()) / f64::from(height));
+    let new_width = ((f64::from(width) * scale).round() as u32).clamp(1, width);
+    let new_height = ((f64::from(height) * scale).round() as u32).clamp(1, height);
+    let resized = ::image::imageops::resize(
+        &rgba,
+        new_width,
+        new_height,
+        ::image::imageops::FilterType::Triangle,
+    );
+    (new_width, new_height, resized)
+}
+
+// 单元测试只覆盖纯值与配置校验；真实解码、缓存、取消与线程生命周期在 tests/image_*.rs。
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 断言两个 f64 在容差内相等。
+    fn assert_close(actual: f64, expected: f64) {
+        assert!(
+            (actual - expected).abs() < 1e-9,
+            "期望 {expected}，实际 {actual}"
+        );
+    }
+
+    /// 断言矩形在容差内相等。
+    fn assert_rect(actual: Rect, expected: (f64, f64, f64, f64)) {
+        assert_close(actual.origin.x, expected.0);
+        assert_close(actual.origin.y, expected.1);
+        assert_close(actual.size.width, expected.2);
+        assert_close(actual.size.height, expected.3);
+    }
+
+    #[test]
+    fn format_detection_uses_content_magic_only() {
+        assert_eq!(
+            ImageFormat::detect(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]),
+            Some(ImageFormat::Png)
+        );
+        assert_eq!(
+            ImageFormat::detect(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            Some(ImageFormat::Jpeg)
+        );
+        assert_eq!(ImageFormat::detect(b"GIF87a"), Some(ImageFormat::Gif));
+        assert_eq!(ImageFormat::detect(b"GIF89a"), Some(ImageFormat::Gif));
+        assert_eq!(
+            ImageFormat::detect(b"RIFF\0\0\0\0WEBPVP8L"),
+            Some(ImageFormat::WebP)
+        );
+        assert_eq!(
+            ImageFormat::detect(b"<svg xmlns='http://www.w3.org/2000/svg'"),
+            None
+        );
+        assert_eq!(ImageFormat::detect(b"BM\0\0\0\0"), None);
+        assert_eq!(ImageFormat::detect(b"\xFF\xD8"), None);
+        assert_eq!(ImageFormat::detect(b"RIFF\0\0\0\0WAVE"), None);
+        assert_eq!(ImageFormat::detect(b""), None);
+    }
+
+    #[test]
+    fn source_validation_and_content_hash_are_deterministic() {
+        assert!(ImageSource::from_bytes("", 1, vec![1u8, 2, 3]).is_err());
+        assert!(ImageSource::from_bytes("   ", 1, vec![1u8, 2, 3]).is_err());
+        assert!(ImageSource::from_bytes("a", 1, vec![1u8]).is_ok());
+        let a = ImageSource::from_bytes("a", 1, vec![1u8, 2, 3]).expect("合法来源");
+        let same = ImageSource::from_bytes("other", 9, vec![1u8, 2, 3]).expect("合法来源");
+        let changed = ImageSource::from_bytes("a", 1, vec![1u8, 2, 4]).expect("合法来源");
+        assert_eq!(a.id(), "a");
+        assert_eq!(a.version(), 1);
+        assert_eq!(a.content_hash(), same.content_hash());
+        assert_ne!(a.content_hash(), changed.content_hash());
+        assert_eq!(a.density_variants(), vec![1.0]);
+        assert!(a.logical_size().is_none());
+        assert!(a.clone().with_logical_size(Size::new(48.0, 24.0)).is_ok());
+        assert!(a.clone().with_logical_size(Size::new(0.0, 24.0)).is_err());
+        assert!(a.clone().with_variant(0.0, vec![1u8]).is_err());
+        assert!(a.clone().with_variant(f32::NAN, vec![1u8]).is_err());
+        assert!(a.clone().with_variant(1.0, vec![1u8]).is_err());
+    }
+
+    #[test]
+    fn density_variants_sort_and_reject_duplicates() {
+        let source = ImageSource::from_bytes("icon", 1, vec![1u8])
+            .expect("合法来源")
+            .with_variant(2.0, vec![2u8])
+            .expect("新密度")
+            .with_variant(1.5, vec![3u8])
+            .expect("新密度");
+        assert_eq!(source.density_variants(), vec![1.0, 1.5, 2.0]);
+        assert!(source.clone().with_variant(2.0, vec![9u8]).is_err());
+        let declared = source
+            .with_logical_size(Size::new(24.0, 24.0))
+            .expect("合法逻辑尺寸");
+        assert_eq!(declared.logical_size(), Some(Size::new(24.0, 24.0)));
+    }
+
+    #[test]
+    fn request_options_validate_density_and_target_pixels() {
+        let defaults = ImageRequestOptions::new();
+        assert!((defaults.density() - 1.0).abs() < f32::EPSILON);
+        assert!(defaults.max_pixels().is_none());
+        assert!(ImageRequestOptions::new().with_density(0.0).is_err());
+        assert!(ImageRequestOptions::new().with_density(-1.0).is_err());
+        assert!(ImageRequestOptions::new().with_density(f32::NAN).is_err());
+        assert!(ImageRequestOptions::new().with_max_pixels(0, 10).is_err());
+        let options = ImageRequestOptions::new()
+            .with_density(1.5)
+            .expect("合法密度")
+            .with_max_pixels(64, 48)
+            .expect("合法目标");
+        assert!((options.density() - 1.5).abs() < f32::EPSILON);
+        assert_eq!(options.max_pixels(), Some(PixelSize::new(64, 48)));
+        assert!(ImageRuntimeConfig::default().validate().is_ok());
+        assert!(
+            ImageRuntimeConfig::new()
+                .with_max_concurrent_decodes(0)
+                .validate()
+                .is_err()
+        );
+        assert!(
+            ImageRuntimeConfig::new()
+                .with_decode_limits(0, 1)
+                .validate()
+                .is_err()
+        );
+        assert!(
+            ImageRuntimeConfig::new()
+                .with_max_source_bytes(0)
+                .validate()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn bitmap_validation_checks_dimensions_and_buffer_length() {
+        let bitmap = ImageBitmap::from_rgba8(2, 2, vec![0u8; 16]).expect("长度正确");
+        assert_eq!(bitmap.pixel_size(), PixelSize::new(2, 2));
+        assert_eq!(bitmap.rgba8().len(), 16);
+        assert_eq!(bitmap.byte_len(), 16);
+        assert!(ImageBitmap::from_rgba8(0, 1, Vec::<u8>::new()).is_err());
+        assert!(ImageBitmap::from_rgba8(2, 2, vec![0u8; 15]).is_err());
+    }
+
+    #[test]
+    fn fit_geometry_preserves_aspect_ratio_and_bounds() {
+        let box_size = Size::new(200.0, 100.0);
+        let square = Size::new(100.0, 100.0);
+        assert_rect(
+            fit_image(ImageFit::Cover, box_size, square).expect("合法"),
+            (0.0, -50.0, 200.0, 200.0),
+        );
+        assert_rect(
+            fit_image(ImageFit::Contain, box_size, square).expect("合法"),
+            (50.0, 0.0, 100.0, 100.0),
+        );
+        assert_rect(
+            fit_image(ImageFit::Original, box_size, square).expect("合法"),
+            (50.0, 0.0, 100.0, 100.0),
+        );
+        let small_box = Size::new(50.0, 50.0);
+        assert_rect(
+            fit_image(ImageFit::Contain, small_box, square).expect("合法"),
+            (0.0, 0.0, 50.0, 50.0),
+        );
+        assert_rect(
+            fit_image(ImageFit::Original, small_box, square).expect("合法"),
+            (0.0, 0.0, 50.0, 50.0),
+        );
+        // 小图在 Contain 下可放大铺入盒子，Original 不放大。
+        let tiny = Size::new(20.0, 20.0);
+        assert_rect(
+            fit_image(ImageFit::Contain, box_size, tiny).expect("合法"),
+            (50.0, 0.0, 100.0, 100.0),
+        );
+        assert_rect(
+            fit_image(ImageFit::Original, box_size, tiny).expect("合法"),
+            (90.0, 40.0, 20.0, 20.0),
+        );
+        // 约束变化下三种模式都保持比例、不拉伸。
+        for fit in [ImageFit::Cover, ImageFit::Contain, ImageFit::Original] {
+            for box_size in [
+                Size::new(300.0, 50.0),
+                Size::new(30.0, 300.0),
+                Size::new(123.0, 77.0),
+            ] {
+                let rect = fit_image(fit, box_size, Size::new(64.0, 32.0)).expect("合法");
+                assert_close(rect.size.width / rect.size.height, 2.0);
+                if !matches!(fit, ImageFit::Cover) {
+                    assert!(rect.origin.x >= -1e-9 && rect.origin.y >= -1e-9);
+                    assert!(rect.right() <= box_size.width + 1e-9);
+                    assert!(rect.bottom() <= box_size.height + 1e-9);
+                }
+                if matches!(fit, ImageFit::Original) {
+                    assert!(rect.size.width <= 64.0 + 1e-9 && rect.size.height <= 32.0 + 1e-9);
+                }
+            }
+        }
+        assert!(fit_image(ImageFit::Cover, Size::new(0.0, 10.0), square).is_err());
+        assert!(fit_image(ImageFit::Cover, box_size, Size::new(f64::NAN, 10.0)).is_err());
+    }
+}

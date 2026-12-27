@@ -14,6 +14,8 @@
 //! - [`time`]：可注入的 [`Clock`] 抽象、[`SystemClock`] 与测试用 [`ManualClock`]；
 //! - [`motion`]：动效运行时 [`TransitionRuntime`]（时间只来自注入时钟、时长/缓动只来自主题 token、
 //!   中断重定向、完成事件拉取、减少动态效果）与标准过渡目录 [`StandardTransition`]；
+//! - [`image`]：图像资源子系统——不透明 [`ImageSource`](image::ImageSource) 句柄、后台光栅解码、
+//!   请求合并与取消、每窗口内存缓存、失败记录、[`ImageState`](image::ImageState) 与 [`fit_image`](image::fit_image) 拟合几何；
 //! - [`box_model`]：公开绘制原语 [`Box`] 与测量/排布协议（背景、边框、圆角、矩形裁剪、Hug/Fill/Fixed、
 //!   min/max、margin、裁剪与命中、基线、出流，以及 [`LeafMeasure`](box_model::LeafMeasure) 叶测量扩展点）；
 //! - [`typography`]：平台无关的排版核心——字体目录与覆盖、字体选择与 emoji 呈现路由、断行/测量/省略算法与 [`Text`] 原语；
@@ -93,6 +95,7 @@ mod state;
 pub mod box_model;
 pub mod element;
 pub mod geometry;
+pub mod image;
 pub mod metrics;
 pub mod motion;
 pub mod semantics;

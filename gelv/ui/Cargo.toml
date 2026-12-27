@@ -12,7 +12,7 @@ workspace = true
 default = []
 # 确定性测试环境（真实窗口 render_to_image 截图与几何基线、输入脚本、宿主测量入口）。
 # 只给测试、示例与后续陈列室启用；不进入生产默认特性。
-test-support = ["dep:image", "gpui/test-support", "gpui_platform/test-support"]
+test-support = ["gpui/test-support", "gpui_platform/test-support"]
 
 [dependencies]
 gelv-token = { path = "../token" }
@@ -29,8 +29,8 @@ anyhow = "1"
 ttf-parser = "0.25.1"
 unicode-linebreak = "0.1.5"
 unicode-segmentation = "1.14.0"
-# 仅在 test-support 特性下使用：保存/比对基准 PNG 与差异图。
-image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+# 图像资源子系统（src/image.rs）的解码器，同时供 test-support 保存/比对基准 PNG 与差异图；只启用 v0 支持的四种光栅格式。
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 
 [dev-dependencies]
 # 自引用 dev-dependency：只为集成测试/示例打开 test-support 特性（不进入生产默认特性）。
