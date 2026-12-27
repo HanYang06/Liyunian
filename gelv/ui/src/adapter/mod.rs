@@ -30,6 +30,7 @@ pub(crate) mod icon;
 #[allow(dead_code)] // A 阶段先落地浮层绘制模块；批次 2 合入后由 view/runtime 挂接消费并移除此豁免。
 pub(crate) mod overlays;
 pub(crate) mod paint;
+pub(crate) mod scroll;
 #[cfg(feature = "test-support")]
 pub(crate) mod test_support;
 pub(crate) mod text;

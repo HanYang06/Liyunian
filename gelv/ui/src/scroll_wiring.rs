@@ -74,8 +74,8 @@
 //!
 //! 本模块不实现：GPUI 绘制（滚动条外观/裁剪/光标）、GPUI 滚轮/键盘/指针捕获事件归一化、运行时挂载、
 //! `on_scroll` 消息入队、`VirtualList<K, M>` 组件壳（M5 批 3）、语义树节点生成与 UIA 桥。滚动条颜色/
-//! 圆角/粗细 token 化属于外观/适配层后续任务；[`ScrollBarOverlaySpec`] 的厚度/内缩是占位常量，
-//! 最小 thumb 长度取 `size.hit.min` token。
+//! 颜色/圆角与绘制由适配层 `adapter/scroll.rs` 负责；[`ScrollBarOverlaySpec`] 的厚度/内缩取主题
+//! `space.3`/`space.1`（基础主题 8dp/2dp），最小 thumb 长度取 `size.hit.min` token。
 
 // 本模块是给运行时（m4-host-runtime）与 M5 VirtualList 组件壳的 crate 内运行协议：
 // 当前切片（ScrollArea 原语）还没有 GPUI 接线消费方，生产路径的入口由单元测试与运行时任务调用；
@@ -101,11 +101,11 @@ use crate::theme::Theme;
 use crate::tokens;
 use crate::typography::{TextRole, TextTone, resolve_text_style};
 
-/// overlay 滚动条占位厚度（dp）：外观/适配层后续可按 token/设计裁定替换；几何与命中只依赖
-/// [`ScrollBarOverlaySpec`]。
+/// overlay 滚动条厚度在基础主题（`space.3` = 8dp）下的参考值：`from_theme` 从主题 token 解析，
+/// 几何与命中只依赖 [`ScrollBarOverlaySpec`]；此常量仅作文档/测试对照。
 pub(crate) const SCROLLBAR_OVERLAY_THICKNESS_DP: f64 = 8.0;
 
-/// overlay 滚动条轨道距视口边缘的占位内缩（dp）。
+/// overlay 滚动条轨道内缩在基础主题（`space.1` = 2dp）下的参考值（`from_theme` 从主题 token 解析）。
 pub(crate) const SCROLLBAR_OVERLAY_INSET_DP: f64 = 2.0;
 
 /// 滚动条 overlay 规格（crate 内）：轨道厚度、距视口边缘内缩与最小可拖动 thumb 长度（dp）。
@@ -122,14 +122,16 @@ pub(crate) struct ScrollBarOverlaySpec {
 }
 
 impl ScrollBarOverlaySpec {
-    /// 从主题取最小可拖动 thumb 长度（`size.hit.min` token，保证命中区不小于最小命中区）；
-    /// 厚度/内缩用占位常量（非 token，待外观任务裁定）。
+    /// 从主题解析 overlay 规格：厚度取 `space.3`、内缩取 `space.1`（基础主题 8dp/2dp；高对比/缩放下
+    /// 仍由主题几何驱动），最小可拖动 thumb 长度取 `size.hit.min` token（保证命中区不小于最小命中区）。
+    /// 绘制外观（颜色/圆角/透明度）由适配层 `adapter/scroll.rs` 用颜色/圆角 token 负责。
     #[must_use]
     pub(crate) fn from_theme(theme: &Theme) -> Self {
+        let snapshot = theme.snapshot();
         Self {
-            thickness: SCROLLBAR_OVERLAY_THICKNESS_DP,
-            inset: SCROLLBAR_OVERLAY_INSET_DP,
-            min_thumb_length: theme.snapshot().get(tokens::HIT_MIN).dp(),
+            thickness: snapshot.get(tokens::SPACE_3).dp(),
+            inset: snapshot.get(tokens::SPACE_1).dp(),
+            min_thumb_length: snapshot.get(tokens::HIT_MIN).dp(),
         }
     }
 }
@@ -415,6 +417,18 @@ pub(crate) fn scroll_geometry<M: Clone + 'static>(
     overlay: &ScrollBarOverlaySpec,
 ) -> ScrollGeometry {
     geometry_from_state(viewport_rect, node.state(), overlay)
+}
+
+/// 运行时用：从共享 `ScrollState` 与父布局给出的视口矩形构造几何（[`scroll_geometry`] 的句柄版本）。
+/// 运行时挂载滚动区域后每帧调用：`viewport_rect` 是视口盒在调用方坐标系（窗口坐标）里的最终矩形，
+/// 几何里的视口/滚动条矩形都按它定位（占位盒 `ScrollViewportLayout` 已把视口/内容写回句柄）。
+#[must_use]
+pub(crate) fn geometry_for_state(
+    state: &ScrollState,
+    viewport_rect: Rect,
+    overlay: &ScrollBarOverlaySpec,
+) -> ScrollGeometry {
+    geometry_from_state(viewport_rect, state, overlay)
 }
 
 /// 计算虚拟列表的最终几何：先以 `viewport_rect.size` 调用 `list.set_viewport`（把视口与总高度写回
@@ -1019,11 +1033,16 @@ mod tests {
     fn vertical_measure_writes_state_and_builds_overlay_geometry() {
         let theme = theme();
         let overlay = ScrollBarOverlaySpec::from_theme(&theme);
-        // 外观占位常量与最小 thumb：厚度/内缩是占位，最小可拖长度取 HIT_MIN token（24dp）。
+        // 厚度/内缩取 space.3/space.1 token（基础主题 8dp/2dp），最小可拖长度取 HIT_MIN token（24dp）。
         approx(overlay.thickness, 8.0);
         approx(overlay.thickness, SCROLLBAR_OVERLAY_THICKNESS_DP);
+        approx(
+            overlay.thickness,
+            theme.snapshot().get(tokens::SPACE_3).dp(),
+        );
         approx(overlay.inset, 2.0);
         approx(overlay.inset, SCROLLBAR_OVERLAY_INSET_DP);
+        approx(overlay.inset, theme.snapshot().get(tokens::SPACE_1).dp());
         approx(
             overlay.min_thumb_length,
             theme.snapshot().get(tokens::HIT_MIN).dp(),
@@ -2000,7 +2019,7 @@ mod tests {
         );
         let fading = state.scrollbar_presence(ms(2000), &tokens, ReducedMotion::Full);
         assert!(fading.visible && fading.fading);
-        // 淡出结束：隐藏，不再请求帧。
+        // 淡出结束：隐藏；结束当刻仍返回一次结束时刻（重绘隐藏态），之后不再请求帧。
         assert!(
             !state
                 .scrollbar_presence(fade_end, &tokens, ReducedMotion::Full)
@@ -2008,6 +2027,10 @@ mod tests {
         );
         assert_eq!(
             state.scrollbar_next_deadline(fade_end, &tokens, ReducedMotion::Full),
+            Some(fade_end)
+        );
+        assert_eq!(
+            state.scrollbar_next_deadline(fade_end + ms(1), &tokens, ReducedMotion::Full),
             None
         );
 
