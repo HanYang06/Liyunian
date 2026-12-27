@@ -116,6 +116,7 @@ error[E0277]: the trait bound `gelv_components::Element<()>: From<{float}>` is n
              From<Adaptive<M>>
              From<Grid<M>>
              From<HStack<M>>
+             From<ScrollArea<M>>
              From<Spacer>
              From<SplitPane<M>>
              From<Text>
@@ -131,7 +132,6 @@ error[E0277]: the trait bound `gelv_components::Element<()>: From<{float}>` is n
              From<gelv_ui::overlays::Popup<M>>
              From<gelv_ui::overlays::ToastHost<M>>
              From<gelv_ui::overlays::Tooltip<M>>
-             From<gelv_ui::scroll::ScrollArea<M>>
              From<gelv_ui::text_input::TextInput<M>>
    = note: required for `{float}` to implement `Into<gelv_components::Element<()>>`
 note: required by a bound in `Popover::<M>::content`

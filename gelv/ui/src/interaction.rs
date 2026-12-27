@@ -416,6 +416,9 @@ pub struct Pressable<M: Clone + 'static> {
     loading: bool,
     selected: bool,
     invalid: bool,
+    required: bool,
+    read_only: bool,
+    value: Option<String>,
     checked: ToggleState,
     checked_explicit: bool,
     expanded: Option<bool>,
@@ -439,6 +442,9 @@ impl<M: Clone + 'static> Pressable<M> {
             loading: false,
             selected: false,
             invalid: false,
+            required: false,
+            read_only: false,
+            value: None,
             checked: ToggleState::Off,
             checked_explicit: false,
             expanded: None,
@@ -583,6 +589,27 @@ impl<M: Clone + 'static> Pressable<M> {
         self
     }
 
+    /// 父层传入的必填状态（映射到语义 `required`；表单控件与组合框用，不改变激活行为）。
+    #[must_use]
+    pub fn required(mut self, required: bool) -> Self {
+        self.required = required;
+        self
+    }
+
+    /// 父层传入的只读状态（映射到语义 `read_only`；当前语义校验允许组合框与文本输入）。
+    #[must_use]
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
+    }
+
+    /// 当前值文本（组合框等；映射到语义 `value`，不替代可访问名称）。
+    #[must_use]
+    pub fn value(mut self, value: impl Into<String>) -> Self {
+        self.value = Some(value.into());
+        self
+    }
+
     /// 展开状态；设置后进入公共 [`InteractionState::expanded`] 与语义 `expanded`（`Button`/`ComboBox` 等）。
     #[must_use]
     pub fn expanded(mut self, expanded: bool) -> Self {
@@ -622,6 +649,9 @@ impl<M: Clone + 'static> From<Pressable<M>> for Element<M> {
             loading: pressable.loading,
             selected: pressable.selected,
             invalid: pressable.invalid,
+            required: pressable.required,
+            read_only: pressable.read_only,
+            value: pressable.value,
             checked: pressable.checked,
             checked_explicit: pressable.checked_explicit,
             expanded: pressable.expanded,
@@ -646,6 +676,9 @@ pub(crate) struct PressableNode<M: Clone + 'static> {
     loading: bool,
     selected: bool,
     invalid: bool,
+    required: bool,
+    read_only: bool,
+    value: Option<String>,
     checked: ToggleState,
     checked_explicit: bool,
     expanded: Option<bool>,
@@ -775,6 +808,7 @@ impl<M: Clone + 'static> PressableNode<M> {
             role: self.role,
             name: self.name.clone(),
             description: self.description.clone(),
+            value: self.value.clone(),
             states: self.derive_states(&state),
             actions: self.derive_actions(),
             attrs: self.attrs.clone(),
@@ -828,6 +862,8 @@ impl<M: Clone + 'static> PressableNode<M> {
         let mut states = States {
             disabled: state.disabled,
             invalid: state.invalid,
+            required: self.required,
+            read_only: self.read_only,
             busy: state.loading,
             live: self.attrs.live.unwrap_or_default(),
             ..States::default()
@@ -860,7 +896,10 @@ pub(crate) struct InteractiveSemantics {
     pub(crate) name: Option<String>,
     /// 补充描述。
     pub(crate) description: Option<String>,
-    /// 语义状态（disabled/invalid/busy/checked/selected/expanded/live 等；`pressed`/`focused` 留空由运行时补）。
+    /// 当前值文本（组合框等；`Node::value`）。
+    pub(crate) value: Option<String>,
+    /// 语义状态（disabled/invalid/busy/required/read_only/checked/selected/expanded/live 等；`pressed`/`focused`
+    /// 留空由运行时补）。
     pub(crate) states: States,
     /// 可用动作（已按 `Role::allows` 过滤并按 `Action::ALL` 顺序排列）。
     pub(crate) actions: Vec<Action>,

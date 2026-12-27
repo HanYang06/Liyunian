@@ -421,6 +421,8 @@ struct RawSemanticNode {
     name: Option<String>,
     description: Option<String>,
     states: States,
+    /// 节点当前值文本（组合框等；由 Pressable 语义提供）。
+    value: Option<String>,
     actions: Vec<Action>,
     attrs: SemanticAttrs,
     scope: String,
@@ -510,7 +512,12 @@ impl<M: Clone + 'static> Walker<'_, M> {
             )
         {
             Some("expanded")
-        } else if states.read_only && !matches!(role, Role::TextInput | Role::MultilineTextInput) {
+        } else if states.read_only
+            && !matches!(
+                role,
+                Role::TextInput | Role::MultilineTextInput | Role::ComboBox
+            )
+        {
             Some("read_only")
         } else if states.multiselectable && !matches!(role, Role::List | Role::ListBox) {
             Some("multiselectable")
@@ -642,6 +649,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             parent: Some(parent.clone()),
             name: None,
             description: None,
+            value: None,
             states,
             actions: Vec::new(),
             attrs: attrs.clone(),
@@ -688,6 +696,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             parent: Some(parent.clone()),
             name: Some(content.to_owned()),
             description: None,
+            value: None,
             states,
             actions: Vec::new(),
             attrs: attrs.clone(),
@@ -734,6 +743,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             parent: Some(parent.clone()),
             name: semantics.name,
             description: semantics.description,
+            value: semantics.value,
             states,
             actions: semantics.actions,
             attrs: attrs.clone(),
@@ -790,6 +800,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             parent: Some(parent.clone()),
             name: semantics.name,
             description: semantics.description,
+            value: None,
             states,
             actions: semantics.actions,
             attrs: attrs.clone(),
@@ -838,6 +849,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
                 parent: Some(parent.clone()),
                 name: None,
                 description: None,
+                value: None,
                 states,
                 actions: Vec::new(),
                 attrs: attrs.clone(),
@@ -889,6 +901,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             parent: Some(parent.clone()),
             name: Some(name.to_owned()),
             description: None,
+            value: None,
             states: States::default(),
             actions: Vec::new(),
             attrs: SemanticAttrs::default(),
@@ -931,6 +944,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             parent: Some(parent.clone()),
             name: Some(name.as_str().to_owned()),
             description: None,
+            value: None,
             states,
             actions: Vec::new(),
             attrs: attrs.clone(),
@@ -974,6 +988,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             parent: Some(parent.clone()),
             name: Some(alt),
             description: None,
+            value: None,
             states,
             actions: Vec::new(),
             attrs: attrs.clone(),
@@ -1027,6 +1042,7 @@ pub(crate) fn build_semantics<M: Clone + 'static>(
         parent: None,
         name: root_name,
         description: root_description,
+        value: None,
         states: States::default(),
         actions: Vec::new(),
         attrs: SemanticAttrs::default(),
@@ -1125,6 +1141,9 @@ pub(crate) fn build_semantics<M: Clone + 'static>(
         }
         if let Some(description) = &node.description {
             out = out.description(description.clone());
+        }
+        if let Some(value) = &node.value {
+            out = out.value(value.clone());
         }
         out = out.states(states);
         for action in &node.actions {

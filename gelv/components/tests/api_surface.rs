@@ -22,7 +22,7 @@ fn read_public_file(name: &str) -> String {
 }
 
 /// 公开源文件清单：新增公开模块/文件必须登记。
-const PUBLIC_FILES: [&str; 24] = [
+const PUBLIC_FILES: [&str; 25] = [
     "lib.rs",
     "badge.rs",
     "button.rs",
@@ -39,6 +39,7 @@ const PUBLIC_FILES: [&str; 24] = [
     "popover.rs",
     "progress.rs",
     "radio_group.rs",
+    "select.rs",
     "spinner.rs",
     "surface.rs",
     "switch.rs",
@@ -50,7 +51,7 @@ const PUBLIC_FILES: [&str; 24] = [
 ];
 
 /// 公开样式面构造器文件（签名只允许 token 句柄/闭集/结构布尔/文本内容/子 Element）。
-const STYLE_SURFACE_FILES: [&str; 21] = [
+const STYLE_SURFACE_FILES: [&str; 22] = [
     "badge.rs",
     "button.rs",
     "checkbox.rs",
@@ -64,6 +65,7 @@ const STYLE_SURFACE_FILES: [&str; 21] = [
     "popover.rs",
     "progress.rs",
     "radio_group.rs",
+    "select.rs",
     "spinner.rs",
     "surface.rs",
     "switch.rs",
@@ -496,6 +498,8 @@ fn export_list_matches_frozen_snapshot() {
         "ScrollAxis",
         "ScrollBarVisibility",
         "ScrollState",
+        "Select",
+        "SelectOption",
         "SizeClass",
         "SizeRule",
         "Spacer",
@@ -621,6 +625,7 @@ fn style_surface_builders_only_accept_semantic_controls() {
         "Option",
         "RadioGroupDirection",
         "RadioOption",
+        "SelectOption",
         "TabItem",
         "TextAreaHeight",
         "TextInputState",
@@ -745,6 +750,8 @@ fn crate_does_not_depend_on_gpui_and_readme_lists_public_names() {
         "OverlayPlacement",
         "OverlaySide",
         "OverlayAlign",
+        "Select",
+        "SelectOption",
     ] {
         assert!(readme.contains(name), "README 公开 API 清单缺少 {name}");
     }
@@ -772,6 +779,7 @@ fn crate_does_not_depend_on_gpui_and_readme_lists_public_names() {
         "spinner.rs",
         "toast.rs",
         "tooltip.rs",
+        "select.rs",
     ] {
         assert!(
             manifest.join("src").join(file).is_file(),

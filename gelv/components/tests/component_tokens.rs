@@ -3,9 +3,9 @@
 use gelv_components::{
     Badge, Button, Checkbox, ControlSize, Dialog, DialogSize, Divider, Element, Icon, IconButton,
     IconName, IconSize, Image, ListRow, Menu, MenuEntry, MenuItem, OverlayAlign, OverlayPlacement,
-    OverlaySide, Popover, Progress, RadioGroup, RadioGroupDirection, RadioOption, Spinner,
-    StatusTone, Surface, Switch, TabItem, Tabs, Text, TextArea, TextAreaHeight, TextField,
-    TextInputState, Toast, ToastHost, ToastHostState, Tooltip, tokens,
+    OverlaySide, Popover, Progress, RadioGroup, RadioGroupDirection, RadioOption, Select,
+    SelectOption, Spinner, StatusTone, Surface, Switch, TabItem, Tabs, Text, TextArea,
+    TextAreaHeight, TextField, TextInputState, Toast, ToastHost, ToastHostState, Tooltip, tokens,
 };
 use gelv_theme::ThemeProfile;
 use gelv_ui::image::ImageSource;
@@ -606,6 +606,89 @@ fn batch4_components_construct_and_validate_in_every_profile() {
         }
         for view in views {
             view.validate().expect("批 4 组件视图必须通过静态校验");
+        }
+    }
+}
+
+#[test]
+fn select_components_construct_and_validate_in_every_profile() {
+    for profile in ThemeProfile::ALL {
+        let theme = testing::repository_theme(profile).expect("仓库真实主题必须能准备");
+        // Select 触发控件/选项行使用的度量、圆角与状态色 token 在四主题可解析。
+        for token in [
+            tokens::SPACE_1,
+            tokens::SPACE_2,
+            tokens::SPACE_3,
+            tokens::SPACE_4,
+            tokens::RADIUS_2,
+            tokens::RADIUS_3,
+        ] {
+            assert!(
+                theme.snapshot().get(token).dp() > 0.0,
+                "{profile:?} 度量 token"
+            );
+        }
+        for token in [
+            tokens::STATE_SELECTED,
+            tokens::STATE_HOVER,
+            tokens::STATE_PRESSED,
+            tokens::ACCENT_DEFAULT,
+            tokens::BG_SURFACE,
+            tokens::BG_DISABLED,
+            tokens::BORDER_DEFAULT,
+            tokens::DANGER_DEFAULT,
+        ] {
+            let _ = theme.snapshot().get(token);
+        }
+        let mut views: Vec<Element<()>> = Vec::new();
+        for size in ControlSize::ALL {
+            views.push(
+                Select::new(
+                    "频率",
+                    Some(1_u8),
+                    [
+                        SelectOption::new(1_u8, "每天"),
+                        SelectOption::new(2_u8, "每周").disabled(true),
+                    ],
+                )
+                .placeholder("请选择")
+                .description("说明")
+                .error(None::<String>)
+                .required(true)
+                .read_only(false)
+                .disabled(false)
+                .size(size)
+                .show_label(true)
+                .open(false)
+                .on_change(|_| ())
+                .on_open_change(|_| ())
+                .into(),
+            );
+        }
+        views.push(
+            Select::new("频率", None::<u8>, [SelectOption::new(1_u8, "每天")])
+                .show_label(false)
+                .open(true)
+                .into(),
+        );
+        views.push(
+            Select::new("频率", Some(9_u8), [SelectOption::new(1_u8, "每天")])
+                .error(Some("无效的频率".to_owned()))
+                .into(),
+        );
+        views.push(
+            Select::new("频率", Some(1_u8), [SelectOption::new(1_u8, "每天")])
+                .read_only(true)
+                .into(),
+        );
+        views.push(
+            Select::new("频率", Some(1_u8), [SelectOption::new(1_u8, "每天")])
+                .disabled(true)
+                .error(Some("禁用时不显示".to_owned()))
+                .into(),
+        );
+        for view in views {
+            view.validate().expect("批 4b Select 视图必须通过静态校验");
         }
     }
 }
