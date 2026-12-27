@@ -63,6 +63,9 @@ enum SessionCommand {
 }
 
 /// UI 线程回给测试线程的响应；状态 S 以克隆快照回传（ViewSession 的测试专用 Send 约束）。
+/// `Capture` 携带整帧 `ViewCapture`（图像 + 几何 + 语义），是临时跨线程回复中最大的一支；改为 `Box` 会改变
+/// 全部发送/接收点的形状，这里仅在测试会话的回复通道上保留直传并显式允许大小差。
+#[allow(clippy::large_enum_variant)]
 enum SessionReply<S> {
     /// 会话初始化完成（窗口打开、首帧稳定）。
     Ready(Result<(), UiError>),

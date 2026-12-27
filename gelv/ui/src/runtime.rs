@@ -2678,7 +2678,7 @@ fn geometry_push(
 /// `SemanticWrapper` 透明（不产生步骤/不覆盖被包装元素）；`Pressable`/`FocusScope` 内容以 `Content`
 /// 步骤下降并共用同一 Box 槽位；`Adaptive` 只进入选中方案（与运行时挂载/命中一致）；`SplitPane` 额外
 /// 产出合成视觉分隔条（laid 子项 2）。`Box` 子项没有 `Element` 表示，按 Box 树子项序号继续。
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)] // 各类元素的分支与子项下降规则按 lowering 顺序完整展开，便于与挂载/命中对照。
 fn geometry_element<M: Clone + 'static>(
     element: &Element<M>,
     access: &mut Vec<LowerStep>,
