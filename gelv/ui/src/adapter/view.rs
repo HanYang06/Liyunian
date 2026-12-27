@@ -17,9 +17,11 @@ use std::time::Duration;
 
 use futures::channel::mpsc;
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, CursorStyle, DispatchPhase, Div, ElementInputHandler, EntityInputHandler, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Render,
-    Styled as _, Subscription, UTF16Selection, Window, canvas, div, point, prelude::*, px, size,
+    AnyElement, App, AppContext as _, Bounds, Context, CursorStyle, DispatchPhase, Div,
+    ElementInputHandler, EntityInputHandler, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent,
+    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
+    Render, Styled as _, Subscription, UTF16Selection, Window, canvas, div, point, prelude::*, px,
+    size,
 };
 use gpui_platform::application;
 
