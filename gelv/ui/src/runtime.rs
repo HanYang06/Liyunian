@@ -20,18 +20,39 @@
 //!   调度是预留接口：`RuntimeCore` 持有模型并提供 `handle_key`/`handle_pointer` 的命令出口，
 //!   尚未有挂载节点注册可交互目标或持有过渡轨道（`next_deadline` 当前恒为 `None`）。
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use gelv_token::{Color, Length, Token};
+
+use crate::box_model::{Box as GelvBox, LaidOutBox};
+use crate::color::Srgb;
+use crate::contract::{LayoutContext, TextSceneItem};
 use crate::element::Element;
 use crate::error::UiError;
 use crate::focus::{
-    FocusModel, ImeDisposition, KeyDispatcher, KeyEnvironment, KeyEvent, PointerEvent, PointerModel,
+    FocusCause, FocusId, FocusModel, FocusRole, FocusTarget, ImeDisposition, Key, KeyCommand,
+    KeyDispatcher, KeyEnvironment, KeyEvent, KeyPhase, PointerEvent, PointerEventOut, PointerHit,
+    PointerModel, PointerStyle, PointerTargetId, RovingFocus, ScopeId,
+};
+use crate::geometry::{Point, Rect, Size};
+use crate::interaction::{
+    FocusScopeNode, InteractionState, InteractiveSemantics, PressableNode, ScopeSemantics,
+    SemanticAttrs, SemanticWrapperNode, semantic_attrs_of,
+};
+use crate::layout::{
+    self, AdaptiveNode, LayoutNodeKind, LowerHook, LowerStep, SplitDirection, SplitGeometry,
+    SplitKey, SplitNode, TextLeafFactory,
 };
 use crate::motion::ReducedMotion;
+use crate::semantics::{Role, ToggleState};
+use crate::state as state_layer;
+use crate::state::{FocusSource, InteractionEvent, StateLayer, StateSurface};
 use crate::theme::Theme;
 use crate::time::{Clock, SystemClock};
+use crate::tokens;
+use crate::typography::Text;
 
 /// 每帧最多处理的消息条数（component-runtime.md §4.3 的固定上限：防止应用自激消息饿死渲染）。
 ///
@@ -329,6 +350,871 @@ pub(crate) struct FrameStats {
     pub(crate) remaining: usize,
 }
 
+/// 一帧内最多重跑「求值 → lowering → 布局 → 状态层对账」的轮数。
+///
+/// 新挂载目标第一次对账才发现父层属性/焦点/悬停并改变公共快照时，需要在下一次求值把新快照交给内容闭包；
+/// 正常情况两轮收敛，保留 4 轮上限防止内容闭包按状态自激（页面 `view`/`update` 不参与循环）。
+pub(crate) const MAX_MOUNT_PASSES: usize = 4;
+
+/// 焦点环描边宽度（dp）：取 `border.2`；环与控件之间的间隔取 `space.1`（2dp），间隔以
+/// `color.focus.ringoffset` 填充，使焦点环在相邻表面上仍清晰分离。
+const FOCUS_RING_WIDTH: Token<Length> = tokens::BORDER_2;
+/// 焦点环与控件边界之间的间隔（dp）。
+const FOCUS_RING_GAP: Token<Length> = tokens::SPACE_1;
+
+/// 双击分隔条复位的最大按下间隔（与 Windows 默认双击时间同量级；注入时钟口径）。
+const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(500);
+/// 双击复位的最大按下位置偏移（dp）。
+const DOUBLE_CLICK_DISTANCE: f64 = 4.0;
+
+/// 目标类别：可激活的 `Pressable` 或 `SplitPane` 分隔条。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TargetKind {
+    /// `Pressable`：内容闭包求值、激活消息、焦点目标与指针命中。
+    Pressable,
+    /// `SplitPane` 分隔条：可拖拽/键盘调整/双击复位的指针与焦点目标。
+    SplitDivider,
+}
+
+/// `Pressable` 节点父层属性的快照（由 `target_state(&resting)` 取得）：状态层只表达短暂状态，
+/// 这些持久/父层属性在每次对账时以 `Set*` 事件同步进状态机。
+#[allow(clippy::struct_excessive_bools)] // 父层属性就是一组独立布尔/枚举开关，保留具名字段便于逐条对照。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ParentAttrs {
+    disabled: bool,
+    loading: bool,
+    selected: bool,
+    invalid: bool,
+    checked: ToggleState,
+    expanded: bool,
+}
+
+impl ParentAttrs {
+    /// 从「静止状态 + 父层属性」的公共快照读取父层属性。
+    fn from_snapshot(snapshot: &InteractionState) -> Self {
+        Self {
+            disabled: snapshot.disabled(),
+            loading: snapshot.loading(),
+            selected: snapshot.selected(),
+            invalid: snapshot.invalid(),
+            checked: snapshot.checked(),
+            expanded: snapshot.expanded(),
+        }
+    }
+}
+
+/// 交互目标在运行时身份表里的条目：稳定 ID、状态层、最近一次求值出的内容与挂载元数据。
+struct TargetEntry<M: Clone + 'static> {
+    key: String,
+    access: Vec<LowerStep>,
+    kind: TargetKind,
+    focus_id: FocusId,
+    pointer_id: PointerTargetId,
+    layer: StateLayer,
+    /// `Pressable` 最近一次求值的内容子树（`Element` 不可 Clone，由本条目拥有）。
+    content: Option<Element<M>>,
+    /// 最近一次求值使用的公共状态快照（与 `evaluate` 输入一致）。
+    snapshot: InteractionState,
+    /// 内容求值时的页面代次（页面重建后必须重新求值）。
+    generation: u64,
+    parent: ParentAttrs,
+    parent_focus: Option<FocusId>,
+    scope: Option<ScopeId>,
+    split_key: Option<String>,
+    attrs: SemanticAttrs,
+    semantics: Option<InteractiveSemantics>,
+    /// 本帧是否已挂载（来自选中的 Adaptive 方案且 lowered 节点在布局树中存在）。
+    active: bool,
+    /// lowering 时记录的 Box 子项索引路径（含 Adaptive 方案位）。
+    box_path: Vec<usize>,
+    /// 经 Adaptive 选择改写后的 laid 路径（仅活动目标有值）。
+    laid_path: Option<Vec<usize>>,
+    /// 内容根 `Box` 的背景 token（状态层叠画表面类型来源）与圆角 token（焦点环回退圆角）。
+    background: Option<Token<Color>>,
+    radius: Option<Token<Length>>,
+    focus_radius: Option<Token<Length>>,
+    focusable: bool,
+    role: FocusRole,
+    name: String,
+    description: Option<String>,
+    /// 已应用过 WindowBlur 的标记（窗口失焦期间不重复下发）。
+    blurred_applied: bool,
+}
+
+/// `Adaptive` 节点记录：lowered 路径、方案存在位，以及布局后求出的选中方案位置与 laid 路径。
+#[derive(Clone, Debug)]
+struct AdaptiveRecord {
+    box_path: Vec<usize>,
+    present: [bool; 3],
+    selected_position: Option<usize>,
+    laid_path: Option<Vec<usize>>,
+}
+
+/// lowering 时收集的 `SplitPane` 候选（布局后再求几何并激活）。
+struct SplitCandidate {
+    access: Vec<LowerStep>,
+    box_path: Vec<usize>,
+    divider_name: String,
+    draggable: bool,
+    parent_scope: Option<ScopeId>,
+    parent_focus: Option<FocusId>,
+}
+
+/// 已布局的活动 `SplitPane` 运行记录（分隔条命中优先于窗格内容；拖拽/键盘/复位都基于这份几何）。
+#[derive(Clone)]
+struct SplitRuntime {
+    key: String,
+    target_key: String,
+    access: Vec<LowerStep>,
+    geometry: SplitGeometry,
+    divider_hit: Rect,
+    draggable: bool,
+}
+
+/// 进行中的分隔条拖拽：捕获由 `PointerModel` 持有，这里记录抓取偏移与目标身份。
+#[derive(Clone)]
+struct SplitDrag {
+    split_key: String,
+    pointer_id: PointerTargetId,
+    access: Vec<LowerStep>,
+    grab_offset: f64,
+}
+
+/// 焦点作用域条目（`FocusScopeNode` 的挂载描述与模型同步状态）。
+struct ScopeEntry {
+    key: String,
+    id: ScopeId,
+    parent: Option<ScopeId>,
+    roving: Option<RovingFocus>,
+    trap: bool,
+    role: Option<Role>,
+    name: Option<String>,
+    description: Option<String>,
+    attrs: SemanticAttrs,
+    semantics: ScopeSemantics,
+    box_path: Vec<usize>,
+    active: bool,
+    /// 该 trap 作用域是否已通过 `open_scope` 打开（新挂载 → 打开；消失 → 关闭归还）。
+    trap_open: bool,
+}
+
+/// 供后续 `m4-uia` 构建语义树的挂载记录（相对 id 与关系原样保存，不在此拼作用域前缀）。
+#[allow(dead_code)] // 语义树构建（m4-uia）随后续任务消费这些字段。
+#[derive(Clone, Debug)]
+pub(crate) enum SemanticRecordKind {
+    /// `Pressable` 节点的语义描述（动作/状态/焦点角色）。
+    Pressable(InteractiveSemantics),
+    /// `FocusScope` 组的语义描述。
+    Scope(ScopeSemantics),
+    /// 仅带语义附着的元素（无交互角色）。
+    Attrs,
+    /// 分隔条（名称来自 `AccessibleName`）。
+    Divider(String),
+}
+
+/// 语义挂载记录（身份路径、类别与合并后的附着属性）。
+#[allow(dead_code)] // 语义树构建（m4-uia）随后续任务消费。
+#[derive(Clone, Debug)]
+pub(crate) struct SemanticRecord {
+    pub(crate) key: String,
+    pub(crate) kind: SemanticRecordKind,
+    pub(crate) attrs: SemanticAttrs,
+    pub(crate) box_path: Vec<usize>,
+    pub(crate) laid_path: Option<Vec<usize>>,
+}
+
+/// 状态层叠画的颜色与几何（dp）：只画在目标内容根表面之后、文本之前。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StateOverlay {
+    pub(crate) rect: Rect,
+    pub(crate) radius_dp: f64,
+    pub(crate) color: Srgb,
+}
+
+/// 窗口级焦点环（在基础树与文本之后、所有裁剪之外绘制）：矩形为控件 border box（dp）。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FocusRingPaint {
+    pub(crate) rect: Rect,
+    pub(crate) radius_dp: f64,
+    pub(crate) color: Srgb,
+    pub(crate) width_dp: f64,
+    pub(crate) gap_dp: f64,
+}
+
+/// 一帧的挂载结果：布局树、状态层/焦点环叠画、文本项与命中映射（platform 无关，适配层只读它绘制）。
+pub(crate) struct FrameScene {
+    pub(crate) laid: LaidOutBox,
+    pub(crate) overlays: Vec<StateOverlay>,
+    pub(crate) focus_ring: Option<FocusRingPaint>,
+    pub(crate) text_items: Vec<TextSceneItem>,
+    /// laid 路径 → 交互目标（只含活动的 `Pressable`；分隔条按 `divider_hit` 优先命中）。
+    hit_targets: HashMap<Vec<usize>, PointerTargetId>,
+    splits: Vec<SplitRuntime>,
+}
+
+/// 交互挂载的持久状态（跨帧/跨重建按身份保留）：目标状态层、作用域、Adaptive/Split 记录与语义记录。
+struct MountState<M: Clone + 'static> {
+    targets: BTreeMap<String, TargetEntry<M>>,
+    scopes: BTreeMap<String, ScopeEntry>,
+    adaptives: Vec<AdaptiveRecord>,
+    split_candidates: Vec<SplitCandidate>,
+    seen_targets: Vec<String>,
+    seen_scopes: Vec<String>,
+    /// 每帧 lowering 重新收集的「身份路径 → 合并语义属性」。
+    semantics: BTreeMap<String, SemanticAttrs>,
+    /// 上帧挂载后导出的语义记录（供 m4-uia 与单元测试读回）。
+    semantic_records: Vec<SemanticRecord>,
+    /// 布局/挂载诊断（例如 SplitPane 最小和溢出）；出现时同样以 `UiError` 结束宿主，不静默。
+    diagnostics: Vec<String>,
+    split_drag: Option<SplitDrag>,
+    last_divider_press: Option<(String, Duration, Point)>,
+}
+
+impl<M: Clone + 'static> MountState<M> {
+    /// 新建空挂载状态。
+    fn new() -> Self {
+        Self {
+            targets: BTreeMap::new(),
+            scopes: BTreeMap::new(),
+            adaptives: Vec::new(),
+            split_candidates: Vec::new(),
+            seen_targets: Vec::new(),
+            seen_scopes: Vec::new(),
+            semantics: BTreeMap::new(),
+            semantic_records: Vec::new(),
+            diagnostics: Vec::new(),
+            split_drag: None,
+            last_divider_press: None,
+        }
+    }
+
+    /// 新一轮「求值 → lowering → 布局」开始：清掉逐帧的候选与活动标记（身份表与状态层保留）。
+    fn begin_pass(&mut self) {
+        for entry in self.targets.values_mut() {
+            entry.active = false;
+            entry.laid_path = None;
+        }
+        for scope in self.scopes.values_mut() {
+            scope.active = false;
+        }
+        self.adaptives.clear();
+        self.split_candidates.clear();
+        self.seen_targets.clear();
+        self.seen_scopes.clear();
+        self.semantics.clear();
+    }
+}
+
+/// 元素身份路径 → 稳定字符串（根为空路径 `/`；子项 `/0`、内容下降 `/c`）。
+fn access_key(access: &[LowerStep]) -> String {
+    if access.is_empty() {
+        return "/".to_owned();
+    }
+    let mut key = String::new();
+    for step in access {
+        match step {
+            LowerStep::Child(index) => {
+                key.push('/');
+                key.push_str(&index.to_string());
+            }
+            LowerStep::Content => key.push_str("/c"),
+        }
+    }
+    key
+}
+
+/// `Pressable` 的稳定焦点 ID。
+fn pressable_focus_id(key: &str) -> FocusId {
+    FocusId::new(format!("focus:{key}"))
+}
+
+/// `Pressable` 的稳定指针目标 ID。
+fn pressable_pointer_id(key: &str) -> PointerTargetId {
+    PointerTargetId::new(format!("pointer:{key}"))
+}
+
+/// `FocusScope` 的稳定作用域 ID。
+fn scope_id_for(key: &str) -> ScopeId {
+    ScopeId::new(format!("scope:{key}"))
+}
+
+/// 分隔条目标的身份表键（与 `Pressable` 的访问路径键区分）。
+fn divider_key(split_key: &str) -> String {
+    format!("{split_key}#divider")
+}
+
+/// 分隔条的稳定焦点 ID。
+fn divider_focus_id(key: &str) -> FocusId {
+    FocusId::new(format!("divider:{key}"))
+}
+
+/// 分隔条的稳定指针目标 ID。
+fn divider_pointer_id(key: &str) -> PointerTargetId {
+    PointerTargetId::new(format!("split:{key}"))
+}
+
+/// 在身份表里取或新建目标条目（新建条目时创建状态层并套用父层属性）。
+#[allow(clippy::too_many_arguments)]
+fn ensure_entry<'a, M: Clone + 'static>(
+    mount: &'a mut MountState<M>,
+    key: &str,
+    access: &[LowerStep],
+    kind: TargetKind,
+    parent: ParentAttrs,
+    theme: &Theme,
+    clock: &Arc<dyn Clock + Send + Sync>,
+    reduced_motion: ReducedMotion,
+) -> &'a mut TargetEntry<M> {
+    if !mount.targets.contains_key(key) {
+        let (focus_id, pointer_id) = match kind {
+            TargetKind::Pressable => (pressable_focus_id(key), pressable_pointer_id(key)),
+            TargetKind::SplitDivider => (divider_focus_id(key), divider_pointer_id(key)),
+        };
+        let entry = TargetEntry {
+            key: key.to_owned(),
+            access: access.to_vec(),
+            kind,
+            focus_id,
+            pointer_id,
+            layer: StateLayer::new(theme, Arc::clone(clock), reduced_motion),
+            content: None,
+            snapshot: InteractionState::default(),
+            generation: 0,
+            parent,
+            parent_focus: None,
+            scope: None,
+            split_key: None,
+            attrs: SemanticAttrs::default(),
+            semantics: None,
+            active: false,
+            box_path: Vec::new(),
+            laid_path: None,
+            background: None,
+            radius: None,
+            focus_radius: None,
+            focusable: false,
+            role: FocusRole::Other,
+            name: String::new(),
+            description: None,
+            blurred_applied: false,
+        };
+        mount.targets.insert(key.to_owned(), entry);
+    }
+    let entry = mount.targets.get_mut(key).expect("目标刚刚插入");
+    entry.parent = parent;
+    // 父层属性立即同步进状态机（禁用会清短暂状态、加载清 pressed）；重复设置不产生变化。
+    for event in [
+        InteractionEvent::SetDisabled(parent.disabled),
+        InteractionEvent::SetLoading(parent.loading),
+        InteractionEvent::SetSelected(parent.selected),
+        InteractionEvent::SetInvalid(parent.invalid),
+    ] {
+        let _ = entry.layer.apply(event);
+    }
+    entry
+}
+
+/// 自适应方案存在位：读取 `AdaptiveNode` 的三个方案是否已设置。
+fn adaptive_present<M: Clone + 'static>(node: &AdaptiveNode<M>) -> [bool; 3] {
+    [
+        node.has_plan(layout::SizeClass::Compact),
+        node.has_plan(layout::SizeClass::Medium),
+        node.has_plan(layout::SizeClass::Expanded),
+    ]
+}
+
+/// 把 lowering 时的 Box 路径（含 Adaptive 方案位）翻译为 laid 路径：
+/// `Adaptive` 在 laid 树里只有选中方案一个子项（下标 0），未选方案的目标返回 `None`（不注册/不命中）。
+fn translate_path(path: &[usize], adaptives: &[AdaptiveRecord]) -> Option<Vec<usize>> {
+    let mut out = Vec::with_capacity(path.len());
+    let mut index = 0_usize;
+    while index < path.len() {
+        if let Some(record) = adaptives
+            .iter()
+            .find(|record| record.box_path.len() == index && path[..index] == record.box_path[..])
+        {
+            let selected = record.selected_position?;
+            if path[index] != selected {
+                return None;
+            }
+            out.push(0);
+            index += 1;
+            continue;
+        }
+        out.push(path[index]);
+        index += 1;
+    }
+    Some(out)
+}
+
+/// 按 laid 子项索引路径取排布后的盒子。
+fn laid_node_at<'a>(mut node: &'a LaidOutBox, path: &[usize]) -> Option<&'a LaidOutBox> {
+    for &index in path {
+        node = node.children.get(index)?;
+    }
+    Some(node)
+}
+
+/// 与 `LaidOutBox::hit_test` 同一判定（逆序深入子项、再比自身 `hit_rect`），同时记录命中节点路径。
+fn hit_path(node: &LaidOutBox, point: Point) -> Option<Vec<usize>> {
+    fn walk(node: &LaidOutBox, point: Point, path: &mut Vec<usize>) -> bool {
+        for (index, child) in node.children.iter().enumerate().rev() {
+            path.push(index);
+            if walk(child, point, path) {
+                return true;
+            }
+            path.pop();
+        }
+        node.geometry.hit_rect.contains(point)
+    }
+    let mut path = Vec::new();
+    if walk(node, point, &mut path) {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+/// 收集 lowered Box 树里所有带内容（文本叶）的节点路径（先序，与文本收集顺序一致）。
+fn collect_content_paths(node: &GelvBox, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+    if node.content.is_some() {
+        out.push(path.clone());
+    }
+    for (index, child) in node.children.iter().enumerate() {
+        path.push(index);
+        collect_content_paths(child, path, out);
+        path.pop();
+    }
+}
+
+/// 矩形与可选裁剪矩形的交集；结果可能为空（由调用方跳过）。
+fn clip_rect(rect: Rect, clip: Option<Rect>) -> Rect {
+    let Some(clip) = clip else {
+        return rect;
+    };
+    let left = rect.origin.x.max(clip.origin.x);
+    let top = rect.origin.y.max(clip.origin.y);
+    let right = (rect.origin.x + rect.size.width).min(clip.origin.x + clip.size.width);
+    let bottom = (rect.origin.y + rect.size.height).min(clip.origin.y + clip.size.height);
+    Rect::new(left, top, (right - left).max(0.0), (bottom - top).max(0.0))
+}
+
+/// 指针在分割轴上的绝对内联坐标（水平取 x、垂直取 y）。
+fn inline_coord(direction: crate::layout::SplitDirection, point: Point) -> f64 {
+    match direction {
+        crate::layout::SplitDirection::Horizontal => point.x,
+        crate::layout::SplitDirection::Vertical => point.y,
+    }
+}
+
+/// 分隔条视觉矩形的内联起点（拖动抓取偏移与 apply_drag 的坐标基准）。
+fn divider_inline_start(direction: crate::layout::SplitDirection, divider: Rect) -> f64 {
+    match direction {
+        crate::layout::SplitDirection::Horizontal => divider.origin.x,
+        crate::layout::SplitDirection::Vertical => divider.origin.y,
+    }
+}
+
+/// 两点的平方距离（双击判定的距离阈值用）。
+fn distance_squared(a: Point, b: Point) -> f64 {
+    let dx = a.x - b.x;
+    let dy = a.y - b.y;
+    dx * dx + dy * dy
+}
+
+/// lowering 扩展 hook：把 `SemanticWrapper`/`FocusScope`/`Pressable` 节点降为 Box，并把元素身份路径上的
+/// 交互目标、作用域、Adaptive/Split 与语义属性登记到挂载状态；同时求值 `Pressable` 内容闭包。
+struct RuntimeHook<'a, M: Clone + 'static> {
+    mount: &'a mut MountState<M>,
+    theme: &'a Theme,
+    clock: &'a Arc<dyn Clock + Send + Sync>,
+    reduced_motion: ReducedMotion,
+    generation: u64,
+    text_leaf: Option<TextLeafFactory>,
+    pressable_stack: Vec<FocusId>,
+    scope_stack: Vec<ScopeId>,
+}
+
+impl<M: Clone + 'static> RuntimeHook<'_, M> {
+    /// 进入交互节点内容子树：在同一 Box 槽位、身份路径追加 `Content` 后递归 lowering。
+    fn lower_content(
+        &mut self,
+        content: &Element<M>,
+        box_path: &[usize],
+        access: &[LowerStep],
+    ) -> Result<GelvBox, UiError> {
+        let mut child_access = access.to_vec();
+        child_access.push(LowerStep::Content);
+        let text_leaf = self.text_leaf.clone();
+        layout::lower_element_at(content, text_leaf.as_ref(), box_path, &child_access, self)
+    }
+}
+
+impl<M: Clone + 'static> LowerHook<M> for RuntimeHook<'_, M> {
+    #[allow(clippy::too_many_lines)] // 交互节点 lowering 的三类分支与状态同步独立成段，保持在一个入口内便于对照身份路径。
+    fn lower(
+        &mut self,
+        element: &Element<M>,
+        box_path: &[usize],
+        access: &[LowerStep],
+    ) -> Result<Option<GelvBox>, UiError> {
+        let any = element.node().as_any();
+        let key = access_key(access);
+        // 语义包装层透明：外层最先把合并后的语义属性记到该身份（外层优先、内层不再覆盖）。
+        if let Some(wrapper) = any.downcast_ref::<SemanticWrapperNode<M>>() {
+            if !self.mount.semantics.contains_key(&key) {
+                self.mount
+                    .semantics
+                    .insert(key.clone(), semantic_attrs_of(element));
+            }
+            let text_leaf = self.text_leaf.clone();
+            let block = layout::lower_element_at(
+                wrapper.inner(),
+                text_leaf.as_ref(),
+                box_path,
+                access,
+                self,
+            )?;
+            return Ok(Some(block));
+        }
+        if let Some(scope) = any.downcast_ref::<FocusScopeNode<M>>() {
+            let id = scope_id_for(&key);
+            let parent = self.scope_stack.last().cloned();
+            let attrs = self
+                .mount
+                .semantics
+                .get(&key)
+                .cloned()
+                .unwrap_or_else(|| scope.attrs().clone());
+            let semantics = scope.semantics();
+            {
+                let entry = self
+                    .mount
+                    .scopes
+                    .entry(key.clone())
+                    .or_insert_with(|| ScopeEntry {
+                        key: key.clone(),
+                        id: id.clone(),
+                        parent: None,
+                        roving: None,
+                        trap: false,
+                        role: None,
+                        name: None,
+                        description: None,
+                        attrs: SemanticAttrs::default(),
+                        semantics: semantics.clone(),
+                        box_path: Vec::new(),
+                        active: false,
+                        trap_open: false,
+                    });
+                entry.parent = parent;
+                entry.roving = scope.roving();
+                entry.trap = scope.is_trap();
+                entry.role = scope.role();
+                entry.name = scope.name().map(str::to_owned);
+                entry.description = scope.description().map(str::to_owned);
+                entry.attrs = attrs;
+                entry.semantics = semantics;
+                entry.box_path = box_path.to_vec();
+                entry.active = true;
+            }
+            if !self.mount.seen_scopes.iter().any(|seen| seen == &key) {
+                self.mount.seen_scopes.push(key);
+            }
+            self.scope_stack.push(id);
+            let lowered = self.lower_content(scope.content(), box_path, access);
+            self.scope_stack.pop();
+            return lowered.map(Some);
+        }
+        if let Some(pressable) = any.downcast_ref::<PressableNode<M>>() {
+            let resting = state_layer::InteractionState::new();
+            let parent = ParentAttrs::from_snapshot(&pressable.target_state(&resting));
+            let attrs = self
+                .mount
+                .semantics
+                .get(&key)
+                .cloned()
+                .unwrap_or_else(|| pressable.attrs().clone());
+            let (content, focus_id) = {
+                let entry = ensure_entry(
+                    self.mount,
+                    &key,
+                    access,
+                    TargetKind::Pressable,
+                    parent,
+                    self.theme,
+                    self.clock,
+                    self.reduced_motion,
+                );
+                entry.access = access.to_vec();
+                entry.box_path = box_path.to_vec();
+                entry.parent_focus = self.pressable_stack.last().cloned();
+                entry.scope = self.scope_stack.last().cloned();
+                entry.focusable = pressable.is_focusable();
+                entry.role = pressable.focus_role().unwrap_or(FocusRole::Other);
+                entry.name = pressable.name().map_or_else(String::new, str::to_owned);
+                entry.description = pressable.description().map(str::to_owned);
+                entry.focus_radius = pressable.focus_radius();
+                entry.attrs = attrs;
+                entry.semantics = Some(pressable.semantics(entry.layer.state()));
+                // 内容闭包只在公共状态快照或页面代次变化时重新求值（不调用页面 view/update）。
+                let desired = pressable.target_state(entry.layer.state());
+                if entry.content.is_none()
+                    || entry.snapshot != desired
+                    || entry.generation != self.generation
+                {
+                    entry.content = Some(pressable.evaluate(&desired));
+                    entry.snapshot = desired;
+                    entry.generation = self.generation;
+                }
+                (
+                    entry.content.take().expect("Pressable 内容刚刚求值"),
+                    entry.focus_id.clone(),
+                )
+            };
+            if !self.mount.seen_targets.iter().any(|seen| seen == &key) {
+                self.mount.seen_targets.push(key.clone());
+            }
+            self.pressable_stack.push(focus_id);
+            let lowered = self.lower_content(&content, box_path, access);
+            self.pressable_stack.pop();
+            // 内容子树由身份表继续拥有（旧求值子树在重新求值后被替换/丢弃）。
+            if let Some(entry) = self.mount.targets.get_mut(&key) {
+                entry.content = Some(content);
+            }
+            let block = lowered?;
+            if let Some(entry) = self.mount.targets.get_mut(&key) {
+                entry.background = block.background;
+                entry.radius = block.radius;
+            }
+            return Ok(Some(block));
+        }
+        Ok(None)
+    }
+
+    fn layout_node(
+        &mut self,
+        element: &Element<M>,
+        box_path: &[usize],
+        access: &[LowerStep],
+        kind: LayoutNodeKind,
+    ) {
+        let any = element.node().as_any();
+        match kind {
+            LayoutNodeKind::Adaptive => {
+                if let Some(node) = any.downcast_ref::<AdaptiveNode<M>>() {
+                    self.mount.adaptives.push(AdaptiveRecord {
+                        box_path: box_path.to_vec(),
+                        present: adaptive_present(node),
+                        selected_position: None,
+                        laid_path: None,
+                    });
+                }
+            }
+            LayoutNodeKind::Split => {
+                if let Some(node) = any.downcast_ref::<SplitNode<M>>() {
+                    let split_key = access_key(access);
+                    let draggable = node.draggable();
+                    self.mount.split_candidates.push(SplitCandidate {
+                        access: access.to_vec(),
+                        box_path: box_path.to_vec(),
+                        divider_name: node.divider_name().as_str().to_owned(),
+                        draggable,
+                        parent_scope: self.scope_stack.last().cloned(),
+                        parent_focus: self.pressable_stack.last().cloned(),
+                    });
+                    if draggable {
+                        let key = divider_key(&split_key);
+                        let resting = ParentAttrs {
+                            disabled: false,
+                            loading: false,
+                            selected: false,
+                            invalid: false,
+                            checked: ToggleState::Off,
+                            expanded: false,
+                        };
+                        let entry = ensure_entry(
+                            self.mount,
+                            &key,
+                            access,
+                            TargetKind::SplitDivider,
+                            resting,
+                            self.theme,
+                            self.clock,
+                            self.reduced_motion,
+                        );
+                        entry.access = access.to_vec();
+                        entry.box_path = box_path.to_vec();
+                        entry.kind = TargetKind::SplitDivider;
+                        entry.split_key = Some(split_key);
+                        if !self.mount.seen_targets.iter().any(|seen| seen == &key) {
+                            self.mount.seen_targets.push(key);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 沿元素树（根 + `Pressable` 缓存内容）求值需要更新的内容闭包，并按 lowering 顺序收集 `Text` 叶。
+///
+/// 只有公共状态快照或页面代次发生变化时才重新求值内容闭包；保留旧缓存内容继续遍历以更新嵌套目标并
+/// 收集其中的文本。
+#[allow(clippy::too_many_arguments)]
+fn eval_walk<M: Clone + 'static>(
+    element: &Element<M>,
+    access: &mut Vec<LowerStep>,
+    mount: &mut MountState<M>,
+    theme: &Theme,
+    clock: &Arc<dyn Clock + Send + Sync>,
+    reduced_motion: ReducedMotion,
+    generation: u64,
+    texts: &mut Vec<Text>,
+) {
+    if let Some(text) = element.as_text() {
+        texts.push(text.clone());
+        return;
+    }
+    if element.as_box().is_some() {
+        return;
+    }
+    let any = element.node().as_any();
+    if let Some(pressable) = any.downcast_ref::<PressableNode<M>>() {
+        let key = access_key(access);
+        let resting = state_layer::InteractionState::new();
+        let parent = ParentAttrs::from_snapshot(&pressable.target_state(&resting));
+        let entry = ensure_entry(
+            mount,
+            &key,
+            access,
+            TargetKind::Pressable,
+            parent,
+            theme,
+            clock,
+            reduced_motion,
+        );
+        let desired = pressable.target_state(entry.layer.state());
+        if entry.content.is_none() || entry.snapshot != desired || entry.generation != generation {
+            entry.content = Some(pressable.evaluate(&desired));
+            entry.snapshot = desired;
+            entry.generation = generation;
+        }
+        let content = mount
+            .targets
+            .get_mut(&key)
+            .and_then(|entry| entry.content.take());
+        if let Some(content) = content {
+            access.push(LowerStep::Content);
+            eval_walk(
+                &content,
+                access,
+                mount,
+                theme,
+                clock,
+                reduced_motion,
+                generation,
+                texts,
+            );
+            access.pop();
+            if let Some(entry) = mount.targets.get_mut(&key) {
+                entry.content = Some(content);
+            }
+        }
+        return;
+    }
+    if let Some(scope) = any.downcast_ref::<FocusScopeNode<M>>() {
+        access.push(LowerStep::Content);
+        eval_walk(
+            scope.content(),
+            access,
+            mount,
+            theme,
+            clock,
+            reduced_motion,
+            generation,
+            texts,
+        );
+        access.pop();
+        return;
+    }
+    if let Some(wrapper) = any.downcast_ref::<SemanticWrapperNode<M>>() {
+        eval_walk(
+            wrapper.inner(),
+            access,
+            mount,
+            theme,
+            clock,
+            reduced_motion,
+            generation,
+            texts,
+        );
+        return;
+    }
+    for (index, child) in element.node().children().iter().enumerate() {
+        access.push(LowerStep::Child(index));
+        eval_walk(
+            child,
+            access,
+            mount,
+            theme,
+            clock,
+            reduced_motion,
+            generation,
+            texts,
+        );
+        access.pop();
+    }
+}
+
+/// 从根元素（`Pressable` 的内容沿身份表缓存下降）按身份路径定位任意元素。
+fn locate_element<'a, M: Clone + 'static>(
+    element: &'a Element<M>,
+    rest: &[LowerStep],
+    prefix: &mut Vec<LowerStep>,
+    targets: &'a BTreeMap<String, TargetEntry<M>>,
+) -> Option<&'a Element<M>> {
+    if rest.is_empty() {
+        return Some(element);
+    }
+    let node = element.node();
+    let any = node.as_any();
+    if any.downcast_ref::<PressableNode<M>>().is_some() {
+        let (step, tail) = rest.split_first()?;
+        if !matches!(step, LowerStep::Content) {
+            return None;
+        }
+        let key = access_key(prefix);
+        let content = targets.get(&key)?.content.as_ref()?;
+        prefix.push(LowerStep::Content);
+        let found = locate_element(content, tail, prefix, targets);
+        prefix.pop();
+        return found;
+    }
+    if let Some(scope) = any.downcast_ref::<FocusScopeNode<M>>() {
+        let (step, tail) = rest.split_first()?;
+        if !matches!(step, LowerStep::Content) {
+            return None;
+        }
+        prefix.push(LowerStep::Content);
+        let found = locate_element(scope.content(), tail, prefix, targets);
+        prefix.pop();
+        return found;
+    }
+    if let Some(wrapper) = any.downcast_ref::<SemanticWrapperNode<M>>() {
+        return locate_element(wrapper.inner(), rest, prefix, targets);
+    }
+    let (step, tail) = rest.split_first()?;
+    if let LowerStep::Child(index) = step {
+        let child = node.children().get(*index)?;
+        prefix.push(LowerStep::Child(*index));
+        let found = locate_element(child, tail, prefix, targets);
+        prefix.pop();
+        return found;
+    }
+    None
+}
+
 /// 运行时核心（平台无关，crate 私有）：状态、视图/更新回调、消息邮箱、焦点/键盘/指针模型与
 /// 当前挂载树的根元素。适配层的根视图持有一个 `Rc<RefCell<RuntimeCore>>`，在每帧开头调用
 /// [`step`](Self::step) 处理消息与重建，再读取 [`current`](Self::current) 布局与绘制。
@@ -342,14 +1228,17 @@ pub(crate) struct RuntimeCore<S: 'static, M: Clone + 'static> {
     update: UpdateFn<S, M>,
     sender: MessageSender<M>,
     current: Option<Element<M>>,
-    /// 窗口焦点模型（挂载的焦点目标/作用域由交互原语接入后注册；当前为空）。
+    /// 宿主主题（挂载 lowering、SplitPane 几何与状态层着色共用同一份已预热主题）。
+    theme: Theme,
+    /// 注入时钟（状态层/过渡与注入时刻读取；与适配层 `ViewRoot` 同一对象）。
+    clock: Arc<dyn Clock + Send + Sync>,
+    /// 窗口焦点模型（挂载的焦点目标/作用域按身份注册/移除，重建保留模型）。
     focus: FocusModel,
     /// 键盘分发器（IME > 浮层 > Tab > 控件本地键 > 上下文/全局快捷键；命令由运行时消费）。
     keys: KeyDispatcher,
     /// 指针状态机（hover/pressed/捕获/拖拽；命中由最终布局与有效裁剪驱动）。
     pointer: PointerModel,
-    /// 减少动态效果（传给状态层/动效；当前没有状态层消费者时仍保存以便读回）。
-    #[allow(dead_code)] // 状态层/过渡接入后消费；当前通过读回方法暴露。
+    /// 减少动态效果（传给每个状态层的过渡运行器）。
     reduced_motion: ReducedMotion,
     /// 视图调用次数（每次挂载/重建一次；CPU 测试核对「每批一次 view」）。
     views: u64,
@@ -357,17 +1246,37 @@ pub(crate) struct RuntimeCore<S: 'static, M: Clone + 'static> {
     updates: u64,
     /// `step` 调用次数（帧步进；初始挂载不算）。
     frames: u64,
+    /// 交互挂载身份表（跨帧/跨重建保留状态层与作用域）。
+    mount: MountState<M>,
+    /// 最近一次布局帧的挂载结果（布局树、状态层叠画、焦点环、文本项与命中映射）。
+    scene: Option<FrameScene>,
+    /// 本帧按 lowering 顺序收集的 `Text` 叶（与 `FrameScene::text_items` 对齐）。
+    live_texts: Vec<Text>,
+    /// 页面代次：每次重建 +1，`Pressable` 内容据此强制重新求值。
+    page_generation: u64,
+    /// 窗口当前是否失去激活（失焦期间状态层不再接收 hover/焦点事件，直到下一次输入）。
+    window_blurred: bool,
+    /// 本帧待入队的 `on_resize` 消息（每帧每个分隔条至多一条，最终值以 `SplitState` 为准）。
+    pending_resize: BTreeMap<String, M>,
+    /// 尚未接线命令的记录（文本输入/滚动/浮层关闭/快捷键由后续批次消费）。
+    deferred_commands: Vec<KeyCommand>,
+    /// 键盘 Space 按下挂起的目标（按下显示 pressed 视觉，释放激活后清除）。
+    key_pressed: Option<FocusId>,
 }
 
 impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     /// 由宿主拆分出的输入建立运行时核心（`initial` 已在开窗前校验并检查可挂载）。
     pub(crate) fn new(parts: ViewHostParts<S, M>) -> Self {
+        let theme = parts.theme.clone();
+        let clock = Arc::clone(&parts.clock);
         Self {
             state: Some(parts.state),
             view: parts.view,
             update: parts.update,
             sender: parts.sender,
             current: Some(parts.initial),
+            theme,
+            clock,
             focus: FocusModel::new(),
             keys: KeyDispatcher::new(),
             pointer: PointerModel::new(),
@@ -375,6 +1284,14 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             views: 1,
             updates: 0,
             frames: 0,
+            mount: MountState::new(),
+            scene: None,
+            live_texts: Vec::new(),
+            page_generation: 1,
+            window_blurred: false,
+            pending_resize: BTreeMap::new(),
+            deferred_commands: Vec::new(),
+            key_pressed: None,
         }
     }
 
@@ -453,13 +1370,992 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         self.sender.pending() > 0
     }
 
-    /// 下一个截止时间（过渡运行时 `next_deadline` 与计时器到期时间的最小值，绝对时刻）。
-    ///
-    /// 当前最小切片尚未有状态层/过渡/计时器消费者，恒为 `None`；接入时在这里汇总各子系统的
-    /// `next_deadline(now)`（注入时钟的 `Duration` 口径）并返回最小值，适配层据此预约下一帧。
-    #[allow(dead_code, clippy::unused_self)] // 帧调度扩展点：状态层/过渡/计时器接入后消费。
+    /// 本帧按 lowering 顺序收集的 `Text` 叶（适配层据此准备排版测量快照）。
+    pub(crate) fn live_texts(&self) -> &[Text] {
+        &self.live_texts
+    }
+
+    /// 最近一次布局帧的挂载结果（适配层绘制与 `ViewGeometry` 读回）。
+    pub(crate) fn frame(&self) -> Option<&FrameScene> {
+        self.scene.as_ref()
+    }
+
+    /// 当前布局树的克隆（测试扩展 `ViewGeometry` 读回用）。
+    pub(crate) fn frame_laid_clone(&self) -> Option<LaidOutBox> {
+        self.scene.as_ref().map(|scene| scene.laid.clone())
+    }
+
+    /// 最近一帧挂载导出的语义记录（供 `m4-uia` 与单元测试读回）。
+    #[allow(dead_code)] // 语义树构建随后续任务消费。
+    pub(crate) fn semantic_records(&self) -> &[SemanticRecord] {
+        &self.mount.semantic_records
+    }
+
+    /// 当前挂载的布局/挂载诊断（例如 SplitPane 最小和溢出）。
+    #[allow(dead_code)] // 测试/诊断读回。
+    pub(crate) fn diagnostics(&self) -> &[String] {
+        &self.mount.diagnostics
+    }
+
+    /// 下一个截止时间：所有活动状态层过渡运行器 `next_deadline` 的最小值（绝对时钟时间）。
     pub(crate) fn next_deadline(&self, _now: Duration) -> Option<Duration> {
+        self.mount
+            .targets
+            .values()
+            .filter_map(|entry| entry.layer.next_deadline())
+            .min()
+    }
+
+    /// 推进所有状态层的过渡权重到 `now`（静止状态层无操作）。
+    pub(crate) fn tick_layers(&mut self, now: Duration) {
+        for entry in self.mount.targets.values_mut() {
+            entry.layer.tick(now);
+        }
+    }
+
+    /// 求值阶段：推进过渡、对账状态层、按需重新求值 `Pressable` 内容闭包，并按 lowering 顺序收集文本叶。
+    ///
+    /// 只调用组件内容闭包，不调用页面 `view`/`update`；公共状态快照或页面代次未变的 `Pressable` 复用
+    /// 已缓存的内容子树。
+    pub(crate) fn evaluate_live(&mut self, now: Duration) {
+        self.tick_layers(now);
+        self.reconcile_layers();
+        self.live_texts.clear();
+        let Self {
+            current,
+            mount,
+            theme,
+            clock,
+            reduced_motion,
+            page_generation,
+            live_texts,
+            ..
+        } = self;
+        if let Some(current) = current.as_ref() {
+            let mut access = Vec::new();
+            eval_walk(
+                current,
+                &mut access,
+                mount,
+                theme,
+                clock,
+                *reduced_motion,
+                *page_generation,
+                live_texts,
+            );
+        }
+    }
+
+    /// 把各目标状态层与焦点/指针模型、父层属性对账（只下发差异事件；返回是否有状态变化）。
+    ///
+    /// 事件顺序：父层属性 → hover/pressed → 焦点/焦点可见性；窗口失焦期间只下发一次 `WindowBlur`，
+    /// 不再补发 hover/焦点事件（逻辑焦点保留在 `FocusModel`，回到窗口后由下一次输入恢复）。
+    fn reconcile_layers(&mut self) -> bool {
+        let focused = self.focus.focused().cloned();
+        let focus_visible = self.focus.focus_visible();
+        let hovered = self.pointer.hovered().cloned();
+        let pressed = self.pointer.pressed().cloned();
+        let blurred = self.window_blurred;
+        let mut changed = false;
+        for entry in self.mount.targets.values_mut() {
+            if !entry.active {
+                continue;
+            }
+            let parent = entry.parent;
+            for event in [
+                InteractionEvent::SetDisabled(parent.disabled),
+                InteractionEvent::SetLoading(parent.loading),
+                InteractionEvent::SetSelected(parent.selected),
+                InteractionEvent::SetInvalid(parent.invalid),
+            ] {
+                if entry.layer.apply(event).changed {
+                    changed = true;
+                }
+            }
+            if blurred {
+                if !entry.blurred_applied {
+                    if entry.layer.apply(InteractionEvent::WindowBlur).changed {
+                        changed = true;
+                    }
+                    entry.blurred_applied = true;
+                }
+                continue;
+            }
+            entry.blurred_applied = false;
+            let hovered_now = hovered.as_ref() == Some(&entry.pointer_id);
+            let pressed_now = pressed.as_ref() == Some(&entry.pointer_id)
+                || self.key_pressed.as_ref() == Some(&entry.focus_id);
+            for event in [
+                if hovered_now {
+                    InteractionEvent::PointerEnter
+                } else {
+                    InteractionEvent::PointerLeave
+                },
+                if pressed_now {
+                    InteractionEvent::PointerPress
+                } else {
+                    InteractionEvent::PointerRelease
+                },
+            ] {
+                if entry.layer.apply(event).changed {
+                    changed = true;
+                }
+            }
+            let focused_now = focused.as_ref() == Some(&entry.focus_id);
+            if focused_now {
+                let source = if focus_visible {
+                    FocusSource::Keyboard
+                } else {
+                    FocusSource::Pointer
+                };
+                if entry
+                    .layer
+                    .apply(InteractionEvent::FocusGained(source))
+                    .changed
+                {
+                    changed = true;
+                }
+                if focus_visible && entry.layer.apply(InteractionEvent::KeyInput).changed {
+                    changed = true;
+                }
+            } else if entry.layer.apply(InteractionEvent::FocusLost).changed {
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// 把本帧沿身份路径与 lowered 路径定位 `SplitNode` 求几何的闭包（不修改状态）。
+    fn with_split<R>(&self, access: &[LowerStep], f: impl FnOnce(&SplitNode<M>) -> R) -> Option<R> {
+        let current = self.current.as_ref()?;
+        let mut prefix = Vec::new();
+        let element = locate_element(current, access, &mut prefix, &self.mount.targets)?;
+        let node = element.node().as_any().downcast_ref::<SplitNode<M>>()?;
+        Some(f(node))
+    }
+
+    /// 沿身份路径定位 `PressableNode` 的闭包（激活/求值读取节点闭包用）。
+    fn with_pressable<R>(
+        &self,
+        access: &[LowerStep],
+        f: impl FnOnce(&PressableNode<M>) -> R,
+    ) -> Option<R> {
+        let current = self.current.as_ref()?;
+        let mut prefix = Vec::new();
+        let element = locate_element(current, access, &mut prefix, &self.mount.targets)?;
+        let node = element.node().as_any().downcast_ref::<PressableNode<M>>()?;
+        Some(f(node))
+    }
+
+    /// 布局阶段：使用 `text_leaf` 把根元素降成 Box 并布局，同步 Adaptive 选择、焦点/作用域、SplitPane
+    /// 几何与状态层，构建绘制/命中场景。返回是否需要再次「求值 → 布局」轮（新挂载目标首次对账后
+    /// 公共状态快照发生变化时为真；页面 `view`/`update` 不参与循环）。
+    ///
+    /// # Errors
+    ///
+    /// lowering 失败（静态诊断/未知节点/缺少文本工厂）或 SplitPane 最小和溢出诊断（`SPLIT_OVERFLOW_DIAGNOSTIC`）
+    /// 时返回可读 `UiError`；诊断同时记入 `MountState::diagnostics`。
+    #[allow(clippy::too_many_lines)] // 一帧的 lowering/Adaptive 选择/焦点同步/对账/场景按顺序完整展开，便于审查帧管线。
+    pub(crate) fn layout_frame(
+        &mut self,
+        viewport_dp: Size,
+        text_leaf: Option<&TextLeafFactory>,
+        _now: Duration,
+    ) -> Result<bool, UiError> {
+        self.mount.begin_pass();
+        let (root_box, content_paths) = {
+            let current = self
+                .current
+                .as_ref()
+                .ok_or_else(|| UiError::new("运行时没有当前挂载元素"))?;
+            let mut hook = RuntimeHook {
+                mount: &mut self.mount,
+                theme: &self.theme,
+                clock: &self.clock,
+                reduced_motion: self.reduced_motion,
+                generation: self.page_generation,
+                text_leaf: text_leaf.cloned(),
+                pressable_stack: Vec::new(),
+                scope_stack: Vec::new(),
+            };
+            let root_box = layout::lower_element_at(current, text_leaf, &[], &[], &mut hook)?;
+            drop(hook);
+            let mut paths = Vec::new();
+            collect_content_paths(&root_box, &mut Vec::new(), &mut paths);
+            (root_box, paths)
+        };
+        let laid = root_box.layout(&self.theme, viewport_dp);
+        // 1) Adaptive：按最终内容宽度确定选中方案位置（只把选中方案里的目标/作用域视为活动）。
+        let theme = &self.theme;
+        let records = std::mem::take(&mut self.mount.adaptives);
+        let mut resolved: Vec<AdaptiveRecord> = Vec::with_capacity(records.len());
+        for mut record in records {
+            let laid_path = translate_path(&record.box_path, &resolved);
+            let present = record.present;
+            record.selected_position = laid_path
+                .as_deref()
+                .and_then(|path| laid_node_at(&laid, path))
+                .map(|node| {
+                    let width = node.geometry.content_box.size.width;
+                    let class_index = match layout::select_size_class(theme, width) {
+                        layout::SizeClass::Compact => 0,
+                        layout::SizeClass::Medium => 1,
+                        layout::SizeClass::Expanded => 2,
+                    };
+                    present
+                        .iter()
+                        .take(class_index)
+                        .filter(|present| **present)
+                        .count()
+                });
+            record.laid_path = laid_path;
+            resolved.push(record);
+        }
+        self.mount.adaptives = resolved;
+        // 2) 目标与作用域的 lowered 路径翻译成 laid 路径；未选中方案里的不活动。
+        let seen_targets = self.mount.seen_targets.clone();
+        for key in &seen_targets {
+            let Some(entry) = self.mount.targets.get(key) else {
+                continue;
+            };
+            if entry.kind == TargetKind::SplitDivider {
+                continue;
+            }
+            let box_path = entry.box_path.clone();
+            let laid_path = translate_path(&box_path, &self.mount.adaptives);
+            let exists = laid_path
+                .as_deref()
+                .is_some_and(|path| laid_node_at(&laid, path).is_some());
+            if let Some(entry) = self.mount.targets.get_mut(key) {
+                entry.active = exists;
+                entry.laid_path = if exists { laid_path } else { None };
+            }
+        }
+        let seen_scopes = self.mount.seen_scopes.clone();
+        for key in &seen_scopes {
+            let Some(scope) = self.mount.scopes.get(key) else {
+                continue;
+            };
+            let box_path = scope.box_path.clone();
+            let exists = translate_path(&box_path, &self.mount.adaptives)
+                .as_deref()
+                .is_some_and(|path| laid_node_at(&laid, path).is_some());
+            if let Some(scope) = self.mount.scopes.get_mut(key) {
+                scope.active = exists;
+            }
+        }
+        // 3) SplitPane：布局后求几何、锚定第一窗格尺寸、登记分隔条目标，并报告最小和溢出诊断。
+        let candidates = std::mem::take(&mut self.mount.split_candidates);
+        let mut splits = Vec::new();
+        for candidate in candidates {
+            let Some(laid_path) = translate_path(&candidate.box_path, &self.mount.adaptives) else {
+                continue;
+            };
+            let Some(laid_node) = laid_node_at(&laid, &laid_path) else {
+                continue;
+            };
+            let content_box = laid_node.geometry.content_box;
+            let split_key = access_key(&candidate.access);
+            let Some(geometry) =
+                self.with_split(&candidate.access, |node| node.geometry(theme, content_box))
+            else {
+                continue;
+            };
+            if let Some(diagnostic) = geometry.diagnostic {
+                let message = format!("{diagnostic}（SplitPane 身份路径 {split_key}）");
+                self.mount.diagnostics.push(message.clone());
+                return Err(UiError::new(message));
+            }
+            let _ = self.with_split(&candidate.access, |node| node.anchor_layout(&geometry));
+            let target_key = divider_key(&split_key);
+            // 分隔条命中矩形继承 SplitPane 的有效裁剪（被祖先裁剪的部分不命中）。
+            let divider_hit = clip_rect(geometry.divider_hit, laid_node.geometry.effective_clip);
+            if candidate.draggable
+                && let Some(entry) = self.mount.targets.get_mut(&target_key)
+            {
+                entry.active = true;
+                entry.parent_focus.clone_from(&candidate.parent_focus);
+                entry.scope.clone_from(&candidate.parent_scope);
+                entry.focusable = true;
+                entry.role = FocusRole::Other;
+                entry.name.clone_from(&candidate.divider_name);
+                entry.split_key = Some(split_key.clone());
+            }
+            splits.push(SplitRuntime {
+                key: split_key,
+                target_key,
+                access: candidate.access,
+                geometry,
+                divider_hit,
+                draggable: candidate.draggable,
+            });
+        }
+        // 4) 焦点/作用域同步、清理失效目标、语义记录。
+        self.sync_focus(&seen_targets, &seen_scopes);
+        // 5) 状态层对账（父层属性/悬停/按下/焦点/焦点可见性）；有变化时请求再跑一轮求值。
+        let needs_reeval = self.reconcile_layers();
+        // 6) 场景（状态层叠画、焦点环、文本项、命中映射与分隔条运行记录）。
+        let scene = self.build_scene(laid, &content_paths, viewport_dp, splits);
+        self.scene = Some(scene);
+        Ok(needs_reeval)
+    }
+
+    /// 同步焦点模型（作用域注册/打开/关闭、目标注册/移除）与语义记录。
+    #[allow(clippy::too_many_lines)] // 关闭/移除/注册/打开作用域与目标按固定顺序展开，显式顺序是正确性的一部分。
+    fn sync_focus(&mut self, seen_targets: &[String], seen_scopes: &[String]) {
+        // 关闭不再活动的 trap 作用域（归还打开者；随后移除）。
+        let closing: Vec<String> = self
+            .mount
+            .scopes
+            .iter()
+            .filter(|(_, scope)| !scope.active && scope.trap_open)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in closing {
+            if let Some(scope) = self.mount.scopes.get_mut(&key) {
+                let _ = self.focus.close_scope(&scope.id);
+                scope.trap_open = false;
+            }
+        }
+        // trap 配置在重建中变为 false 时同样关闭原模态作用域。
+        let untrap: Vec<String> = self
+            .mount
+            .scopes
+            .iter()
+            .filter(|(_, scope)| scope.active && scope.trap_open && !scope.trap)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in untrap {
+            if let Some(scope) = self.mount.scopes.get_mut(&key) {
+                let _ = self.focus.close_scope(&scope.id);
+                scope.trap_open = false;
+            }
+        }
+        // 移除本帧不再活动的目标（卸载：清状态层、指针失效、焦点回退）。
+        let stale: Vec<String> = self
+            .mount
+            .targets
+            .iter()
+            .filter(|(_, entry)| !entry.active)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in stale {
+            if let Some(mut entry) = self.mount.targets.remove(&key) {
+                let _ = self.focus.remove_target(&entry.focus_id);
+                let _ = self.pointer.invalidate_target(&entry.pointer_id);
+                let _ = entry.layer.apply(InteractionEvent::Unmount);
+                if self
+                    .mount
+                    .split_drag
+                    .as_ref()
+                    .is_some_and(|drag| drag.pointer_id == entry.pointer_id)
+                {
+                    self.mount.split_drag = None;
+                }
+                if let Some(split_key) = &entry.split_key
+                    && self
+                        .mount
+                        .last_divider_press
+                        .as_ref()
+                        .is_some_and(|(key, _, _)| key == split_key)
+                {
+                    self.mount.last_divider_press = None;
+                }
+            }
+        }
+        self.mount.scopes.retain(|_, scope| scope.active);
+        // 注册/更新作用域：非 trap 与已打开的 trap 先登记，新 trap 在目标注册后打开。
+        for key in seen_scopes {
+            let Some(scope) = self.mount.scopes.get(key) else {
+                continue;
+            };
+            if !scope.active {
+                continue;
+            }
+            if scope.trap && !scope.trap_open {
+                continue;
+            }
+            let id = scope.id.clone();
+            let existing = self.focus.scope(&id).cloned();
+            let mut model = crate::focus::FocusScope::new(id).trap(scope.trap);
+            if let Some(roving) = scope.roving {
+                model = model.roving(roving);
+            }
+            if let Some(parent) = &scope.parent {
+                model = model.parent(parent.clone());
+            }
+            if let Some(existing) = existing {
+                if let Some(opener) = existing.opener_id() {
+                    model = model.opener(opener.clone());
+                }
+                if let Some(initial) = existing.initial_id() {
+                    model = model.initial(initial.clone());
+                }
+            }
+            self.focus.register_scope(model);
+        }
+        // 注册/更新焦点目标（逻辑顺序 = lowering 的 seen_targets 过滤活动目标）。
+        for key in seen_targets {
+            let Some(entry) = self.mount.targets.get(key) else {
+                continue;
+            };
+            if !entry.active {
+                continue;
+            }
+            let mut target = FocusTarget::new(entry.focus_id.clone())
+                .role(entry.role)
+                .label(entry.name.clone())
+                .enabled(!entry.parent.disabled)
+                .focusable(entry.focusable)
+                .tab_stop(entry.focusable)
+                .selected(entry.parent.selected);
+            if let Some(parent) = &entry.parent_focus {
+                target = target.parent(parent.clone());
+            }
+            if let Some(scope) = &entry.scope {
+                target = target.scope(scope.clone());
+            }
+            let _ = self.focus.register_target(target);
+        }
+        // 打开新挂载的 trap 作用域（模态）：记录打开者，初始焦点由 open_scope 的首个合法成员决定。
+        for key in seen_scopes {
+            let Some(scope) = self.mount.scopes.get(key) else {
+                continue;
+            };
+            if !scope.active || !scope.trap || scope.trap_open {
+                continue;
+            }
+            let id = scope.id.clone();
+            let existing = self.focus.scope(&id).cloned();
+            let opener = self
+                .focus
+                .focused()
+                .filter(|focused| {
+                    self.focus
+                        .target(focused)
+                        .and_then(|target| target.scope_id())
+                        != Some(&id)
+                })
+                .cloned();
+            let mut model = crate::focus::FocusScope::new(id).trap(true);
+            if let Some(roving) = scope.roving {
+                model = model.roving(roving);
+            }
+            if let Some(parent) = &scope.parent {
+                model = model.parent(parent.clone());
+            }
+            if let Some(existing) = &existing
+                && let Some(initial) = existing.initial_id()
+            {
+                model = model.initial(initial.clone());
+            }
+            if let Some(opener) = opener {
+                model = model.opener(opener);
+            }
+            let _ = self.focus.open_scope(model);
+            if let Some(scope) = self.mount.scopes.get_mut(key) {
+                scope.trap_open = true;
+            }
+        }
+        self.rebuild_semantic_records();
+    }
+
+    /// 从当前活动目标/作用域与语义附着重新导出语义记录（供后续 `m4-uia` 构建语义树）。
+    fn rebuild_semantic_records(&mut self) {
+        let mut records = Vec::new();
+        for key in &self.mount.seen_targets {
+            let Some(entry) = self.mount.targets.get(key) else {
+                continue;
+            };
+            if !entry.active {
+                continue;
+            }
+            let kind = match entry.kind {
+                TargetKind::Pressable => match &entry.semantics {
+                    Some(semantics) => SemanticRecordKind::Pressable(semantics.clone()),
+                    None => continue,
+                },
+                TargetKind::SplitDivider => SemanticRecordKind::Divider(entry.name.clone()),
+            };
+            records.push(SemanticRecord {
+                key: entry.key.clone(),
+                kind,
+                attrs: entry.attrs.clone(),
+                box_path: entry.box_path.clone(),
+                laid_path: entry.laid_path.clone(),
+            });
+        }
+        for key in &self.mount.seen_scopes {
+            let Some(scope) = self.mount.scopes.get(key) else {
+                continue;
+            };
+            if !scope.active {
+                continue;
+            }
+            records.push(SemanticRecord {
+                key: scope.key.clone(),
+                kind: SemanticRecordKind::Scope(scope.semantics.clone()),
+                attrs: scope.attrs.clone(),
+                box_path: scope.box_path.clone(),
+                laid_path: None,
+            });
+        }
+        for (key, attrs) in &self.mount.semantics {
+            if records.iter().any(|record| &record.key == key) {
+                continue;
+            }
+            records.push(SemanticRecord {
+                key: key.clone(),
+                kind: SemanticRecordKind::Attrs,
+                attrs: attrs.clone(),
+                box_path: Vec::new(),
+                laid_path: None,
+            });
+        }
+        self.mount.semantic_records = records;
+    }
+
+    /// 构建一帧的挂载结果：命中映射、状态层叠画、窗口级焦点环与文本项。
+    #[allow(clippy::too_many_lines)] // 场景由命中映射、叠画、焦点环与文本项四段组成，顺序完整展开便于审查绘制层。
+    fn build_scene(
+        &self,
+        laid: LaidOutBox,
+        content_paths: &[Vec<usize>],
+        viewport_dp: Size,
+        splits: Vec<SplitRuntime>,
+    ) -> FrameScene {
+        let ctx = LayoutContext::new(&self.theme, viewport_dp);
+        let snapshot = self.theme.snapshot();
+        let mut hit_targets = HashMap::new();
+        let mut overlays = Vec::new();
+        let mut focus_ring = None;
+        for entry in self.mount.targets.values() {
+            if !entry.active || entry.kind != TargetKind::Pressable {
+                continue;
+            }
+            let Some(laid_path) = &entry.laid_path else {
+                continue;
+            };
+            hit_targets.insert(laid_path.clone(), entry.pointer_id.clone());
+            let weights = entry.layer.weights();
+            let surface =
+                entry
+                    .background
+                    .map_or(StateSurface::Neutral(tokens::BG_SURFACE), |background| {
+                        if background == tokens::ACCENT_DEFAULT {
+                            StateSurface::Accent
+                        } else if background == tokens::DANGER_DEFAULT {
+                            StateSurface::Danger
+                        } else {
+                            StateSurface::Neutral(background)
+                        }
+                    });
+            let paint = state_layer::paint_state(weights, surface, tokens::TEXT_PRIMARY, snapshot);
+            let Some(node) = laid_node_at(&laid, laid_path) else {
+                continue;
+            };
+            if entry.background.is_some()
+                && (weights.hover > 0.0
+                    || weights.pressed > 0.0
+                    || weights.selected > 0.0
+                    || weights.disabled > 0.0)
+            {
+                let rect = node.geometry.hit_rect;
+                if rect.size.width > 0.0 && rect.size.height > 0.0 {
+                    let radius_dp = entry.radius.map_or(0.0, |token| ctx.length_dp(token));
+                    overlays.push(StateOverlay {
+                        rect,
+                        radius_dp,
+                        color: paint.background,
+                    });
+                }
+            }
+            if let Some(color) = paint.focus_ring {
+                let radius_dp = entry
+                    .focus_radius
+                    .or(entry.radius)
+                    .map_or(0.0, |token| ctx.length_dp(token));
+                focus_ring = Some(FocusRingPaint {
+                    rect: node.geometry.border_box,
+                    radius_dp,
+                    color,
+                    width_dp: ctx.length_dp(FOCUS_RING_WIDTH),
+                    gap_dp: ctx.length_dp(FOCUS_RING_GAP),
+                });
+            }
+        }
+        for entry in self.mount.targets.values() {
+            if !entry.active || entry.kind != TargetKind::SplitDivider {
+                continue;
+            }
+            let Some(split) = splits.iter().find(|split| split.target_key == entry.key) else {
+                continue;
+            };
+            let weights = entry.layer.weights();
+            if weights.focus_visible <= 0.0 {
+                continue;
+            }
+            let paint = state_layer::paint_state(
+                weights,
+                StateSurface::Neutral(tokens::BG_SURFACE),
+                tokens::TEXT_PRIMARY,
+                snapshot,
+            );
+            if let Some(color) = paint.focus_ring {
+                focus_ring = Some(FocusRingPaint {
+                    rect: split.divider_hit,
+                    radius_dp: 0.0,
+                    color,
+                    width_dp: ctx.length_dp(FOCUS_RING_WIDTH),
+                    gap_dp: ctx.length_dp(FOCUS_RING_GAP),
+                });
+            }
+        }
+        let mut text_items = Vec::new();
+        for (index, path) in content_paths.iter().enumerate() {
+            let Some(text) = self.live_texts.get(index) else {
+                continue;
+            };
+            let Some(laid_path) = translate_path(path, &self.mount.adaptives) else {
+                continue;
+            };
+            let Some(node) = laid_node_at(&laid, &laid_path) else {
+                continue;
+            };
+            let content = node.geometry.content_box;
+            text_items.push(TextSceneItem {
+                text: text.clone(),
+                origin: content.origin,
+                max_width: Some(content.size.width),
+                clip: node.geometry.effective_clip,
+            });
+        }
+        FrameScene {
+            laid,
+            overlays,
+            focus_ring,
+            text_items,
+            hit_targets,
+            splits,
+        }
+    }
+
+    /// 清理本帧尚未入队的 `on_resize` 消息并投递（每帧每个分隔条至多一条，帧末调用）。
+    pub(crate) fn flush_outgoing(&mut self) {
+        let messages: Vec<M> = std::mem::take(&mut self.pending_resize)
+            .into_values()
+            .collect();
+        for message in messages {
+            self.sender.send(message);
+        }
+    }
+
+    /// 指针位置的真实命中：先查活动分隔条的 `divider_hit`（命中区优先于窗格内容），再按最终布局
+    /// `hit_rect`/裁剪切出命中路径，并沿路径向上找最近的交互目标。禁用/加载中的目标返回
+    /// `PointerHit::disabled`（模型按未命中处理，不悬停/按下/激活）。
+    pub(crate) fn pointer_hit_at(&self, point: Point) -> Option<PointerHit> {
+        let scene = self.scene.as_ref()?;
+        for split in scene.splits.iter().rev() {
+            if !split.draggable || !split.divider_hit.contains(point) {
+                continue;
+            }
+            let Some(entry) = self.mount.targets.get(&split.target_key) else {
+                continue;
+            };
+            if !entry.active {
+                continue;
+            }
+            return Some(PointerHit {
+                target: entry.pointer_id.clone(),
+                accepts_pointer: true,
+                focusable: entry.focusable,
+                style: PointerStyle::Clickable,
+                draggable: true,
+                activation: false,
+            });
+        }
+        let path = hit_path(&scene.laid, point)?;
+        for len in (0..=path.len()).rev() {
+            let prefix = &path[..len];
+            let Some(pointer_id) = scene.hit_targets.get(prefix) else {
+                continue;
+            };
+            let Some(entry) = self
+                .mount
+                .targets
+                .values()
+                .find(|entry| entry.active && &entry.pointer_id == pointer_id)
+            else {
+                continue;
+            };
+            if entry.kind != TargetKind::Pressable {
+                continue;
+            }
+            if entry.parent.disabled || entry.parent.loading {
+                return Some(PointerHit::disabled(entry.pointer_id.clone()));
+            }
+            return Some(PointerHit {
+                target: entry.pointer_id.clone(),
+                accepts_pointer: true,
+                focusable: entry.focusable && !entry.parent.disabled,
+                style: PointerStyle::Clickable,
+                draggable: false,
+                activation: true,
+            });
+        }
         None
+    }
+
+    /// 记录尚未接线的键盘命令（文本输入/滚动/浮层关闭/快捷键：后续批次消费）。
+    fn record_deferred_command(&mut self, command: KeyCommand) {
+        if self.deferred_commands.len() >= 16 {
+            self.deferred_commands.remove(0);
+        }
+        self.deferred_commands.push(command);
+    }
+
+    /// 焦点目标激活：`PressableNode::activate` → 消息入队（disabled/loading 拒绝且不调用闭包）。
+    fn activate_focus_target(&mut self, focus_id: &FocusId) -> bool {
+        let Some(key) = self
+            .mount
+            .targets
+            .values()
+            .find(|entry| {
+                entry.active && entry.kind == TargetKind::Pressable && &entry.focus_id == focus_id
+            })
+            .map(|entry| entry.key.clone())
+        else {
+            return false;
+        };
+        self.activate_target_key(&key)
+    }
+
+    /// 指针目标激活（`PointerOutcome::Activate`）。
+    fn activate_pointer_target(&mut self, pointer_id: &PointerTargetId) -> bool {
+        let Some(key) = self
+            .mount
+            .targets
+            .values()
+            .find(|entry| {
+                entry.active
+                    && entry.kind == TargetKind::Pressable
+                    && &entry.pointer_id == pointer_id
+            })
+            .map(|entry| entry.key.clone())
+        else {
+            return false;
+        };
+        self.activate_target_key(&key)
+    }
+
+    /// 共用激活入口：键盘激活、roving 选中/确认、指针内部释放与后续语义动作都经这里。
+    fn activate_target_key(&mut self, key: &str) -> bool {
+        let Some(access) = self
+            .mount
+            .targets
+            .get(key)
+            .filter(|entry| entry.active)
+            .map(|entry| entry.access.clone())
+        else {
+            return false;
+        };
+        let Some(activation) = self.with_pressable(&access, PressableNode::<M>::activate) else {
+            return false;
+        };
+        if let Some(entry) = self.mount.targets.get_mut(key) {
+            let _ = entry.layer.apply(InteractionEvent::Activate);
+        }
+        if activation.accepted {
+            if let Some(message) = activation.message {
+                self.sender.send(message);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    /// 查找活动分隔条目标对应的运行记录。
+    fn split_for_target(&self, target: &PointerTargetId) -> Option<SplitRuntime> {
+        let scene = self.scene.as_ref()?;
+        scene
+            .splits
+            .iter()
+            .find(|split| {
+                self.mount
+                    .targets
+                    .get(&split.target_key)
+                    .is_some_and(|entry| entry.active && &entry.pointer_id == target)
+            })
+            .cloned()
+    }
+
+    /// 分隔条按下（或双击复位）：记录抓取偏移；同一分隔条在双击间隔/距离内再次按下 → `apply_reset`
+    /// 并发送一次 `on_reset`。
+    fn press_split_divider(
+        &mut self,
+        target: &PointerTargetId,
+        position: Point,
+        now: Duration,
+    ) -> bool {
+        let Some(split) = self.split_for_target(target) else {
+            return false;
+        };
+        let double_click =
+            self.mount
+                .last_divider_press
+                .as_ref()
+                .is_some_and(|(key, last, last_position)| {
+                    key == &split.key
+                        && now.saturating_sub(*last) <= DOUBLE_CLICK_INTERVAL
+                        && distance_squared(*last_position, position)
+                            <= DOUBLE_CLICK_DISTANCE * DOUBLE_CLICK_DISTANCE
+                });
+        if double_click {
+            self.mount.last_divider_press = None;
+            self.mount.split_drag = None;
+            let Some(update) =
+                self.with_split(&split.access, |node| node.apply_reset(&split.geometry))
+            else {
+                return false;
+            };
+            if let Some(message) = update.reset_message {
+                self.sender.send(message);
+            }
+            return true;
+        }
+        self.mount.last_divider_press = Some((split.key.clone(), now, position));
+        let grab_offset = inline_coord(split.geometry.direction, position)
+            - divider_inline_start(split.geometry.direction, split.geometry.divider);
+        self.mount.split_drag = Some(SplitDrag {
+            split_key: split.key.clone(),
+            pointer_id: target.clone(),
+            access: split.access.clone(),
+            grab_offset,
+        });
+        false
+    }
+
+    /// 是否正在拖拽该指针目标。
+    fn is_split_drag(&self, target: &PointerTargetId) -> bool {
+        self.mount
+            .split_drag
+            .as_ref()
+            .is_some_and(|drag| &drag.pointer_id == target)
+    }
+
+    /// 拖拽超过阈值开始：若按下阶段未记录（例如脚本直接拖拽）则按起点补算抓取偏移。
+    fn begin_split_drag(&mut self, target: &PointerTargetId, origin: Point) -> bool {
+        if self.is_split_drag(target) {
+            return true;
+        }
+        let Some(split) = self.split_for_target(target) else {
+            return false;
+        };
+        let grab_offset = inline_coord(split.geometry.direction, origin)
+            - divider_inline_start(split.geometry.direction, split.geometry.divider);
+        self.mount.split_drag = Some(SplitDrag {
+            split_key: split.key.clone(),
+            pointer_id: target.clone(),
+            access: split.access.clone(),
+            grab_offset,
+        });
+        true
+    }
+
+    /// 释放/取消时结束拖拽记录（捕获由 `PointerModel` 释放）。
+    fn clear_split_drag(&mut self, target: &PointerTargetId) {
+        if self.is_split_drag(target) {
+            self.mount.split_drag = None;
+        }
+    }
+
+    /// 拖拽移动/结束：用最后布局几何调用 `SplitNode::apply_drag`，实际变化时把 `on_resize` 记入
+    /// 本帧待入队表（每帧每个分隔条至多一条）。
+    fn apply_split_drag(&mut self, target: &PointerTargetId, position: Point) -> bool {
+        let Some(drag) = self
+            .mount
+            .split_drag
+            .as_ref()
+            .filter(|drag| &drag.pointer_id == target)
+            .cloned()
+        else {
+            return false;
+        };
+        let Some(split) = self
+            .scene
+            .as_ref()
+            .and_then(|scene| {
+                scene
+                    .splits
+                    .iter()
+                    .find(|split| split.key == drag.split_key)
+            })
+            .cloned()
+        else {
+            return false;
+        };
+        let pointer_inline = inline_coord(split.geometry.direction, position);
+        let Some(update) = self.with_split(&drag.access, |node| {
+            node.apply_drag(&split.geometry, pointer_inline, drag.grab_offset)
+        }) else {
+            return false;
+        };
+        if update.changed {
+            if let Some(message) = update.resize_message {
+                self.pending_resize.insert(drag.split_key.clone(), message);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    /// 焦点在分隔条上时的本地键（`FocusRole::Other` 不绑定激活键，方向键/Home/End 由运行时映射）。
+    fn handle_split_key(&mut self, event: KeyEvent) -> bool {
+        if event.modifiers.primary() || event.modifiers.alt() {
+            return false;
+        }
+        let Some(focused) = self.focus.focused().cloned() else {
+            return false;
+        };
+        let Some(split_key) = self
+            .mount
+            .targets
+            .values()
+            .find(|entry| {
+                entry.active && entry.kind == TargetKind::SplitDivider && entry.focus_id == focused
+            })
+            .and_then(|entry| entry.split_key.clone())
+        else {
+            return false;
+        };
+        let Some(split) = self
+            .scene
+            .as_ref()
+            .and_then(|scene| scene.splits.iter().find(|split| split.key == split_key))
+            .cloned()
+        else {
+            return false;
+        };
+        let key = match (split.geometry.direction, event.key) {
+            (SplitDirection::Horizontal, Key::ArrowLeft)
+            | (SplitDirection::Vertical, Key::ArrowUp) => SplitKey::Decrease,
+            (SplitDirection::Horizontal, Key::ArrowRight)
+            | (SplitDirection::Vertical, Key::ArrowDown) => SplitKey::Increase,
+            (_, Key::Home) => SplitKey::Home,
+            (_, Key::End) => SplitKey::End,
+            _ => return false,
+        };
+        let Some(update) =
+            self.with_split(&split.access, |node| node.apply_key(&split.geometry, key))
+        else {
+            return false;
+        };
+        if let Some(message) = update.resize_message {
+            self.sender.send(message);
+        }
+        update.changed
     }
 
     /// 一帧的消息处理：按 FIFO 批处理——每批最多取到本帧剩余预算，逐条 `update`，批结束调用一次
@@ -515,40 +2411,180 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         element.validate()?;
         check_mountable(&element)?;
         self.current = Some(element);
+        self.page_generation = self.page_generation.wrapping_add(1);
         Ok(())
     }
 
-    /// 键盘事件入口（归一化后的平台无关按键）：经 `KeyDispatcher` 分发到焦点/键盘模型。
+    /// 键盘事件入口（归一化后的平台无关按键）：经 `KeyDispatcher` 分发到焦点/键盘模型，再消费
+    /// `KeyCommand`：`Activate`/`RovingSelect`/`RovingConfirm` 走同一激活入口（`PressableNode::activate`
+    /// →消息入队）；文本输入/滚动/浮层关闭/快捷键命令记录到待接线表（后续批次消费）。
     ///
-    /// 返回是否需要新的一帧（焦点变化或产生命令）；只移动焦点或消费按键但无可见变化时不请求帧。
-    /// 命令消费（激活→`Pressable` 消息、roving、文本输入、滚动、浮层关闭、快捷键）由接入这些
-    /// 子系统的节点注册表实现；当前没有目标/命令消费者，`KeyOutcome` 的焦点变化即全部反馈。
+    /// 焦点在分隔条上时，方向键/Home/End 由运行时映射为 `SplitNode::apply_key` 并发送 `on_resize`。
+    /// 返回是否需要新的一帧（焦点变化、命令消费、分隔条调整或状态层变化）。
     pub(crate) fn handle_key(&mut self, event: KeyEvent, now: Duration) -> bool {
+        self.window_blurred = false;
+        let space_press = event.phase == KeyPhase::Press
+            && event.key == Key::Space
+            && !event.modifiers.primary()
+            && !event.modifiers.alt();
+        let space_release = event.phase == KeyPhase::Release && event.key == Key::Space;
+        if event.phase == KeyPhase::Press && event.key != Key::Space {
+            self.key_pressed = None;
+        }
         let env = KeyEnvironment::new(ImeDisposition::Inactive, now);
         let outcome = self.keys.dispatch(&mut self.focus, event, &env);
-        outcome.focus_change.is_some() || outcome.command.is_some()
+        let mut changed = outcome.focus_change.is_some() || outcome.command.is_some();
+        if space_press
+            && outcome.consumed
+            && outcome.command.is_none()
+            && outcome.focus_change.is_none()
+        {
+            // Space 按下挂起：给焦点目标显示 pressed 视觉（释放时由激活命令清除）。
+            self.key_pressed = self.focus.focused().cloned();
+        }
+        if space_release {
+            self.key_pressed = None;
+        }
+        if let Some(command) = outcome.command.clone() {
+            match command {
+                KeyCommand::Activate { target, .. }
+                | KeyCommand::RovingSelect { target, .. }
+                | KeyCommand::RovingConfirm { target, .. } => {
+                    if self.activate_focus_target(&target) {
+                        changed = true;
+                    }
+                }
+                other => {
+                    self.record_deferred_command(other);
+                    changed = true;
+                }
+            }
+        }
+        if event.phase == KeyPhase::Press && self.handle_split_key(event) {
+            changed = true;
+        }
+        if self.key_pressed.is_some() && self.focus.focused() != self.key_pressed.as_ref() {
+            self.key_pressed = None;
+        }
+        if self.reconcile_layers() {
+            changed = true;
+        }
+        changed
     }
 
-    /// 指针事件入口（命中已由适配层按最终布局与有效裁剪求成 `PointerHit`）：交给 `PointerModel`。
-    ///
-    /// 输出事件（hover/pressed/捕获/拖拽/激活/聚焦请求）由运行时消费；当前没有交互目标，
-    /// 因此输出事件只用于决定是否请求一帧；`Pressable` 接入后在这里把 `Activate` 映射为消息。
-    pub(crate) fn handle_pointer(&mut self, event: PointerEvent) -> bool {
+    /// 指针事件入口（命中已由适配层按最终布局与有效裁剪求成 `PointerHit`）：交给 `PointerModel`，
+    /// 再消费输出事件：`FocusRequest` → `FocusModel::focus(Pointer)`；`Activate` → 激活入口；
+    /// 分隔条按下/拖拽/释放 → `SplitNode::apply_drag`（实际变化才入队 `on_resize`，每帧至多一条）；
+    /// 双击分隔条 → `apply_reset` + `on_reset`。
+    pub(crate) fn handle_pointer(&mut self, event: PointerEvent, now: Duration) -> bool {
+        self.window_blurred = false;
+        if matches!(event, PointerEvent::Down { .. }) {
+            self.key_pressed = None;
+        }
+        let position = match &event {
+            PointerEvent::Move { position, .. }
+            | PointerEvent::Down { position, .. }
+            | PointerEvent::Up { position, .. } => Some(*position),
+            _ => None,
+        };
         let outcome = self.pointer.handle(event);
-        !outcome.events.is_empty()
+        let mut changed = !outcome.events.is_empty();
+        for output in outcome.events {
+            match output {
+                PointerEventOut::Press { target, .. } => {
+                    if let Some(position) = position
+                        && self.press_split_divider(&target, position, now)
+                    {
+                        changed = true;
+                    }
+                }
+                PointerEventOut::Activate { target, .. } => {
+                    if self.activate_pointer_target(&target) {
+                        changed = true;
+                    }
+                }
+                PointerEventOut::FocusRequest { target } => {
+                    if let Some(focus_id) = self
+                        .mount
+                        .targets
+                        .values()
+                        .find(|entry| entry.active && entry.pointer_id == target)
+                        .map(|entry| entry.focus_id.clone())
+                        && self
+                            .focus
+                            .focus(&focus_id, FocusCause::Pointer)
+                            .ok()
+                            .flatten()
+                            .is_some()
+                    {
+                        changed = true;
+                    }
+                }
+                PointerEventOut::DragStart {
+                    target,
+                    origin,
+                    position: start,
+                } => {
+                    if self.begin_split_drag(&target, origin) {
+                        let _ = self.apply_split_drag(&target, start);
+                        changed = true;
+                    }
+                }
+                PointerEventOut::DragMove {
+                    target,
+                    position: moved,
+                    ..
+                } => {
+                    if self.is_split_drag(&target) {
+                        self.apply_split_drag(&target, moved);
+                        changed = true;
+                    }
+                }
+                PointerEventOut::DragEnd {
+                    target,
+                    position: end,
+                    cancelled,
+                    ..
+                } => {
+                    if self.is_split_drag(&target) {
+                        if !cancelled {
+                            self.apply_split_drag(&target, end);
+                        }
+                        self.clear_split_drag(&target);
+                        changed = true;
+                    }
+                }
+                PointerEventOut::Release { target, .. }
+                | PointerEventOut::CancelInteraction { target, .. }
+                | PointerEventOut::CaptureReleased { target, .. } => {
+                    self.clear_split_drag(&target);
+                }
+                _ => {}
+            }
+        }
+        if self.reconcile_layers() {
+            changed = true;
+        }
+        changed
     }
 
     /// 窗口失焦：清指针 hover/pressed/capture（`PointerModel::WindowBlur`）并返回是否请求帧。
     pub(crate) fn handle_window_blur(&mut self) -> bool {
+        self.window_blurred = true;
+        self.key_pressed = None;
+        self.mount.split_drag = None;
+        self.mount.last_divider_press = None;
         let outcome = self.pointer.handle(PointerEvent::WindowBlur);
-        !outcome.events.is_empty()
+        let layer_changed = self.reconcile_layers();
+        !outcome.events.is_empty() || layer_changed
     }
 
     /// 指针离开窗口：清 hover（`PointerEvent::Leave`）。
     #[allow(dead_code)] // 运行时接口：测试读回/后续子系统消费。
     pub(crate) fn handle_pointer_leave(&mut self) -> bool {
         let outcome = self.pointer.handle(PointerEvent::Leave);
-        !outcome.events.is_empty()
+        let layer_changed = self.reconcile_layers();
+        !outcome.events.is_empty() || layer_changed
     }
 
     /// 测试/后续集成用：在核心的焦点模型里注册一个焦点目标（`Pressable` 挂载时会调用同一模型）。
@@ -569,29 +2605,75 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     }
 }
 
-/// 检查根元素是否属于当前已接入挂载的节点类别（`Box`/`Text`）；其它节点类别报可读错误。
+/// 检查根元素是否属于当前已接入挂载的节点类别（`Box`/`Text`、布局原语与交互原语）；其它节点类别
+/// 报可读错误。
 ///
-/// 这是分批接入的边界：并行任务（布局原语、交互原语、滚动、浮层、文本输入等）合入后，在这里
-/// 增加对应 `as_any().downcast_ref` 分派与挂载逻辑；未接入的类别不会静默跳过，也不会被当作
-/// 空白界面继续运行。
+/// 用探针叶工厂与探针 hook 试降一次（`Pressable` 按默认/父层状态的公共快照求值内容）：能降成 Box
+/// 即说明类别已挂载；滚动/文本输入/浮层等未接入类别返回含节点 kind 的可读错误，不静默跳过、不画
+/// 空白界面。
 pub(crate) fn check_mountable<M: Clone + 'static>(element: &Element<M>) -> Result<(), UiError> {
     if element.as_box().is_some() || element.as_text().is_some() {
         return Ok(());
     }
-    // 布局原语（HStack/VStack/Grid/Spacer/Adaptive/SplitPane）已接入 lowering：用探针叶工厂试降一次，
-    // 能降成 Box 即说明类别已挂载；交互/滚动/浮层/文本输入等节点随后续批次在 layout::lower_element
-    // 与运行时挂载表上扩展。未知类别返回含节点 kind 的可读错误，不静默跳过。
-    let factory: crate::layout::TextLeafFactory =
+    let factory: TextLeafFactory =
         Arc::new(|_text: crate::typography::Text| -> Result<Arc<dyn crate::box_model::LeafMeasure>, UiError> {
             Ok(Arc::new(ProbeLeaf))
         });
-    match crate::layout::lower_element(element, Some(&factory)) {
+    let mut hook = MountCheckHook {
+        factory: Arc::clone(&factory),
+    };
+    match layout::lower_element_with_hook(element, Some(&factory), &mut hook) {
         Ok(_) => Ok(()),
         Err(error) => Err(UiError::new(format!(
-            "运行时尚未接入元素节点类别 `{}`：当前可挂载 Box、Text 与布局原语（HStack/VStack/Grid/Spacer/Adaptive/SplitPane）；{}（交互/滚动/文本输入/浮层节点随后续批次接入）",
+            "运行时尚未接入元素节点类别 `{}`：当前可挂载 Box、Text、布局原语（HStack/VStack/Grid/Spacer/Adaptive/SplitPane）与交互原语（Pressable/FocusScope/语义包装）；{}（滚动/文本输入/浮层节点随后续批次接入）",
             element.node().kind(),
             error.message()
         ))),
+    }
+}
+
+/// 挂载前检查用 hook：接管语义包装、`FocusScope` 与 `Pressable`（默认/父层状态求值内容）并递归 lowering。
+struct MountCheckHook {
+    factory: TextLeafFactory,
+}
+
+impl<M: Clone + 'static> LowerHook<M> for MountCheckHook {
+    fn lower(
+        &mut self,
+        element: &Element<M>,
+        box_path: &[usize],
+        access: &[LowerStep],
+    ) -> Result<Option<GelvBox>, UiError> {
+        let any = element.node().as_any();
+        let factory = Arc::clone(&self.factory);
+        if let Some(wrapper) = any.downcast_ref::<SemanticWrapperNode<M>>() {
+            let lowered =
+                layout::lower_element_at(wrapper.inner(), Some(&factory), box_path, access, self)?;
+            return Ok(Some(lowered));
+        }
+        if let Some(scope) = any.downcast_ref::<FocusScopeNode<M>>() {
+            let mut child_access = access.to_vec();
+            child_access.push(LowerStep::Content);
+            let lowered = layout::lower_element_at(
+                scope.content(),
+                Some(&factory),
+                box_path,
+                &child_access,
+                self,
+            )?;
+            return Ok(Some(lowered));
+        }
+        if let Some(pressable) = any.downcast_ref::<PressableNode<M>>() {
+            let resting = state_layer::InteractionState::new();
+            let state = pressable.target_state(&resting);
+            let content = pressable.evaluate(&state);
+            let mut child_access = access.to_vec();
+            child_access.push(LowerStep::Content);
+            let lowered =
+                layout::lower_element_at(&content, Some(&factory), box_path, &child_access, self)?;
+            return Ok(Some(lowered));
+        }
+        Ok(None)
     }
 }
 
@@ -639,9 +2721,45 @@ mod tests {
     use crate::element::ElementNode;
     use crate::focus::{FocusTarget, Key, KeyEvent, PointerHit};
     use crate::geometry::Point;
+    use crate::geometry::Size as GeometrySize;
     use crate::motion::ReducedMotion;
     use crate::time::SystemClock;
     use crate::typography::Text;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    /// 驱动一帧：求值 → 布局，直到不需要再求值（至多 [`MAX_MOUNT_PASSES`] 轮）。
+    fn drive_frame<S: 'static, M: Clone + 'static>(core: &mut RuntimeCore<S, M>, now: Duration) {
+        for _ in 0..MAX_MOUNT_PASSES {
+            core.evaluate_live(now);
+            let needs = core
+                .layout_frame(GeometrySize::new(400.0, 300.0), None, now)
+                .expect("布局帧成功");
+            if !needs {
+                return;
+            }
+        }
+    }
+
+    /// 铺满根槽位的实心内容盒（用于 Pressable 内容）。
+    fn fill_box() -> GelvBox {
+        GelvBox::new()
+            .width(crate::box_model::SizeRule::fill(
+                crate::box_model::FillWeight::ONE,
+            ))
+            .height(crate::box_model::SizeRule::fill(
+                crate::box_model::FillWeight::ONE,
+            ))
+            .background(crate::tokens::BG_SURFACE)
+    }
+
+    /// 固定 48×32dp 的按钮内容盒。
+    fn small_box() -> GelvBox {
+        GelvBox::new()
+            .width(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_8))
+            .height(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_7))
+            .background(crate::tokens::BG_SURFACE)
+    }
 
     fn test_theme() -> Theme {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes");
@@ -877,17 +2995,23 @@ mod tests {
         let (mut core, _sender) = core_with(0_usize, box_view::<usize>, |_state, _message, _| {});
         let position = Point::new(10.0, 12.0);
         assert!(
-            !core.handle_pointer(PointerEvent::Move {
-                position,
-                hit: None,
-            }),
+            !core.handle_pointer(
+                PointerEvent::Move {
+                    position,
+                    hit: None,
+                },
+                Duration::ZERO,
+            ),
             "没有命中目标时移动不请求帧"
         );
         assert!(
-            core.handle_pointer(PointerEvent::Move {
-                position,
-                hit: Some(PointerHit::new("target-a")),
-            }),
+            core.handle_pointer(
+                PointerEvent::Move {
+                    position,
+                    hit: Some(PointerHit::new("target-a")),
+                },
+                Duration::ZERO,
+            ),
             "hover 目标变化应请求一帧"
         );
         assert_eq!(
@@ -936,5 +3060,874 @@ mod tests {
         assert_eq!(identity_path("", 0), "/0");
         assert_eq!(identity_path("/0", 2), "/0/2");
         assert_eq!(identity_path("/0/2", 1), "/0/2/1");
+    }
+
+    #[test]
+    fn pressable_pointer_hover_press_activate_rebuilds_and_keeps_focus() {
+        let states: Rc<RefCell<Vec<InteractionState>>> = Rc::new(RefCell::new(Vec::new()));
+        let states_for_view = Rc::clone(&states);
+        let log: Rc<RefCell<Vec<usize>>> = Rc::new(RefCell::new(Vec::new()));
+        let log_for_update = Rc::clone(&log);
+        let (mut core, sender) = core_with(
+            0_usize,
+            move |_state: &usize| -> Element<usize> {
+                let states = Rc::clone(&states_for_view);
+                Element::from(
+                    crate::interaction::Pressable::new(move |interaction| {
+                        states.borrow_mut().push(interaction);
+                        Element::from(fill_box())
+                    })
+                    .role(crate::semantics::Role::Button)
+                    .name("inc")
+                    .on_press(1_usize),
+                )
+            },
+            move |state, message, _| {
+                *state += message;
+                log_for_update.borrow_mut().push(message);
+            },
+        );
+        drive_frame(&mut core, Duration::ZERO);
+        assert_eq!(
+            core.focus_model().targets().len(),
+            1,
+            "Pressable 注册一个焦点目标"
+        );
+        let hit = core
+            .pointer_hit_at(Point::new(20.0, 20.0))
+            .expect("根 Pressable 命中");
+        assert!(hit.accepts_pointer && hit.activation && hit.focusable);
+        assert_eq!(hit.target.as_str(), "pointer:/");
+        assert_eq!(hit.style, PointerStyle::Clickable);
+        // hover：内容闭包按 hovered 快照重新求值。
+        let position = Point::new(20.0, 20.0);
+        assert!(core.handle_pointer(
+            PointerEvent::Move {
+                position,
+                hit: Some(hit.clone()),
+            },
+            Duration::ZERO,
+        ));
+        drive_frame(&mut core, Duration::ZERO);
+        assert!(
+            states
+                .borrow()
+                .iter()
+                .any(|state| state.hovered() && !state.pressed()),
+            "hover 快照应交给内容闭包"
+        );
+        // 按下：pressed 快照、指针聚焦（不显示焦点环）。
+        core.handle_pointer(
+            PointerEvent::Down {
+                position,
+                button: crate::focus::PointerButton::Primary,
+                hit: Some(hit.clone()),
+            },
+            Duration::ZERO,
+        );
+        drive_frame(&mut core, Duration::ZERO);
+        assert!(
+            states
+                .borrow()
+                .iter()
+                .any(|state| state.pressed() && state.hovered() && !state.focus_visible()),
+            "pressed 快照应交给内容闭包且指针焦点不显示焦点环"
+        );
+        assert_eq!(
+            core.focus_model()
+                .focused()
+                .map(|id| id.as_str().to_owned()),
+            Some("focus:/".to_owned()),
+            "指针按下请求焦点"
+        );
+        assert!(!core.focus_model().focus_visible(), "指针来源不显示焦点环");
+        assert_eq!(
+            core.pointer_model()
+                .pressed()
+                .map(|t| t.as_str().to_owned()),
+            Some("pointer:/".to_owned())
+        );
+        // 释放：激活一次 → 一条消息 → update/rebuild → 焦点保持。
+        core.handle_pointer(
+            PointerEvent::Up {
+                position,
+                button: crate::focus::PointerButton::Primary,
+                hit: Some(hit),
+            },
+            Duration::ZERO,
+        );
+        assert_eq!(sender.pending(), 1, "释放激活产生一条消息");
+        let stats = core.step(Duration::ZERO).expect("消息批次");
+        assert_eq!(stats.messages, 1);
+        drive_frame(&mut core, Duration::ZERO);
+        assert_eq!(*core.state().expect("状态存在"), 1);
+        assert_eq!(*log.borrow(), vec![1]);
+        assert_eq!(
+            core.focus_model()
+                .focused()
+                .map(|id| id.as_str().to_owned()),
+            Some("focus:/".to_owned()),
+            "重建保持焦点"
+        );
+        // 重建后内容闭包以新节点重新求值（页面代次变化），指针仍悬停。
+        assert!(states.borrow().iter().any(|state| state.hovered()));
+        let _ = core.handle_pointer_leave();
+        drive_frame(&mut core, Duration::ZERO);
+        assert!(
+            states.borrow().last().is_some_and(|state| !state.hovered()),
+            "离开后重新求值为非 hover"
+        );
+    }
+
+    #[test]
+    fn disabled_and_loading_pressables_are_not_hit_and_never_run_on_press_with() {
+        let presses = Rc::new(Cell::new(0_u32));
+        let presses_for_view = Rc::clone(&presses);
+        let (mut core, sender) = core_with(
+            0_u32,
+            move |_state: &u32| -> Element<u32> {
+                let presses = Rc::clone(&presses_for_view);
+                Element::from(
+                    crate::interaction::Pressable::new(|_| Element::from(fill_box()))
+                        .role(crate::semantics::Role::Button)
+                        .disabled(true)
+                        .on_press_with(move || {
+                            presses.set(presses.get() + 1);
+                            1
+                        }),
+                )
+            },
+            |_state, _message, _| {},
+        );
+        drive_frame(&mut core, Duration::ZERO);
+        assert_eq!(core.focus_model().targets().len(), 1);
+        assert!(
+            !core.focus_model().targets()[0].is_enabled(),
+            "disabled 目标不可聚焦"
+        );
+        let position = Point::new(10.0, 10.0);
+        let hit = core.pointer_hit_at(position);
+        assert!(
+            hit.as_ref().is_none_or(|hit| !hit.accepts_pointer),
+            "disabled 不产生可接受指针的命中"
+        );
+        if let Some(hit) = hit {
+            assert_eq!(hit.style, PointerStyle::Disabled);
+            assert!(!hit.activation);
+        }
+        core.handle_pointer(
+            PointerEvent::Move {
+                position,
+                hit: None,
+            },
+            Duration::ZERO,
+        );
+        core.handle_pointer(
+            PointerEvent::Down {
+                position,
+                button: crate::focus::PointerButton::Primary,
+                hit: None,
+            },
+            Duration::ZERO,
+        );
+        core.handle_pointer(
+            PointerEvent::Up {
+                position,
+                button: crate::focus::PointerButton::Primary,
+                hit: None,
+            },
+            Duration::ZERO,
+        );
+        assert_eq!(sender.pending(), 0);
+        assert_eq!(presses.get(), 0, "disabled 不调用 on_press_with 闭包");
+        core.handle_key(KeyEvent::press(Key::Tab), Duration::ZERO);
+        assert_eq!(
+            core.focus_model().focused(),
+            None,
+            "disabled 不进入 Tab 顺序"
+        );
+        core.handle_key(KeyEvent::press(Key::Enter), Duration::ZERO);
+        assert_eq!(sender.pending(), 0);
+        assert_eq!(presses.get(), 0);
+
+        // loading：指针不可命中，但 Tab 可聚焦；Enter 被拒绝且不调用闭包。
+        let loading_presses = Rc::new(Cell::new(0_u32));
+        let loading_for_view = Rc::clone(&loading_presses);
+        let (mut core, sender) = core_with(
+            0_u32,
+            move |_state: &u32| -> Element<u32> {
+                let presses = Rc::clone(&loading_for_view);
+                Element::from(
+                    crate::interaction::Pressable::new(|_| Element::from(fill_box()))
+                        .role(crate::semantics::Role::Button)
+                        .loading(true)
+                        .on_press_with(move || {
+                            presses.set(presses.get() + 1);
+                            1
+                        }),
+                )
+            },
+            |_state, _message, _| {},
+        );
+        drive_frame(&mut core, Duration::ZERO);
+        let hit = core.pointer_hit_at(position).expect("loading 仍有命中表达");
+        assert!(!hit.accepts_pointer, "loading 不接收指针");
+        core.handle_pointer(
+            PointerEvent::Down {
+                position,
+                button: crate::focus::PointerButton::Primary,
+                hit: Some(hit),
+            },
+            Duration::ZERO,
+        );
+        core.handle_pointer(
+            PointerEvent::Up {
+                position,
+                button: crate::focus::PointerButton::Primary,
+                hit: None,
+            },
+            Duration::ZERO,
+        );
+        assert_eq!(sender.pending(), 0);
+        assert_eq!(loading_presses.get(), 0);
+        core.handle_key(KeyEvent::press(Key::Tab), Duration::ZERO);
+        assert_eq!(
+            core.focus_model()
+                .focused()
+                .map(|id| id.as_str().to_owned()),
+            Some("focus:/".to_owned()),
+            "loading 仍可聚焦（忙态不夺走键盘焦点）"
+        );
+        core.handle_key(KeyEvent::press(Key::Enter), Duration::ZERO);
+        assert_eq!(sender.pending(), 0, "loading 拒绝激活");
+        assert_eq!(
+            loading_presses.get(),
+            0,
+            "loading 不调用 on_press_with 闭包"
+        );
+    }
+
+    #[test]
+    fn keyboard_tab_order_enter_and_space_activate_pressables() {
+        let record: Rc<RefCell<Vec<(usize, InteractionState)>>> = Rc::new(RefCell::new(Vec::new()));
+        let record_for_view = Rc::clone(&record);
+        let log: Rc<RefCell<Vec<usize>>> = Rc::new(RefCell::new(Vec::new()));
+        let log_for_update = Rc::clone(&log);
+        let (mut core, sender) = core_with(
+            0_usize,
+            move |_state: &usize| -> Element<usize> {
+                let make = |label: usize, message: usize| -> Element<usize> {
+                    let record = Rc::clone(&record_for_view);
+                    Element::from(
+                        crate::interaction::Pressable::new(move |interaction| {
+                            record.borrow_mut().push((label, interaction));
+                            Element::from(small_box())
+                        })
+                        .role(crate::semantics::Role::Button)
+                        .name(format!("button-{label}"))
+                        .on_press(message),
+                    )
+                };
+                Element::from(
+                    crate::layout::HStack::new()
+                        .child(make(0, 1))
+                        .child(make(1, 2)),
+                )
+            },
+            move |state, message, _| {
+                *state += message;
+                log_for_update.borrow_mut().push(message);
+            },
+        );
+        drive_frame(&mut core, Duration::ZERO);
+        assert_eq!(
+            core.focus_model()
+                .tab_stops()
+                .iter()
+                .map(|id| id.as_str().to_owned())
+                .collect::<Vec<_>>(),
+            vec!["focus:/0".to_owned(), "focus:/1".to_owned()],
+            "Tab 顺序 = 声明顺序"
+        );
+        // Tab → 第一个按钮；焦点环来源为键盘。
+        assert!(core.handle_key(KeyEvent::press(Key::Tab), Duration::ZERO));
+        drive_frame(&mut core, Duration::ZERO);
+        assert_eq!(
+            core.focus_model()
+                .focused()
+                .map(|id| id.as_str().to_owned()),
+            Some("focus:/0".to_owned())
+        );
+        assert!(
+            record.borrow().iter().any(|(label, state)| *label == 0
+                && state.focus_visible()
+                && state.selected() == false),
+            "键盘焦点把 focus_visible=true 交给内容闭包"
+        );
+        // Enter 立即激活。
+        core.handle_key(KeyEvent::press(Key::Enter), Duration::ZERO);
+        assert_eq!(sender.pending(), 1, "Enter 激活产生一条消息");
+        core.step(Duration::ZERO).expect("批次");
+        drive_frame(&mut core, Duration::ZERO);
+        // Space 按下挂起、释放激活。
+        assert!(core.handle_key(KeyEvent::press(Key::Space), Duration::ZERO));
+        assert_eq!(sender.pending(), 0, "Space 按下不激活");
+        drive_frame(&mut core, Duration::ZERO);
+        assert!(core.handle_key(KeyEvent::release(Key::Space), Duration::ZERO));
+        assert_eq!(sender.pending(), 1, "Space 释放激活一次");
+        core.step(Duration::ZERO).expect("批次");
+        drive_frame(&mut core, Duration::ZERO);
+        // Tab → 第二个按钮；Enter 激活它。
+        core.handle_key(KeyEvent::press(Key::Tab), Duration::ZERO);
+        drive_frame(&mut core, Duration::ZERO);
+        assert_eq!(
+            core.focus_model()
+                .focused()
+                .map(|id| id.as_str().to_owned()),
+            Some("focus:/1".to_owned())
+        );
+        core.handle_key(KeyEvent::press(Key::Enter), Duration::ZERO);
+        core.step(Duration::ZERO).expect("批次");
+        drive_frame(&mut core, Duration::ZERO);
+        assert_eq!(*log.borrow(), vec![1, 1, 2], "消息按激活顺序入队");
+        assert_eq!(*core.state().expect("状态存在"), 4);
+        assert!(
+            record
+                .borrow()
+                .iter()
+                .any(|(label, state)| *label == 1 && state.focus_visible()),
+            "Tab 切换后焦点环移到第二个按钮"
+        );
+    }
+
+    #[derive(Clone, Default)]
+    struct RovingState {
+        selected: usize,
+        log: Vec<usize>,
+    }
+
+    fn roving_core(
+        activation: crate::focus::RovingActivation,
+        axis: crate::focus::RovingAxis,
+        role: crate::semantics::Role,
+    ) -> (RuntimeCore<RovingState, usize>, MessageSender<usize>) {
+        let record: Rc<RefCell<Vec<(usize, InteractionState)>>> = Rc::new(RefCell::new(Vec::new()));
+        let record_for_view = Rc::clone(&record);
+        core_with(
+            RovingState::default(),
+            move |state: &RovingState| -> Element<usize> {
+                let make = |index: usize| -> Element<usize> {
+                    let record = Rc::clone(&record_for_view);
+                    Element::from(
+                        crate::interaction::Pressable::new(move |interaction| {
+                            record.borrow_mut().push((index, interaction));
+                            Element::from(small_box())
+                        })
+                        .role(role)
+                        .name(format!("item-{index}"))
+                        .selected(state.selected == index)
+                        .on_press(10 + index),
+                    )
+                };
+                Element::from(
+                    crate::interaction::FocusScope::new(
+                        crate::layout::HStack::new()
+                            .child(make(0))
+                            .child(make(1))
+                            .child(make(2)),
+                    )
+                    .roving(crate::focus::RovingFocus::new(axis, activation))
+                    .role(crate::semantics::Role::RadioGroup),
+                )
+            },
+            |state, message, _| {
+                state.selected = message - 10;
+                state.log.push(message);
+            },
+        )
+    }
+
+    #[test]
+    fn focus_scope_roving_follow_focus_selects_and_on_confirm_confirms() {
+        // FollowFocus：方向键移动焦点同时激活（RovingSelect → 激活入口 → 消息）。
+        let (mut core, sender) = roving_core(
+            crate::focus::RovingActivation::FollowFocus,
+            crate::focus::RovingAxis::Horizontal,
+            crate::semantics::Role::RadioButton,
+        );
+        drive_frame(&mut core, Duration::ZERO);
+        assert_eq!(
+            core.focus_model()
+                .tab_stops()
+                .iter()
+                .map(|id| id.as_str().to_owned())
+                .collect::<Vec<_>>(),
+            vec!["focus:/c/0".to_owned()],
+            "roving 组只有一个 Tab 停靠点（优先当前选中项）"
+        );
+        core.handle_key(KeyEvent::press(Key::Tab), Duration::ZERO);
+        drive_frame(&mut core, Duration::ZERO);
+        assert_eq!(
+            core.focus_model()
+                .focused()
+                .map(|id| id.as_str().to_owned()),
+            Some("focus:/c/0".to_owned())
+        );
+        assert!(core.handle_key(KeyEvent::press(Key::ArrowRight), Duration::ZERO));
+        assert_eq!(sender.pending(), 1, "FollowFocus 移动同时产生选中激活消息");
+        core.step(Duration::ZERO).expect("批次");
+        drive_frame(&mut core, Duration::ZERO);
+        assert_eq!(core.state().expect("状态存在").selected, 1);
+        assert_eq!(core.state().expect("状态存在").log, vec![11]);
+        assert_eq!(
+            core.focus_model()
+                .focused()
+                .map(|id| id.as_str().to_owned()),
+            Some("focus:/c/1".to_owned())
+        );
+        // OnConfirm：方向键只移动焦点，不激活；Enter 产生 RovingConfirm 后才激活。
+        let (mut core, sender) = roving_core(
+            crate::focus::RovingActivation::OnConfirm,
+            crate::focus::RovingAxis::Vertical,
+            crate::semantics::Role::MenuItem,
+        );
+        drive_frame(&mut core, Duration::ZERO);
+        core.handle_key(KeyEvent::press(Key::Tab), Duration::ZERO);
+        drive_frame(&mut core, Duration::ZERO);
+        core.handle_key(KeyEvent::press(Key::ArrowDown), Duration::ZERO);
+        assert_eq!(sender.pending(), 0, "OnConfirm 移动不激活");
+        assert_eq!(core.state().expect("状态存在").selected, 0);
+        assert_eq!(
+            core.focus_model()
+                .focused()
+                .map(|id| id.as_str().to_owned()),
+            Some("focus:/c/1".to_owned())
+        );
+        core.handle_key(KeyEvent::press(Key::Enter), Duration::ZERO);
+        assert_eq!(sender.pending(), 1, "OnConfirm 的 Enter 才激活当前项");
+        core.step(Duration::ZERO).expect("批次");
+        drive_frame(&mut core, Duration::ZERO);
+        assert_eq!(core.state().expect("状态存在").selected, 1);
+        assert_eq!(core.state().expect("状态存在").log, vec![11]);
+    }
+
+    #[derive(Clone, Default)]
+    struct TrapState {
+        modal: bool,
+        log: Vec<usize>,
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    enum TrapMsg {
+        Open,
+        Close,
+        Press(usize),
+    }
+
+    #[test]
+    fn trap_scope_opens_takes_focus_cycles_tab_and_restores_opener_on_close() {
+        let (mut core, sender) = core_with(
+            TrapState::default(),
+            |state: &TrapState| -> Element<TrapMsg> {
+                let make = |label: usize| -> Element<TrapMsg> {
+                    Element::from(
+                        crate::interaction::Pressable::new(|_| Element::from(small_box()))
+                            .role(crate::semantics::Role::Button)
+                            .name(format!("button-{label}"))
+                            .on_press(TrapMsg::Press(label)),
+                    )
+                };
+                let mut stack = crate::layout::HStack::new().child(make(0));
+                if state.modal {
+                    stack = stack.child(
+                        crate::interaction::FocusScope::new(
+                            crate::layout::HStack::new().child(make(1)).child(make(2)),
+                        )
+                        .trap(true)
+                        .role(crate::semantics::Role::Dialog)
+                        .name("modal"),
+                    );
+                }
+                Element::from(stack)
+            },
+            |state, message, _| match message {
+                TrapMsg::Open => state.modal = true,
+                TrapMsg::Close => state.modal = false,
+                TrapMsg::Press(label) => state.log.push(label),
+            },
+        );
+        drive_frame(&mut core, Duration::ZERO);
+        core.handle_key(KeyEvent::press(Key::Tab), Duration::ZERO);
+        drive_frame(&mut core, Duration::ZERO);
+        assert_eq!(
+            core.focus_model()
+                .focused()
+                .map(|id| id.as_str().to_owned()),
+            Some("focus:/0".to_owned()),
+            "初始焦点在背景按钮"
+        );
+        // 打开模态：新建 trap 作用域被 open_scope 打开，焦点移入首个成员。
+        sender.send(TrapMsg::Open);
+        core.step(Duration::ZERO).expect("打开模态重建");
+        drive_frame(&mut core, Duration::ZERO);
+        let modal_scope = core
+            .focus_model()
+            .top_modal()
+            .cloned()
+            .expect("trap 作用域成为模态");
+        assert_eq!(modal_scope.as_str(), "scope:/1");
+        assert_eq!(
+            core.focus_model()
+                .focused()
+                .map(|id| id.as_str().to_owned()),
+            Some("focus:/1/c/0".to_owned()),
+            "模态首个成员获得焦点"
+        );
+        // Tab 只在模态内循环：第二项 → 回到第一项；背景按钮 inert。
+        core.handle_key(KeyEvent::press(Key::Tab), Duration::ZERO);
+        drive_frame(&mut core, Duration::ZERO);
+        assert_eq!(
+            core.focus_model()
+                .focused()
+                .map(|id| id.as_str().to_owned()),
+            Some("focus:/1/c/1".to_owned())
+        );
+        core.handle_key(KeyEvent::press(Key::Tab), Duration::ZERO);
+        drive_frame(&mut core, Duration::ZERO);
+        assert_eq!(
+            core.focus_model()
+                .focused()
+                .map(|id| id.as_str().to_owned()),
+            Some("focus:/1/c/0".to_owned()),
+            "模态内 Tab 首尾循环"
+        );
+        // Enter 激活模态内按钮。
+        core.handle_key(KeyEvent::press(Key::Enter), Duration::ZERO);
+        core.step(Duration::ZERO).expect("激活消息批次");
+        drive_frame(&mut core, Duration::ZERO);
+        assert_eq!(core.state().expect("状态存在").log, vec![1]);
+        // 关闭模态：close_scope 归还打开者（背景按钮），目标移除不改变焦点。
+        sender.send(TrapMsg::Close);
+        core.step(Duration::ZERO).expect("关闭模态重建");
+        drive_frame(&mut core, Duration::ZERO);
+        assert_eq!(core.focus_model().top_modal(), None);
+        assert_eq!(
+            core.focus_model()
+                .focused()
+                .map(|id| id.as_str().to_owned()),
+            Some("focus:/0".to_owned()),
+            "关闭模态归还打开者"
+        );
+    }
+
+    #[test]
+    fn adaptive_only_mounts_selected_plan_targets_and_hits() {
+        let log: Rc<RefCell<Vec<usize>>> = Rc::new(RefCell::new(Vec::new()));
+        let log_for_update = Rc::clone(&log);
+        let plan = |message: usize| -> Element<usize> {
+            Element::from(
+                crate::interaction::Pressable::new(|_| Element::from(small_box()))
+                    .role(crate::semantics::Role::Button)
+                    .name(format!("plan-{message}"))
+                    .on_press(message),
+            )
+        };
+        let (mut core, sender) = core_with(
+            0_usize,
+            move |_state: &usize| -> Element<usize> {
+                Element::from(
+                    crate::layout::HStack::new()
+                        .width(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_10))
+                        .height(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_7))
+                        .child(
+                            crate::layout::Adaptive::new()
+                                .compact(plan(1))
+                                .medium(plan(2))
+                                .expanded(plan(3)),
+                        ),
+                )
+            },
+            move |_state, message, _| log_for_update.borrow_mut().push(message),
+        );
+        drive_frame(&mut core, Duration::ZERO);
+        assert_eq!(
+            core.mount.targets.len(),
+            1,
+            "只有选中方案（96dp 容器 → Compact）的目标进入身份表"
+        );
+        assert_eq!(
+            core.focus_model()
+                .targets()
+                .iter()
+                .map(|target| target.label_text().to_owned())
+                .collect::<Vec<_>>(),
+            vec!["plan-1".to_owned()]
+        );
+        let hit = core
+            .pointer_hit_at(Point::new(10.0, 10.0))
+            .expect("选中方案命中");
+        assert_eq!(hit.target.as_str(), "pointer:/0/0");
+        core.handle_pointer(
+            PointerEvent::Move {
+                position: Point::new(10.0, 10.0),
+                hit: Some(hit.clone()),
+            },
+            Duration::ZERO,
+        );
+        core.handle_pointer(
+            PointerEvent::Down {
+                position: Point::new(10.0, 10.0),
+                button: crate::focus::PointerButton::Primary,
+                hit: Some(hit.clone()),
+            },
+            Duration::ZERO,
+        );
+        core.handle_pointer(
+            PointerEvent::Up {
+                position: Point::new(10.0, 10.0),
+                button: crate::focus::PointerButton::Primary,
+                hit: Some(hit),
+            },
+            Duration::ZERO,
+        );
+        core.step(Duration::ZERO).expect("激活消息批次");
+        assert_eq!(*log.borrow(), vec![1], "点击命中 Compact 方案按钮");
+        assert_eq!(sender.pending(), 0);
+    }
+
+    #[test]
+    fn split_pane_drag_keyboard_reset_and_readonly_in_core() {
+        use crate::layout::{SplitDirection, SplitPane, SplitRatio, SplitState};
+        let split_state = SplitState::new(SplitRatio::HALF);
+        let state_for_view = split_state.clone();
+        let log: Rc<RefCell<Vec<&'static str>>> = Rc::new(RefCell::new(Vec::new()));
+        let log_for_update = Rc::clone(&log);
+        let (mut core, sender) = core_with(
+            0_usize,
+            move |_state: &usize| -> Element<&'static str> {
+                Element::from(
+                    SplitPane::new(SplitDirection::Horizontal, state_for_view.clone())
+                        .first(GelvBox::new().background(crate::tokens::DANGER_DEFAULT))
+                        .second(GelvBox::new().background(crate::tokens::ACCENT_DEFAULT))
+                        .on_resize("resize")
+                        .on_reset("reset")
+                        .divider_name("divider"),
+                )
+            },
+            move |_state, message, _| log_for_update.borrow_mut().push(message),
+        );
+        drive_frame(&mut core, Duration::ZERO);
+        // 400dp 宽：usable=399，50% → 第一窗格 199.5，分隔条 1dp 起点 199.5，命中区 [195.5, 203.5)。
+        let divider_point = Point::new(200.0, 150.0);
+        let hit = core
+            .pointer_hit_at(divider_point)
+            .expect("分隔条命中优先于窗格");
+        assert!(hit.draggable && !hit.activation && hit.focusable);
+        assert!(hit.target.as_str().starts_with("split:"));
+        assert_eq!(core.focus_model().targets().len(), 1, "分隔条注册焦点目标");
+        assert_eq!(core.focus_model().targets()[0].label_text(), "divider");
+        // 拖拽：按下捕获 → 移动到 250dp → 释放；先超过阈值产生 DragStart/DragMove。
+        core.handle_pointer(
+            PointerEvent::Down {
+                position: divider_point,
+                button: crate::focus::PointerButton::Primary,
+                hit: Some(hit.clone()),
+            },
+            Duration::ZERO,
+        );
+        let moved = Point::new(250.0, 150.0);
+        core.handle_pointer(
+            PointerEvent::Move {
+                position: moved,
+                hit: core.pointer_hit_at(moved),
+            },
+            Duration::ZERO,
+        );
+        assert!(
+            (split_state.first_fraction() - 0.625).abs() < 0.01,
+            "第一窗格比例跟随指针（{}）",
+            split_state.first_fraction()
+        );
+        assert_eq!(
+            sender.pending(),
+            0,
+            "on_resize 每帧至多一条，等待帧末 flush"
+        );
+        core.flush_outgoing();
+        assert_eq!(sender.pending(), 1, "拖拽变化后入队一条 on_resize");
+        core.step(Duration::ZERO).expect("resize 消息批次");
+        drive_frame(&mut core, Duration::ZERO);
+        assert_eq!(*log.borrow(), vec!["resize"]);
+        // 同一个拖拽里再移动两次（同帧）只保留一条待入队消息；最终值准确。
+        core.handle_pointer(
+            PointerEvent::Move {
+                position: Point::new(300.0, 150.0),
+                hit: None,
+            },
+            Duration::ZERO,
+        );
+        core.handle_pointer(
+            PointerEvent::Move {
+                position: Point::new(320.0, 150.0),
+                hit: None,
+            },
+            Duration::ZERO,
+        );
+        core.flush_outgoing();
+        assert_eq!(sender.pending(), 1, "同帧多次拖动变化只入队一条 on_resize");
+        core.step(Duration::ZERO).expect("resize 消息批次");
+        drive_frame(&mut core, Duration::ZERO);
+        assert_eq!(log.borrow().len(), 2);
+        assert!(
+            (split_state.first_fraction() - 0.8).abs() < 0.01,
+            "最终值以 SplitState 为准（{}）",
+            split_state.first_fraction()
+        );
+        core.handle_pointer(
+            PointerEvent::Up {
+                position: Point::new(320.0, 150.0),
+                button: crate::focus::PointerButton::Primary,
+                hit: None,
+            },
+            Duration::ZERO,
+        );
+        drive_frame(&mut core, Duration::ZERO);
+        // 键盘：Tab 聚焦分隔条；→ 步进 +16dp；Home 到最小；End 到最大可行。
+        core.handle_key(KeyEvent::press(Key::Tab), Duration::ZERO);
+        drive_frame(&mut core, Duration::ZERO);
+        assert_eq!(
+            core.focus_model()
+                .focused()
+                .map(|id| id.as_str().to_owned()),
+            Some("divider:/#divider".to_owned())
+        );
+        assert!((split_state.first_fraction() - 0.8).abs() < 0.01);
+        core.handle_key(KeyEvent::press(Key::ArrowRight), Duration::ZERO);
+        core.flush_outgoing();
+        core.step(Duration::ZERO).expect("resize 消息批次");
+        drive_frame(&mut core, Duration::ZERO);
+        assert!(
+            (split_state.first_fraction() - (320.0 + 16.0) / 399.0).abs() < 0.01,
+            "→ 增加一个步长（{}）",
+            split_state.first_fraction()
+        );
+        core.handle_key(KeyEvent::press(Key::Home), Duration::ZERO);
+        core.step(Duration::ZERO).expect("resize 消息批次");
+        drive_frame(&mut core, Duration::ZERO);
+        assert!(
+            (split_state.first_fraction() - 32.0 / 399.0).abs() < 0.001,
+            "Home 到 min_first（{}）",
+            split_state.first_fraction()
+        );
+        // 双击复位：同一位置两次按下（注入时钟未前进，间隔 0ms、距离 0dp）。
+        let log_before = log.borrow().len();
+        core.handle_key(KeyEvent::press(Key::End), Duration::ZERO);
+        core.step(Duration::ZERO).expect("resize 消息批次");
+        drive_frame(&mut core, Duration::ZERO);
+        assert!(
+            split_state.first_fraction() > 0.9,
+            "End 到最大可行（{}）",
+            split_state.first_fraction()
+        );
+        let divider_point = Point::new(367.0, 150.0);
+        let hit = core
+            .pointer_hit_at(divider_point)
+            .expect("End 后分隔条命中");
+        for _ in 0..2 {
+            core.handle_pointer(
+                PointerEvent::Down {
+                    position: divider_point,
+                    button: crate::focus::PointerButton::Primary,
+                    hit: Some(hit.clone()),
+                },
+                Duration::ZERO,
+            );
+            core.handle_pointer(
+                PointerEvent::Up {
+                    position: divider_point,
+                    button: crate::focus::PointerButton::Primary,
+                    hit: Some(hit.clone()),
+                },
+                Duration::ZERO,
+            );
+            core.flush_outgoing();
+            if let Ok(stats) = core.step(Duration::ZERO) {
+                let _ = stats;
+            }
+            drive_frame(&mut core, Duration::ZERO);
+        }
+        assert!(
+            log.borrow()[log_before..].contains(&"reset"),
+            "双击复位产生 on_reset（{:?}）",
+            log.borrow()
+        );
+        assert!(
+            (split_state.first_fraction() - 0.5).abs() < 0.01,
+            "复位回到初始比例（{}）",
+            split_state.first_fraction()
+        );
+
+        // draggable=false：无命中、不可聚焦、不存在分隔条目标。
+        let readonly_state = SplitState::new(SplitRatio::HALF);
+        let readonly_view = readonly_state.clone();
+        let (mut core, sender) = core_with(
+            0_usize,
+            move |_state: &usize| -> Element<&'static str> {
+                Element::from(
+                    SplitPane::new(SplitDirection::Horizontal, readonly_view.clone())
+                        .first(GelvBox::new())
+                        .second(GelvBox::new())
+                        .draggable(false)
+                        .on_reset("reset"),
+                )
+            },
+            |_state, _message, _| {},
+        );
+        drive_frame(&mut core, Duration::ZERO);
+        assert!(
+            core.pointer_hit_at(Point::new(200.0, 150.0)).is_none(),
+            "只读分隔条不命中"
+        );
+        assert_eq!(
+            core.focus_model().targets().len(),
+            0,
+            "只读分隔条不注册焦点目标"
+        );
+        core.handle_key(KeyEvent::press(Key::Tab), Duration::ZERO);
+        assert_eq!(core.focus_model().focused(), None);
+        assert_eq!(sender.pending(), 0);
+
+        // 最小和溢出：SPLIT_OVERFLOW_DIAGNOSTIC 作为布局诊断返回 UiError（不静默）。
+        let (mut core, _sender) = core_with(
+            0_usize,
+            |_state: &usize| -> Element<&'static str> {
+                Element::from(
+                    crate::layout::HStack::new()
+                        .width(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_5))
+                        .height(crate::box_model::SizeRule::fixed(crate::tokens::SPACE_7))
+                        .child(
+                            SplitPane::new(
+                                SplitDirection::Horizontal,
+                                SplitState::new(SplitRatio::HALF),
+                            )
+                            .first(GelvBox::new())
+                            .second(GelvBox::new()),
+                        ),
+                )
+            },
+            |_state, _message, _| {},
+        );
+        core.evaluate_live(Duration::ZERO);
+        let error = core
+            .layout_frame(GeometrySize::new(400.0, 300.0), None, Duration::ZERO)
+            .expect_err("最小和溢出必须返回诊断");
+        assert!(
+            error
+                .message()
+                .contains("SplitPane 溢出：min_first + min_second > 可用宽度"),
+            "{}",
+            error.message()
+        );
+        assert!(!core.diagnostics().is_empty(), "诊断同时记录在运行时可读表");
     }
 }
