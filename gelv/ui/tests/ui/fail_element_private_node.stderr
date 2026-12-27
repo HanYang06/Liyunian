@@ -1,0 +1,16 @@
+error[E0616]: field `node` of struct `gelv_ui::Element` is private
+ --> tests/ui/fail_element_private_node.rs:6:22
+  |
+6 |     let _ = &element.node;
+  |                      ^^^^ private field
+
+error[E0624]: method `node` is private
+ --> tests/ui/fail_element_private_node.rs:7:21
+  |
+7 |     let _ = element.node();
+  |                     ^^^^ private method
+  |
+ ::: src/element.rs
+  |
+  |     pub(crate) fn node(&self) -> &dyn ElementNode<M> {
+  |     ------------------------------------------------ private method defined here

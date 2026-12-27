@@ -1,0 +1,16 @@
+error[E0277]: the trait bound `NotClone: Clone` is not satisfied
+ --> tests/ui/fail_element_non_clone_message.rs:7:12
+  |
+7 |     let _: Element<NotClone> = Element::diagnostic("x");
+  |            ^^^^^^^^^^^^^^^^^ the trait `Clone` is not implemented for `NotClone`
+  |
+note: required by a bound in `gelv_ui::Element`
+ --> src/element.rs
+  |
+  | pub struct Element<M: Clone + 'static> {
+  |                       ^^^^^ required by this bound in `Element`
+help: consider annotating `NotClone` with `#[derive(Clone)]`
+  |
+4 + #[derive(Clone)]
+5 | struct NotClone;
+  |

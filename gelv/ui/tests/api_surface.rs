@@ -34,6 +34,7 @@ fn read_public_file(name: &str) -> String {
 const PUBLIC_FILES: [&str; 14] = [
     "lib.rs",
     "box_model.rs",
+    "element.rs",
     "error.rs",
     "geometry.rs",
     "host.rs",
@@ -53,10 +54,13 @@ const STYLE_SURFACE_FILES: [&str; 2] = ["box_model.rs", "typography.rs"];
 
 /// 底座与底层绘制/语义桥 crate 的标识符（去掉注释/字符串后不得出现在公共文件里）。
 ///
-/// 说明：不单列裸 "Window"——公共语义词汇里的 `Role::Window` 是 UIA/AccessKit 的窗口角色，
-/// 不是 GPUI 的 `Window` 类型；真正的 GPUI 窗口类型只能经 `gpui`/`gpui_platform` 路径或
-/// 私有 adapter 导入（前者已禁，后者由导出快照与私有模块断言拦住）。新增 `accesskit` /
-/// `accesskit_windows` 是为了让语义模型与平台桥保持隔离（公共 API 不出现桥 crate 类型）。
+/// 说明（lead 裁定，2026-12-27）：本地的 `Element<M>`（`src/element.rs`）是公开页面元素类型，
+/// 裸 "Element" 从底座禁令中豁免，否则 `Element` 类型名会被误报；但 `ElementId`、`AnyElement`、
+/// `IntoElement`、`Styled`、`Stateful` 等 GPUI 底座名字仍禁用，`gpui`/`gpui_platform` 仍禁用。
+/// 不单列裸 "Window"——公共语义词汇里的 `Role::Window` 是 UIA/AccessKit 的窗口角色，不是 GPUI 的
+/// `Window` 类型；真正的 GPUI 窗口类型只能经 `gpui`/`gpui_platform` 路径或私有 adapter 导入
+/// （前者已禁，后者由导出快照与私有模块断言拦住）。`accesskit`/`accesskit_windows` 用于让语义
+/// 模型与平台桥保持隔离（公共 API 不出现桥 crate 类型）。
 const FORBIDDEN_BASE_IDENTIFIERS: [&str; 35] = [
     "gpui",
     "gpui_platform",
@@ -68,7 +72,7 @@ const FORBIDDEN_BASE_IDENTIFIERS: [&str; 35] = [
     "App",
     "Entity",
     "Context",
-    "Element",
+    "ElementId",
     "AnyElement",
     "IntoElement",
     "Styled",
@@ -415,6 +419,7 @@ fn export_list_matches_frozen_snapshot() {
     }
     let expected_modules: BTreeSet<String> = [
         "box_model",
+        "element",
         "geometry",
         "metrics",
         "motion",
@@ -435,6 +440,7 @@ fn export_list_matches_frozen_snapshot() {
     );
     let expected_uses: BTreeSet<String> = [
         "pub use box_model::{Box, SizeRule};",
+        "pub use element::Element;",
         "pub use error::UiError;",
         "pub use host::Host;",
         "pub use metrics::UiScale;",
@@ -743,6 +749,108 @@ fn private_internal_modules_are_the_only_place_with_backend_code() {
         adapter_code.contains("gpui"),
         "adapter 模块应是对 GPUI 的真实封装"
     );
+}
+
+#[test]
+fn element_is_exempt_from_backend_identifier_ban_but_gpui_types_stay_forbidden() {
+    let forbidden: BTreeSet<&str> = FORBIDDEN_BASE_IDENTIFIERS.into_iter().collect();
+    assert!(
+        !forbidden.contains("Element"),
+        "本地的 Element<M> 按 lead 裁定豁免裸标识符检查"
+    );
+    for kept in [
+        "gpui",
+        "gpui_platform",
+        "ElementId",
+        "AnyElement",
+        "IntoElement",
+        "Styled",
+        "Stateful",
+        "AnyWindowHandle",
+        "FocusHandle",
+    ] {
+        assert!(
+            forbidden.contains(kept),
+            "底座标识符 [{kept}] 必须保留在禁令里"
+        );
+    }
+    // 在本地的 Element 类型与调用形状上扫描：不应命中底座禁令。
+    let allowed = strip_non_code(
+        "pub struct Element<M: Clone + 'static> { node: u8 } pub fn view() -> Element<Msg> { Element::diagnostic(\"x\") }",
+    );
+    let local_hits: Vec<String> = identifiers(&allowed)
+        .into_iter()
+        .filter(|identifier| forbidden.contains(identifier.as_str()))
+        .collect();
+    assert!(
+        local_hits.is_empty(),
+        "本地 Element 的合法用法不应被禁：{local_hits:?}"
+    );
+    // 合成一段泄漏 GPUI 类型/绘制入口的公共代码：扫描必须仍能命中它们。
+    let leaked = strip_non_code(
+        "pub fn leak(window: &gpui::Window, element: &mut IntoElement) -> ElementId { let _ = Styled::id; ElementId::new() }",
+    );
+    let leaked_hits: BTreeSet<String> = identifiers(&leaked)
+        .into_iter()
+        .filter(|identifier| forbidden.contains(identifier.as_str()))
+        .collect();
+    let expected: BTreeSet<String> = ["ElementId", "IntoElement", "Styled", "gpui"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        leaked_hits, expected,
+        "gpui/IntoElement/Styled/ElementId 等底座名字必须仍被扫描命中"
+    );
+}
+
+#[test]
+fn element_module_exports_only_element_and_keeps_node_protocol_crate_private() {
+    let code = strip_non_code(&read_public_file("element.rs"));
+    let top_level_pub: Vec<&str> = code
+        .lines()
+        .filter(|line| line.starts_with("pub "))
+        .map(str::trim)
+        .collect();
+    assert_eq!(
+        top_level_pub,
+        ["pub struct Element<M: Clone + 'static> {"],
+        "element.rs 的公开项只允许是 Element"
+    );
+    for needle in [
+        "pub trait ",
+        "pub enum ",
+        "pub type ",
+        "pub const ",
+        "pub static ",
+        "pub mod ",
+        "pub use ",
+    ] {
+        assert!(!code.contains(needle), "element.rs 不应出现 [{needle}]");
+    }
+    assert!(
+        code.contains("pub(crate) trait ElementNode<M: Clone + 'static>: 'static"),
+        "节点协议 ElementNode 应存在且保持 crate 私有"
+    );
+    for internal in [
+        "struct BoxNode {",
+        "struct TextNode {",
+        "struct DiagnosticNode {",
+    ] {
+        assert!(code.contains(internal), "缺少内部节点 {internal}");
+    }
+    for accessor in [
+        "pub(crate) fn node(&self)",
+        "pub(crate) fn as_box(&self)",
+        "pub(crate) fn as_text(&self)",
+        "pub(crate) fn from_node<N>",
+    ] {
+        assert!(code.contains(accessor), "缺少 crate 内访问点 {accessor}");
+    }
+    assert!(!code.contains("pub fn from_node"));
+    assert!(!code.contains("pub fn as_box"));
+    assert!(!code.contains("pub fn as_text"));
+    assert!(!code.contains("pub trait ElementNode"));
 }
 
 #[test]

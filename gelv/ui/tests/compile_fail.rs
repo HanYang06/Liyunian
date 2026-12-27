@@ -2,6 +2,7 @@
 //! 编译期封口守卫（trybuild）：
 //! - 外部代码经 gelv-ui 使用 GPUI 类型、或访问私有 adapter 模块必须不能编译；
 //! - 向公开原语传裸颜色、裸 padding、裸圆角、裸尺寸、裸边框必须不能编译；
+//! - 页面的 Element 元素不能访问/匹配私有节点、不能导入私有节点协议，非 Clone 消息类型不能构造 Element<M>；
 //! - 只用公开 token 句柄与闭集参数的调用必须能编译并运行（pass 样例即调用形状验收）。
 //!
 //! 预期错误在 tests/ui/*.stderr；有意修改公开 API 时用 `TRYBUILD=overwrite cargo test -p gelv-ui --test compile_fail`
@@ -25,6 +26,10 @@ fn api_sealing_compile_failures_hold() {
     cases.compile_fail("tests/ui/fail_raw_elevation.rs");
     cases.compile_fail("tests/ui/fail_elevation_private.rs");
     cases.compile_fail("tests/ui/fail_text_raw_style.rs");
+    cases.compile_fail("tests/ui/fail_element_private_node.rs");
+    cases.compile_fail("tests/ui/fail_element_private_protocol.rs");
+    cases.compile_fail("tests/ui/fail_element_non_clone_message.rs");
     cases.pass("tests/ui/pass_box_public_api.rs");
     cases.pass("tests/ui/pass_text_public_api.rs");
+    cases.pass("tests/ui/pass_element_public_api.rs");
 }
