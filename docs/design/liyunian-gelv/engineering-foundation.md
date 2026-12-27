@@ -159,7 +159,7 @@ Box 与布局由 `box_core.rs` 与 `layout_api.rs` 覆盖。公开 API 的盒模
 
 API 的面变化与文档、陈列室和测试同步：公开名字的新增、删除或重命名同时改变导出快照、设计文档中的反引号标识符集合、陈列室或行为测试中的引用，并作为一个 API 变更整体出现。`gelv_ui` 与 `gelv_components` 的包设置为 `publish = false`，仓库内没有 `#[deprecated]` 形式的旧入口保留；兼容性由导出快照、设计文档与 trybuild 正向/负向样例的同步变更承载。基础能力只经格律公开 API 组合，上层产品组件不进入内核；`gelv_components` 的 80 个根名字与 26 个内核组件的界限由导出快照和设计文档守卫体现。
 
-文档中的 token 名、组件名与能力名和代码导出名互相检查：`scripts/dev/check-docs.ps1` 读取设计文档文本与 `gelv/theme/src/role.rs`、`gelv/ui/src/tokens.rs`、`gelv/ui/src/lib.rs`、`gelv/components/src/lib.rs`，核对 106 个必需 token key 以完整字符串出现、全部 `gelv_ui` 与 `gelv_components` 根导出名以反引号标识符出现、26 个内核组件在 `kernel-components.md` 中有对应的 `### <组件名>` 小节、在根导出中且以反引号出现（额外的组件标题同样报错），以及所有相对 Markdown 链接可解析、`README.md` 索引链接全部设计文档。守卫只读文本、不构建、不取锁，输出 ASCII 英文，退出码 0 表示全部通过、1 表示存在不一致；脚本顶部的 `$ExportAliases` 与 `$ExportAllowMissing` 是显式逃生口，为空。
+文档中的 token 名、组件名与能力名和代码导出名互相检查：`scripts/dev/check-docs.ps1` 读取设计文档与入口、索引文档文本以及 `gelv/theme/src/role.rs`、`gelv/ui/src/tokens.rs`、`gelv/ui/src/lib.rs`、`gelv/components/src/lib.rs`，核对 106 个必需 token key 以完整字符串出现、全部 `gelv_ui` 与 `gelv_components` 根导出名以反引号标识符出现、26 个内核组件在 `kernel-components.md` 中有对应的 `### <组件名>` 小节、在根导出中且以反引号出现（额外的组件标题同样报错）。本地 Markdown 链接的核对覆盖全部设计文档（含设计入口 `README.md`）、根 `README.md`、`docs/README.md`、`docs/roadmap.md`、`docs/todo.md` 以及 `docs/guides/` 与 `docs/notes/` 下的全部 `*.md`：代码围栏（反引号围栏与 `~~~` 围栏）中的内容、外链与纯 `#锚点` 不参与检查，`<...>` 包裹与 `#fragment` 后缀被剥除，相对路径解析后的目标必须存在。索引完整性由设计入口 `README.md` 链接全部设计文档、`docs/guides/README.md` 链接全部教程、`docs/notes/README.md` 链接全部过程记录保证；入口可发现性由根 `README.md` 链接文档总索引、设计/教程/过程记录三个入口 README、路线图与待办，以及 `docs/README.md` 链接设计/教程/过程记录三个入口 README、路线图与待办保证，链接按解析后的目标路径比较。守卫只读文本、不构建、不取锁，输出 ASCII 英文汇总（设计文档、token key、导出、内核组件、本地链接与参与核对的文档、教程与过程记录数量），退出码 0 表示全部通过、1 表示存在不一致；脚本顶部的 `$ExportAliases` 与 `$ExportAllowMissing` 是显式逃生口，为空。
 
 ## 7. 组件完成定义
 
@@ -202,9 +202,9 @@ API 的面变化与文档、陈列室和测试同步：公开名字的新增、�
 
 ## 10. 文档与交叉守卫
 
-设计文档位于 `docs/design/liyunian-gelv/`，文档之间用相对链接互相关联，`README.md` 索引列出全部设计文档；设计文档只写成立的设计，决策过程与证据放在 `docs/notes/` 的过程记录中。主题 token、组件名与 API 名可追到设计文档，需求与缺陷可追到测试或回归样例；`scripts/dev/check-docs.ps1` 把 token key、根导出名、内核组件名和本地链接的核对做成可重复执行的守卫，`scripts/dev/README.md` 记录其用法与检查项。
+设计文档位于 `docs/design/liyunian-gelv/`，文档之间用相对链接互相关联，`README.md` 索引列出全部设计文档；设计文档只写成立的设计，决策过程与证据放在 `docs/notes/` 的过程记录中。主题 token、组件名与 API 名可追到设计文档，需求与缺陷可追到测试或回归样例；`scripts/dev/check-docs.ps1` 把 token key、根导出名、内核组件名、入口与索引文档的本地链接、教程与过程记录索引及入口链接的核对做成可重复执行的守卫，`scripts/dev/README.md` 记录其用法、检查项与输出示例。
 
-交叉守卫核对 106 个必需 token key、`gelv_ui` 与 `gelv_components` 的全部根导出名、26 个内核组件与 `kernel-components.md` 的 `###` 小节、所有设计文档的相对链接以及 `README.md` 的文档索引；守卫失败逐条打印 `[check-docs] FAIL: …` 并以 1 退出。守卫只做名称与链接存在性检查，语义快照、对比度、UIA 与基线核对由第 3、4 节所述的测试与人工门禁承担。
+交叉守卫核对 106 个必需 token key、`gelv_ui` 与 `gelv_components` 的全部根导出名、26 个内核组件与 `kernel-components.md` 的 `###` 小节、设计文档与入口及索引文档（根 `README.md`、`docs/README.md`、`docs/roadmap.md`、`docs/todo.md`、教程与过程记录）的相对链接、设计/教程/过程记录三个索引的完整性以及根 README 与文档总索引的入口链接；守卫失败逐条打印 `[check-docs] FAIL: …` 并以 1 退出。守卫只做名称与链接存在性检查，语义快照、对比度、UIA 与基线核对由第 3、4 节所述的测试与人工门禁承担。
 
 设计文档与实现保持一致：当实现证明某条机制不成立时，设计文档与受影响的设计面记录新的设计，过程与证据放在 `docs/notes/` 的过程记录中；公开名字或 token 角色变化时，设计文档、守卫与测试中的引用作为同一次变更一起更新。
 
