@@ -3,10 +3,11 @@
 任务：把已合入的语义树运行时构建（`src/semantics_runtime.rs`）与 AccessKit/UIA 桥（`src/adapter/a11y.rs`）接到
 运行时与 `ViewRoot`：`ViewHost` 应用在真实窗口的语义树可构建、可读回、动作可回写，并接 GPUI 的无障碍合成节点路径。
 分支 `task/m4-runtime-uia`，工作树 `D:/Project/Liyunian-worktrees/m4-runtime-uia`，从 main `3757d1c` 切出（含
-merge 运行时交互闭环）；交付时 main 已前进到 `68a5594`（图像运行时、M5 批 1 组件、ViewGeometry 扩展），任务分支以
-`git rebase main` 线性重放（只 rebase，不 merge main），解决 `runtime.rs`/`adapter/view.rs`/`adapter/view_session.rs`/
-`tests/fixtures_app.rs`/`README.md` 冲突并同步了 `tests/view_geometry_layout.rs`/`tests/view_geometry_interaction.rs`
-旧「semantics 为 None」断言与 `Image` 根语义、合成 Window 根不占元素身份路径 `/` 的修正。写作用域：`src/runtime.rs`、新增 `src/runtime_semantics.rs`、`src/adapter/view.rs`、
+merge 运行时交互闭环）；交付时 main 连续前进（`68a5594` 图像运行时/M5 批 1/ViewGeometry → `3e05f08` 滚动接线与浮层 B →
+`5264392` 图像布局叶/M5 批 2），任务分支每次以 `git rebase main` 线性重放（只 rebase，不 merge main），解决
+`runtime.rs`/`adapter/view.rs`/`adapter/view_session.rs`/`tests/fixtures_app.rs`/`README.md` 冲突并同步了
+`tests/view_geometry_layout.rs`/`tests/view_geometry_interaction.rs` 旧「semantics 为 None」断言、`Image` 根/布局叶语义、
+合成 Window 根不占元素身份路径 `/` 的修正；浮层 B 合入后把语义 `Dismiss` 接到 `OverlayWiring::dismiss_scope`（与键盘 Esc 同一路径）。写作用域：`src/runtime.rs`、新增 `src/runtime_semantics.rs`、`src/adapter/view.rs`、
 `src/adapter/a11y.rs`（回调签名小改）、`src/adapter/view_session.rs`、`src/testing.rs`（仅加 `ViewSession::dispatch_action`
 与文档同步）、`src/lib.rs`（注册私有 `mod runtime_semantics;`）、`src/semantics_runtime.rs`（crate 内接口扩展，见下）、
 `tests/uia_runtime.rs`、`gelv/ui/README.md`、本记录；并同步更新了**预期被新契约改变的既有测试**：
@@ -28,15 +29,16 @@ merge 运行时交互闭环）；交付时 main 已前进到 `68a5594`（图像�
   （`Role::Separator`、名称取 `AccessibleName`、身份段 `#divider`、无动作；位于两窗格之间）；`Image` 根按 `alt`/装饰性
   进语义树（非装饰且 alt 非空 → `Role::Image`、名称 alt；装饰性不建节点）；合成 Window 根不写入 `origins`（`/` 属于根元素
   自身）；新增 2 项单测。
-- **`src/runtime.rs`**：`SemanticRecordKind::Text { role, name }` 与 `SemanticRecord.rect`（最终 dp 几何）；
+- **`src/runtime.rs`**：`SemanticRecordKind::Text { role, name }`、`SemanticRecordKind::Image { name, decorative }` 与 `SemanticRecord.rect`（最终 dp 几何；文本/目标/作用域/Image 叶/附着容器）；
   `MountState::semantic_paths`（语义附着容器的 lowered Box 路径）；`live_text_keys`（与 `live_texts` 平行的元素身份
   路径，由 `eval_walk` 收集）；`RuntimeCore` 新增 `ui_scale`/`viewport_dp`/`live_text_keys`/`semantics`/
   `semantics_dirty`；`set_ui_scale`/`set_viewport_dp`/`refresh_semantics`/`semantics_snapshot`/
   `dispatch_semantic_action` 与 `semantic_frame`；`RuntimeCommandSink` 实现 `SemanticCommandSink`；`layout_frame` 在
   场景构建后把语义缓存标 dirty；`rebuild`/`handle_key`/`handle_pointer`/失焦/离开置 dirty；`rebuild_semantic_records`
-  为 Pressable/Scope/Attrs/Divider/Text 计算几何（`semantic_visible_rect`：border box（Text 取 content box）按
+  为 Pressable/Scope/Attrs/Divider/Text/Image 叶计算几何（`semantic_visible_rect`：border box（Text 取 content box）按
   `effective_clip` 与视口裁剪，空/非正面积省略）；`clear_frame` 同时清 `live_text_keys` 并置 `semantics_dirty`；
-  `semantic_frame` 为信息性 Image 根把 `/` 的 bounds 记为视口（Image 根不参与布局帧）。
+  `semantic_frame` 为信息性 Image 根把 `/` 的 bounds 记为视口（Image 根不参与布局帧）；布局内 Image 叶由
+  `FrameImageItem` 的 `border_box`/`clip` 写入 `rect` 并进入语义记录。
 - **`src/adapter/view.rs`**：`ViewRoot::new` 把 `ui_scale` 写入核心；`render` 把 `viewport_dp` 写入核心，在挂载循环
   （含 Text 根）之后调 `refresh_semantics`，失败走 `fail` 结束宿主并返回 `UiError`；GPUI 根 div 设
   `gpui::accesskit::Role::Window`、`aria_label(根名称)` 与 `a11y_synthetic_children(|builder| push_synthetic_children(...))`；
@@ -54,9 +56,9 @@ merge 运行时交互闭环）；交付时 main 已前进到 `68a5594`（图像�
   （名称、bounds）、Heading/Text、Button/CheckBox（动作/状态/checked）、禁用按钮、分隔条 Separator（名称、≥8dp
   命中区 bounds）；两次捕获快照与 JSON 确定性一致；`dispatch_action` Invoke 回写状态并经重建更新文本节点、Focus
   后键盘 Enter 激活同一目标、Toggle 切换 checkbox；禁用/缺失/未声明动作 Rejected 无副作用；模态对话框打开→
-  `states.modal`/`snapshot.modal`/焦点进入/后台 `accessible=false`/后台 Invoke Rejected/Dismiss 待接线 Rejected→关闭
+  `states.modal`/`snapshot.modal`/焦点进入/后台 `accessible=false`/后台 Invoke Rejected/独立 trap 的 Dismiss Rejected→关闭
   按钮 Invoke 恢复后台可达与焦点归还打开者；Box 根 Window-only 与 Text 根 Window+Heading 最小语义树；恢复交互
-  视图。`src/runtime.rs` 5 项 CPU 测试：语义树快照/动作/焦点/拒绝、模态 inert 与 Dismiss 待接线、Adaptive 未选方案
+  视图。`src/runtime.rs` 5 项 CPU 测试：语义树快照/动作/焦点/拒绝、模态 inert 与 Dismiss（独立 trap 拒绝）、Adaptive 未选方案
   隐藏与切换、分隔条与语义错误（重复 id）返回可读 `UiError`、Image 根 alt/装饰性与 Text 根 Window bounds。`src/semantics_runtime.rs` +2 项（origins/hidden_origins
   前缀边界、SplitPane Separator）。
 
@@ -80,9 +82,10 @@ merge 运行时交互闭环）；交付时 main 已前进到 `68a5594`（图像�
 - **根名称**：未新增 `ViewHost::with_accessible_name` 公开 API（公开面冻结）；核心默认根 Window 名称「格律应用」，
   由 `ROOT_ACCESSIBLE_NAME` 定义并记录在 README §17/§20。
 - **动作 sink**：`Activate` → `activate_target_key`（`PressableNode::activate` → 消息入队，与指针/键盘共用）；`Focus` →
-  `FocusModel::focus(FocusCause::AssistiveTech)` + `reconcile_layers`；`Dismiss`/`SetValueText`/`SetValueNumber`/
-  `Increment`/`Decrement` 返回 `Rejected`（浮层/文本输入/滑块尚未接入运行时，与 `KeyCommand::DismissOverlay` 等待接线
-  的状态一致）。语义层先做可达/禁用/动作/只读/值校验；sink 失败返回 `Rejected`，不产生消息/状态变化。
+  `FocusModel::focus(FocusCause::AssistiveTech)` + `reconcile_layers`；`Dismiss` → 沿语义节点元素身份路径向上匹配浮层
+  声明键（`root…`）→ `OverlayWiring::dismiss_scope(scope, DismissReason::Escape, &mut focus, now)`（与键盘 Esc 同一路径，
+  消息入队；独立 `FocusScope` trap 或不经浮层宿主时返回 `Rejected` 无副作用）；`SetValueText`/`SetValueNumber`/
+  `Increment`/`Decrement` 返回 `Rejected`（文本输入/滑块尚未接入运行时）。语义层先做可达/禁用/动作/只读/值校验；sink 失败返回 `Rejected`，不产生消息/状态变化。
 - **GPUI 挂接**：使用 GPUI 自带 `Div` 的 `StatefulInteractiveElement::{role, aria_label, a11y_synthetic_children}`
   （不新增自定义 `Element`），根 div 即 Window 语义节点；`a11y_synthetic_children` 的闭包每次渲染重新提供（被
   `a11y_synthetic_children` 内部 `take`）。GPUI 0.3.0 在 `draw_roots` 开头 `a11y.begin_frame` 清空 `action_listeners`，
@@ -96,20 +99,20 @@ merge 运行时交互闭环）；交付时 main 已前进到 `68a5594`（图像�
 
 ## 3. 验证（交付前实跑）
 
-- `cargo fmt --all -- --check`（通过，提交前 `cargo fmt --all`）；`cargo clippy -p gelv-ui --all-targets --all-features --locked -- -D warnings` → 0（rebase 后重跑）。
-- `cargo test -p gelv-ui --lib runtime::tests --features test-support --locked` → 44 passed（含 `semantics_runtime` 16、
-  `runtime::tests` 22、`text_input_runtime` 6）；`cargo test -p gelv-ui --lib a11y` → 5 passed。
-- `cargo test -p gelv-ui --test uia_runtime --features test-support --locked` → 1 passed（rebase 后重跑）。
-- rebase 后实跑的其它相关测试均通过：`api_surface`（19）、`runtime_core`（4）、`runtime_interaction`（1）、
-  `runtime_layout`（1）、`runtime_window`（1）、`runtime_image`（1）、`fixtures_app`（1）、`fixtures_app_layout`（1）、
-  `view_session`（1）、`view_session_text`（1）、`view_geometry_layout`（1）、`view_geometry_interaction`（1）。
-  其中 `runtime_interaction` 早在 rebase 前的组合命令中 `Tab 在模态内移到第二个按钮` 像素断言偶发失败一次、单独重跑通过，
-  `runtime_window` 曾在 rebase 前的组合命令中 `推进 ManualClock 不强制帧` 帧计数断言偶发失败一次、单独重跑通过；
-  rebase 后 `view_geometry_interaction` 在组合命令首轮焦点环像素断言偶发失败一次、单独重跑通过。三者均与既有环境首帧
-  时序记录类似，未改这些测试。`runtime_window_text`、`runtime_image_frames/gate/scale` 等未在 rebase 后逐个重跑
-  （按 lead 节奏由 lead 批量跑）。
-- 未全量复跑 workspace（按 lead 节奏由 lead 批量跑）。
-
+- `cargo fmt --all -- --check`（通过，提交前 `cargo fmt --all`）；`cargo clippy -p gelv-ui --all-targets --all-features --locked -- -D warnings` → 0（第三次 rebase 后重跑）。
+- `cargo test -p gelv-ui --lib runtime::tests --features test-support --locked` → 46 passed（含 `semantics_runtime` 16、
+  `runtime::tests` 24、`text_input_runtime` 6；第三次 rebase 后重跑）；`cargo test -p gelv-ui --lib a11y` → 5 passed。
+- `cargo test -p gelv-ui --test uia_runtime --features test-support --locked` → 1 passed（第三次 rebase 后重跑）。
+- 第二次 rebase（含滚动/浮层接线）后实跑通过：`overlays_wiring`（1）、`overlays_wiring_reduced`（1）、`scroll_wiring`（1）、
+  `scroll_wiring_interaction`（1）、`scroll_wiring_nested`（1）、`scroll_wiring_pointer`（1）、`runtime_interaction`（1）、
+  `runtime_layout`（1）、`runtime_window`（1）、`runtime_image`（1）、`runtime_core`（4）、`api_surface`（19）、`view_session`（1）、
+  `view_session_text`（1）、`fixtures_app`（1）、`fixtures_app_layout`（1）、`view_geometry_layout`（1）、`view_geometry_interaction`（1）。
+  第三次 rebase（含图像布局叶/组件批 2）后实跑通过：`runtime_image_layout`（1）、`fixtures_app`（1）、`view_session_text`（1），
+  以及上述 CPU 46 与 `uia_runtime`。
+- 已知偶发：`runtime_interaction` 曾在 rebase 前组合命令中 `Tab 在模态内移到第二个按钮` 像素断言偶发失败一次、单独重跑通过；
+  `runtime_window` 曾在 rebase 前组合命令中 `推进 ManualClock 不强制帧` 帧计数断言偶发失败一次、单独重跑通过；
+  `view_geometry_interaction` 曾在第二次 rebase 后组合命令首轮焦点环像素断言偶发失败一次、单独重跑通过；均与既有环境首帧
+  时序记录类似，未改这些测试。未全量复跑 workspace（按 lead 节奏由 lead 批量跑）。
 ## 4. 未完成 / 限制 / 交接
 
 - **真实窗口 UIA 读回与 Narrator 人工门禁仍未完成**：GPUI 0.3.0 只在 `window.is_a11y_active()`（读屏/UIA 客户端
@@ -120,10 +123,15 @@ merge 运行时交互闭环）；交付时 main 已前进到 `68a5594`（图像�
   成为 GPUI 焦点，因此 UIA 客户端的焦点报告与格律 `Snapshot.focus` 可能不一致（快照/语义状态正确，平台焦点跟随
   根窗口）。`aria_active_descendant` 不能指向合成节点；如需真实 UIA 焦点，需要后续改用 GPUI 真实元素节点或上游暴露
   注入点。
-- **Dismiss / SetValueText / SetValueNumber / Increment / Decrement**：命令路径与语义校验已通，但浮层、文本输入、滑块
-  节点尚未接入本运行时，sink 返回 `Rejected`（无副作用）；语义测试用 Dismiss 覆盖「声明存在但待接线拒绝」。
+- **Dismiss / SetValueText / SetValueNumber / Increment / Decrement**：`Dismiss` 已接浮层宿主（语义 Dialog/Menu/ListBox
+  节点的元素身份路径向上匹配浮层声明键 `root…` → `OverlayWiring::dismiss_scope(…, DismissReason::Escape, …)`，与键盘 Esc
+  同一路径；独立 `FocusScope` trap 或无浮层声明时返回 `Rejected` 无副作用）；`SetValueText`/`SetValueNumber`/`Increment`/
+  `Decrement` 因文本输入/滑块节点尚未接入本运行时，sink 返回 `Rejected`（无副作用）。
 - **Image**：独立 Image 根已接语义（非装饰且 alt 非空 → `Role::Image`、名称 alt、bounds 取视口；装饰性不建节点）；Image 作为
   普通布局叶/嵌套图像仍待 lowering 接线，`Image` 的 UIA 暴露仍随 Narrator 人工门禁。
+- **浮层语义/hidden**：已合入的浮层 B（`Popup`/`Modal`/`Tooltip`/`ToastHost`）内容目前仍按元素树被语义遍历（`children()`），
+  但浮层内容节点不参与基础布局挂载，其语义 bounds/focus 映射未接；按浮层宿主 `semantic_visible` 隐藏已关闭/退场浮层
+  的 `hidden_origins` 过滤也未接（后续项）；`Dismiss` 已接浮层宿主作用域关闭。
 - **extras / hidden 预留**：`SemanticFrame.extras`（value/help/collection/range/level）与 `hidden`（浮层）管线已定义并
   按元素身份转换，但当前没有对应节点产生；文本输入 value/readOnly/selection、Collection/虚拟列表、
   Slider range 待相应 lane 接线后在 `semantic_frame` 填 `extras`/`hidden`。
