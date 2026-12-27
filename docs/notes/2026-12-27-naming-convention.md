@@ -15,3 +15,7 @@
 - `decorative`（图片 alt 装饰性）→ 文档已解释；可考虑 `decorative_for_accessibility` 或保留并在字段注释写清。
 - `RovingFocus` / `FocusScope` / `Pressable` / `AccessibleName` / `SemanticId` / `inert` / `overlay_announcements` / `VirtualListState::PendingCorrection` / `reveal_rect` —— 属无障碍/焦点/浮层领域术语，设计文档均有中文解释；后续可在保留能力的前提下给更直白的名字。
 - 新代码从现在起直接按新约定命名（函数名可以长，例如 `scroll_offset_to_keep_focused_item_visible` 之类），不要再引入需要翻译才能懂的词。
+## 补充（2026-12-27）：大小写形态
+
+- 大驼峰或小驼峰都可用（结构体/类型），长名字用驼峰更清爽；Rust 默认风格（类型 PascalCase、函数 snake_case）仍是默认。
+- 若为可读性偏离 lint 的大小写规则，加局部 `#[allow(non_snake_case)]`/`#[allow(non_camel_case_types)]` 并写注释；同一模块内保持一致。
