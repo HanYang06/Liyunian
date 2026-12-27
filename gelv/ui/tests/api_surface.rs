@@ -31,13 +31,14 @@ fn read_public_file(name: &str) -> String {
 }
 
 /// 公共 API 所在的源文件清单；新增公开模块时必须把文件加进来。
-const PUBLIC_FILES: [&str; 15] = [
+const PUBLIC_FILES: [&str; 16] = [
     "lib.rs",
     "box_model.rs",
     "element.rs",
     "error.rs",
     "geometry.rs",
     "host.rs",
+    "image.rs",
     "metrics.rs",
     "motion.rs",
     "semantics.rs",
@@ -421,6 +422,7 @@ fn export_list_matches_frozen_snapshot() {
         "box_model",
         "element",
         "geometry",
+        "image",
         "metrics",
         "motion",
         "semantics",
