@@ -161,6 +161,7 @@ impl<S: Clone + Send + 'static, M: Clone + Send + 'static> ViewSessionRaw<S, M> 
                         let frames_in_open = Rc::clone(&frames);
                         let options = window_options(cx, "格律 — 视图会话测试窗口");
                         let opening = cx.open_window(options, move |window, cx| {
+                            super::app::place_silent_window(window);
                             let core = Rc::new(RefCell::new(RuntimeCore::new(parts)));
                             *core_slot_in_open.borrow_mut() = Some(Rc::clone(&core));
                             let clock_for_root: Arc<dyn Clock + Send + Sync> = clock_for_root;

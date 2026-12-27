@@ -326,6 +326,7 @@ mod probe {
                 }
                 let options = window_options(cx, "格律 — 图标探针窗口");
                 let opening = cx.open_window(options, move |window, cx| {
+                    crate::adapter::app::place_silent_window(window);
                     cx.new(|cx| IconProbeRoot::new(window, cx))
                 });
                 let outcome_task = Rc::clone(&outcome);

@@ -1644,6 +1644,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
+ "raw-window-handle",
  "resvg",
  "roxmltree",
  "serde_json",
