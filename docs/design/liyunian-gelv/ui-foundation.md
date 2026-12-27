@@ -169,10 +169,10 @@ GPUI 提供窗口生命周期、GPU 绘制、DirectWrite 字形塑形、Win32 �
 - `gelv/samples`（`gelv-samples`）：五个薄样例 `mail`、`form`、`editor`、`workspace`、`confirm`，只验证原语组合与 API 成立，不引入业务存储、网络或真实邮件协议。
 - `gelv-devtools/`：独立于 UI 基座的开发工具包分组（例如 `p99`）。
 - `assets/`：`assets/fonts` 存放随仓库打包的 OFL 字体家族（Inter、JetBrains Mono、Noto Sans SC、Noto Emoji、Noto Sans Math、Noto Sans Symbols 2 与 Twemoji Mozilla），`assets/icons` 存放 14 个受限 SVG 图标源与 `registry.json`。
-- `scripts/dev/`：开发治理脚本。`check-docs.ps1` 交叉核对设计文档的 token key、根导出名、26 个内核组件与本地链接；`gelv-gate.ps1` 运行 fmt、clippy workspace、test workspace 与 deny 四项标准检查；`gelv-dev.ps1` 与 `gelv-cargo.ps1` 提供构建锁、合并锁 `git/integrate.lock`、日志捕获与包装执行；`gelv-logs.ps1` 查询运行日志；`gelv-common.ps1` 放共享函数。这些脚本执行标准 Cargo 命令，不用自写的构建逻辑替换它们。
+- `scripts/dev/`：开发治理脚本。`check-docs.ps1` 交叉核对设计文档的 token key、根导出名、26 个内核组件，以及设计文档与入口、教程、过程记录中的本地链接、设计/教程/过程记录索引的覆盖和入口链接；`gelv-gate.ps1` 运行 fmt、clippy workspace、test workspace 与 deny 四项标准检查；`gelv-dev.ps1` 与 `gelv-cargo.ps1` 提供构建锁、合并锁 `git/integrate.lock`、日志捕获与包装执行；`gelv-logs.ps1` 查询运行日志；`gelv-common.ps1` 放共享函数。这些脚本执行标准 Cargo 命令，不用自写的构建逻辑替换它们。
 - `docs/`：`docs/design/liyunian-gelv` 是格律设计文档系列；`docs/notes` 是过程记录（包括底座选择与擂台实测、组件 API 契约记录、运行时契约记录、各次核对与缺口清单）；`docs/roadmap.md` 与 `docs/todo.md` 记录开发顺序与当前行动。
 
-工程基座的结构与验证层次（陈列室、确定性测试、截图与几何回归、语义快照、性能预算、API 封口守卫、组件完成定义）见 [engineering-foundation.md](engineering-foundation.md)；性能预算保存在 `gelv/ui/perf/baseline.json`，包含冻结的预算与硬约束。设计文档与公开名字的交叉核对由 `scripts/dev/check-docs.ps1` 执行：106 个必需 token key 以完整 key 出现，`gelv_ui` 与 `gelv_components` 的根导出名以反引号标识符出现，26 个内核组件在 [kernel-components.md](kernel-components.md) 有对应小节，全部本地链接可解析。
+工程基座的结构与验证层次（陈列室、确定性测试、截图与几何回归、语义快照、性能预算、API 封口守卫、组件完成定义）见 [engineering-foundation.md](engineering-foundation.md)；性能预算保存在 `gelv/ui/perf/baseline.json`，包含冻结的预算与硬约束。设计文档与公开名字的交叉核对由 `scripts/dev/check-docs.ps1` 执行：106 个必需 token key 以完整 key 出现，`gelv_ui` 与 `gelv_components` 的根导出名以反引号标识符出现，26 个内核组件在 [kernel-components.md](kernel-components.md) 有对应小节，设计文档与入口、教程、过程记录中的本地链接可解析，设计、教程、过程记录三个索引各自覆盖全部文档，根 `README.md` 与 `docs/README.md` 链接主要入口与路线图、待办。
 
 ## 7. 邮件正文
 

@@ -695,7 +695,7 @@ Token 运行时本身不猜“页面会用到哪些 token”。它接受一个�
 - `value_types.rs` 覆盖每个标量与 `FontStack` 的接受与拒绝；`theme_files.rs` 覆盖真实主题文件的标量读取、四个 profile 与缺失文件的挂载错误；
 - `compile_fail.rs` 与 `tests/ui/typed_get_mismatch.rs`（及 `.stderr`）用 trybuild 锁定 `ThemeSnapshot::get` 在句柄类型不匹配时编译失败。
 
-跨 crate 的对应守卫包括 `gelv/ui/src/tokens.rs` 的单元测试（106 个句柄的 key 与 `RoleInventory::standard()` 一一对应、无重复）、`gelv/theme/tests/` 通过真实主题准备与对比度矩阵间接覆盖运行时行为，以及 `scripts/dev/check-docs.ps1` 对 106 个 token key、根导出名、内核组件标题与相对链接的核对。
+跨 crate 的对应守卫包括 `gelv/ui/src/tokens.rs` 的单元测试（106 个句柄的 key 与 `RoleInventory::standard()` 一一对应、无重复）、`gelv/theme/tests/` 通过真实主题准备与对比度矩阵间接覆盖运行时行为，以及 `scripts/dev/check-docs.ps1` 对 106 个 token key、根导出名、内核组件标题，以及设计文档与入口、索引文档（根 `README.md`、`docs/README.md`、`docs/roadmap.md`、`docs/todo.md`、教程与过程记录）中的相对链接、三个文档索引的覆盖与入口链接的核对。
 
 ## 10. 相关文档
 

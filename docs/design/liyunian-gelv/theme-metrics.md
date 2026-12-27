@@ -362,7 +362,7 @@ opacity.6 = 1
 
 与度量、缩放相关的测试在 `gelv/ui`：`src/metrics.rs` 的单元测试覆盖 100/125/150/200% 下多组 dp 的 `snap_len` 期望表、矩形四边分别取整、`border_px` 至少 1 物理像素、`hairline_px` 恒 1、`radius_px` 取整后夹半边长（含奇数像素、零尺寸与负半径）、物理↔逻辑往返、`recompute` 保留/覆盖应用缩放与非法输入；`tests/metrics_scale.rs` 覆盖缩放换算与真实几何；`tests/color_blending.rs` 在真实窗口验证 sRGB 编码值 source-over 的像素结果（四 profile 共 36 个探针）；`tests/screenshots.rs` 与 `gelv/gallery/tests/matrix_*.rs` 覆盖四 profile × 四有效缩放的截图/几何基线。
 
-文档与导出的守卫是 `scripts/dev/check-docs.ps1`：它从 `gelv/theme/src/role.rs` 解析 106 个必需角色 key 并与 `gelv/ui/src/tokens.rs` 的 106 个句柄双向核对，要求每个 key 以完整字符串出现在设计文档中；同时核对 `gelv_ui` 与 `gelv_components` 的根导出名以反引号标识符出现在设计文档、`kernel-components.md` 的 26 个组件标题、设计文档内相对链接存在以及 README 索引覆盖全部设计文档。`gelv/ui/src/tokens.rs` 的单测与 `gelv/components/tests/component_tokens.rs` 的组件令牌检查在多组件公开构造与四 profile 尺寸/圆角 token 解析层面覆盖角色可用性。
+文档与导出的守卫是 `scripts/dev/check-docs.ps1`：它从 `gelv/theme/src/role.rs` 解析 106 个必需角色 key 并与 `gelv/ui/src/tokens.rs` 的 106 个句柄双向核对，要求每个 key 以完整字符串出现在设计文档中；同时核对 `gelv_ui` 与 `gelv_components` 的根导出名以反引号标识符出现在设计文档、`kernel-components.md` 的 26 个组件标题、设计文档与入口及索引文档（根 `README.md`、`docs/README.md`、`docs/roadmap.md`、`docs/todo.md`、教程与过程记录）中的相对链接存在、设计/教程/过程记录三个索引各自覆盖全部文档，以及根 `README.md` 与 `docs/README.md` 的入口链接。`gelv/ui/src/tokens.rs` 的单测与 `gelv/components/tests/component_tokens.rs` 的组件令牌检查在多组件公开构造与四 profile 尺寸/圆角 token 解析层面覆盖角色可用性。
 
 ## 11. 相关文档
 

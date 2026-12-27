@@ -296,7 +296,7 @@ let _ = gelv_ui::gpui::Window;           // cannot find gpui in gelv_ui
 
 - **`gelv-ui` / `gelv-components` 的 `api_surface` 测试**：根导出快照、`PUBLIC_FILES`、`STYLE_SURFACE_FILES` 与裸值类型禁令。新公开模块或导出必须显式更新快照并评审；样式面文件的新构造器只能接 token 句柄、闭集枚举、结构布尔、文本内容与子元素。典型失败消息：`公开模块清单变了：新增/删除公开模块必须同步更新导出快照并评审`、`根重导出清单变了：...`。
 - **`compile_fail` 测试**：`tests/ui/fail_*.rs` 配合 `.stderr` 快照，拒绝裸样式、错误入口、缺名称、私有底座类型等；`pass_*` 样例保证只用公开名字的调用能编译。如果是有意修改公开 API，先改样例，再用 `$env:TRYBUILD = "overwrite"; cargo test -p gelv-ui --test compile_fail` 重新生成 `.stderr`，逐条审阅差异；不要删除守卫或用 `pass` 掩盖错误入口。组件侧同样有 `cargo test -p gelv-components --test compile_fail`。
-- **文档交叉守卫**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/check-docs.ps1` 核对设计文档中的 token key、根导出名、26 个内核组件名与本地链接；改了公开名字或 token 后如果它失败，按它的 `FAIL` 行补设计文档或修正别名表，详见 [scripts/dev 说明](../../scripts/dev/README.md) §8。
+- **文档交叉守卫**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/check-docs.ps1` 核对设计文档中的 token key、根导出名、26 个内核组件名，也核对设计文档、根 `README.md`、`docs/README.md`、`docs/roadmap.md`、`docs/todo.md`、教程与过程记录中的本地链接、三个文档索引的覆盖与根 `README.md`/`docs/README.md` 的入口链接；改了公开名字、token 或文档入口/索引后如果它失败，按它的 `FAIL` 行补设计文档、入口链接或索引，或修正别名表，详见 [scripts/dev 说明](../../scripts/dev/README.md) §8。
 
 这些守卫不是“妨碍你加 API 的检查”，而是 [工程基座](../design/liyunian-gelv/engineering-foundation.md) §6 写明的接口合同：公开面只允许语义入口，破坏合同的编译通过样例本身才是要修的问题。
 
