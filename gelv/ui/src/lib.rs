@@ -104,6 +104,7 @@ pub mod icons;
 #[allow(dead_code)]
 // A 阶段先落地接线纯逻辑与 CPU 测试；批次 2 合入后由 runtime/adapter 挂接消费并移除此豁免。
 mod overlays_wiring;
+mod runtime_scroll;
 mod scroll_wiring;
 mod semantics_runtime;
 mod state;

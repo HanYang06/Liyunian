@@ -660,6 +660,15 @@ impl ScrollState {
         self.lock().axis
     }
 
+    /// crate 内句柄身份：同一个共享句柄的克隆返回同一值（`Arc` 数据指针），不同句柄不同。
+    ///
+    /// 运行时按它把 `on_scroll` 节流状态与观察到的偏移跨重建绑定到父层持有的 `ScrollState`
+    /// （同一句柄重建后节流基线/待通知偏移不丢；句柄卸载后记录可清理）。不是公开身份，不进入语义 id。
+    #[must_use]
+    pub(crate) fn handle_id(&self) -> usize {
+        std::sync::Arc::as_ptr(&self.inner) as usize
+    }
+
     /// 设置滚动轴；缩窄轴时立即按新的最大偏移夹取偏移与目标（被禁用轴的分量归 0）。
     pub fn set_axis(&self, axis: ScrollAxis) {
         let mut inner = self.lock();
@@ -868,6 +877,18 @@ impl ScrollState {
     #[must_use]
     pub fn is_animating(&self) -> bool {
         self.lock().animation.is_some()
+    }
+
+    /// crate 内帧调度查询：程序化滚动动画的结束时刻（注入时钟）；没有进行中的动画时为 `None`。
+    ///
+    /// 运行时把它并入下一帧截止时间：动画期间逐帧请求帧，结束时刻到达后 `advance` 落到目标并清除动画。
+    #[must_use]
+    pub(crate) fn animation_end(&self) -> Option<Duration> {
+        let inner = self.lock();
+        inner
+            .animation
+            .as_ref()
+            .and_then(|animation| animation.start.checked_add(animation.duration))
     }
 
     /// 取消进行中的程序化滚动动画（偏移停在当前值，目标回到当前偏移）；返回是否取消了一段动画。
