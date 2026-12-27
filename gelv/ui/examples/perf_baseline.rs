@@ -344,6 +344,7 @@ enum ScrollMsg {
     AnimatedScroll,
 }
 
+#[allow(clippy::needless_pass_by_value)] // 回调签名由更新函数契约固定（按值接收消息）；本消息无负载字段，只做分支判断。
 fn scroll_update(
     state: &mut ScrollModel,
     message: ScrollMsg,
@@ -377,6 +378,7 @@ enum PagesMsg {
     Page(u8),
 }
 
+#[allow(clippy::needless_pass_by_value)] // 回调签名由更新函数契约固定（按值接收消息）；分支只读枚举判别。
 fn pages_update(state: &mut PagesState, message: PagesMsg, _sender: &MessageSender<PagesMsg>) {
     match message {
         PagesMsg::Page(page) => state.page = page,
@@ -432,6 +434,7 @@ enum OverlayMsg {
     PopupDismiss,
 }
 
+#[allow(clippy::needless_pass_by_value)] // 回调签名由更新函数契约固定（按值接收消息）；分支只读布尔/判别。
 fn overlay_update(
     state: &mut OverlayState,
     message: OverlayMsg,
@@ -990,7 +993,7 @@ fn main() -> Result<(), std::boxed::Box<dyn std::error::Error>> {
                 .collect();
             let frame_avg = |step: &testing::ViewPerfStepReport| step.latency_ms / 19.0;
             let inbox_frame_ms = match (frames_steps.first(), frames_steps.get(1)) {
-                (Some(first), Some(second)) => (frame_avg(first) + frame_avg(second)) / 2.0,
+                (Some(first), Some(second)) => f64::midpoint(frame_avg(first), frame_avg(second)),
                 _ => 0.0,
             };
             let compose_frame_ms = frames_steps.get(2).map_or(0.0, |step| frame_avg(step));

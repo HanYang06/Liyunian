@@ -5,6 +5,19 @@
 
 #![allow(clippy::too_many_arguments, clippy::too_many_lines)]
 
+/// 运行时核心共享句柄（与 `ViewSession` 相同的 `Rc<RefCell<…>>` 结构）。
+type CoreHandle<S, M> = Rc<RefCell<RuntimeCore<S, M>>>;
+/// 可空的运行时核心槽位（开窗后写入；驱动任务用它判断到期工作）。
+type CoreSlot<S, M> = Rc<RefCell<Option<CoreHandle<S, M>>>>;
+/// 运行时错误槽：`None` 正常，`Some(Ok(()))` 或 `Some(Err(_))` 为一次致命错误/标记。
+type RuntimeErrorSlot = Rc<RefCell<Option<Result<(), UiError>>>>;
+/// 性能窗口的产出与首帧回调毫秒数。
+type PerfResult = Result<(PerfOutcome, f64), UiError>;
+/// 页面视图函数（与运行时 `ViewHostParts` 的字段同型）。
+type ViewFn<S, M> = Box<dyn Fn(&S) -> Element<M>>;
+/// 页面更新函数（与运行时 `ViewHostParts` 的字段同型）。
+type UpdateFn<S, M> = Box<dyn FnMut(&mut S, M, &MessageSender<M>)>;
+
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::Rc;
@@ -73,13 +86,12 @@ fn run_window<S: 'static, M: Clone + Send + 'static>(
     reduced_motion: ReducedMotion,
     clock: Arc<ManualClock>,
     state: S,
-    view: Box<dyn Fn(&S) -> Element<M>>,
-    update: Box<dyn FnMut(&mut S, M, &MessageSender<M>)>,
+    view: ViewFn<S, M>,
+    update: UpdateFn<S, M>,
     work: PerfWork<M>,
 ) -> Result<(PerfOutcome, f64), UiError> {
     let started = Instant::now();
-    let outcome: Rc<RefCell<Option<Result<(PerfOutcome, f64), UiError>>>> =
-        Rc::new(RefCell::new(None));
+    let outcome: Rc<RefCell<Option<PerfResult>>> = Rc::new(RefCell::new(None));
     let outcome_in_run = Rc::clone(&outcome);
     let sender = MessageSender::<M>::new();
     let sender_for_close = sender.clone();
@@ -118,8 +130,7 @@ fn run_window<S: 'static, M: Clone + Send + 'static>(
             let clock_for_task = clock;
             let clock_for_window = Arc::clone(&clock_dyn);
             let theme_for_window = theme.clone();
-            let core_slot: Rc<RefCell<Option<Rc<RefCell<RuntimeCore<S, M>>>>>> =
-                Rc::new(RefCell::new(None));
+            let core_slot: CoreSlot<S, M> = Rc::new(RefCell::new(None));
             let core_slot_in_open = Rc::clone(&core_slot);
             let parts = ViewHostParts {
                 theme: theme.clone(),
@@ -192,8 +203,8 @@ async fn drive_async<S: 'static, M: Clone + Send + 'static>(
     work: PerfWork<M>,
     sender: MessageSender<M>,
     frames: Rc<Cell<u64>>,
-    runtime_error: Rc<RefCell<Option<Result<(), UiError>>>>,
-    core_slot: Rc<RefCell<Option<Rc<RefCell<RuntimeCore<S, M>>>>>>,
+    runtime_error: RuntimeErrorSlot,
+    core_slot: CoreSlot<S, M>,
     cx: &mut AsyncApp,
 ) -> Result<(PerfOutcome, f64), UiError> {
     let window = opening
@@ -470,8 +481,8 @@ pub(crate) fn run_view_perf<S: 'static, M: Clone + Send + 'static>(
     reduced_motion: ReducedMotion,
     clock: Arc<ManualClock>,
     state: S,
-    view: Box<dyn Fn(&S) -> Element<M>>,
-    update: Box<dyn FnMut(&mut S, M, &MessageSender<M>)>,
+    view: ViewFn<S, M>,
+    update: UpdateFn<S, M>,
     steps: Vec<ViewPerfStep<M>>,
 ) -> Result<ViewPerfReport, UiError> {
     match run_window(
@@ -496,8 +507,8 @@ pub(crate) fn run_view_reflow<S: 'static, M: Clone + Send + 'static>(
     reduced_motion: ReducedMotion,
     clock: Arc<ManualClock>,
     state: S,
-    view: Box<dyn Fn(&S) -> Element<M>>,
-    update: Box<dyn FnMut(&mut S, M, &MessageSender<M>)>,
+    view: ViewFn<S, M>,
+    update: UpdateFn<S, M>,
     viewports: Vec<Size>,
 ) -> Result<ViewReflowReport, UiError> {
     match run_window(
