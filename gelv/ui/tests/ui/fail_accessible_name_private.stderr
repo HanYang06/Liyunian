@@ -1,0 +1,13 @@
+error[E0603]: module `accessible_name` is private
+ --> tests/ui/fail_accessible_name_private.rs:4:22
+  |
+4 |     let _ = gelv_ui::accessible_name::AccessibleName::new("关闭");
+  |                      ^^^^^^^^^^^^^^^  -------------- struct `AccessibleName` is not publicly re-exported
+  |                      |
+  |                      private module
+  |
+note: the module `accessible_name` is defined here
+ --> src/lib.rs
+  |
+  | mod accessible_name;
+  | ^^^^^^^^^^^^^^^^^^^

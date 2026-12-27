@@ -31,8 +31,9 @@ fn read_public_file(name: &str) -> String {
 }
 
 /// 公共 API 所在的源文件清单；新增公开模块时必须把文件加进来。
-const PUBLIC_FILES: [&str; 18] = [
+const PUBLIC_FILES: [&str; 20] = [
     "lib.rs",
+    "accessible_name.rs",
     "box_model.rs",
     "element.rs",
     "error.rs",
@@ -40,6 +41,7 @@ const PUBLIC_FILES: [&str; 18] = [
     "geometry.rs",
     "host.rs",
     "image.rs",
+    "layout.rs",
     "metrics.rs",
     "motion.rs",
     "scroll.rs",
@@ -53,7 +55,7 @@ const PUBLIC_FILES: [&str; 18] = [
 ];
 
 /// 样式面文件：公开原语/组件的构造器只能接受 token 句柄与闭集语义参数。
-const STYLE_SURFACE_FILES: [&str; 2] = ["box_model.rs", "typography.rs"];
+const STYLE_SURFACE_FILES: [&str; 3] = ["box_model.rs", "layout.rs", "typography.rs"];
 
 /// 底座与底层绘制/语义桥 crate 的标识符（去掉注释/字符串后不得出现在公共文件里）。
 ///
@@ -426,6 +428,7 @@ fn export_list_matches_frozen_snapshot() {
         "focus",
         "geometry",
         "image",
+        "layout",
         "metrics",
         "motion",
         "scroll",
@@ -445,10 +448,13 @@ fn export_list_matches_frozen_snapshot() {
         "公开模块清单变了：新增/删除公开模块必须同步更新导出快照并评审"
     );
     let expected_uses: BTreeSet<String> = [
+        "pub use accessible_name::AccessibleName;",
         "pub use box_model::{Box, SizeRule};",
         "pub use element::Element;",
         "pub use error::UiError;",
         "pub use host::Host;",
+        "pub use layout::{Adaptive, CrossAxis, Grid, GridTrack, HStack, MainAxis};",
+        "pub use layout::{SizeClass, Spacer, SplitDirection, SplitPane, SplitRatio, SplitState, VStack};",
         "pub use metrics::UiScale;",
         "pub use motion::{CompletedTransition, DurationRole, EasingCurve, EasingRole, Interpolate};",
         "pub use motion::{ReducedMotion, StandardTransition, Track, TransitionRuntime};",
@@ -603,6 +609,18 @@ fn style_surface_builders_only_accept_token_handles_and_closed_types() {
         "Size",
         "LaidOutBox",
         "Point",
+        // 布局原语（layout.rs）的合法词表：子元素/消息泛型、共享闭集与 AccessibleName。
+        "Element",
+        "M",
+        "MainAxis",
+        "CrossAxis",
+        "GridTrack",
+        "SizeClass",
+        "SplitDirection",
+        "SplitState",
+        "SplitRatio",
+        "AccessibleName",
+        "f32",
     ]
     .into_iter()
     .collect();
@@ -961,4 +979,92 @@ fn state_layer_stays_crate_private() {
             "状态层不得依赖底座标识符 [{identifier}]（平台能力由 adapter/焦点/绘制消费者负责）"
         );
     }
+}
+
+#[test]
+fn layout_module_is_public_and_accessible_name_module_stays_private() {
+    let lib = strip_non_code(&read_public_file("lib.rs"));
+    assert!(
+        lib.contains("pub mod layout;"),
+        "布局模块必须以 pub mod layout; 公开"
+    );
+    assert!(
+        lib.contains("mod accessible_name;"),
+        "accessible_name 模块必须私有声明"
+    );
+    assert!(
+        lib.contains("pub use accessible_name::AccessibleName;"),
+        "AccessibleName 必须从 crate 根重导出"
+    );
+    assert!(
+        !lib.contains("pub mod accessible_name"),
+        "accessible_name 模块不得公开：pub mod accessible_name 必须不存在"
+    );
+    assert!(
+        !lib.contains("pub use accessible_name::{"),
+        "AccessibleName 只允许单向重导出，不公开模块内其他名字"
+    );
+    let layout_path = src_dir().join("layout.rs");
+    let accessible_path = src_dir().join("accessible_name.rs");
+    assert!(layout_path.exists(), "src/layout.rs 应存在");
+    assert!(accessible_path.exists(), "src/accessible_name.rs 应存在");
+    assert!(PUBLIC_FILES.contains(&"layout.rs"));
+    assert!(PUBLIC_FILES.contains(&"accessible_name.rs"));
+    assert!(STYLE_SURFACE_FILES.contains(&"layout.rs"));
+    assert!(
+        !STYLE_SURFACE_FILES.contains(&"accessible_name.rs"),
+        "AccessibleName 不是样式面，不列入 STYLE_SURFACE_FILES"
+    );
+
+    // 布局的 lowering / 文本叶工厂 / SplitPane 交互钩子保持 crate 私有，不进入页面可见的公共名字。
+    let layout = strip_non_code(&read_public_file("layout.rs"));
+    for internal in [
+        "pub(crate) fn lower_element",
+        "pub(crate) fn typography_text_factory",
+        "pub(crate) type TextLeafFactory",
+        "pub(crate) struct SplitGeometry",
+        "pub(crate) enum SplitKey",
+    ] {
+        assert!(
+            layout.contains(internal),
+            "缺少 crate 内布局接点 {internal}"
+        );
+    }
+    for forbidden in [
+        "pub fn lower_element",
+        "pub fn typography_text_factory",
+        "pub trait TextMeasure",
+        "pub struct TextMeasure",
+        "pub fn select_size_class",
+        "pub fn apply_drag",
+    ] {
+        assert!(
+            !layout.contains(forbidden),
+            "布局 crate 内接点不得公开：发现 [{forbidden}]"
+        );
+    }
+
+    // AccessibleName 模块的公开项只有 AccessibleName 类型（字段私有）；方法在 impl 内。
+    let accessible = strip_non_code(&read_public_file("accessible_name.rs"));
+    let top_level_pub: Vec<&str> = accessible
+        .lines()
+        .filter(|line| line.starts_with("pub "))
+        .map(str::trim)
+        .collect();
+    assert_eq!(
+        top_level_pub,
+        ["pub struct AccessibleName(String);"],
+        "accessible_name.rs 的公开项只允许是 AccessibleName"
+    );
+    assert!(
+        accessible.contains("pub fn new(text: impl Into<String>) -> Result<Self, UiError>"),
+        "AccessibleName::new(impl Into<String>) -> Result<Self, UiError> 是冻结签名"
+    );
+    assert!(accessible.contains("pub fn as_str(&self) -> &str"));
+    assert!(accessible.contains("#[track_caller]"));
+    let accessible_raw = read_public_file("accessible_name.rs");
+    assert!(
+        accessible_raw.contains("可访问名称不能为空或仅空白"),
+        "AccessibleName 的错误消息必须与契约原文一致"
+    );
 }

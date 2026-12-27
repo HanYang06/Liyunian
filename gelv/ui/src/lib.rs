@@ -21,6 +21,8 @@
 //! - [`typography`]：平台无关的排版核心——字体目录与覆盖、字体选择与 emoji 呈现路由、断行/测量/省略算法与 [`Text`] 原语；
 //! - [`element`]：页面元素树 [`Element`]（不透明拥有型元素、`validate`/`diagnostic`、`From<Box>`/`From<Text>` 与 crate 内可扩展节点协议）；
 //! - [`scroll`]：滚动与虚拟化的平台无关纯模型与公开句柄 [`ScrollState`]（滚动链、锚定、滚动条几何/交互/显隐）与 [`VirtualListState`]（稳定 key、可变高度、实现/回收、按 key/index 定位与集合语义）；接线由后续任务补；
+//! - [`layout`]：布局原语 [`HStack`]、[`VStack`]、[`Grid`]、[`Spacer`]、[`Adaptive`] 与 [`SplitPane`]，共享闭集/句柄 [`MainAxis`]、[`CrossAxis`]、[`SizeClass`]、[`GridTrack`]、[`SplitDirection`]、[`SplitRatio`]、[`SplitState`]；
+//! - [`AccessibleName`]：非空可访问名称（空/仅空白在构造期拒绝；模块私有、从根重导出）；
 //! - [`semantics`]：平台无关的无障碍语义树模型（稳定节点 ID、闭集角色/状态/动作、关系、模态与 inert、动作分发与确定性快照）；
 //! - [`text_input`]：纯逻辑的文本输入编辑内核 [`TextInputModel`](text_input::TextInputModel)（grapheme 边界、选区、编辑命令、撤销重做、事务与输入法组字会话；接线由后续任务补）；
 //! - [`focus`]：平台无关的焦点/键盘/指针模型——窗口级焦点顺序与 roving/模态陷阱/归还回退、按键分发优先级与快捷键、指针捕获与拖拽状态机；
@@ -86,6 +88,7 @@
     clippy::cast_sign_loss
 )]
 
+mod accessible_name;
 mod adapter;
 mod color;
 mod contract;
@@ -100,6 +103,7 @@ pub mod element;
 pub mod focus;
 pub mod geometry;
 pub mod image;
+pub mod layout;
 pub mod metrics;
 pub mod motion;
 pub mod scroll;
@@ -112,10 +116,13 @@ pub mod time;
 pub mod tokens;
 pub mod typography;
 
+pub use accessible_name::AccessibleName;
 pub use box_model::{Box, SizeRule};
 pub use element::Element;
 pub use error::UiError;
 pub use host::Host;
+pub use layout::{Adaptive, CrossAxis, Grid, GridTrack, HStack, MainAxis};
+pub use layout::{SizeClass, Spacer, SplitDirection, SplitPane, SplitRatio, SplitState, VStack};
 pub use metrics::UiScale;
 pub use motion::{CompletedTransition, DurationRole, EasingCurve, EasingRole, Interpolate};
 pub use motion::{ReducedMotion, StandardTransition, Track, TransitionRuntime};
