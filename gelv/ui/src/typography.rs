@@ -26,11 +26,13 @@
 
 use std::fmt;
 use std::path::Path;
+use std::sync::Arc;
 
 use gelv_token::{Color, FontStack, TextStyle, Token};
 use unicode_linebreak::linebreaks;
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::box_model::{Constraints, IntrinsicSize, LeafMeasure, MeasureResult, Overflow};
 use crate::geometry::Size;
 use crate::theme::Theme;
 use crate::tokens;
@@ -901,6 +903,7 @@ impl TextRole {
 
 /// 文本 tone：只映射到 color.text.* 语义颜色角色，不接受裸颜色。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum TextTone {
     /// 主要文本（color.text.primary）。
     Primary,
@@ -936,6 +939,7 @@ impl TextTone {
 
 /// 水平对齐（v0 不提供两端对齐）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum TextAlign {
     /// 起始边对齐（左）。
     Start,
@@ -947,7 +951,8 @@ pub enum TextAlign {
 
 /// 换行策略。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum WrapStrategy {
+#[non_exhaustive]
+pub enum TextWrap {
     /// 不换行；宽度不足时按溢出策略裁切或省略。
     NoWrap,
     /// 在 UAX #14 合法断点与 CJK 禁则允许处换行；不在不可断片段内部硬切。
@@ -958,6 +963,7 @@ pub enum WrapStrategy {
 
 /// 溢出策略。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum TextOverflow {
     /// 在行/盒边界裁切，不修改显示文本。
     Clip,
@@ -1483,7 +1489,7 @@ pub struct TextLayoutRequest {
     /// 水平对齐。
     pub align: TextAlign,
     /// 换行策略。
-    pub wrap: WrapStrategy,
+    pub wrap: TextWrap,
     /// 最大行数（None 表示不限；至少 1 行）。
     pub max_lines: Option<usize>,
     /// 溢出策略。
@@ -1504,7 +1510,7 @@ impl TextLayoutRequest {
             tone: TextTone::Primary,
             text: text.to_owned(),
             align: TextAlign::Start,
-            wrap: WrapStrategy::Word,
+            wrap: TextWrap::Word,
             max_lines: None,
             overflow: TextOverflow::Clip,
             preserve_newlines: true,
@@ -1528,7 +1534,7 @@ impl TextLayoutRequest {
 
     /// 设置换行策略。
     #[must_use]
-    pub fn wrap(mut self, wrap: WrapStrategy) -> Self {
+    pub fn wrap(mut self, wrap: TextWrap) -> Self {
         self.wrap = wrap;
         self
     }
@@ -1562,19 +1568,19 @@ impl TextLayoutRequest {
     }
 }
 
-/// 文本展示原语（排版层，typography.md §6）：只含语义构造器与五个可调项。
+/// 文本展示原语（排版层，typography.md §6）：只含语义构造器与组件契约冻结的可调项。
 ///
-/// 语义构造器：Text::heading / title / body / bodystrong / label / caption / code。
+/// 语义构造器：Text::heading / title / body / bodystrong / label / caption / code，内容接受 `impl Into<String>`。
 /// 可调项只限 tone、align、wrap、max_lines、overflow；不暴露字体族、字号、字重、行高、字距或裸颜色。
-/// 构造与测量都是纯值操作；节点树里的 Node::Text 与绘制由适配层集成任务接入。
+/// `Text` 不提供装饰性隐藏（那是 Image/Icon 的语义）。构造与测量都是纯值操作；绘制经适配层 `TextScene`/`Node::Text`、测量经 `TextMeasure` 接入。
 ///
 /// 示例：
 ///
-///     use gelv_ui::{Text, TextAlign, TextOverflow, TextRole, TextTone, WrapStrategy};
+///     use gelv_ui::{Text, TextAlign, TextOverflow, TextRole, TextTone, TextWrap};
 ///     let title = Text::heading("理与念")
 ///         .tone(TextTone::Primary)
 ///         .align(TextAlign::Start)
-///         .wrap(WrapStrategy::Word)
+///         .wrap(TextWrap::Word)
 ///         .max_lines(2)
 ///         .overflow(TextOverflow::Ellipsis);
 ///     assert_eq!(title.role(), TextRole::Heading);
@@ -1584,7 +1590,7 @@ pub struct Text {
     content: String,
     tone: TextTone,
     align: TextAlign,
-    wrap: WrapStrategy,
+    wrap: TextWrap,
     max_lines: Option<usize>,
     overflow: TextOverflow,
 }
@@ -1592,53 +1598,53 @@ pub struct Text {
 impl Text {
     /// type.heading 角色（22/32/600，UI 栈）的语义构造器。
     #[must_use]
-    pub fn heading(text: &str) -> Self {
+    pub fn heading(text: impl Into<String>) -> Self {
         Self::new(TextRole::Heading, text)
     }
 
     /// type.title 角色（16/24/600，UI 栈）的语义构造器。
     #[must_use]
-    pub fn title(text: &str) -> Self {
+    pub fn title(text: impl Into<String>) -> Self {
         Self::new(TextRole::Title, text)
     }
 
     /// type.body 角色（14/22/400，UI 栈）的语义构造器。
     #[must_use]
-    pub fn body(text: &str) -> Self {
+    pub fn body(text: impl Into<String>) -> Self {
         Self::new(TextRole::Body, text)
     }
 
     /// type.bodystrong 角色（14/22/600，UI 栈）的语义构造器。
     #[must_use]
-    pub fn bodystrong(text: &str) -> Self {
+    pub fn bodystrong(text: impl Into<String>) -> Self {
         Self::new(TextRole::BodyStrong, text)
     }
 
     /// type.label 角色（13/18/500，UI 栈）的语义构造器。
     #[must_use]
-    pub fn label(text: &str) -> Self {
+    pub fn label(text: impl Into<String>) -> Self {
         Self::new(TextRole::Label, text)
     }
 
     /// type.caption 角色（12/18/400，UI 栈）的语义构造器。
     #[must_use]
-    pub fn caption(text: &str) -> Self {
+    pub fn caption(text: impl Into<String>) -> Self {
         Self::new(TextRole::Caption, text)
     }
 
     /// type.code 角色（13/20/400，Mono 栈）的语义构造器。
     #[must_use]
-    pub fn code(text: &str) -> Self {
+    pub fn code(text: impl Into<String>) -> Self {
         Self::new(TextRole::Code, text)
     }
 
-    fn new(role: TextRole, text: &str) -> Self {
+    fn new(role: TextRole, text: impl Into<String>) -> Self {
         Self {
             role,
-            content: text.to_owned(),
+            content: text.into(),
             tone: TextTone::Primary,
             align: TextAlign::Start,
-            wrap: WrapStrategy::Word,
+            wrap: TextWrap::Word,
             max_lines: None,
             overflow: TextOverflow::Clip,
         }
@@ -1663,7 +1669,7 @@ impl Text {
     /// NoWrap 视为单行标签：从 [Self::request] 得到的请求不保留换行符；
     /// Word / Anywhere 视为段落，保留换行符为硬换行。
     #[must_use]
-    pub fn wrap(mut self, wrap: WrapStrategy) -> Self {
+    pub fn wrap(mut self, wrap: TextWrap) -> Self {
         self.wrap = wrap;
         self
     }
@@ -1708,7 +1714,7 @@ impl Text {
             wrap: self.wrap,
             max_lines: self.max_lines,
             overflow: self.overflow,
-            preserve_newlines: !matches!(self.wrap, WrapStrategy::NoWrap),
+            preserve_newlines: !matches!(self.wrap, TextWrap::NoWrap),
             max_width,
         }
     }
@@ -1728,6 +1734,145 @@ impl Text {
         max_width: Option<f64>,
     ) -> Result<TextLayout, TypographyError> {
         layout_text(shaper, catalog, theme, &self.request(max_width))
+    }
+}
+
+/// 可共享的测量 Shaper（`Send + Sync`）：`TextMeasure` 在 Box 的 `LeafMeasure::measure(&self, ...)`
+/// 中用 `&self` 反复取簇度量；真实 GPUI 塑形快照与测试 mock 都可实现它。
+///
+/// 约定与 [`Shaper::shape`] 相同：每次传入单簇文本、空串（取 strut 度量）或省略号 `…`；`width` 是
+/// 字形推进宽度（不含字距，字距由排版核心按簇添加）；`height`/`baseline` 是该 run 的行盒度量
+///（`baseline` 是 run 顶到基线的距离）；结果必须有限且 `width/height` 非负，否则 `layout_text` 返回
+/// [`TypographyError::InvalidShape`]。
+pub trait MeasureShaper: Send + Sync {
+    /// 测量一个单 run 片段。
+    fn shape(&self, request: &ShapeRequest<'_>) -> ShapeResult;
+}
+
+/// 把共享测量 Shaper 转发成 `layout_text` 需要的 `&mut dyn Shaper`（零开销借用）。
+struct SharedShaper<'a>(&'a dyn MeasureShaper);
+
+impl Shaper for SharedShaper<'_> {
+    fn shape(&mut self, request: &ShapeRequest<'_>) -> ShapeResult {
+        self.0.shape(request)
+    }
+}
+
+/// 文本的 Box 叶内容测量（[`LeafMeasure`]）实现：公开 [`Text`] + 字体目录 + 主题 + 可共享测量 Shaper。
+///
+/// `LeafMeasure::measure(&self, constraints)` 是纯函数、无窗口：在内容区约束下调用 [`layout_text`]
+/// （Word/Anywhere 以 `min(max_width, available_width)` 为换行上界，NoWrap 不按宽度换行；固定 `Text`
+/// 原语的 wrap/align/max_lines/overflow 语义不变），返回内容宽高、首行基线（相对内容区顶边）、
+/// 固有宽度（自然宽 / 最小内容宽）与溢出诊断。`TextMeasure` 不读 GPUI、全局状态、时间或文件。
+///
+/// 真实 GPUI 塑形如何进入无窗口的 Box 测量：在窗口会话里用真实 [`Shaper`] 先跑一次 `layout_text`，
+/// 记录全部簇/空串/省略号度量，得到实现 [`MeasureShaper`] 的纯值快照；`TextMeasure` 的测量结果
+/// 与该快照一致（见 `tests/typography_leaf.rs`）。运行时跨主题/缩放/字体变化时应重建快照。
+pub struct TextMeasure {
+    text: Text,
+    catalog: Arc<FontCatalog>,
+    theme: Theme,
+    shaper: Arc<dyn MeasureShaper>,
+}
+
+impl TextMeasure {
+    /// 构造文本叶测量器（文本 + 字体目录 + 主题 + 可共享测量 Shaper）。
+    #[must_use]
+    pub fn new(
+        text: Text,
+        catalog: Arc<FontCatalog>,
+        theme: Theme,
+        shaper: Arc<dyn MeasureShaper>,
+    ) -> Self {
+        Self {
+            text,
+            catalog,
+            theme,
+            shaper,
+        }
+    }
+
+    /// 被测量的公开文本原语。
+    #[must_use]
+    pub fn text(&self) -> &Text {
+        &self.text
+    }
+
+    /// 内容区约束下用于换行的宽度（dp）：`min(max_width, available_width)`；都为无限时 `None`。
+    fn wrap_width(constraints: Constraints) -> Option<f64> {
+        let bound = constraints.max_width.min(constraints.available_width);
+        bound.is_finite().then(|| bound.max(0.0))
+    }
+
+    fn layout_with(&self, request: &TextLayoutRequest) -> Result<TextLayout, TypographyError> {
+        let mut shaper = SharedShaper(self.shaper.as_ref());
+        layout_text(&mut shaper, &self.catalog, &self.theme, request)
+    }
+
+    /// 在内容区约束下排版文本并返回完整 [`TextLayout`]（可失败，调用方可读原始排版错误）。
+    ///
+    /// # Errors
+    ///
+    /// 换行上界非法或测量 Shaper 返回非法度量时返回 [`TypographyError`]。
+    pub fn layout_for(&self, constraints: Constraints) -> Result<TextLayout, TypographyError> {
+        let wrap_width = Self::wrap_width(constraints);
+        self.layout_with(&self.text.request(wrap_width))
+    }
+
+    fn measure_leaf(&self, constraints: Constraints) -> Result<MeasureResult, TypographyError> {
+        let bound = Self::wrap_width(constraints);
+        let layout = self.layout_for(constraints)?;
+        // 固有宽度：自然宽（不按宽度换行、不截断）与最小内容宽（Anywhere 每簇一行、不截断）。
+        let mut natural_request = self.text.request(None);
+        natural_request.max_lines = None;
+        natural_request.overflow = TextOverflow::Clip;
+        natural_request.align = TextAlign::Start;
+        let natural = self.layout_with(&natural_request)?;
+        let mut min_request = natural_request;
+        min_request.wrap = TextWrap::Anywhere;
+        min_request.preserve_newlines = true;
+        min_request.max_width = Some(0.0);
+        let min_layout = self.layout_with(&min_request)?;
+        let width = layout.content_width;
+        let height = layout.size.height;
+        let width_limit = bound.unwrap_or(f64::INFINITY);
+        let height_limit = constraints.max_height.min(constraints.available_height);
+        Ok(MeasureResult {
+            size: Size::new(width, height),
+            baseline: layout.first_baseline.unwrap_or(height),
+            has_baseline: layout.first_baseline.is_some(),
+            intrinsic: IntrinsicSize {
+                min_width: min_layout.content_width,
+                max_width: natural.content_width.max(min_layout.content_width),
+            },
+            overflow: Overflow {
+                width: if width_limit.is_finite() {
+                    (width - width_limit).max(0.0)
+                } else {
+                    0.0
+                },
+                height: if height_limit.is_finite() {
+                    (height - height_limit).max(0.0)
+                } else {
+                    0.0
+                },
+                unbounded_fill: false,
+            },
+        })
+    }
+}
+
+impl LeafMeasure for TextMeasure {
+    /// 在内容区约束下测量文本；排版错误（非法约束/非法 Shaper 度量）按 0×0 无基线内容返回，
+    /// 需要错误细节时用 [`TextMeasure::layout_for`]。
+    fn measure(&self, constraints: Constraints) -> MeasureResult {
+        self.measure_leaf(constraints).unwrap_or(MeasureResult {
+            size: Size::default(),
+            baseline: 0.0,
+            has_baseline: false,
+            intrinsic: IntrinsicSize::default(),
+            overflow: Overflow::default(),
+        })
     }
 }
 
@@ -1849,7 +1994,7 @@ fn build_paragraph(
     para_items: Vec<usize>,
     anchor_start: usize,
     anchor_end: usize,
-    wrap: WrapStrategy,
+    wrap: TextWrap,
 ) -> Paragraph {
     // 把段落内可见簇拼成 flat 文本；被丢弃的换行（不保留模式）用一个空格占位，
     // 让 UAX #14 在换行位置给出可选断点，同时保持条目起点映射。
@@ -1868,7 +2013,7 @@ fn build_paragraph(
     }
     let mut break_before = vec![false; para_items.len()];
     match wrap {
-        WrapStrategy::Word => {
+        TextWrap::Word => {
             for (position, _) in linebreaks(&flat) {
                 if position == 0 || position >= flat.len() {
                     continue;
@@ -1885,12 +2030,12 @@ fn build_paragraph(
                 }
             }
         }
-        WrapStrategy::Anywhere => {
+        TextWrap::Anywhere => {
             for value in break_before.iter_mut().skip(1) {
                 *value = true;
             }
         }
-        WrapStrategy::NoWrap => {}
+        TextWrap::NoWrap => {}
     }
     Paragraph {
         items: para_items,
@@ -1933,7 +2078,7 @@ fn wrap_paragraph(
     paragraph: &Paragraph,
     plan_items: &[PlannedCluster],
     metrics: &[Option<ClusterMetric>],
-    wrap: WrapStrategy,
+    wrap: TextWrap,
     max_width: Option<f64>,
 ) -> Vec<LineSpec> {
     let items = &paragraph.items;
@@ -1944,7 +2089,7 @@ fn wrap_paragraph(
             anchor_end: paragraph.anchor_end,
         }];
     }
-    let Some(limit) = max_width.filter(|_| !matches!(wrap, WrapStrategy::NoWrap)) else {
+    let Some(limit) = max_width.filter(|_| !matches!(wrap, TextWrap::NoWrap)) else {
         return vec![line_from(
             plan_items,
             items,
@@ -1965,7 +2110,7 @@ fn wrap_paragraph(
             continue;
         }
         match wrap {
-            WrapStrategy::Word => {
+            TextWrap::Word => {
                 let mut break_at: Option<usize> = None;
                 for candidate in (line_start + 1..=cursor).rev() {
                     if paragraph.break_before[candidate] {
@@ -1999,7 +2144,7 @@ fn wrap_paragraph(
                     }
                 }
             }
-            WrapStrategy::Anywhere => {
+            TextWrap::Anywhere => {
                 lines.push(line_from(
                     plan_items,
                     &items[line_start..cursor],
@@ -2009,7 +2154,7 @@ fn wrap_paragraph(
                 line_start = cursor;
                 width = 0.0;
             }
-            WrapStrategy::NoWrap => {}
+            TextWrap::NoWrap => {}
         }
     }
     if line_start < items.len() || lines.is_empty() {

@@ -29,6 +29,7 @@ fn api_sealing_compile_failures_hold() {
     cases.compile_fail("tests/ui/fail_element_private_node.rs");
     cases.compile_fail("tests/ui/fail_element_private_protocol.rs");
     cases.compile_fail("tests/ui/fail_element_non_clone_message.rs");
+    cases.compile_fail("tests/ui/fail_text_old_wrap_name.rs");
     cases.pass("tests/ui/pass_box_public_api.rs");
     cases.pass("tests/ui/pass_text_public_api.rs");
     cases.pass("tests/ui/pass_element_public_api.rs");

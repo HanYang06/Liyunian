@@ -453,7 +453,7 @@ fn export_list_matches_frozen_snapshot() {
         "pub use motion::{TransitionStatus, TransitionTiming, TransitionTokens, TransitionView};",
         "pub use theme::Theme;",
         "pub use time::{Clock, ManualClock, SystemClock};",
-        "pub use typography::{Text, TextAlign, TextOverflow, TextRole, TextTone, WrapStrategy};",
+        "pub use typography::{Text, TextAlign, TextOverflow, TextRole, TextTone, TextWrap};",
     ]
     .into_iter()
     .map(str::to_string)
@@ -529,7 +529,8 @@ fn public_signatures_never_expose_bare_token_value_types() {
 fn style_surface_builders_only_accept_token_handles_and_closed_types() {
     // 样式面签名里去掉 Token<...> 后，只允许出现这些标识符（外加函数名本身）。
     // 排版模块（typography.rs）公开的是平台无关算法与 Text 构建器：它的签名除了 token 句柄与闭集语义类型
-    // （TextRole / TextTone / TextAlign / WrapStrategy / TextOverflow、字体目录/覆盖/运行计划值、Shaper trait）
+    // （TextRole / TextTone / TextAlign / TextWrap / TextOverflow、字体目录/覆盖/运行计划值、Shaper/MeasureShaper/
+    // TextMeasure/LeafMeasure 测量扩展点）
     // 之外，还合法地使用文本内容（&str）、几何/计数/布尔（f64、usize、bool、u8、u16、u32、char）、
     // 容器与标准接口（Vec、Option、Result、String、Into、AsRef、Path、dyn）。
     // 裸 Color/Length/FontStack/TextStyle 等值类型仍被上面的全局签名检查与下面的 Text 构建器守卫拒绝。
@@ -551,8 +552,9 @@ fn style_surface_builders_only_accept_token_handles_and_closed_types() {
         "TextRole",
         "TextTone",
         "TextAlign",
-        "WrapStrategy",
+        "TextWrap",
         "TextOverflow",
+        "MeasureShaper",
         "TextCluster",
         "ResolvedTextStyle",
         "TextLayoutRequest",
@@ -684,8 +686,11 @@ fn text_builder_exposes_only_semantic_controls() {
         "TextRole",
         "TextTone",
         "TextAlign",
-        "WrapStrategy",
+        "TextWrap",
         "TextOverflow",
+        "impl",
+        "Into",
+        "String",
         "usize",
         "str",
         "TextLayoutRequest",

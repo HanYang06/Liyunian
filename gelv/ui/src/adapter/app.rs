@@ -6,23 +6,26 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Div, FocusHandle, IntoElement, ParentElement as _,
-    Render, Styled as _, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, FocusHandle, IntoElement,
+    ParentElement as _, Render, Styled as _, Window, WindowBounds, WindowOptions, div, prelude::*,
+    px, size,
 };
 use gpui_platform::application;
 
 use crate::UiError;
 use crate::box_model::{Box, LaidOutBox};
-use crate::contract::{Node, RenderContext, TextNode};
+use crate::contract::{RenderContext, TextNode, TextScene};
 use crate::geometry::Size as GeometrySize;
 use crate::metrics::UiScale;
 use crate::theme::Theme;
+use crate::typography::FontCatalog;
 
 use super::fonts;
 use super::paint;
-use super::text::{self, ShapedTextInfo, TextShaper};
+use super::text::{self, RenderedTextItem, ShapeTrace, ShapedTextInfo, TextShaper};
 
 /// 测试与宿主窗口的固定逻辑视口宽度（dp 换算前的窗口逻辑像素）。
 pub(crate) const VIEWPORT_WIDTH: f32 = 1280.0;
@@ -49,8 +52,14 @@ pub(crate) struct UiRoot {
     last_layout: Option<LaidOutBox>,
     /// 文本节点（可重复塑形的数据）；当前切片没有把 Text 接进 Box 子项，见 README §6。
     text: Option<TextNode>,
+    /// 公开 `Text` 场景（排版核心驱动，`set_text_scene` 设置；与 `text` 互斥）。
+    text_scene: Option<TextScene>,
+    /// 惰性构建的排版字体目录（纯解析 `assets/fonts/`，首次需要文本时构建一次）。
+    catalog: Option<Arc<FontCatalog>>,
     /// 最近一次渲染的文本测量信息（截图/测量读回用）。
     last_text: Option<ShapedTextInfo>,
+    /// 最近一次渲染的公开 `Text` 场景读回（排版/计划/颜色 token/塑形留痕）。
+    last_typography: Option<Vec<RenderedTextItem>>,
     /// 最近一次文本塑形失败的信息（设置节点时已校验；正常输入不会出现）。
     last_text_error: Option<String>,
     focus_handle: FocusHandle,
@@ -71,7 +80,10 @@ impl UiRoot {
             state,
             last_layout: None,
             text: None,
+            text_scene: None,
+            catalog: None,
             last_text: None,
+            last_typography: None,
             last_text_error: None,
             focus_handle,
             #[cfg(feature = "test-support")]
@@ -136,10 +148,84 @@ impl UiRoot {
             text::validate_request(&node.request)?;
         }
         self.text = text;
+        if self.text.is_some() {
+            self.text_scene = None;
+        }
         self.last_text = None;
+        self.last_typography = None;
         self.last_text_error = None;
         cx.notify();
         window.refresh();
+        Ok(())
+    }
+
+    /// 设置（或清除）公开 `Text` 场景：校验文本项参数并在首次需要时构建排版字体目录。
+    ///
+    /// 每个文本项在渲染阶段按公开 `Text` 的语义（tone/align/wrap/max_lines/overflow）经排版核心
+    /// `layout_text`（GPUI `Shaper`）得到 `TextLayout`，再映射为 `Node::Text` 逐簇绘制；与低级
+    /// 夹具节点 `set_text_state` 互斥。
+    ///
+    /// # Errors
+    ///
+    /// 文本项的 `origin`/`max_width`/`clip` 非有限（或宽度为负）、或字体目录构建失败时返回 [`UiError`]。
+    #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+    pub(crate) fn set_text_scene(
+        &mut self,
+        scene: Option<TextScene>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), UiError> {
+        if let Some(scene) = &scene {
+            for (index, item) in scene.items.iter().enumerate() {
+                if !item.origin.x.is_finite() || !item.origin.y.is_finite() {
+                    return Err(UiError::new(format!(
+                        "第 {index} 个文本项的原点必须是有限数（dp），实际: ({}, {})",
+                        item.origin.x, item.origin.y
+                    )));
+                }
+                if let Some(width) = item.max_width
+                    && (!width.is_finite() || width < 0.0)
+                {
+                    return Err(UiError::new(format!(
+                        "第 {index} 个文本项的可用宽度必须是有限非负数（dp），实际: {width}"
+                    )));
+                }
+                if let Some(clip) = item.clip
+                    && (!clip.origin.x.is_finite()
+                        || !clip.origin.y.is_finite()
+                        || !clip.size.width.is_finite()
+                        || !clip.size.height.is_finite()
+                        || clip.size.width < 0.0
+                        || clip.size.height < 0.0)
+                {
+                    return Err(UiError::new(format!(
+                        "第 {index} 个文本项的裁剪矩形必须是有限非负矩形（dp），实际: {clip:?}"
+                    )));
+                }
+            }
+            self.ensure_catalog()?;
+        }
+        self.text_scene = scene;
+        if self.text_scene.is_some() {
+            self.text = None;
+        }
+        self.last_text = None;
+        self.last_typography = None;
+        self.last_text_error = None;
+        cx.notify();
+        window.refresh();
+        Ok(())
+    }
+
+    /// 惰性构建排版字体目录（与 `fonts::register_packaged_fonts` 读取同一批 assets/fonts 文件；
+    /// 目录是纯解析结果，确定性与主题/窗口无关，构建一次后复用）。
+    #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+    fn ensure_catalog(&mut self) -> Result<(), UiError> {
+        if self.catalog.is_none() {
+            let catalog = FontCatalog::from_bundled_dir(fonts::packaged_fonts_dir())
+                .map_err(|error| UiError::new(format!("构建排版字体目录失败: {error}")))?;
+            self.catalog = Some(Arc::new(catalog));
+        }
         Ok(())
     }
 
@@ -154,6 +240,19 @@ impl UiRoot {
             return Err(UiError::new(error.clone()));
         }
         Ok(self.last_text.clone())
+    }
+
+    /// 最近一次渲染的公开 `Text` 场景读回（没有文本场景时为 `None`）。
+    ///
+    /// # Errors
+    ///
+    /// 最近一次渲染的文本排版/塑形失败时返回该错误信息。
+    #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+    pub(crate) fn capture_typography_info(&self) -> Result<Option<Vec<RenderedTextItem>>, UiError> {
+        if let Some(error) = &self.last_text_error {
+            return Err(UiError::new(error.clone()));
+        }
+        Ok(self.last_typography.clone())
     }
 
     /// 根视图的焦点句柄克隆。
@@ -245,44 +344,78 @@ pub(crate) mod probe_actions {
 pub(crate) use probe_actions::ProbeKey;
 
 impl Render for UiRoot {
+    #[allow(clippy::too_many_lines)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport_logical = logical_size(window.viewport_size());
         let system_scale = window.scale_factor();
         let mut root: gpui::Stateful<Div> = div().id("gelv-ui-root").relative().size_full();
+        let text_node = self.text.clone();
+        let text_scene = self.text_scene.clone();
+        let catalog = self.catalog.clone();
         let rendered = self.state.as_ref().map(|state| {
             let render =
                 RenderContext::new(&state.theme, state.ui_scale, system_scale, viewport_logical);
             let laid = render.layout(&state.scene);
             let painted = paint::paint_scene(&laid, &render);
-            // 文本节点：每帧用当前窗口文本系统塑形，再交给 `paint::paint_text` 绘制（与 Box 同一坐标系）。
-            let mut text_element = None;
-            let mut text_summary = None;
-            let mut text_error = None;
-            if let Some(node) = self.text.clone().map(Node::from_text)
-                && let Some(text_node) = node.as_text()
-            {
-                let text_shaper = TextShaper::from_window(window);
-                match text_shaper.shape(&text_node.request, &render) {
+            let app_scale = render.app_scale();
+            let mut text_elements: Vec<AnyElement> = Vec::new();
+            let mut text_summary: Option<ShapedTextInfo> = None;
+            let mut typography: Option<Vec<RenderedTextItem>> = None;
+            let mut text_error: Option<String> = None;
+            // 低级夹具节点（adapter 级显式 ShapeRequest 测试）：与公开 Text 场景互斥。
+            if let Some(node) = text_node {
+                let text_shaper = TextShaper::from_window(window, app_scale);
+                match text_shaper.shape_lines(&node.request, &render) {
                     Ok(shaped_text) => {
                         text_summary = Some(shaped_text.info.clone());
-                        text_element = Some(paint::paint_text(text_node, &shaped_text, &render));
+                        text_elements.push(paint::paint_text(&node, &shaped_text, &render));
                     }
                     Err(error) => text_error = Some(error.to_string()),
                 }
             }
-            (laid, painted, text_element, text_summary, text_error)
+            // 公开 Text 场景：排版核心 layout_text + GPUI Shaper → Node::Text → 逐簇绘制。
+            if text_error.is_none()
+                && let Some(scene) = text_scene
+            {
+                match catalog.as_deref() {
+                    Some(catalog) => {
+                        match render_text_scene(window, &render, &state.theme, catalog, &scene) {
+                            Ok((elements, reports)) => {
+                                text_elements.extend(elements);
+                                typography = Some(reports);
+                            }
+                            Err(error) => {
+                                text_elements.clear();
+                                text_error = Some(error.to_string());
+                            }
+                        }
+                    }
+                    None => text_error = Some("排版字体目录尚未准备好".to_string()),
+                }
+            }
+            (
+                laid,
+                painted,
+                text_elements,
+                typography,
+                text_summary,
+                text_error,
+            )
         });
-        if let Some((laid, painted, text_element, text_summary, text_error)) = rendered {
+        if let Some((laid, painted, text_elements, typography, text_summary, text_error)) = rendered
+        {
             self.last_layout = Some(laid);
             self.last_text = text_summary;
+            self.last_typography = typography;
             self.last_text_error = text_error;
             root = root.child(painted);
-            if let Some(element) = text_element {
+            for element in text_elements {
                 root = root.child(element);
             }
         } else {
             self.last_layout = None;
             self.last_text = None;
+            self.last_typography = None;
             self.last_text_error = None;
         }
         root = root.track_focus(&self.focus_handle);
@@ -303,6 +436,46 @@ impl Render for UiRoot {
         }
         root
     }
+}
+
+/// 渲染公开 `Text` 场景：逐项排版（GPUI `Shaper` + `TextLayout`）→ `Node::Text` → 逐簇绘制，
+/// 并返回每项的排版/计划/颜色 token/塑形留痕读回。
+fn render_text_scene(
+    window: &mut Window,
+    render: &RenderContext<'_>,
+    theme: &Theme,
+    catalog: &FontCatalog,
+    scene: &TextScene,
+) -> Result<(Vec<AnyElement>, Vec<RenderedTextItem>), UiError> {
+    let app_scale = render.app_scale();
+    let mut elements: Vec<AnyElement> = Vec::with_capacity(scene.items.len());
+    let mut reports: Vec<RenderedTextItem> = Vec::with_capacity(scene.items.len());
+    for (index, item) in scene.items.iter().enumerate() {
+        // 记录排版阶段的全部 Shaper 请求（逐簇 + 空串 strut + 省略号）留痕：先排版再绘制。
+        let trace: Rc<RefCell<Vec<ShapeTrace>>> = Rc::new(RefCell::new(Vec::new()));
+        let mut layout_shaper =
+            TextShaper::from_window_recording(window, app_scale, Rc::clone(&trace));
+        let layout = item
+            .text
+            .layout(&mut layout_shaper, catalog, theme, item.max_width)
+            .map_err(|error| UiError::new(format!("第 {index} 个文本项排版失败: {error}")))?;
+        let plan = item.text.plan(catalog, theme);
+        let style = plan.style.clone();
+        let node = TextNode::from_layout(&layout, &style, item.origin, item.clip);
+        // 逐簇塑形与绘制与排版同一套 GPUI Shaper/簇边界（见 adapter::text 模块文档）。
+        let paint_shaper = TextShaper::from_window(window, app_scale);
+        let shaped_text = paint_shaper
+            .shape_lines(&node.request, render)
+            .map_err(|error| UiError::new(format!("第 {index} 个文本项塑形失败: {error}")))?;
+        elements.push(paint::paint_text(&node, &shaped_text, render));
+        reports.push(RenderedTextItem {
+            layout,
+            plan,
+            color_token: style.color_token,
+            shaping: trace.borrow().clone(),
+        });
+    }
+    Ok((elements, reports))
 }
 
 /// GPUI 的视口尺寸（逻辑像素）转成平台无关的几何尺寸。

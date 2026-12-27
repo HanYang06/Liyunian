@@ -23,7 +23,7 @@ use gelv_ui::typography::{
     FontCatalog, ShapeRequest, ShapeResult, Shaper, TextLayout, TextLayoutRequest, TextRole,
     TextTone, TypographyError, layout_text, resolve_text_style, segment_text,
 };
-use gelv_ui::{Text, TextAlign, TextOverflow, Theme, WrapStrategy};
+use gelv_ui::{Text, TextAlign, TextOverflow, TextWrap, Theme};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -232,7 +232,7 @@ fn word_wrap_does_not_hard_cut_unbreakable_runs() {
 fn anywhere_breaks_between_graphemes_and_never_inside_them() {
     // 组合音标：e + U+0301 是一个簇，Anywhere 也不能拆开。
     let request = body("e\u{301}e\u{301}e\u{301}")
-        .wrap(WrapStrategy::Anywhere)
+        .wrap(TextWrap::Anywhere)
         .max_width(10.0);
     let layout = measure_plain(&request);
     assert_eq!(layout.lines.len(), 3, "{:?}", layout.lines);
@@ -245,7 +245,7 @@ fn anywhere_breaks_between_graphemes_and_never_inside_them() {
     // ZWJ 序列是一个簇：两枚家庭 emoji 在 max_width 60 下各占一行，绝不拆开。
     let z = "👨‍👩‍👧‍👦";
     let text = format!("{z}{z}");
-    let request = body(&text).wrap(WrapStrategy::Anywhere).max_width(60.0);
+    let request = body(&text).wrap(TextWrap::Anywhere).max_width(60.0);
     let layout = measure_plain(&request);
     assert_eq!(layout.lines.len(), 2);
     assert_eq!(layout.lines[0].text, z);
@@ -254,7 +254,7 @@ fn anywhere_breaks_between_graphemes_and_never_inside_them() {
     assert_eq!(layout.content_width, 56.0);
 
     // 单簇比预算宽：仍然独自成行，不切簇、不丢字。
-    let request = body("中").wrap(WrapStrategy::Anywhere).max_width(5.0);
+    let request = body("中").wrap(TextWrap::Anywhere).max_width(5.0);
     let layout = measure_plain(&request);
     assert_eq!(layout.lines.len(), 1);
     assert_eq!(layout.lines[0].text, "中");
@@ -262,9 +262,7 @@ fn anywhere_breaks_between_graphemes_and_never_inside_them() {
     assert_eq!(layout.size.width, 5.0);
     assert_eq!(layout.content_width, 14.0);
 
-    let request = body("abcdefghij")
-        .wrap(WrapStrategy::Anywhere)
-        .max_width(15.0);
+    let request = body("abcdefghij").wrap(TextWrap::Anywhere).max_width(15.0);
     let layout = measure_plain(&request);
     let texts: Vec<&str> = layout.lines.iter().map(|line| line.text.as_str()).collect();
     assert_eq!(texts, vec!["ab", "cd", "ef", "gh", "ij"]);
@@ -274,9 +272,7 @@ fn anywhere_breaks_between_graphemes_and_never_inside_them() {
 #[test]
 fn nowrap_clip_and_ellipsis_combinations() {
     // NoWrap + Clip：单行超出预算，内容不裁剪，汇报宽度取预算、内容宽度取实际。
-    let request = body("abcdefghij")
-        .wrap(WrapStrategy::NoWrap)
-        .max_width(35.0);
+    let request = body("abcdefghij").wrap(TextWrap::NoWrap).max_width(35.0);
     let layout = measure_plain(&request);
     assert_eq!(layout.lines.len(), 1);
     assert_eq!(layout.lines[0].text, "abcdefghij");
@@ -291,7 +287,7 @@ fn nowrap_clip_and_ellipsis_combinations() {
 
     // NoWrap + Ellipsis：恰好把省略号放进预算（4 字母 28 + 7 = 35）。
     let request = body("abcdefghij")
-        .wrap(WrapStrategy::NoWrap)
+        .wrap(TextWrap::NoWrap)
         .max_width(35.0)
         .overflow(TextOverflow::Ellipsis);
     let layout = measure_plain(&request);
@@ -309,7 +305,7 @@ fn nowrap_clip_and_ellipsis_combinations() {
 
     // 预算连省略号都放不下：不画省略号、整行清空，仍标记截断。
     let request = body("abc")
-        .wrap(WrapStrategy::NoWrap)
+        .wrap(TextWrap::NoWrap)
         .max_width(5.0)
         .overflow(TextOverflow::Ellipsis);
     let layout = measure_plain(&request);
@@ -351,7 +347,7 @@ fn newline_preservation_switch_and_paragraph_behavior() {
     assert_eq!(layout.lines[1].width, 14.0);
 
     // Text 的 wrap 决定 preserve_newlines：NoWrap 单行标签丢弃换行，Word/Anywhere 保留。
-    let no_wrap = Text::body("ab\ncd").wrap(WrapStrategy::NoWrap);
+    let no_wrap = Text::body("ab\ncd").wrap(TextWrap::NoWrap);
     assert!(!no_wrap.request(None).preserve_newlines);
     let mut shaper = MockShaper::default();
     let layout = no_wrap
@@ -494,7 +490,7 @@ fn alignment_offsets_use_max_width_or_widest_line() {
     }
     // 居中对齐的溢出时不裁剪，偏移为负（绘制在左侧溢出，不改变行宽）。
     let request = body("abcdefghij")
-        .wrap(WrapStrategy::NoWrap)
+        .wrap(TextWrap::NoWrap)
         .align(TextAlign::Center)
         .max_width(35.0);
     let layout = measure_plain(&request);
@@ -581,7 +577,7 @@ fn empty_string_and_dropped_newlines_measure_zero() {
     // NoWrap（Text 推导 preserve_newlines=false）且只有换行：没有可见字符 → 0 行 0×0。
     let mut shaper = MockShaper::default();
     let layout = Text::body("\n")
-        .wrap(WrapStrategy::NoWrap)
+        .wrap(TextWrap::NoWrap)
         .layout(&mut shaper, catalog(), theme(), None)
         .expect("layout");
     assert!(layout.lines.is_empty());
@@ -596,7 +592,7 @@ fn tracking_is_added_per_cluster_and_can_be_negative() {
         resolve_text_style(&positive, TextRole::Body, TextTone::Primary).tracking,
         2.0
     );
-    let request = body("abc").wrap(WrapStrategy::Anywhere).max_width(20.0);
+    let request = body("abc").wrap(TextWrap::Anywhere).max_width(20.0);
     let mut shaper = MockShaper::default();
     let layout = layout_text(&mut shaper, catalog(), &positive, &request).expect("layout");
     let texts: Vec<&str> = layout.lines.iter().map(|line| line.text.as_str()).collect();
@@ -647,7 +643,7 @@ fn all_emoji_fixtures_layout_without_empty_ink_and_preserve_source_text() {
     // 指定宽度下 Word 换行：不丢字、不拆簇（每行来源边界都在簇边界上）。
     let clusters = segment_text(combined);
     let cluster_starts: Vec<usize> = clusters.iter().map(|cluster| cluster.start).collect();
-    for wrap in [WrapStrategy::Word, WrapStrategy::Anywhere] {
+    for wrap in [TextWrap::Word, TextWrap::Anywhere] {
         for width in [20.0, 45.0, 90.0, 180.0] {
             let request = body(combined).wrap(wrap).max_width(width);
             let layout = measure_plain(&request);

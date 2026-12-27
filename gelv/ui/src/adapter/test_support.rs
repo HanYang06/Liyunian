@@ -7,6 +7,7 @@
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -18,32 +19,36 @@ use gpui_platform::application;
 
 use crate::UiError;
 use crate::box_model::{Box as GelvBox, LaidOutBox};
-use crate::contract::TextNode;
+use crate::box_model::{Constraints, LeafMeasure, MeasureResult};
+use crate::contract::{TextNode, TextScene};
 use crate::geometry::Size as GeometrySize;
 use crate::metrics::UiScale;
 use crate::testing::{InputScript, InputStep};
 use crate::theme::Theme;
 use crate::tokens;
+use crate::typography::{FontCatalog, Text, TextLayout, TextMeasure};
 
 use super::app::{ProbeKey, RootState, UiRoot, logical_size, window_options};
 use super::fonts::register_packaged_fonts;
-use super::text::ShapedTextInfo;
+use super::text::{RecordedShaper, ShapeTrace, ShapedTextInfo};
 
-/// 一次截图/几何渲染的输入：主题、有效 UiScale、Box 场景与可选文本节点。
+/// 一次截图/几何渲染的输入：主题、有效 UiScale、Box 场景、可选文本节点与可选公开 Text 场景。
 pub(crate) struct RenderCaseRaw {
     pub(crate) theme: Theme,
     pub(crate) ui_scale: UiScale,
     pub(crate) scene: GelvBox,
     pub(crate) text: Option<TextNode>,
+    pub(crate) text_scene: Option<TextScene>,
 }
 
-/// 一个用例的读回结果：图像、排布后的几何、文本测量信息、从改状态到下一帧回调的耗时。
+/// 一个用例的读回结果：图像、排布后的几何、文本测量信息、公开 Text 场景读回、耗时。
 pub(crate) struct RenderedCaseRaw {
     pub(crate) theme: Theme,
     pub(crate) ui_scale: UiScale,
     pub(crate) image: image::RgbaImage,
     pub(crate) layout: LaidOutBox,
     pub(crate) text: Option<ShapedTextInfo>,
+    pub(crate) typography: Option<Vec<super::text::RenderedTextItem>>,
     pub(crate) switch_ms: f64,
 }
 
@@ -207,12 +212,14 @@ where
             ui_scale,
             scene,
             text,
+            text_scene,
         } = case;
         let started_at = Instant::now();
         let updated = window
             .update(cx, |root, window, cx| {
                 root.set_state(theme.clone(), ui_scale, scene, window, cx);
-                root.set_text_state(text, window, cx)
+                root.set_text_state(text, window, cx)?;
+                root.set_text_scene(text_scene, window, cx)
             })
             .map_err(|error| UiError::new(format!("更新根视图状态失败: {error:#}")))?;
         updated?;
@@ -226,16 +233,18 @@ where
                     .capture_info()
                     .ok_or_else(|| UiError::new("窗口尚未渲染任何画面"))?;
                 let text = root.capture_text_info()?;
-                Ok::<_, UiError>((image, layout, theme, ui_scale, text))
+                let typography = root.capture_typography_info()?;
+                Ok::<_, UiError>((image, layout, theme, ui_scale, text, typography))
             })
             .map_err(|error| UiError::new(format!("读回截图失败: {error:#}")))?;
-        let (image, layout, theme, ui_scale, text) = captured?;
+        let (image, layout, theme, ui_scale, text, typography) = captured?;
         rendered.push(RenderedCaseRaw {
             theme,
             ui_scale,
             image,
             layout,
             text,
+            typography,
             switch_ms,
         });
     }
@@ -244,6 +253,157 @@ where
         viewport_logical,
         first_frame_ms,
         cases: rendered,
+    })
+}
+
+/// 一次文本叶测量用例的输入：主题、有效 UiScale、公开 `Text` 与内容区约束。
+pub(crate) struct TextLeafCaseRaw {
+    pub(crate) theme: Theme,
+    pub(crate) ui_scale: UiScale,
+    pub(crate) text: Text,
+    pub(crate) constraints: Constraints,
+}
+
+/// 一个文本叶测量用例的读回：Box 叶测量结果、对应 `TextLayout` 与 GPUI 塑形留痕。
+pub(crate) struct TextLeafCaseResultRaw {
+    pub(crate) measured: MeasureResult,
+    /// 同一个文本叶挂在 `Box::width(hug).height(hug).content(...)` 下、以同一约束测得的盒子结果。
+    pub(crate) box_measured: MeasureResult,
+    pub(crate) layout: TextLayout,
+    pub(crate) shaping: Vec<ShapeTrace>,
+}
+
+/// 一次文本叶测量会话的原始结果。
+pub(crate) struct TextLeafSessionRaw {
+    pub(crate) system_scale: f32,
+    pub(crate) cases: Vec<TextLeafCaseResultRaw>,
+}
+
+/// 跑一次文本叶测量会话：真实窗口里的 GPUI 塑形先记录为纯值快照，再由公开 `TextMeasure`
+/// （`LeafMeasure`）在无窗口的纯测量路径里复现同一组度量，验证 `Shaper` 与 `TextMeasure`/排版
+/// 核心的一致性。
+pub(crate) fn run_text_leaf_session(
+    cases: Vec<TextLeafCaseRaw>,
+) -> Result<TextLeafSessionRaw, UiError> {
+    let started = Instant::now();
+    let outcome: Rc<RefCell<Option<Result<TextLeafSessionRaw, UiError>>>> =
+        Rc::new(RefCell::new(None));
+    let outcome_in_run = Rc::clone(&outcome);
+    application()
+        .with_quit_mode(QuitMode::Explicit)
+        .run(move |cx: &mut App| {
+            let outcome = Rc::clone(&outcome_in_run);
+            if let Err(error) = register_packaged_fonts(cx) {
+                *outcome.borrow_mut() = Some(Err(error));
+                cx.quit();
+                return;
+            }
+            let options = window_options(cx, "格律 — 文本叶测量");
+            let opening = cx.open_window(options, move |window, cx| {
+                cx.new(|cx| UiRoot::new(None, window, cx))
+            });
+            let outcome_task = Rc::clone(&outcome);
+            cx.spawn(async move |cx| {
+                let result = text_leaf_session_async(opening, started, cases, cx).await;
+                *outcome_task.borrow_mut() = Some(result);
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+    outcome
+        .borrow_mut()
+        .take()
+        .unwrap_or_else(|| Err(UiError::new("事件循环退出但没有产出结果")))
+}
+
+async fn text_leaf_session_async<F>(
+    opening: F,
+    started: Instant,
+    cases: Vec<TextLeafCaseRaw>,
+    cx: &mut AsyncApp,
+) -> Result<TextLeafSessionRaw, UiError>
+where
+    F: Future<Output = Result<WindowHandle<UiRoot>, anyhow::Error>>,
+{
+    let window = opening
+        .await
+        .map_err(|error| UiError::new(format!("打开窗口失败: {error:#}")))?;
+    let any = AnyWindowHandle::from(window);
+    let _ = wait_next_frame(cx, any, started).await?;
+    let catalog = Arc::new(
+        FontCatalog::from_bundled_dir(super::fonts::packaged_fonts_dir())
+            .map_err(|error| UiError::new(format!("构建排版字体目录失败: {error}")))?,
+    );
+    let system_scale = window
+        .update(cx, |_, window, _| window.scale_factor())
+        .map_err(|error| UiError::new(format!("读取窗口缩放失败: {error:#}")))?;
+    let mut results = Vec::with_capacity(cases.len());
+    for case in cases {
+        let catalog_for_case = Arc::clone(&catalog);
+        let result = window
+            .update(
+                cx,
+                |_, window, _| -> Result<TextLeafCaseResultRaw, UiError> {
+                    let app_scale =
+                        f64::from(case.ui_scale.effective()) / f64::from(window.scale_factor());
+                    let bound = case
+                        .constraints
+                        .max_width
+                        .min(case.constraints.available_width);
+                    let wrap_width = bound.is_finite().then(|| bound.max(0.0));
+                    let trace: Rc<RefCell<Vec<ShapeTrace>>> = Rc::new(RefCell::new(Vec::new()));
+                    let mut shaper = super::text::TextShaper::from_window_recording(
+                        window,
+                        app_scale,
+                        Rc::clone(&trace),
+                    );
+                    // 记录：用与 TextMeasure 相同的换行宽度跑一次排版，捕捉全部簇/空串/省略号请求。
+                    case.text
+                        .layout(
+                            &mut shaper,
+                            catalog_for_case.as_ref(),
+                            &case.theme,
+                            wrap_width,
+                        )
+                        .map_err(|error| UiError::new(format!("文本叶测量预排版失败: {error}")))?;
+                    let recorded = RecordedShaper::from_trace(&trace.borrow());
+                    let measure = TextMeasure::new(
+                        case.text.clone(),
+                        Arc::clone(&catalog_for_case),
+                        case.theme.clone(),
+                        Arc::new(recorded),
+                    );
+                    let layout = measure
+                        .layout_for(case.constraints)
+                        .map_err(|error| UiError::new(format!("文本叶测量失败: {error}")))?;
+                    let measured = LeafMeasure::measure(&measure, case.constraints);
+                    let shaper_for_box: Arc<dyn crate::typography::MeasureShaper> =
+                        Arc::new(RecordedShaper::from_trace(&trace.borrow()));
+                    let box_content = TextMeasure::new(
+                        case.text.clone(),
+                        Arc::clone(&catalog_for_case),
+                        case.theme.clone(),
+                        shaper_for_box,
+                    );
+                    let boxed = GelvBox::new()
+                        .width(crate::box_model::SizeRule::hug())
+                        .height(crate::box_model::SizeRule::hug())
+                        .content(Arc::new(box_content));
+                    let box_measured = boxed.measure(&case.theme, case.constraints);
+                    Ok(TextLeafCaseResultRaw {
+                        measured,
+                        box_measured,
+                        layout,
+                        shaping: trace.borrow().clone(),
+                    })
+                },
+            )
+            .map_err(|error| UiError::new(format!("文本叶测量窗口更新失败: {error:#}")))??;
+        results.push(result);
+    }
+    Ok(TextLeafSessionRaw {
+        system_scale,
+        cases: results,
     })
 }
 

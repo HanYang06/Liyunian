@@ -145,9 +145,9 @@ fn append_node(
 
 /// 文本绘制分支（`contract::Node::Text`）：把已塑形的行画进与 Box 相同的坐标系。
 ///
-/// - 文本原点（dp）与每行行盒顶部都吸附到物理像素网格后再换算回窗口逻辑像素（与 Box 相同的取整口径）；
-/// - 每行调用 GPUI `ShapedLine::paint`：行盒左上角为原点，基线由 GPUI 按
-///   `(行高 - ascent - descent) / 2 + ascent` 计算，与适配层测出的首行基线一致；
+/// - 文本原点（dp）吸附到物理像素网格后再换算回窗口逻辑像素（与 Box 相同的取整口径）；
+/// - 每簇的排版位置（`x_dp`/`y_dp`，已含对齐偏移、逐簇 tracking 推进与按行基线的基线对齐）
+///   换算成相对 canvas 原点的逻辑像素偏移，逐簇调用 GPUI `ShapedLine::paint`；
 /// - `node.clip` 为 `Some` 时，用与 Box 裁剪相同的“物理像素吸附矩形 + `overflow_hidden`”容器
 ///   包住文本（只沿矩形裁剪、不切圆角）；`None` 时不加容器；
 /// - 文本不先排成位图：字形由 GPUI 在 paint 阶段按当前窗口缩放直接栅格化。
@@ -165,20 +165,23 @@ pub(crate) fn paint_text(
         info.height_dp.max(0.0),
     ));
     let line_height_px = px((info.line_height_dp * app_scale) as f32);
-    // 每行行盒顶部相对文本原点的逻辑像素偏移：逐行按 dp 位置吸附到物理像素网格（避免行距漂移）。
-    let line_offsets: Vec<f32> = (0..shaped.lines.len())
-        .map(|index| {
-            let top_dp = node.origin.y + index as f64 * info.line_height_dp;
-            let top_px = render.physical_px(top_dp).round() as i32;
-            render.physical_to_logical(top_px - text_box.y)
+    // 逐簇：簇行盒相对节点原点的逻辑像素偏移（dp × app_scale；不逐簇吸附，保持 tracking/对齐精度）。
+    let glyph_runs: Vec<(gpui::ShapedLine, f32, f32)> = shaped
+        .glyph_runs
+        .iter()
+        .map(|run| {
+            (
+                run.line.clone(),
+                (run.x_dp * app_scale) as f32,
+                (run.y_dp * app_scale) as f32,
+            )
         })
         .collect();
-    let lines: Vec<gpui::ShapedLine> = shaped.lines.clone();
     let text_element = canvas(
         |_, _, _| {},
         move |bounds, (), window, cx| {
-            for (line, offset) in lines.iter().zip(line_offsets.iter()) {
-                let line_origin = point(bounds.origin.x, bounds.origin.y + px(*offset));
+            for (line, x, y) in &glyph_runs {
+                let line_origin = point(bounds.origin.x + px(*x), bounds.origin.y + px(*y));
                 let _ = line.paint(
                     line_origin,
                     line_height_px,

@@ -12,6 +12,7 @@ use crate::geometry::{Point, Rect, Size};
 pub(crate) use crate::metrics::PhysicalRect;
 use crate::metrics::UiScale;
 use crate::theme::Theme;
+use crate::typography::{ResolvedTextStyle, RunKind, Text as GelvText, TextLayout};
 
 /// 渲染阶段的只读上下文：主题、单一有效 UiScale、系统 DPI 与窗口逻辑视口。
 ///
@@ -233,6 +234,12 @@ pub(crate) struct TextRunSpec {
     /// 是否是 emoji 呈现序列 run（由排版层路由到 `font.emoji` 后标记）。
     /// 为 `true` 时适配层强制以 400 字重塑形（M3 实测：DirectWrite 会对单字面彩色字体模拟加粗）。
     pub(crate) emoji: bool,
+    /// 是否是省略号 run（排版层 `Ellipsis` 在行尾追加的 U+2026）；绘制与普通文字 run 相同。
+    #[allow(dead_code)]
+    pub(crate) ellipsis: bool,
+    /// 是否由排版层判定为系统/通用族兜底（`MissingGlyph` 诊断）：为 `true` 时适配层不要求该族
+    /// 已出现在文本系统中（交给 GPUI 的最后系统兜底解析）；`false` 时主字体族不可用会报错。
+    pub(crate) fallback: bool,
 }
 
 /// 一行文本的 run 计划（显式行；断行由排版层负责，适配层不自动换行）。
@@ -240,6 +247,12 @@ pub(crate) struct TextRunSpec {
 pub(crate) struct TextLineSpec {
     /// 这一行的 run，按从左到右顺序；文本不得含换行符。
     pub(crate) runs: Vec<TextRunSpec>,
+    /// 对齐偏移（dp）：排版层按 `TextAlign` 相对参考宽度算好；适配层在行首 x 加上它。
+    /// 低级夹具（未走排版层）传 0。
+    pub(crate) offset_x: f64,
+    /// 行基线相对行盒顶部的距离（dp）；`Some` 时适配层把各簇基线对齐到它（排版层已按最大
+    /// ascent/descent + strut 算好），`None` 时由适配层按 GPUI 行度量推导（低级夹具兼容）。
+    pub(crate) baseline: Option<f64>,
 }
 
 /// 一次文本塑形的平台无关请求（行计划 + 字号 + 行高，单位 dp）。
@@ -254,6 +267,9 @@ pub(crate) struct ShapeRequest {
     pub(crate) font_size: f64,
     /// 行高（dp，主题 TextStyle 的 line_height）。
     pub(crate) line_height: f64,
+    /// 每簇字距（dp，可负）：排版核心按簇把 tracking 加到推进宽度；适配层逐簇推进，
+    /// 使测量宽度与绘制字形位置保持一致（GPUI `TextRun` 没有 tracking 字段）。
+    pub(crate) tracking: f64,
 }
 
 /// 文本节点：可重复塑形的数据（[`ShapeRequest`]）+ 在窗口坐标系中的位置与可选矩形裁剪。
@@ -279,6 +295,71 @@ impl TextNode {
             clip,
         }
     }
+
+    /// 从排版层的 [`TextLayout`] 构造节点：每行、每个 run 映射成显式行计划，携带对齐偏移
+    /// `offset_x`、行基线、每簇 `tracking`、emoji 标记与省略号 run，颜色取排版风格解析出的语义
+    /// token（`style.color_token` = tone 映射的 `color.text.*`）。空文本得到 0 行计划（不绘制）。
+    pub(crate) fn from_layout(
+        layout: &TextLayout,
+        style: &ResolvedTextStyle,
+        origin: Point,
+        clip: Option<Rect>,
+    ) -> Self {
+        let lines = layout
+            .lines
+            .iter()
+            .map(|line| TextLineSpec {
+                runs: line
+                    .runs
+                    .iter()
+                    .map(|run| TextRunSpec {
+                        text: run.text.clone(),
+                        family: run.family.clone(),
+                        weight: run.weight,
+                        color: style.color_token,
+                        emoji: run.kind == RunKind::Emoji,
+                        ellipsis: run.ellipsis,
+                        fallback: run.fallback,
+                    })
+                    .collect(),
+                offset_x: line.offset_x,
+                baseline: Some(line.baseline),
+            })
+            .collect();
+        Self {
+            request: ShapeRequest {
+                lines,
+                font_size: style.font_size,
+                line_height: style.line_height,
+                tracking: style.tracking,
+            },
+            origin,
+            clip,
+        }
+    }
+}
+
+/// 一次由公开 `Text` 原语驱动的文本场景（测试与后续运行时使用）：若干文本项按给定 dp 原点绘制。
+#[derive(Clone, Debug)]
+pub(crate) struct TextScene {
+    /// 文本项（按绘制顺序；每项是独立的 `Node::Text`）。
+    pub(crate) items: Vec<TextSceneItem>,
+}
+
+/// 场景里的一个文本项：公开 `Text` + 首行行盒左上角（dp，窗口坐标）+ 可用宽度 + 可选矩形裁剪。
+///
+/// `max_width` 为 `None` 时不按宽度换行、对齐参考宽度取最宽行；`Some(w)` 时用于按宽度换行与对齐参考
+/// （与 [`Text::layout`](crate::typography::Text::layout) 的 `max_width` 参数一致）。
+#[derive(Clone, Debug)]
+pub(crate) struct TextSceneItem {
+    /// 公开 `Text` 原语（语义构造器 + tone/align/wrap/max_lines/overflow）。
+    pub(crate) text: GelvText,
+    /// 首行行盒左上角（dp，窗口坐标；与 Box 同一坐标体系）。
+    pub(crate) origin: Point,
+    /// 可用宽度（dp）；`None` 表示不按宽度换行。
+    pub(crate) max_width: Option<f64>,
+    /// 本项的矩形裁剪（dp，窗口坐标）；`None` 表示不裁剪。
+    pub(crate) clip: Option<Rect>,
 }
 
 /// 交互响应模型的最小占位：焦点/指针子系统接入时在这里补全。

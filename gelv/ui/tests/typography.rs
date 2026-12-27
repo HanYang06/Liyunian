@@ -20,7 +20,7 @@ use gelv_ui::typography::{
     TypographyDiagnostic, is_emoji_presentation_cluster, plan_text_runs, resolve_text_style,
     segment_text,
 };
-use gelv_ui::{Text, TextAlign, TextOverflow, Theme, WrapStrategy, tokens};
+use gelv_ui::{Text, TextAlign, TextOverflow, TextWrap, Theme, tokens};
 
 const FIXTURES: [&str; 13] = [
     "❤️",
@@ -807,7 +807,7 @@ fn text_builder_exposes_only_semantic_controls() {
         assert_eq!(request.role, role);
         assert_eq!(request.tone, TextTone::Primary);
         assert_eq!(request.align, TextAlign::Start);
-        assert_eq!(request.wrap, WrapStrategy::Word);
+        assert_eq!(request.wrap, TextWrap::Word);
         assert_eq!(request.max_lines, None);
         assert_eq!(request.overflow, TextOverflow::Clip);
         assert!(request.preserve_newlines);
@@ -816,7 +816,7 @@ fn text_builder_exposes_only_semantic_controls() {
     let built = Text::body("正文")
         .tone(TextTone::Secondary)
         .align(TextAlign::Center)
-        .wrap(WrapStrategy::Anywhere)
+        .wrap(TextWrap::Anywhere)
         .max_lines(3)
         .overflow(TextOverflow::Ellipsis);
     let request = built.request(Some(120.5));
@@ -824,7 +824,7 @@ fn text_builder_exposes_only_semantic_controls() {
     assert_eq!(request.text, "正文");
     assert_eq!(request.tone, TextTone::Secondary);
     assert_eq!(request.align, TextAlign::Center);
-    assert_eq!(request.wrap, WrapStrategy::Anywhere);
+    assert_eq!(request.wrap, TextWrap::Anywhere);
     assert_eq!(request.max_lines, Some(3));
     assert_eq!(request.overflow, TextOverflow::Ellipsis);
     assert!(request.preserve_newlines);
@@ -837,22 +837,27 @@ fn text_builder_exposes_only_semantic_controls() {
     // NoWrap 是单行标签：不保留换行符；Word/Anywhere 保留硬换行。
     assert!(
         !Text::body("x")
-            .wrap(WrapStrategy::NoWrap)
+            .wrap(TextWrap::NoWrap)
             .request(None)
             .preserve_newlines
     );
     assert!(
         Text::body("x")
-            .wrap(WrapStrategy::Word)
+            .wrap(TextWrap::Word)
             .request(None)
             .preserve_newlines
     );
     assert!(
         Text::body("x")
-            .wrap(WrapStrategy::Anywhere)
+            .wrap(TextWrap::Anywhere)
             .request(None)
             .preserve_newlines
     );
+    // 语义构造器接受 impl Into<String>（&str 与 String 均可）。
+    let owned = Text::title(String::from("拥有字符串"));
+    assert_eq!(owned.content(), "拥有字符串");
+    assert_eq!(owned.role(), TextRole::Title);
+    assert_eq!(Text::caption("说明").content(), "说明");
     // Text::plan 只做字体计划。
     let plan = Text::body("你好 ❤️").plan(catalog(), theme());
     assert!(!plan.runs.is_empty());
@@ -896,7 +901,7 @@ fn text_layout_through_real_theme_is_non_empty_for_emoji_and_cjk() {
         assert!(layout.lines[0].runs.iter().all(|run| !run.text.is_empty()));
     }
     let layout = Text::body("理与念 Hello ❤️ 1️⃣")
-        .wrap(WrapStrategy::Word)
+        .wrap(TextWrap::Word)
         .layout(&mut shaper, catalog, theme, Some(200.0))
         .expect("layout ok");
     assert!(!layout.lines.is_empty());

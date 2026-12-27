@@ -119,4 +119,4 @@ pub use motion::{ReducedMotion, StandardTransition, Track, TransitionRuntime};
 pub use motion::{TransitionStatus, TransitionTiming, TransitionTokens, TransitionView};
 pub use theme::Theme;
 pub use time::{Clock, ManualClock, SystemClock};
-pub use typography::{Text, TextAlign, TextOverflow, TextRole, TextTone, WrapStrategy};
+pub use typography::{Text, TextAlign, TextOverflow, TextRole, TextTone, TextWrap};
