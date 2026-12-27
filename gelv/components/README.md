@@ -58,6 +58,7 @@ cargo fmt --all -- --check
 - **运行时交互已接（main `3757d1c`）**：`Button`/`IconButton` 生成的 `Pressable` 由运行时消费，行为测试 `tests/component_behavior.rs` 真实窗口覆盖点击/Enter、disabled/loading、hover/pressed 像素、命中区与重建；Space「内部释放才激活」与重复触发阻止由运行时键层/焦点模型测试覆盖（InputScript 无按键释放步骤）。
 - **IconGlyph 运行时接点**：`icon-glyph` 节点已由 `layout::lower_inner` 降为图标槽尺寸（`size.icon.*`）的空白盒，保证含图标的组件树可挂载与命中/布局正确；**图标实际绘制未接**（运行时绘制层需调用 `adapter::icon::paint_icon`/`icon_element`，并在 `adapter/view` 挂载图标切片）；装饰性图标的语义隐藏保持；信息性图标按 Image 角色 + 名称的语义树输出需语义运行时新增分支（`semantics_runtime` 目前只处理 text/pressable/focus_scope）。信息性缺名是静态诊断。
 - **Frame 运行时**：`Frame` 已接入 `layout::lower_inner`（在 `LowerHook::lower` 返回 `None` 之后处理），降为带样式 Box + `StackLayout`/`FrameLayout`；运行时的 `LowerHook` 当前只接管 wrap/focus_scope/pressable，`Frame` 走 `lower_inner` 分支，子元素按 `LowerStep::Child(i)` 记身份路径。`Frame`/`IconGlyph` 的语义透明/槽位规则如上。
+- **页面与 `Frame` 的关系**：页面经 `gelv_components` 使用（`Surface`/`Button`/`IconButton`/`Badge` 等组件）；`Frame<M>`（`gelv_ui::layout::Frame`，根重导出 `Frame`）是供这些组件展开的低层带样式容器原语，不是页面组件入口——页面应使用组件而非直接 `Frame`。
 - **loading 表达**：批 4 `Spinner` 之前用静态 8dp 圆点（图标槽大小、居中、装饰隐藏）；不旋转图标本体、不改变按钮尺寸。
 - **Tooltip**：`IconButton::tooltip` 只记录文本（crate 内 `tooltip_text()`）；Tooltip 原语在批 4/浮层接线，不作为可访问名称的替代。
 - **Text 的 max_lines(0)**：契约错误表要求静态校验 `Text 的 max_lines 必须 ≥ 1`，当前 `gelv_ui` 的 `Text` 节点尚未实现该诊断（排版算法把 0 夹到 1）；属 M4 排版/元素原语缺口，本批不重复造壳，随 `gelv_ui` 修正后组件自动获得。

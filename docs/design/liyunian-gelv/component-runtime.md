@@ -29,7 +29,7 @@ impl<M: Clone + 'static> Element<M> {
 - 不透明：没有公开字段、变体或节点构造器。页面不能 `match`，也不能从内部节点拼出一个 `Element<M>`。元素是拥有型描述值，不要求 `Clone`。
 - 页面通过布局原语、`Text`、`Surface` 与内核组件产生元素；`gelv_components` 通过 `gelv_ui` 的公开原语产生元素，并在自己的 `Into<Element<M>>` 实现里完成本地校验与语义属性。
 - 转换约定：`gelv_ui` 自己的原语与值类型为 `Element<M>` 实现 `From`；`gelv_components` 的组件构建器为 `Element<M>` 实现 `Into`（例如 `impl<M: Clone + 'static> Into<Element<M>> for Button<M>`）。组件类型在 `gelv_components` 本地而 `Element` 在 `gelv_ui`，孤儿规则下 `impl<M> From<Button<M>> for Element<M>` 不成立；直接实现 `Into` 合法，槽位与容器只约束 `impl Into<Element<M>>`，页面写法不变。
-- `Box` 仍是 `gelv_ui` 的几何原语（非泛型、`child(Box)`），经 `From<Box> for Element<M>` 作为无消息子树嵌入。可容纳组件子树的容器由布局原语、`Surface`、`ScrollArea`、`SplitPane`、`Adaptive` 等构造。
+- `Box` 仍是 `gelv_ui` 的几何原语（非泛型、`child(Box)`），经 `From<Box> for Element<M>` 作为无消息子树嵌入。可容纳组件子树的容器由布局原语、`Surface`、`ScrollArea`、`SplitPane`、`Adaptive` 等构造。`Frame<M>` 是供 `Surface`/`Button`/`Badge` 等组件展开的低层带样式容器原语（token 表面/圆角/抬升/裁剪/内边距/对齐/子元素，不产生语义节点；页面应使用组件而非直接 `Frame`）。
 - 诊断构造与错误类型：`UiError::new(impl Into<String>)` 是公开构造，`message()` 给出中文可读消息。组件与运行时都用同一种错误类型报告作者错误，不新增第二套错误枚举。
 
 ### 2.2 内部节点种类（私有）
@@ -431,7 +431,7 @@ pub struct ViewGeometry { /* 私有 */ }
 | 子系统 | 提供 | 对元素树/运行时的接口 |
 | --- | --- | --- |
 | 元素树（本契约） | `Element<M>`、节点模型、`validate()`、`UiError::new`、`Element::diagnostic`、语义附着、挂载协议、身份规则 | 节点枚举与内部挂载上下文在 `contract` 内只增不改；各原语模块注册节点类别与挂载/布局/绘制钩子 |
-| 布局原语 | `HStack`/`VStack`/`Grid`/`Spacer`/`Adaptive` 与容器节点；`Adaptive` 只挂选中方案 | 走 Box 的 `ChildLayout` 钩子与 `allocate_fill`；按父约束的可用内联宽度选 `SizeClass`；未选方案不参与挂载、句柄绑定、命中与语义 |
+| 布局原语 | `HStack`/`VStack`/`Grid`/`Spacer`/`Adaptive` 与容器节点；`Adaptive` 只挂选中方案；低层带样式容器 `Frame<M>` 供 `Surface`/`Button`/`Badge` 等组件展开（token 表面/圆角/抬升/裁剪/内边距/对齐/子元素，不产生语义节点；页面应使用组件而非直接 `Frame`） | 走 Box 的 `ChildLayout` 钩子与 `allocate_fill`；按父约束的可用内联宽度选 `SizeClass`；未选方案不参与挂载、句柄绑定、命中与语义；`Frame` 降为带样式 Box + Stack/FrameLayout 子项并保持语义透明 |
 | 排版与文本适配 | `Text` 原语（`Text::heading/title/body/bodystrong/label/caption/code(impl Into<String>)`、`TextTone`/`TextAlign`/`TextWrap`/`TextOverflow`，公开 `TextRole`；`Text` 不提供装饰性隐藏）；塑形/测量/断行/省略/基线/绘制；字体策略 | `Text` 转成文本节点（`Text → Element<M>` 由元素树任务提供；已塑形运行可在帧内重建）；盒测量通过 `LeafMeasure` 或等价测量回调接回 Box；文本不参与输入状态（输入由 `TextInput` 负责） |
 | 焦点、键盘与指针 | 焦点模型、Tab 顺序、焦点可见性、组/roving/陷阱/归还、激活键、指针捕获与命中调度 | 焦点状态由运行时核心持有、焦点子系统执行命令；挂载树提供可聚焦节点、组与命中矩形；重建后按身份对齐并回退；焦点环输出到窗口级焦点层 |
 | 状态层 | hover/pressed/focus-visible/disabled/loading/invalid/selected 状态模型、状态层着色与过渡 | 运行时/焦点给出交互状态，`Pressable` 把它作为 `InteractionState` 交给内容闭包；状态层与动效由状态层子系统消费 token 与 `TransitionRuntime` |
