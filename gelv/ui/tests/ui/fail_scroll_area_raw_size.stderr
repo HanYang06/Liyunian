@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail_scroll_area_raw_size.rs:6:42
+  |
+6 |     let _ = ScrollArea::new(state).width(120.0).child(Box::new());
+  |                                    ----- ^^^^^ expected `SizeRule`, found floating-point number
+  |                                    |
+  |                                    arguments to this method are incorrect
+  |
+note: method defined here
+ --> src/scroll.rs
+  |
+  | impl<M: Clone + 'static> ScrollArea<M> {
+...
+  |     pub fn width(mut self, rule: SizeRule) -> Self {
+  |            ^^^^^

@@ -1,0 +1,33 @@
+error[E0277]: the trait bound `NotClone: Clone` is not satisfied
+ --> tests/ui/fail_scroll_area_non_clone_message.rs:8:13
+  |
+8 |     let _ = ScrollArea::new(state).on_scroll(NotClone).child(Box::new());
+  |             ^^^^^^^^^^ the trait `Clone` is not implemented for `NotClone`
+  |
+note: required by a bound in `ScrollArea`
+ --> src/scroll.rs
+  |
+  | pub struct ScrollArea<M: Clone + 'static> {
+  |                          ^^^^^ required by this bound in `ScrollArea`
+help: consider annotating `NotClone` with `#[derive(Clone)]`
+  |
+4 + #[derive(Clone)]
+5 | struct NotClone;
+  |
+
+error[E0599]: the method `child` exists for struct `ScrollArea<NotClone>`, but its trait bounds were not satisfied
+ --> tests/ui/fail_scroll_area_non_clone_message.rs:8:56
+  |
+4 | struct NotClone;
+  | --------------- doesn't satisfy `NotClone: Clone`
+...
+8 |     let _ = ScrollArea::new(state).on_scroll(NotClone).child(Box::new());
+  |                                                        ^^^^^ private field, not a method
+  |
+  = note: the following trait bounds were not satisfied:
+          `NotClone: Clone`
+help: consider annotating `NotClone` with `#[derive(Clone)]`
+  |
+4 + #[derive(Clone)]
+5 | struct NotClone;
+  |

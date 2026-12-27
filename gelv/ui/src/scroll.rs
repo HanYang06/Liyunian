@@ -3,8 +3,13 @@
 //! 本模块提供滚动与虚拟化子系统的**纯逻辑**：父层持有的共享滚动句柄 [`ScrollState`]、
 //! 嵌套滚动链与键盘滚动、滚动锚定、overlay 式滚动条几何与自动显隐、以及虚拟列表的公开句柄
 //! [`VirtualListState`]（逻辑项计数、稳定 key、固定/估计/实测高度、实现与回收、按 key/index 定位、
-//! 给语义层的集合信息）。它不依赖 GPUI、不做绘制、不接收真实的键盘/指针/IME 事件，也不创建
-//! `ScrollArea`/`VirtualList` 组件壳或 Element 节点；这些由后续运行时/布局/组件任务接线。
+//! 给语义层的集合信息）。它不依赖 GPUI、不做绘制、不接收真实的键盘/指针/IME 事件。
+//!
+//! 本模块还提供公开原语 [`ScrollArea`]（`component-api.md` §5.3）与元素节点 `ScrollNode`（`kind = "scroll"`）
+//! 及其 crate 内只读访问器：视口宽高规则、轴、滚动条显隐、`on_scroll` 回调消息与内容子元素。运行协议
+//! （视口/内容测量、`ScrollGeometry`、滚动条 overlay 命中、输入链、`on_scroll` 节流与虚拟化钩子）在
+//! crate 私有的 `scroll_wiring` 模块；滚动条绘制、GPUI 滚轮/键盘/指针事件接入、运行时挂载与 M5 的
+//! `VirtualList<K, M>` 组件壳仍由后续任务补。
 //!
 //! # 位置与单位
 //!
@@ -105,10 +110,11 @@
 //!
 //! # 不在本模块范围
 //!
-//! GPUI 绘制（滚动条外观、裁剪）、真实指针/键盘/IME 事件归一化、指针捕获的宿主接线、
-//! `ScrollArea`/`VirtualList` 组件壳与 Element 节点、`on_scroll` 节流消息、滚动条颜色/粗细/圆角
-//! token 与高对比/缩放外观、平台无障碍暴露（UIA/AccessKit）与真实窗口冒烟均由后续任务接线；
-//! 本模块只提供纯数据、纯算法与共享句柄。
+//! 本模块交付公开原语 [`ScrollArea`]、元素节点 `ScrollNode`（`kind = "scroll"`）与上文的纯数据/纯算法/
+//! 共享句柄；布局/几何/命中/输入链/`on_scroll` 节流/虚拟化钩子的 crate 内运行协议在私有模块
+//! `scroll_wiring`。以下由后续任务接线：adapter/paint（滚动条外观、裁剪绘制、光标）、GPUI 滚轮/键盘/
+//! 指针捕获事件的归一化与宿主接线、运行时挂载与 `on_scroll` 消息入队、M5 的 `VirtualList<K, M>`
+//! 组件壳、滚动条颜色/粗细/圆角 token 与高对比/缩放外观、平台无障碍暴露（UIA/AccessKit）与真实窗口冒烟。
 
 // 偏移/目标/尺寸都以 dp 浮点表示；输入清洗与夹取都是确定性运算，精确比较用于“是否实际改变”的判断。
 // Result 方法的错误在各自函数文档的“返回/取消”说明里逐条写清（与 typography.rs 的同一取舍）；
@@ -126,6 +132,8 @@ use std::time::Duration;
 
 use gelv_token::{Length, Token};
 
+use crate::box_model::{FillWeight, SizeRule};
+use crate::element::{Element, ElementNode};
 use crate::geometry::{Point, Rect, Size};
 use crate::motion::{
     DurationRole, EasingCurve, ReducedMotion, StandardTransition, TransitionTokens,
@@ -1179,6 +1187,45 @@ impl ScrollState {
                 }
             }
         }
+    }
+
+    /// 帧调度查询：`Auto` 滚动条在 `now` 之后下一次需要刷新（隐藏或透明度变化）的时刻。
+    ///
+    /// 纯查询（不改状态）：`Always`/`Hidden`、拖动中、指针靠近或尚无活动记录时为 `None`（无需为
+    /// 滚动条淡出请求帧）；空闲期间返回空闲延迟结束时刻，淡出期间返回淡出结束时刻，已隐藏后返回
+    /// `None`。减少动态效果或淡出时长为 0 时，空闲结束即隐藏。运行时用注入时钟把返回值并入下一帧
+    /// 截止时间（只需在显示/淡出期间请求帧，不需要常驻定时器）。
+    #[must_use]
+    #[allow(dead_code)] // 运行时协议查询：消费方是后续运行时帧调度与 scroll_wiring 单元测试。
+    pub(crate) fn scrollbar_next_deadline(
+        &self,
+        now: Duration,
+        tokens: &TransitionTokens,
+        reduced_motion: ReducedMotion,
+    ) -> Option<Duration> {
+        let inner = self.lock();
+        if !matches!(inner.scrollbar_visibility, ScrollBarVisibility::Auto) {
+            return None;
+        }
+        if inner.drag.is_some() || inner.scrollbar_pointer_near {
+            return None;
+        }
+        let last = inner.scrollbar_last_activity?;
+        let fade_start = last.checked_add(SCROLLBAR_IDLE_DELAY)?;
+        if now < fade_start {
+            return Some(fade_start);
+        }
+        let timing = StandardTransition::ScrollbarFade.timing();
+        let fade = if reduced_motion.is_reduced() {
+            Duration::ZERO
+        } else {
+            tokens.duration(timing.duration())
+        };
+        if fade.is_zero() {
+            return None;
+        }
+        let fade_end = fade_start.checked_add(fade)?;
+        if now < fade_end { Some(fade_end) } else { None }
     }
 }
 
@@ -2583,6 +2630,219 @@ impl<K: Clone + Eq + 'static> VirtualListState<K> {
     }
 }
 
+// ===== 公开原语：ScrollArea<M>（滚动视口元素）与元素节点 ScrollNode =====
+
+/// 滚动视口原语（`component-api.md` §5.3）：持有父层 [`ScrollState`] 的滚动区域元素。
+///
+/// 构造器只接受 token 句柄（宽高用 [`SizeRule`]，默认 `Fill(1)`）、闭集枚举（[`ScrollAxis`] 默认
+/// `Vertical`、[`ScrollBarVisibility`] 默认 `Auto`）、消息 `M` 与内容子元素（`impl Into<Element<M>>`）；
+/// 不接受裸颜色、裸尺寸、GPUI 类型或 trait object。内容槽必填：缺失时 [`Element::validate`] 返回
+/// 静态校验诊断「ScrollArea 缺少内容」。
+///
+/// 本类型只产出元素树节点（crate 内 [`ScrollNode`]，`kind = "scroll"`）；视口测量/内容无界测量/
+/// `ScrollGeometry`/滚动条 overlay/输入链/`on_scroll` 节流与虚拟化钩子由 `crate::scroll_wiring` 的
+/// crate 内运行协议提供，供运行时任务（m4-host-runtime）接线；滚动条绘制、滚轮/键盘/指针捕获事件
+/// 接入与运行时挂载不在本原语内。
+///
+/// `on_scroll` 只在偏移**实际变化**时触发（用户滚动、程序化滚动或程序化动画步进），可节流但最后
+/// 一次触发后 `state.offset()` 等于最终偏移；消息入队由运行时完成，本类型不执行回调。
+pub struct ScrollArea<M: Clone + 'static> {
+    // 父层持有的共享滚动句柄（布局时写回视口/内容尺寸与轴；on_scroll 与运行时共用同一份偏移）。
+    state: ScrollState,
+    // 滚动轴（默认纵向）。
+    axis: ScrollAxis,
+    // 滚动条显示策略（默认 Auto）。
+    scrollbar: ScrollBarVisibility,
+    // 视口宽度规则（默认 Fill(1)）。
+    width: SizeRule,
+    // 视口高度规则（默认 Fill(1)）。
+    height: SizeRule,
+    // 可选的 on_scroll 回调消息（运行时在偏移实际变化且通过节流时克隆入队）。
+    on_scroll: Option<M>,
+    // 内容槽（0 或 1 个；缺失时静态诊断「ScrollArea 缺少内容」）。
+    child: Option<Element<M>>,
+}
+
+impl<M: Clone + 'static> ScrollArea<M> {
+    /// 用父层持有的滚动句柄创建滚动视口：默认纵向轴、滚动条 `Auto`、宽高 `Fill(1)`、无 `on_scroll`、
+    /// 尚未给出内容（静态校验会报「ScrollArea 缺少内容」）。
+    #[must_use]
+    pub fn new(state: ScrollState) -> Self {
+        Self {
+            state,
+            axis: ScrollAxis::Vertical,
+            scrollbar: ScrollBarVisibility::Auto,
+            width: SizeRule::fill(FillWeight::ONE),
+            height: SizeRule::fill(FillWeight::ONE),
+            on_scroll: None,
+            child: None,
+        }
+    }
+
+    /// 滚动轴（默认 [`ScrollAxis::Vertical`]）；布局时写入共享 [`ScrollState`]，非活动轴的偏移与最大
+    /// 范围恒为 0（横向/纵向分别判断，一个轴不能滚不妨碍另一个轴）。
+    #[must_use]
+    pub fn axis(mut self, axis: ScrollAxis) -> Self {
+        self.axis = axis;
+        self
+    }
+
+    /// 滚动条显示策略（默认 [`ScrollBarVisibility::Auto`]）。`Hidden` 只隐藏视觉滚动条，滚轮/键盘/
+    /// 程序化滚动仍然有效；`Always` 恒显示；`Auto` 由运行时按活动与 `ScrollbarFade` 控制。
+    #[must_use]
+    pub fn scrollbar(mut self, visibility: ScrollBarVisibility) -> Self {
+        self.scrollbar = visibility;
+        self
+    }
+
+    /// 视口宽度规则（默认 `Fill(1)`）。`Fill` 在父轴没有确定可用空间时由布局报告
+    /// `Overflow.unbounded_fill` 诊断（不静默猜尺寸）；`Hug` 对滚动视口按 Box 的零内容 Hug 规则
+    /// （0 尺寸，受父约束下限夹取）——滚动视口应使用 `Fixed` 或 `Fill`。
+    #[must_use]
+    pub fn width(mut self, rule: SizeRule) -> Self {
+        self.width = rule;
+        self
+    }
+
+    /// 视口高度规则（默认 `Fill(1)`）；语义同 [`width`](Self::width)。
+    #[must_use]
+    pub fn height(mut self, rule: SizeRule) -> Self {
+        self.height = rule;
+        self
+    }
+
+    /// 绑定 `on_scroll` 消息（可选；`M: Clone` 由运行时克隆入队）。偏移实际变化时由运行时按节流规则
+    /// 触发：一帧至多一次，可叠加时间窗口；最后一次触发后 `state.offset()` 等于最终偏移。
+    #[must_use]
+    pub fn on_scroll(mut self, message: M) -> Self {
+        self.on_scroll = Some(message);
+        self
+    }
+
+    /// 内容槽（必填，接受任何 `Into<Element<M>>`：`Box`/`Text`/嵌套 `ScrollArea` 等元素）；缺失时
+    /// `Element::validate()` 的第一条诊断是「ScrollArea 缺少内容」。
+    #[must_use]
+    pub fn child(mut self, child: impl Into<Element<M>>) -> Self {
+        self.child = Some(child.into());
+        self
+    }
+
+    /// crate 内：转成元素节点（`From<ScrollArea<M>> for Element<M>` 与运行时共用）。
+    pub(crate) fn into_node(self) -> ScrollNode<M> {
+        let children = self.child.into_iter().collect();
+        ScrollNode {
+            state: self.state,
+            axis: self.axis,
+            scrollbar: self.scrollbar,
+            width: self.width,
+            height: self.height,
+            on_scroll: self.on_scroll,
+            children,
+        }
+    }
+}
+
+impl<M: Clone + 'static> From<ScrollArea<M>> for Element<M> {
+    /// 把滚动视口原语嵌入元素树：产出 `ScrollNode`；`children()` 返回内容元素（最多一个），缺失内容时
+    /// `diagnostic()` 为「ScrollArea 缺少内容」并可被 `Element::validate()` 捕获。
+    fn from(area: ScrollArea<M>) -> Self {
+        Self::from_node(area.into_node())
+    }
+}
+
+/// 滚动视口的元素节点（crate 私有；`ElementNode::kind() = "scroll"`）。
+///
+/// 运行时/适配层通过 [`Element::as_scroll`] 取得本节点，读取共享 `ScrollState`、轴、滚动条策略、
+/// 宽高规则、`on_scroll` 消息与内容元素，并调用 `crate::scroll_wiring` 的布局/几何/输入/on_scroll/
+/// 虚拟化协议。本模块不在节点里保存布局缓存：几何由 `scroll_wiring::scroll_geometry` 每帧从共享
+/// `ScrollState` 与已排布的视口矩形计算。
+pub(crate) struct ScrollNode<M: Clone + 'static> {
+    // 父层持有的共享滚动句柄。
+    state: ScrollState,
+    // 滚动轴。
+    axis: ScrollAxis,
+    // 滚动条显示策略。
+    scrollbar: ScrollBarVisibility,
+    // 视口宽度规则。
+    width: SizeRule,
+    // 视口高度规则。
+    height: SizeRule,
+    // 可选的 on_scroll 回调消息。
+    on_scroll: Option<M>,
+    // 内容元素（0 或 1 个）。
+    children: Vec<Element<M>>,
+}
+
+impl<M: Clone + 'static> ScrollNode<M> {
+    /// 父层持有的共享滚动句柄。
+    pub(crate) fn state(&self) -> &ScrollState {
+        &self.state
+    }
+
+    /// 滚动轴。
+    pub(crate) fn axis(&self) -> ScrollAxis {
+        self.axis
+    }
+
+    /// 滚动条显示策略（运行时按此与 `scrollbar_presence` 决定绘制/命中；当前切片由 scroll_wiring 单测消费）。
+    #[allow(dead_code)] // 运行时协议访问器：消费方是后续运行时接线与 scroll_wiring 单元测试。
+    pub(crate) fn scrollbar(&self) -> ScrollBarVisibility {
+        self.scrollbar
+    }
+
+    /// 视口宽度规则。
+    pub(crate) fn width(&self) -> SizeRule {
+        self.width
+    }
+
+    /// 视口高度规则。
+    pub(crate) fn height(&self) -> SizeRule {
+        self.height
+    }
+
+    /// 可选的 `on_scroll` 消息（运行时克隆入队；`M: Clone`；当前切片由 scroll_wiring 单测消费）。
+    #[allow(dead_code)] // 运行时协议访问器：消费方是后续运行时接线与 scroll_wiring 单元测试。
+    pub(crate) fn on_scroll(&self) -> Option<&M> {
+        self.on_scroll.as_ref()
+    }
+
+    /// 内容元素（缺失时 `None`；有效树在挂载前已通过静态校验）。
+    pub(crate) fn content(&self) -> Option<&Element<M>> {
+        self.children.first()
+    }
+}
+
+impl<M: Clone + 'static> ElementNode<M> for ScrollNode<M> {
+    /// 缺少内容槽时返回静态诊断「ScrollArea 缺少内容」（节点自身先于子元素校验）。
+    fn diagnostic(&self) -> Option<String> {
+        self.children
+            .is_empty()
+            .then(|| "ScrollArea 缺少内容".to_owned())
+    }
+
+    /// 逻辑子元素：内容元素（按声明顺序；缺失时为空）。
+    fn children(&self) -> &[Element<M>] {
+        &self.children
+    }
+
+    /// 类型擦除：运行时按 `ScrollNode<M>` 下转型分派（或经 `Element::as_scroll`）。
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    /// 节点类别短名：`"scroll"`。
+    fn kind(&self) -> &'static str {
+        "scroll"
+    }
+}
+
+impl<M: Clone + 'static> Element<M> {
+    /// crate 内：只读访问滚动视口节点（非 `ScrollArea` 元素返回 `None`）；运行时按节点类别分派用，
+    /// 与 `as_box`/`as_text` 对称。
+    pub(crate) fn as_scroll(&self) -> Option<&ScrollNode<M>> {
+        self.node().as_any().downcast_ref::<ScrollNode<M>>()
+    }
+}
 #[cfg(test)]
 mod tests {
     //! 纯逻辑单元测试：Fenwick 高度索引、清洗/夹取 helper、滚动链/键盘单容器规则、滚动条几何与
