@@ -121,6 +121,7 @@ error[E0277]: the trait bound `gelv_components::Element<()>: From<{float}>` is n
              From<SplitPane<M>>
              From<Text>
              From<VStack<M>>
+             From<VirtualList<K, M>>
              From<gelv_components::Box>
              From<gelv_ui::icons::IconGlyph>
              From<gelv_ui::image::ImageNode<M>>
