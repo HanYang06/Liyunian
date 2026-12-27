@@ -20,7 +20,7 @@
 
 ## 文件清单与 SHA-256
 
-下表路径相对本目录；字节数与 SHA-256 按仓库内 LF 换行内容（Git blob）计算，与 `assets/fonts/README.md` 的清单核对方式一致。字体与许可证/署名文件合计 38,295,709 字节（约 36.5 MiB），共 23 个文件；`build-statics.py` 与 `README.md` 不计入该合计。校验值在 2026-12-26 生成并复核。
+下表路径相对本目录；字节数与 SHA-256 按仓库内 LF 换行内容（Git blob）计算，与 `assets/fonts/README.md` 的清单核对方式一致。字体与许可证/署名文件合计 38,295,709 字节（约 36.5 MiB），共 23 个文件；`build-statics.py` 与 `README.md` 不计入该合计。
 
 | 文件 | 字节 | SHA-256 |
 | --- | ---: | --- |
@@ -63,7 +63,7 @@
 | Noto Emoji | 3.002 | `google/fonts` commit `d50d12f162efc7bde4ce60f64b03949c56c9f317` | 源文件 `ofl/notoemoji/NotoEmoji[wght].ttf`（SHA-256 `de6c18832938afc99caf132b39d6a30a19bac7f2e812e28db2535b4608d27551`）；`https://github.com/google/fonts/blob/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/notoemoji/NotoEmoji%5Bwght%5D.ttf`；许可证 `OFL.txt` |
 | Twemoji Mozilla | 0.7.0 | `mozilla/twemoji-colr`，release `v0.7.0`（2022-10-28，asset id 82596825）；字体构建代码 Apache-2.0（Copyright 2016-2018 Mozilla Foundation），Twemoji 图形 CC-BY 4.0 | `Twemoji.Mozilla.ttf`（1,474,284 B，SHA-256 `6d90152ee0d29e82fe2a87793af5aa4b7ad13e6538360889e141e81ed299ee8e`，未修改）；`https://github.com/mozilla/twemoji-colr/releases/download/v0.7.0/Twemoji.Mozilla.ttf`；上游 `LICENSE.md` 取自 `https://github.com/mozilla/twemoji-colr/blob/v0.7.0/LICENSE.md`；完整 `Apache-2.0.txt` 取自 `https://www.apache.org/licenses/LICENSE-2.0.txt`，`CC-BY-4.0.txt` 取自 `https://creativecommons.org/licenses/by/4.0/legalcode.txt`；`ATTRIBUTION.md` 为本仓库撰写 |
 
-下载与镜像：Inter、Noto Sans SC、JetBrains Mono、Noto Sans Math、Noto Sans Symbols 2、Noto Emoji 经 jsDelivr 的 GitHub 镜像取得（本机 `raw.githubusercontent.com` 很慢且会重置、`github.com` release zip 超时）。Twemoji Mozilla 的 release 资产经 `gh-proxy.com` 镜像取得（`https://gh-proxy.com/https://github.com/mozilla/twemoji-colr/releases/download/v0.7.0/Twemoji.Mozilla.ttf`），SHA-256 与第三方仓库 linebender/vello 记录的 v0.7.0 字体哈希 `6d90152ee0d29e82fe2a87793af5aa4b7ad13e6538360889e141e81ed299ee8e` 一致。以上 SHA-256 为最终落盘文件的实际值，下载日期 2026-12-26。`noto-color-emoji/`（Noto Color Emoji 2.057 CBDT/CBLC，10,739,048 B）已从本目录移除：GPUI 0.3.0 不能绘制它，见 emoji 资产切换记录。
+下载与镜像：Inter、Noto Sans SC、JetBrains Mono、Noto Sans Math、Noto Sans Symbols 2、Noto Emoji 经 jsDelivr 的 GitHub 镜像取得（本机 `raw.githubusercontent.com` 很慢且会重置、`github.com` release zip 超时）。Twemoji Mozilla 的 release 资产经 `gh-proxy.com` 镜像取得（`https://gh-proxy.com/https://github.com/mozilla/twemoji-colr/releases/download/v0.7.0/Twemoji.Mozilla.ttf`），SHA-256 与第三方仓库 linebender/vello 记录的 v0.7.0 字体哈希 `6d90152ee0d29e82fe2a87793af5aa4b7ad13e6538360889e141e81ed299ee8e` 一致。以上 SHA-256 为最终落盘文件的实际值。`noto-color-emoji/`（Noto Color Emoji 2.057 CBDT/CBLC，10,739,048 B）不分发：GPUI 0.3.0 不能绘制它，见 emoji 资产切换记录。
 
 ## 静态实例的生成
 
@@ -80,7 +80,7 @@ pip install fonttools==4.60.1
 python assets/fonts/build-statics.py <sources-dir>
 ```
 
-`<sources-dir>` 放入上表三个源文件 `InterVariable.ttf`、`NotoSansSC-VF.ttf`、`NotoEmoji-VF.ttf`。脚本用 `fontTools.varLib.instancer` 实例化后统一名称与元数据：name ID 16/17 写排版家族名与子族名（`Inter` / `Noto Sans SC` / `Noto Emoji` 与 `Regular` / `Medium` / `SemiBold`），ID 1 对非 Regular 字重写成 `Family Style`、ID 2 固定为 `Regular`，`OS/2.usWeightClass` 写 400/500/600，`fsSelection` 只置 REGULAR（OS/2 v4 另置 USE_TYPO_METRICS），`head.macStyle=0`，删除 `fvar`/`STAT`，固定 `head.modified=0` 并关闭时间戳重算。因此同一 fontTools 版本与同一源文件重复运行得到逐字节相同的 TTF（2026-12-26 已实测：脚本重跑后 7 个实例文件的 SHA-256 与本表一致）。源文件本身不提交到仓库，只有 URL 与 SHA-256。
+`<sources-dir>` 放入上表三个源文件 `InterVariable.ttf`、`NotoSansSC-VF.ttf`、`NotoEmoji-VF.ttf`。脚本用 `fontTools.varLib.instancer` 实例化后统一名称与元数据：name ID 16/17 写排版家族名与子族名（`Inter` / `Noto Sans SC` / `Noto Emoji` 与 `Regular` / `Medium` / `SemiBold`），ID 1 对非 Regular 字重写成 `Family Style`、ID 2 固定为 `Regular`，`OS/2.usWeightClass` 写 400/500/600，`fsSelection` 只置 REGULAR（OS/2 v4 另置 USE_TYPO_METRICS），`head.macStyle=0`，删除 `fvar`/`STAT`，固定 `head.modified=0` 并关闭时间戳重算。因此同一 fontTools 版本与同一源文件重复运行得到逐字节相同的 TTF（已实测：脚本重跑后 7 个实例文件的 SHA-256 与本表一致）。源文件本身不提交到仓库，只有 URL 与 SHA-256。
 
 其余字体（JetBrains Mono、Noto Sans Math、Noto Sans Symbols 2、Twemoji Mozilla）是上游静态文件，原样复制、未修改。
 

@@ -10,7 +10,7 @@
 
 - 普通运行：`cargo test -p gelv-ui --test elevation --locked`，同机同配置逐字节零容差（`diff_pixels = 0`、尺寸一致）。
 - 失败时诊断产物在 `target/gelv-ui-failures/elevation/<case>/`：`actual.png`、`diff.png`（差异像素亮红）、`report.txt`（全部失败消息，含像素探针）。
-- 跨机器/GPU/驱动/DPI 时在固定 Windows runner 上重建基线并审阅；跨机容差矩阵尚未建立（见 README §7/§10）。
+- 跨机器/GPU/驱动/DPI 时在固定 Windows runner 上重建基线并审阅；跨机容差矩阵尚未建立（见 `gelv/ui/README.md` §7/§10）。
 
 ## 更新与审查流程
 

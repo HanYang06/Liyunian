@@ -2,9 +2,10 @@
 //!
 //! 固定结构：label → gap space.2 → control → gap space.2 → message region。错误非空即 invalid 且取代说明；
 //! 禁用时抑制错误（说明仍可读）；消息区始终存在并预留一行 `type.caption` 行高（空时用空格 Text 测量行高）。
-//! 标签是可见文本兼输入控件的可访问名称来源（`semantic_id("label")`）；`show_label(false)` 隐藏可见标签但
-//! 仍保留关系；标签行可由控件传入 `TextInputState` 包装成无角色 Pressable（`focus_text_input`）：点击只把焦点
-//! 交给绑定的文本输入，不进入 Tab 顺序、不产生语义节点与消息。
+//! 标签是可见文本兼输入控件的可访问名称来源（`semantic_id("label")`）；`show_label(false)` 省略可见标签行，
+//! 控件用显式 `name(label)` 保留可访问名称，不建立 `labelled_by`（避免悬空关系）；标签行可由控件传入
+//! `TextInputState` 包装成无角色 Pressable（`focus_text_input`）：点击只把焦点交给绑定的文本输入，不进入
+//! Tab 顺序、不产生语义节点与消息；Select 的标签行用 `focus_next(true)` 把焦点移到触发控件。
 
 use gelv_token::{Color, Length, Token};
 use gelv_ui::box_model::FillWeight;

@@ -1,5 +1,5 @@
 //! `Switch<M>`：立即生效的布尔开关（role Switch；checked/disabled/invalid；Space/点击切换）。
-//! 轨道 + 滑块用 Frame/Box 几何绘制（token 尺寸/语义色），不依赖尚未接线的图标绘制。
+//! 轨道 + 滑块用 Frame/Box 几何绘制（token 尺寸/语义色），不依赖图标绘制。
 
 use std::rc::Rc;
 

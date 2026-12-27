@@ -1,5 +1,5 @@
 //! `Checkbox<M>`：独立复选（role CheckBox；checked/indeterminate/disabled/invalid；Space/点击切换）。
-//! 指示器用 Box/Frame 几何图形绘制（选中圆点/混合横条），不依赖尚未接线的 IconGlyph 绘制。
+//! 指示器用 Box/Frame 几何图形绘制（选中圆点/混合横条），不依赖图标矢量绘制。
 
 use std::rc::Rc;
 

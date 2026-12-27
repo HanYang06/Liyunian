@@ -4,8 +4,8 @@
 //! 面板在 `FocusScope`（Role::Menu，`roving(RovingFocus::new(Vertical, OnConfirm).typeahead(true))`）内；
 //! 每项 `Pressable`（Role::MenuItem，名称=标签，禁用跳过焦点/激活；Enter/Space 经 OnConfirm 激活一次
 //! `on_select(key.clone())`）；`Separator` 为装饰分隔、不聚焦。禁用项、空标签、空字符串 key、重复 key、
-//! 无菜单项均为静态校验错误（可读诊断见常量）。触发器 expanded/controls 语义与内容交互节点挂载待运行时
-//! 内容 hook（m4-overlays-content）；typeahead 依赖 FocusModel roving。
+//! 无菜单项均为静态校验错误（可读诊断见常量）。触发器 expanded/controls 由语义树运行时注入，内容交互节点
+//! 由运行时浮层内容挂载；typeahead 依赖 FocusModel roving。
 
 use std::any::Any;
 use std::rc::Rc;

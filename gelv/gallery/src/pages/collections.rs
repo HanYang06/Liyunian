@@ -14,7 +14,7 @@ use super::{
 };
 use crate::state::{AppState, Msg};
 
-/// 集合分节：ListRow（静态/交互/槽位）、嵌套 Tabs、ScrollArea 与 SplitPane 示例。
+/// 集合分节：ListRow（静态/交互/槽位）、嵌套 Tabs、ScrollArea、VirtualList 与 SplitPane 示例。
 pub(crate) fn collections(state: &AppState) -> El {
     let rows: Vec<El> = vec![
         ListRow::new("项目更新 · 收件箱")
@@ -275,7 +275,7 @@ pub(crate) fn guide(state: &AppState) -> El {
         .into()
 }
 
-/// 待补分节：已覆盖清单、待合入组件与已知缺口。
+/// 待补分节：已覆盖清单与当前未覆盖项/边界。
 pub(crate) fn pending() -> El {
     let lines = caption_lines(&[
         "批 1：Text / Icon / Surface / Divider / Badge / Button / IconButton + IconGlyph（14 图标 × 3 档）已覆盖。",

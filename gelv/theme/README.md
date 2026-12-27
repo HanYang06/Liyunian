@@ -32,7 +32,7 @@ prepare 入口、角色一一对应与改名残留检查、语义规则检查、
   `radius.full`（7）、`border.1`–`border.3`（3）、`opacity.0`–`opacity.6`（7）、`layer.base/popover/modal/toast`（4）、
   `layout.breakpoint.compact/expanded`（2）、`motion.duration.instant/fast/normal/slow/deliberate`（5）、
   `motion.easing.standard/enter/exit/linear`（4）。
-- 复合角色（M1.5 起都有转换器，登记为 `Token<FontStack>` / `Token<TextStyle>` / `Token<Elevation>` 的 demand）：
+- 复合角色（都有转换器，登记为 `Token<FontStack>` / `Token<TextStyle>` / `Token<Elevation>` 的 demand）：
   `font.ui/mono/emoji`（`FontStack`，3）、`type.heading/title/body/bodystrong/label/caption/code`（`TextStyle`，7）、
   `elevation.flat/raised/overlay/modal`（`Elevation`，4）。
 
@@ -107,8 +107,8 @@ prepare 入口、角色一一对应与改名残留检查、语义规则检查、
 
 ## 导出清单
 
-`schema_version` 保持 1：顶层字段（`schema`、`schema_version`、`profile`、`color_mode`、`contrast`、`complete`、
-`tokens`、`pending`）、`tokens` 按 key 排序与 catalog 结构都不变，只新增 `value.type` 变体。完整形态见
+`schema_version` 为 1：顶层字段（`schema`、`schema_version`、`profile`、`color_mode`、`contrast`、`complete`、
+`tokens`、`pending`）、`tokens` 按 key 排序与 catalog 结构稳定，值由 `value.type` 区分。完整形态见
 `TokenManifest` 的文档与 `tests/snapshots/prepare__manifest_light.snap` 黄金快照（106 个 token、`pending: []`、
 `complete: true`）。九种值：
 
@@ -119,7 +119,7 @@ prepare 入口、角色一一对应与改名残留检查、语义规则检查、
 - `text-style`：`{ "type": "text-style", "font_family": [族名...], "font_size": 14.0, "font_weight": 400, "line_height": 22.0, "tracking": 0.0 }`（`font_family` 为解析后的族名列表）；
 - `elevation`：`{ "type": "elevation", "shadow": [{ "offset_x": 0.0, "offset_y": 1.0, "blur": 2.0, "spread": 0.0, "color": "#rrggbbaa" }], "surface": "#rrggbbaa", "border": "#rrggbbaa" | null }`（解析后的颜色，`border` 可为 `null`）。
 
-`pending` 列出没有转换器的角色种类；M1.5 之后标准清单全部角色都有转换器，因此恒为空数组（字段保留以维持
+`pending` 列出没有转换器的角色种类；标准清单全部角色都有转换器，因此恒为空数组（字段保留以维持
 格式稳定），`complete` 为 `true` 当且仅当 `pending` 为空。`ThemeCatalog::to_json` 为 `gelv.theme.catalog`，
 `themes` 顺序固定为 light、dark、light-high、dark-high。
 
@@ -134,7 +134,7 @@ prepare 入口、角色一一对应与改名残留检查、语义规则检查、
 - `tests/real_themes.rs` 有两个用例：`real_themes_prepare_with_inline_font_fixture` 用 `with_shared_source` 追加
   inline CSS 字体夹具，覆盖共享源与夹具覆盖路径（不改 `themes/`）；
   `real_themes_without_font_fixture_reflect_font_status` 读取真实目录：若 `base.css` 已声明 `--font-ui:` /
-  `--font-mono:` / `--font-emoji:`（当前状态）就要求真实目录不带夹具直接 `prepare_all` 通过；某个检出若尚未落盘
+  `--font-mono:` / `--font-emoji:` 就要求真实目录不带夹具直接 `prepare_all` 通过；某个检出若没有落盘
   `font.*`，则断言唯一失败是三个共享字体角色缺失。
 
 ## 测试与复现命令
@@ -144,7 +144,7 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
 cargo deny check
-RUSTDOCFLAGS="-D warnings" cargo doc -p gelv-theme --no-deps --locked
+$env:RUSTDOCFLAGS = "-D warnings"; cargo doc -p gelv-theme --no-deps --locked
 ```
 
 失败样例与对应命令（`cargo test -p gelv-theme --test <文件> <测试名> -- --exact --nocapture`）：

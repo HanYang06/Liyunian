@@ -68,7 +68,7 @@ impl<V: Clone + PartialEq + 'static> RadioOption<V> {
 /// 不发表单事件、不发 on_focus/on_blur。方向键（Up/Left/Down/Right）在两种方向下都可用并首尾环绕、
 /// 跳过禁用项，移动焦点与选中同时发生（FollowFocus → 激活入口 → on_change）；Space 激活焦点项。
 /// 组不执行校验：`error` 非空即 invalid 且在字段消息区显示（错误取代 description）；禁用组不显示错误。
-/// required/invalid/disabled 的组级语义状态在 FocusScope 公开原语上暂无附着入口（记录缺口）。
+/// required/invalid/disabled 由 `FocusScope` 的 `required`/`invalid`/`disabled` 写入组语义节点。
 pub struct RadioGroup<V, M: Clone + 'static>
 where
     V: Clone + PartialEq + 'static,
@@ -121,7 +121,7 @@ impl<V: Clone + PartialEq + 'static, M: Clone + 'static> RadioGroup<V, M> {
         self
     }
 
-    /// 必填：组标签后显示图形标记；required 组语义状态待原语提供附着入口。
+    /// 必填：组标签后显示图形标记，并把 `required` 写入组语义节点。
     #[must_use]
     pub fn required(mut self, required: bool) -> Self {
         self.required = required;

@@ -20,8 +20,8 @@ pub(crate) const TEXT_AREA_WRONG_STATE: &str =
 /// `rows(n)` 固定可见行数（0 归一为 1）；`auto_grow(min_rows, max_rows)` 自动增高到最大行数，min≥1、max≥min（夹取）。
 /// 可见行高取 `type.body` 行高、控件上下内边距取 `space.2`；固定行数高度 = 行数 × 行高 + 上下内边距。
 /// 组件不读主题：`Into` 把行数范围交给 `TextInput::min_rows/max_rows`，运行时按真实主题 `type.<role>` 行高
-/// 换算输入叶的最小/最大高度（固定行数=恰为 n 行；自动增高=内容行数夹在 [min,max]；超出最大行数部分由内容盒裁剪，
-/// 内部滚动与 `ScrollState` 的集成见过程记录缺口）。
+/// 换算输入叶的最小/最大高度（固定行数=恰为 n 行；自动增高=内容行数夹在 [min,max]；超出最大行数部分由输入内部
+/// 纵向 `ScrollState` 承载滚动：滚轮/光标跟随/外层滚动链，外框高度保持上限行数）。
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TextAreaHeight {
@@ -73,7 +73,7 @@ impl TextAreaHeight {
     }
 }
 
-/// crate 内高度公式（测试与后续文本输入原语接线使用）：返回 `(最小高度 dp, 最大高度 dp)`。
+/// crate 内高度公式（测试使用；运行时按同一公式与真实主题行高换算）：返回 `(最小高度 dp, 最大高度 dp)`。
 /// 固定行数为 `(h, h)`；自动增高为 `(min 行高度, max 行高度)`；行高取 `type.body`，上下内边距各 `space.2`。
 #[allow(dead_code)]
 // 像素公式的独立校验/文档 helper；实际高度由运行时按同一公式（行数 × type.body 行高 + 上下 space.2）应用。

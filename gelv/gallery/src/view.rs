@@ -17,7 +17,7 @@ const HEADER_EVENT_CHARS: usize = 26;
 /// 陈列室根视图（`ViewHost`/`ViewSession` 的 view 函数；纯函数，只读状态）。
 ///
 /// 结构：根 `Frame` 列（画布背景、`space.5`/`space.4` 内边距、`space.3` 组间距）→ 页头行（标题 +
-/// 主题/缩放/动态效果 + 最近事件）→ 导航 `Tabs`（10 个分节标签；`size = Sm`、宽高 Fill、横向 roving
+/// 主题/缩放/动态效果 + 最近事件）→ 导航 `Tabs`（11 个分节标签；`size = Sm`、宽高 Fill、横向 roving
 /// 自动激活）→ 选中面板 = `ScrollArea`（纵向滚动、滚动条 Hidden、高 Fill）包住当前分节页面。
 pub fn view(state: &AppState) -> Element<Msg> {
     let scene_caption = format!(

@@ -42,8 +42,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/uia/uia_readback.ps1
 - GPUI 的 `TreeUpdate.focus` 只跟随其自身焦点节点（根 div Window），合成节点不能成为 GPUI 焦点；UIA `SetFocus`/Focus
   动作会更新格律 `FocusModel`/语义快照，但 `HasKeyboardFocus` 不保证落在合成按钮上（平台限制，不是脚本错误）。
 - 真实 UIA 读回需桌面会话与 UIA 客户端激活 a11y；无客户端的普通测试环境读不到节点。
-- 主树 TextInput 语义节点消费（`m4-text-followup`）合入前，UIA 树可能没有 Edit 节点，`-SetValueName` 返回
-  `target_not_found`。
+- 主树 TextInput 语义节点与语义 `SetValue` 派发已接入；门禁测试在 UIA 树出现 Edit 节点时断言 SetValue `ok`
+  且状态写回 `TextInputState`，读回不到 Edit 节点时把 `text_input_semantics=pending` 记入摘要。真实 UIA/Narrator
+  读回尚未人工验收，模板与期望结果见 `docs/notes/2026-12-27-a11y-gate.md`。
 
 完整门禁清单、期望结果与验收记录/中文 IME 模板见 `docs/notes/2026-12-27-a11y-gate.md`；自动冒烟测试为
 `gelv/ui/tests/uia_gate.rs`（`#[ignore]`，运行命令见该记录 §2）。

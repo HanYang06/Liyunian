@@ -16,8 +16,8 @@ use gelv_ui::{Element, FocusScope, OverlayPlacement, Popup as UiPopup};
 /// Popover 组件：触发者 + 必填内容 + 父层打开状态 + 关闭请求回调。
 ///
 /// `content` 缺失时 `validate()` 返回「Popover 缺少内容」。`placement` 缺省时沿用原语默认
-/// Bottom/Start；`dismiss_on_outside_press` 默认 true；`focus_content` 默认 false。内容子树当前须为
-/// 非交互节点（运行时浮层内容 hook 尚未接管 Pressable/FocusScope 等，见过程记录）。
+/// Bottom/Start；`dismiss_on_outside_press` 默认 true；`focus_content` 默认 false。内容子树由运行时
+/// 浮层内容挂载（Pressable/FocusScope 等可交互节点可用），组件把内容包在 `FocusScope(role Pane)` 作为稳定内容根。
 pub struct Popover<M: Clone + 'static> {
     trigger: Element<M>,
     open: bool,

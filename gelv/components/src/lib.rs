@@ -1,48 +1,24 @@
-//! 理与念格律内核组件（`gelv-components`，M5）：展示与操作组件的前半批。
+//! 理与念格律内核组件（`gelv-components`）：26 个内核组件与组件级原语。
 //!
 //! 页面只需要依赖本 crate：它重导出 `gelv_ui` 中页面可用的原语与值类型（`tokens`、`Element`、
-//! `AccessibleName`、`UiError`、`Text` 家族、布局原语与 `SizeRule` 等），并提供组件级名字
-//! （`IconName`/`IconSize`、`ControlSize` 与 `Icon`、`Surface`、`Divider`、`Badge`、`Button`、
-//! `IconButton`）。所有组件只通过 `gelv_ui` 的公开原语构造 `Element<M>` 并实现 `Into<Element<M>>`，
-//! 不扩展节点种类、不接触 GPUI 类型或裸样式；颜色/尺寸/间距/圆角只来自语义 token 或闭集。
+//! `AccessibleName`、`UiError`、`Text` 家族、布局原语与 `SizeRule`、滚动/虚拟列表与浮层共享类型等），
+//! 并提供组件级名字（`IconName`/`IconSize`/`ControlSize`、`Icon`、`Surface`、`Divider`、`Badge`、
+//! `Button`、`IconButton`、`ListRow`、`TabItem`/`Tabs`、`VirtualList`、`Image`、
+//! `Tooltip`/`Popover`/`Menu`/`MenuItem`/`MenuEntry`/`Dialog`/`DialogSize`/`Toast`/`ToastHost`/
+//! `Spinner`/`StatusTone`/`Progress`、`Select`/`SelectOption`、`TextField`/`TextArea`/
+//! `TextAreaHeight`/`Checkbox`/`Switch`/`RadioGroup`/`RadioOption`/`RadioGroupDirection`）。
+//! 所有组件只通过 `gelv_ui` 的公开原语构造 `Element<M>` 并实现 `Into<Element<M>>`，不扩展节点种类、
+//! 不接触 GPUI 类型或裸样式；颜色/尺寸/间距/圆角只来自语义 token 或闭集。
 //!
-//! 本批交付（2026-12-27）：
-//! - `Text` 等排版/布局/token 名字从 `gelv_ui` 原样重导出（同一类型）；
-//! - `IconName` = `gelv_ui::Icon`（14 个 v0 图标名闭集）；`IconSize` 重导出 `gelv_ui::IconSize`；
-//!   `Icon` 展示组件（非泛型）提供 `Icon::Close` 等 14 个关联常量、`new`/`size`/`tone`/
-//!   `accessible_name`，展开为 `gelv_ui::icons::IconGlyph`（默认装饰性，信息性需显式名称）；
-//! - `Surface<M>`（flat/raised/overlay/modal + padding/clip/width/height/child）用 `gelv_ui::Frame`
-//!   与 `Box::elevation` 配对表面/边界；`Divider`（horizontal/vertical + inset + decorative）
-//!   默认以 `FocusScope` + `Role::Separator` 暴露分隔语义、装饰时隐藏；`Badge`（neutral/accent/
-//!   success/warning/danger + dot）全圆角胶囊 + 可选装饰点；
-//! - `Button<M>`（primary/secondary/quiet/danger + size/disabled/loading/leading_icon/trailing_icon/
-//!   width/on_press）与 `IconButton<M>`（new/primary/secondary/quiet/danger(icon, name) + size/
-//!   disabled/loading/tooltip/width/on_press）基于 `Pressable`（role Button、名称、disabled/loading、
-//!   on_press）；内容闭包按 `InteractionState` 选语义色并排 `Text`/`IconGlyph`；`ControlSize` 映射
-//!   `size.control.*` 与 `size.icon.*`；loading 显示静态忙态圆点（`Spinner` 属批 4）并阻止激活。
+//! 组件按层组织：
+//! - 展示与操作：`Icon`、`Surface`、`Divider`、`Badge`、`Button`、`IconButton`；
+//! - 输入与字段框架：`field.rs`（crate 内共享）、`TextField`、`TextArea`、`Checkbox`、`Switch`、`RadioGroup`；
+//! - 组织与集合：`ListRow`、`Tabs`、`Select`；`ScrollArea`/`SplitPane`/`VirtualList` 由 `gelv_ui` 提供并重导出同一类型；
+//! - 图像：`Image` 转发 `gelv_ui::image::ImageView` 并重导出 `ImageSource`/`ImageFit`；
+//! - 浮层与反馈：`Tooltip`、`Popover`、`Menu`、`Dialog`、`Toast`/`ToastHost`、`Spinner`、`Progress`。
 //!
-//! 批 2 输入（本批）：字段框架（crate 内 `field.rs`：label/description/error/required/消息区/语义关系）与
-//! `TextField<M>`/`TextArea<M>`/`Checkbox<M>`/`Switch<M>`/`RadioGroup<V, M>`/`RadioOption<V>`/`RadioGroupDirection`/`TextAreaHeight`；
-//! `TextInputState` 从 `gelv_ui` 重导出。`TextField`/`TextArea` 的文本输入行为依赖文本接线运行时（当前仅 CPU 形状/映射），
-//! `Checkbox`/`Switch`/`RadioGroup` 基于 `Pressable`/`FocusScope` 已有真实窗口行为测试。
-//!
-//! 批次 3（组织与集合前半）：`ListRow<M>`（title/description/meta 纯文本 + leading/trailing 任意 `Element` 槽位 + selected/disabled/fixed_height/on_press；有 `on_press` 是 `Pressable` role `ListItem`，否则静态 `Frame` 行）与 `TabItem<K, M>`/`Tabs<K, M>`（`selected` 父层持有；标签条 `FocusScope` role `TabList` + 横向 `FollowFocus` roving 自动激活；只挂载选中标签面板；`on_change` 只在激活另一个启用标签时一次；静态校验空 label/重复 key/selected 不在集合/选中标签缺面板）；重导出 `ScrollArea`/`ScrollState`/`ScrollAxis`/`ScrollBarVisibility`/`ScrollAlign`/`VirtualListState`/`VirtualItemHeight`（`SplitPane` 等批 1 已重导出）。`Element<M>` 实现 `Clone`（共享不可变节点，2026-12-27 lead 裁定）以支持把槽位捕获进 `Fn` 内容闭包。`VirtualList<K, M>` 组件壳仍不在本批。`Image` 由 `m5-image-component` 交付（见下）。
-//!
-//! 图像（`m5-image-component`）：`Image<M>` 一对一转发 `gelv_ui::image::ImageView<M>`（`new(source, alt)`/`decorative(source)` + `fit`/`radius`/`width`/`height`/`on_load`/`on_error`；默认 `Cover` + `tokens::RADIUS_3` + `Hug`），并重导出 `ImageSource`/`ImageFit`；不可聚焦、无点击，error 占位由适配层画 `error` 图标与（空间允许时）“无法加载图片”文案，盒子不随状态改变。
-//!
-//! 批 4 浮层与反馈（本批）：`Tooltip<M>`、`Popover<M>`、`Menu<K, M>`/`MenuItem<K>`/`MenuEntry<K>`、
-//! `Dialog<M>`/`DialogSize`、`Toast<M>`/`ToastHost<M>`、`Spinner`/`StatusTone`、`Progress`；映射
-//! `gelv_ui` 公开浮层原语（`Tooltip`/`Popup`/`Modal`/`ToastHost`/`ToastSpec`）与 `FocusScope`/`Pressable`/`Frame`。
-//! 页面共享类型 `DismissReason`/`OverlayPlacement`/`OverlaySide`/`OverlayAlign`/`ToastEndReason`/`ToastId`/
-//! `ToastHostState`/`ToastTone` 从 `gelv_ui` 重导出。打开归属、关闭协议、浮层内容交互节点挂载
-//! （m4-overlays-content）、Spinner/Progress 动画与进度语义、Toast 空消息静态校验等接点见
-//! `docs/notes/2026-12-27-components-batch4.md` 与 README 限制。
-//!
-//! 批 4b 输入（本批）：`Select<V, M>`/`SelectOption<V>`（字段框架 + ComboBox 触发控件 + Popup 内 Listbox 契约：活动项/选中项、
-//! roving 方向键/Home/End/Enter/Space/typeahead、禁用跳过、同值不重复发 on_change；真实窗口展开行为待 m4-overlays-content 的
-//! 浮层内容交互挂载，见 `docs/notes/2026-12-27-components-select.md`）。
-//!
-//! 不在本批：`VirtualList` 组件壳（批 3b）与浮层内容交互 hook（m4-overlays-content）。
+//! 语义色与状态口径、公开 API 守卫与限制见 `gelv/components/README.md`；设计依据见
+//! `docs/design/liyunian-gelv/kernel-components.md`、`component-api.md`、`component-runtime.md` 与各组件规格。
 
 #![warn(missing_docs)]
 #![allow(clippy::doc_markdown)]

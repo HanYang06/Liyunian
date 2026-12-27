@@ -8,17 +8,17 @@
 //!
 //! 本模块只提供低层公开接口：
 //! - [`Icon`]：14 个 v0 图标名的闭集（稳定顺序与 `assets/icons/registry.json` 一致），
-//!   `name()`/`as_str()` 给出连字符名字，`from_name` 做反向映射；名称唯一。
+//!   `name()` 给出连字符名字（`Display` 同用这个名字），`from_name` 做反向映射；名称唯一。
 //! - [`IconSize`]：三档尺寸（Sm/Md/Lg），只映射到 `size.icon.sm/md/lg` 语义 token，
 //!   不接收页面像素值；[`IconSize::dp`] 经已预热 [`Theme`] 解析 dp 值。
 //! - [`icon_geometry`]、[`IconGeometry`]、[`IconShape`]、[`IconPathCommand`]、
 //!   [`IconInkBounds`]：只读几何表（规范化路径命令、描边圆、实心点、墨迹外接范围与
-//!   画布/描边/内容区常量），供绘制层、几何快照与 M5 组件消费。
+//!   画布/描边/内容区常量），供绘制层、几何快照与 `Icon`/`IconButton` 组件消费。
 //!
 //! 颜色不在本模块：绘制入口（crate 私有 `adapter::icon`）接收由语义 tone token（`color.text.*`、
 //! `color.info.default`/`success.default`/`warning.default`/`danger.default` 等）经主题快照
-//! 解析后的 sRGB 值；图标本身不接受裸颜色或裸尺寸。装饰性/信息性语义与可访问名称由 M5 `Icon`/
-//! `IconButton` 组件与语义层处理，本任务不建语义节点。绘制按目标尺寸与有效缩放从几何矢量重画
+//! 解析后的 sRGB 值；图标本身不接受裸颜色或裸尺寸。装饰性/信息性语义与可访问名称由
+//! `Icon`/`IconButton` 组件与运行时语义树处理，本模块只提供节点属性（`IconGlyph`）而不直接建语义节点。绘制按目标尺寸与有效缩放从几何矢量重画
 //! （不预栅格化、不拉伸），DPI/UiScale 改变后以新物理像素重画。
 
 use std::any::Any;
@@ -46,7 +46,7 @@ pub const ICON_CENTER: (f64, f64) = (12.0, 12.0);
 /// 闭集图标标识（v0 起点词表的 14 个名字，顺序与 `assets/icons/registry.json` 一致）。
 ///
 /// 名字是系统词汇：页面只能从闭集里选择，不能传 SVG、路径数据、图片或在运行时注册新图标。
-/// M5 的 `IconName` 可以与本枚举一一映射（变体名相同、稳定顺序相同）；别名只用于已发布名字
+/// `gelv_components` 的 `IconName` 与本枚举一一映射（变体名相同、稳定顺序相同）；别名只用于已发布名字
 /// 在弃用迁移期的兼容，v0 没有任何别名。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Icon {
@@ -247,14 +247,14 @@ pub fn icon_geometry(icon: Icon) -> &'static IconGeometry {
     &ICON_GEOMETRIES[icon.index()]
 }
 
-/// 低层图标元素原语（M5 `Icon` 组件与 `Button`/`IconButton` 图标槽的展开目标）。
+/// 低层图标元素原语（`Icon` 组件与 `Button`/`IconButton` 图标槽的展开目标）。
 ///
 /// 只携带语义属性：图标、尺寸档、文字语义 tone、装饰性/可访问名称；不接收裸颜色或像素，
 /// 不建语义节点。默认装饰性（对辅助技术隐藏）；调用 [`IconGlyph::accessible_name`] 后成为
 /// 信息性图标（语义角色 Image + 显式名称；名称不从图标登记名推断）。`decorative(false)` 而
 /// 未给名称是静态校验错误（信息图标必须有名称）。颜色由适配层按 `tone` 的语义 token 解析；
-/// 矢量绘制走 crate 私有 `adapter::icon`，运行时 lowering/挂载与语义树输出由后续运行时接线
-/// 完成（当前 `Element` 节点只存属性，crate 内可用 `icon_glyph_of` 读取）。
+/// 矢量绘制走 crate 私有 `adapter::icon`；运行时 lowering/挂载与语义树输出已接入（`runtime.rs` 的
+/// `icon-glyph` 分支与 `semantics_runtime` 的 `emit_icon`）；`Element` 节点只存属性，crate 内用 `icon_glyph_of` 读取。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IconGlyph {
     icon: Icon,
@@ -372,7 +372,7 @@ impl<M: Clone + 'static> From<IconGlyph> for Element<M> {
     }
 }
 
-/// crate 内：从元素节点读取低层图标元素属性（供后续运行时 lowering/语义使用）。
+/// crate 内：从元素节点读取低层图标元素属性（供运行时 lowering/语义使用）。
 #[must_use]
 #[allow(dead_code)] // 运行时/语义接线后消费。
 pub(crate) fn icon_glyph_of<M: Clone + 'static>(element: &Element<M>) -> Option<&IconGlyph> {
@@ -544,7 +544,7 @@ mod tests {
     #[test]
     fn icon_tones_meet_contrast_on_canvas_and_surface_in_all_profiles() {
         // 状态/信息图标的单色 tint 使用语义前景色；必要图形对象在常规 profile 至少 3:1、
-        // 高对比 profile 至少 4.5:1（color-surfaces.md §9）。这里用更严的 4.5:1 / 7:1 门槛核对。
+        // 高对比 profile 至少 4.5:1（color-surfaces.md §6）。这里用更严的 4.5:1 / 7:1 门槛核对。
         let tones = [
             tokens::TEXT_PRIMARY,
             tokens::TEXT_SECONDARY,

@@ -9,7 +9,7 @@ use gelv_ui::ReducedMotion;
 /// 陈列室分节（与应用内导航标签一一对应，顺序即标签栏顺序）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SectionId {
-    /// 概览：已合入组件总览（也是四主题 × 四缩放矩阵的截图页）。
+    /// 概览：组件总览（也是四主题 × 四缩放矩阵的截图页）。
     Overview,
     /// 颜色角色浏览（42 个颜色 token 的色块与 key）。
     Colors,
@@ -19,17 +19,17 @@ pub enum SectionId {
     Actions,
     /// 展示组件（Text tone/换行、14 图标 × 3 档、Badge、Divider、Surface）。
     Display,
-    /// 输入组件（字段框架、Checkbox、Switch、RadioGroup；TextField/TextArea 待文本运行时接线）。
+    /// 输入组件（TextField/TextArea 文本输入、Select、Checkbox、Switch、RadioGroup 与字段框架）。
     Inputs,
-    /// 组织与集合（ListRow、Tabs、ScrollArea、SplitPane）。
+    /// 组织与集合（ListRow、Tabs、ScrollArea、VirtualList、SplitPane）。
     Collections,
     /// 媒体（Image：Loaded / Error / decorative / fit / radius）。
     Media,
-    /// 反馈（批 4：Spinner / Progress / Tooltip / Popover / Menu / Dialog / ToastHost）。
+    /// 反馈（Spinner / Progress / Tooltip / Popover / Menu / Dialog / ToastHost）。
     Feedback,
     /// 操作指南：键盘、焦点顺序、四主题 × 四缩放矩阵与减少动态效果说明。
     Guide,
-    /// 待补清单：未合入组件与已知缺口（批 4、Select、VirtualList、TextInput 运行时等）。
+    /// 待补清单：未覆盖项与已知边界（ToastHost 非 Send、Image Loading 不固定帧、真实 UIA/读屏门禁、键盘覆盖边界等）。
     Pending,
 }
 

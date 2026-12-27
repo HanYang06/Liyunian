@@ -1,4 +1,4 @@
-//! 五个集成样例模块（各 lane 在 `samples/mod.rs` 登记自己的 `pub mod <name>;` 与 `src/samples/<name>.rs`）。
+//! 五个集成样例模块（每个样例一个 `pub mod <name>;` 与 `src/samples/<name>.rs`，测试在 `tests/<name>.rs`）。
 
 pub mod editor;
 pub mod form;

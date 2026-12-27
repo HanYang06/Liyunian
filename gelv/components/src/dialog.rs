@@ -3,10 +3,10 @@
 //! 可见标题兼可访问名称（空/仅空白标题静态诊断「Dialog 标题不能为空（可访问名称来源）」）；可选描述、
 //! 内容区、actions 区、可选关闭按钮（名称「关闭」，发 CloseButton 关闭请求）；`DialogSize` 为语义宽度档
 //! （Sm/Md/Lg = 3/4/5 × `space.10` = 288/384/480dp，受浮层安全区/视口约束；当前 106 个 token 无专用
-//! dialog.width 角色，故用间距 token 整数倍，见过程记录）。内容根为纵向 `Frame` + 零高宽度标尺；actions
+//! dialog.width 角色，故用间距 token 整数倍）。内容根为纵向 `Frame` + 零高宽度标尺；actions
 //! 行 Hug 排列（不加 Fill，避免 Hug 容器把 Fill 当成安全区全宽）。遮罩、焦点陷阱、初始焦点、归还、Esc/
-//! 外部点击/关闭协议由 `Modal` 原语与运行时浮层接线处理；关闭按钮与 actions 内的 Pressable 需运行时
-//! 浮层内容 hook（m4-overlays-content）才能挂载/激活，当前真实窗口仅能在无交互内容时验证打开/Esc/外部点击。
+//! 外部点击/关闭协议由 `Modal` 原语与运行时浮层接线处理；关闭按钮与 actions 内的 Pressable 由运行时
+//! 浮层内容挂载与激活。
 
 use std::rc::Rc;
 

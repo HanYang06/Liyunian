@@ -1,4 +1,4 @@
-//! 格律 M6 集成样例 crate（`gelv-samples`）。
+//! 格律集成样例 crate（`gelv-samples`）。
 //!
 //! 五个薄样例按 engineering-foundation.md §4.5 验证原语组合与公开 API 是否成立：
 //! 邮箱式多栏 + 虚拟列表、工作区三栏与面板、设置/表单页、删除确认模态流、大文本与中文编辑场景。

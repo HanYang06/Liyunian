@@ -634,7 +634,7 @@ fn editor_sample_long_chinese_ime_scroll_validation_and_readonly_over_real_windo
     assert!(long_lines > 14, "长文样例行数应超过 14 行（{long_lines}）");
     let status_long = text_containing(&snap_long, "已载入长文");
     assert_eq!(status_long.states.live, Live::Polite);
-    // 只读预览本身仍 12 行高且可读回长文值（长文预览超过 12 行时由内容盒裁剪，内部滚动为记录缺口）。
+    // 只读预览本身仍 12 行高且可读回长文值（长文预览超过 12 行时由输入内部纵向滚动承载，组件层 motion-feedback 测试覆盖）。
     let preview_long = by_name(&snap_long, Role::MultilineTextInput, "只读预览");
     assert_eq!(preview_long.value.as_deref(), Some(EDITOR_LONG_TEXT));
     assert!(

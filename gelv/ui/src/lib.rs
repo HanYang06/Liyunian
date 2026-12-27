@@ -14,22 +14,22 @@
 //! - [`time`]：可注入的 [`Clock`] 抽象、[`SystemClock`] 与测试用 [`ManualClock`]；
 //! - [`motion`]：动效运行时 [`TransitionRuntime`]（时间只来自注入时钟、时长/缓动只来自主题 token、
 //!   中断重定向、完成事件拉取、减少动态效果）与标准过渡目录 [`StandardTransition`]；
-//! - [`icons`]：图标管线——闭集图标标识 [`Icon`]（14 个 v0 名字，稳定顺序）、尺寸档 [`IconSize`]（只映射 `size.icon.sm/md/lg` token）与只读几何表（[`icon_geometry`](icons::icon_geometry)、[`IconShape`](icons::IconShape)、画布/描边/内容区常量）；几何在构建期由 `assets/icons` 的 14 个受限 SVG 源生成并校验（越界/关键线/非法元素/名字与登记一致），运行时矢量重画、不解析 SVG、不读图标文件，绘制入口在 crate 私有 `adapter::icon`（GPUI 路径绘制；M5 `Icon`/`IconButton` 组件与运行时节点接线后续消费）；
+//! - [`icons`]：图标管线——闭集图标标识 [`Icon`]（14 个 v0 名字，稳定顺序）、尺寸档 [`IconSize`]（只映射 `size.icon.sm/md/lg` token）与只读几何表（[`icon_geometry`](icons::icon_geometry)、[`IconShape`](icons::IconShape)、画布/描边/内容区常量）；几何在构建期由 `assets/icons` 的 14 个受限 SVG 源生成并校验（越界/关键线/非法元素/名字与登记一致），运行时矢量重画、不解析 SVG、不读图标文件，绘制入口在 crate 私有 `adapter::icon`（GPUI 路径绘制；`Icon`/`IconButton` 组件与运行时 `IconGlyph` 节点已接入）；
 //! - [`image`]：图像资源子系统——不透明 [`ImageSource`](image::ImageSource) 句柄、后台光栅解码与受限静态 SVG 栅格化、
 //!   请求合并与取消、每窗口内存缓存、失败记录、[`ImageState`](image::ImageState) 与 [`fit_image`](image::fit_image) 拟合几何；
 //! - [`box_model`]：公开绘制原语 [`Box`] 与测量/排布协议（背景、边框、圆角、矩形裁剪、Hug/Fill/Fixed、
 //!   min/max、margin、裁剪与命中、基线、出流，以及 [`LeafMeasure`](box_model::LeafMeasure) 叶测量扩展点）；
 //! - [`typography`]：平台无关的排版核心——字体目录与覆盖、字体选择与 emoji 呈现路由、断行/测量/省略算法与 [`Text`] 原语；
 //! - [`element`]：页面元素树 [`Element`]（不透明拥有型元素、`validate`/`diagnostic`、`From<Box>`/`From<Text>` 与 crate 内可扩展节点协议）；
-//! - [`scroll`]：滚动与虚拟化的平台无关纯模型、公开句柄 [`ScrollState`]（滚动链、锚定、滚动条几何/交互/显隐）、[`VirtualListState`]（稳定 key、可变高度、实现/回收、按 key/index 定位与集合语义）与滚动视口原语 [`ScrollArea`]（`Element<M>` 元素节点，`kind = "scroll"`）；布局/几何/输入/`on_scroll`/虚拟化运行协议在 crate 私有 `scroll_wiring`，运行时挂载、GPUI 事件接入与滚动条绘制由后续任务补；
-//! - [`layout`]：布局原语 [`HStack`]、[`VStack`]、[`Grid`]、[`Spacer`]、[`Adaptive`] 与 [`SplitPane`]，带表面样式的行/列容器 [`Frame`]（背景/边框/圆角/阴影/padding/裁剪/子元素，供 M5 `Surface`/`Button`/`IconButton`/`Badge` 等组件组合；不产生语义节点），共享闭集/句柄 [`MainAxis`]、[`CrossAxis`]、[`SizeClass`]、[`GridTrack`]、[`SplitDirection`]、[`SplitRatio`]、[`SplitState`]；
+//! - [`scroll`]：滚动与虚拟化的平台无关纯模型、公开句柄 [`ScrollState`]（滚动链、锚定、滚动条几何/交互/显隐）、[`VirtualListState`]（稳定 key、可变高度、实现/回收、按 key/index 定位与集合语义）与滚动视口原语 [`ScrollArea`]（`Element<M>` 元素节点，`kind = "scroll"`）；布局/几何/输入/`on_scroll`/虚拟化运行协议在 crate 私有 `scroll_wiring`，运行时挂载、GPUI 事件接入与滚动条绘制已接入；
+//! - [`layout`]：布局原语 [`HStack`]、[`VStack`]、[`Grid`]、[`Spacer`]、[`Adaptive`] 与 [`SplitPane`]，带表面样式的行/列容器 [`Frame`]（背景/边框/圆角/阴影/padding/裁剪/子元素，供 `gelv_components` 的 `Surface`/`Button`/`IconButton`/`Badge` 等组件组合；不产生语义节点），共享闭集/句柄 [`MainAxis`]、[`CrossAxis`]、[`SizeClass`]、[`GridTrack`]、[`SplitDirection`]、[`SplitRatio`]、[`SplitState`]；
 //! - [`AccessibleName`]：非空可访问名称（空/仅空白在构造期拒绝；模块私有、从根重导出）；
 //! - [`interaction`]：交互原语——[`InteractionState`]（组件内容闭包的只读状态快照）、[`Pressable`]（可激活原语：语义角色/名称/状态/语义关系、`on_press`/`on_press_with`、`focus_radius` token 与按状态求值的视觉闭包）与 [`FocusScope`]（roving 配置/模态陷阱/组语义）；以及任意 [`Element`] 上的语义附着（`semantic_id`/`semantic_scope`/关系/`semantic_live`，相对 [`SemanticId`]）；
 //! - [`overlays`]：浮层、锚定与层级——关闭原因/位置闭集（[`DismissReason`]、[`OverlayPlacement`]）、定位数学（`place_overlay`）、窗口级浮层宿主（`OverlayHost`）、Tooltip 显示模型（`TooltipState`）与 Toast 宿主模型（`ToastHostState`/`ToastHostModel`），以及冻结的公开原语 [`Popup`]/[`Modal`]/[`Tooltip`]/[`ToastHost`]；
 //! - [`semantics`]：平台无关的无障碍语义树模型（稳定节点 ID、闭集角色/状态/动作、关系、模态与 inert、动作分发与确定性快照）；
-//! - [`text_input`]：文本输入——纯逻辑编辑内核 [`TextInputModel`](text_input::TextInputModel)（grapheme 边界、选区、编辑命令、撤销重做、事务与输入法组字会话）、父层共享句柄 [`TextInputState`] 与输入原语 [`TextInput`]；键盘/IME/指针/选区/光标/滚入/textbox 语义的纯接线在 crate 私有 `text_input_wiring`（GPUI 键盘/IME/剪贴板事件、光标/选区/preedit 绘制与运行时命令分发由后续接线任务补）；
+//! - [`text_input`]：文本输入——纯逻辑编辑内核 [`TextInputModel`](text_input::TextInputModel)（grapheme 边界、选区、编辑命令、撤销重做、事务与输入法组字会话）、父层共享句柄 [`TextInputState`] 与输入原语 [`TextInput`]；键盘/IME/指针/选区/光标/滚入/textbox 语义的纯接线在 crate 私有 `text_input_wiring`（GPUI 键盘/IME/剪贴板事件、光标/选区/preedit 绘制与运行时命令分发已由运行时/适配层接线）；
 //! - [`focus`]：平台无关的焦点/键盘/指针模型——窗口级焦点顺序与 roving/模态陷阱/归还回退、按键分发优先级与快捷键、指针捕获与拖拽状态机；
-//! - [`runtime`]：视图宿主 [`ViewHost`] 与可克隆消息句柄 [`MessageSender`]（消息队列/批处理/帧步进、元素树根视图与真实输入事件归一化；最小切片当前只挂载 Box/Text，其余节点类别随后续子系统接入）；
+//! - [`runtime`]：视图宿主 [`ViewHost`] 与可克隆消息句柄 [`MessageSender`]（消息队列/批处理/帧步进、元素树根视图与真实输入事件归一化；挂载 Box/Text/Image 根、布局/交互/滚动/虚拟列表/浮层与文本输入等节点，未知类别以可读 `UiError` 结束）；
 //! - `testing`（仅 `test-support` 特性；条件公开模块，故不作 intra-doc 链接）：真实窗口截图与几何读取、统一输入脚本、驻留测量；
 //! - [`Host`]：宿主入口，把显式主题与场景放进真实窗口运行。
 //!
@@ -48,8 +48,7 @@
 //! 的 sRGB source-over 合成可绘制颜色（中性表面用 `color.state.*` 共享状态层，强调/危险表面用各自语义组的
 //! hover/pressed 角色，disabled 在中性表面用 `color.state.disabled`、在强调/危险表面用 `color.bg.disabled`，
 //! 前景用 `color.text.disabled`，不做整控件乘 opacity）。
-//! 页面不直接持有状态机或裸颜色；本模块不做 GPUI 绘制、焦点遍历或指针命中，事件来源与 Box/组件消费由
-//! 后续任务接线。公开的 [`interaction::InteractionState`] 是给组件内容闭包的只读状态快照（由 crate 私有
+//! 页面不直接持有状态机或裸颜色；本模块不做 GPUI 绘制、焦点遍历或指针命中，事件来源与组件消费由运行时/适配层接线。公开的 [`interaction::InteractionState`] 是给组件内容闭包的只读状态快照（由 crate 私有
 //! 状态机状态与父层属性换算），与这里的 crate 私有状态机同名但不同层。
 //!
 //! # 最小示例
