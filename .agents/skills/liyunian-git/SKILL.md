@@ -63,6 +63,13 @@ Read this before touching branches, worktrees, merges or the remote in this repo
 4. Lead merges into `main` in one step (`git switch main && git merge --ff-only integrate` or `git merge --no-ff integrate` as history allows; the main worktree returns to `integrate` afterwards for continued work), creates the gate tag if useful, and pushes `main` to `origin` (`git push origin main`). Never force-push. `origin/main` sitting far behind `integrate` between gates is normal (74 commits at the time of the 2026-12-27 audit) — do not “fix” it by pushing mid-gate.
 5. Record the gate result in a dated note (snapshot commit, four results, stable failures and fixes, flaky list, leftover gaps).
 
+## CI (GitHub Actions) is optional, not the default
+
+- Default is local: the lead merges `integrate` into `main` after the local unified gate (`scripts/dev/gelv-gate.ps1`) and pushes at milestone gates. Do not introduce PR-based flow (and its waiting/queueing delays) just to get CI; the lead's local review is the review.
+- GitHub Actions is a resource to use **when it adds something local cannot**: a clean-machine check that the repo builds/tests without this machine's state (fmt, clippy, `cargo deny`, token/theme tests, non-window crates, docs cross-check), or scheduled/manual verification. Trigger it by `workflow_dispatch` or on push/tags (not only PRs) so it fits the local-merge flow; GitHub-hosted runners have no interactive desktop/GPU, so GPUI real-window screenshot/rendering tests and the UIA/Narrator/IME human gates do not run there — those stay local and human.
+- Keep CI jobs small and cache-aware (`cargo` cache, per-crate selection) because runner capacity has been queueing; do not make CI a required gate for every small task. If CI findings disagree with local, treat them as evidence to reconcile (clean-machine failures often expose environment assumptions).
+- Record the decision here or in a dated note whenever CI usage policy changes.
+
 ## Recovery playbook (real incidents)
 
 - **Merge lock held too long / looks stuck**: inspect `.git/integrate.lock/owner.txt`; check whether the owner PID is alive and whether the main worktree has a merge in progress (`Test-Path .git/MERGE_HEAD`) or a worktree has an in-progress rebase (`.git/worktrees/<name>/rebase-merge`). A lane resolving a large rebase can legitimately hold it briefly; otherwise `-LockStatus` / `-CleanStaleLock`. Do not delete another live lane's lock; message the owner or the lead.
