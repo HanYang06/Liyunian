@@ -20,15 +20,17 @@
 #![allow(dead_code)] // 绘制入口等运行时/M5 Icon 节点接线后消费；探针只在 test-support 下使用。
 
 use gpui::{
-    AnyElement, Bounds, IntoElement, LineCap, LineJoin, PathBuilder, PathStyle, Pixels,
-    Styled as _, Window, canvas, point, px,
+    AnyElement, Bounds, IntoElement, LineCap, LineJoin, ParentElement as _, PathBuilder, PathStyle,
+    Pixels, Styled as _, Window, canvas, div, point, px,
 };
 
 use crate::color::Srgb;
+use crate::contract::RenderContext;
 use crate::geometry::Rect;
 use crate::icons::{
     ICON_CANVAS, ICON_STROKE_WIDTH, Icon, IconPathCommand, IconShape, icon_geometry,
 };
+use crate::runtime::IconPaintItem;
 
 use super::paint::to_hsla;
 
@@ -141,6 +143,52 @@ pub(crate) fn icon_element(icon: Icon, rect: Rect, color: Srgb, app_scale: f32) 
     .w(px(width))
     .h(px(height))
     .into_any_element()
+}
+
+/// 把运行时的低层图标绘制项画成元素：按每个图标的最终 dp 矩形定位（× `app_scale` 换窗口逻辑像素），
+/// 有祖先裁剪时用 `overflow_hidden` 包裹并把图标相对可见区偏移（只保留裁剪内可见部分）；图标本身在
+/// `canvas` 的 paint 阶段调用 [`paint_icon`]（物理像素吸附、矢量重画、不缓存纹理）。
+/// 层序：基础场景 → 状态层叠画 → 图标 → 文本 → 焦点环；图标不注册焦点/指针目标。
+pub(crate) fn paint_icon_items(
+    items: &[IconPaintItem],
+    render: &RenderContext<'_>,
+) -> Vec<AnyElement> {
+    let app_scale = render.app_scale();
+    let scale = app_scale as f32;
+    let mut elements = Vec::with_capacity(items.len());
+    for item in items {
+        let visible = match item.clip {
+            Some(clip) => match item.rect.intersect(&clip) {
+                Some(visible) => visible,
+                None => continue,
+            },
+            None => item.rect,
+        };
+        if visible.size.width <= 0.0 || visible.size.height <= 0.0 {
+            continue;
+        }
+        let inner = icon_element(
+            item.icon,
+            Rect::new(
+                item.rect.origin.x - visible.origin.x,
+                item.rect.origin.y - visible.origin.y,
+                item.rect.size.width,
+                item.rect.size.height,
+            ),
+            item.color,
+            scale,
+        );
+        let wrapper = div()
+            .absolute()
+            .left(px((visible.origin.x * app_scale) as f32))
+            .top(px((visible.origin.y * app_scale) as f32))
+            .w(px((visible.size.width * app_scale) as f32))
+            .h(px((visible.size.height * app_scale) as f32))
+            .overflow_hidden()
+            .child(inner);
+        elements.push(wrapper.into_any_element());
+    }
+    elements
 }
 
 #[cfg(feature = "test-support")]

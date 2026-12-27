@@ -37,6 +37,7 @@ use crate::focus::{
     PointerModel, PointerStyle, PointerTargetId, RovingFocus, ScopeId,
 };
 use crate::geometry::{Point, Rect, Size};
+use crate::icons::Icon;
 use crate::image::{ImageIntrinsicKey, ImageNode, image_leaf_box};
 use crate::interaction::{
     FocusScopeNode, InteractionState, InteractiveSemantics, PressableNode, ScopeSemantics,
@@ -68,7 +69,7 @@ use crate::state::{FocusSource, InteractionEvent, StateLayer, StateSurface};
 use crate::theme::Theme;
 use crate::time::{Clock, SystemClock};
 use crate::tokens;
-use crate::typography::Text;
+use crate::typography::{Text, TextTone};
 
 /// 每帧最多处理的消息条数（component-runtime.md §4.3 的固定上限：防止应用自激消息饿死渲染）。
 ///
@@ -643,11 +644,60 @@ pub(crate) enum GeometryNodeKind {
     Divider,
 }
 
-/// 一帧的挂载结果：布局树、状态层/焦点环叠画、文本项与命中映射（platform 无关，适配层只读它绘制）。
+/// 一个低层图标元素的绘制项（platform 无关）：图标、最终布局盒（dp）、解析后的 tone 颜色与有效裁剪。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct IconPaintItem {
+    /// 图标标识（闭集）。
+    pub(crate) icon: Icon,
+    /// 图标槽布局盒（dp；即 `IconGlyph` 占位盒的最终 border box，布局后取）。
+    pub(crate) rect: Rect,
+    /// 从主题 `TextTone` → `color.text.*` 解析出的 sRGB（与文字同一口径）。
+    pub(crate) color: Srgb,
+    /// 祖先裁剪（dp）；绘制时按此矩形裁剪（`None` 不裁剪）。
+    pub(crate) clip: Option<Rect>,
+}
+
+/// 信息性图标（`accessible_name` 设置）的语义记录：角色固定 `Role::Image`、名称来自可访问名称。
+/// 与 `SemanticRecord` 分列表保存，避免与语义树构建（runtime-uia）正在写的主记录结构交叉；
+/// 语义树构建器应把每条记录作为不可聚焦、无动作的 Image 节点（名称、附着属性、相对 id/路径）并入语义树。
+#[allow(dead_code)] // 语义树构建（runtime-uia）随后续任务消费。
+#[derive(Clone, Debug)]
+pub(crate) struct IconSemanticRecord {
+    /// 元素身份路径键（与 `access_key` 同规则；语义相对 id/作用域前缀由构建器处理）。
+    pub(crate) key: String,
+    /// 语义角色：固定 `Role::Image`。
+    pub(crate) role: Role,
+    /// 可访问名称（`IconGlyph::accessible_name`；不从图标登记名推断）。
+    pub(crate) name: String,
+    /// 合并后的语义附着属性（外层 `Element::semantic_id`/关系等）。
+    pub(crate) attrs: SemanticAttrs,
+    /// lowering 的 Box 子项路径。
+    pub(crate) box_path: Vec<usize>,
+    /// 布局后的 laid 路径（供构建器按最终几何建节点）。
+    pub(crate) laid_path: Option<Vec<usize>>,
+    /// 图标槽最终 border box（dp；语义 bounds 的几何来源）。
+    pub(crate) rect: Rect,
+}
+
+/// 每帧 lowering 捕获的低层图标元素记录（布局前；布局后解析为绘制项与语义记录）。
+#[derive(Clone, Debug)]
+struct IconRecord {
+    key: String,
+    icon: Icon,
+    tone: TextTone,
+    decorative: bool,
+    name: Option<String>,
+    attrs: SemanticAttrs,
+    box_path: Vec<usize>,
+}
+
+/// 一帧的挂载结果：布局树、状态层/焦点环叠画、文本项、图标项与命中映射（platform 无关，适配层只读它绘制）。
 pub(crate) struct FrameScene {
     pub(crate) laid: LaidOutBox,
     pub(crate) overlays: Vec<StateOverlay>,
     pub(crate) focus_ring: Option<FocusRingPaint>,
+    /// 低层图标元素绘制项（在基础场景与状态层之后、文本之前绘制；尊重祖先裁剪）。
+    pub(crate) icon_items: Vec<IconPaintItem>,
     pub(crate) text_items: Vec<TextSceneItem>,
     /// 按元素身份路径排列的几何索引（`ViewGeometry` 读回；只含当前帧挂载/选中的节点）。
     pub(crate) geometry: Vec<GeometryNode>,
@@ -698,6 +748,10 @@ struct MountState<M: Clone + 'static> {
     semantic_paths: BTreeMap<String, Vec<usize>>,
     /// 上帧挂载后导出的语义记录（供 m4-uia 与单元测试读回）。
     semantic_records: Vec<SemanticRecord>,
+    /// 本帧 lowering 捕获的低层图标元素（每轮 begin_pass 清空，布局后解析为绘制项）。
+    icons: Vec<IconRecord>,
+    /// 信息性图标语义记录（独立于 `semantic_records`；装饰性图标不在此列）。
+    icon_semantic_records: Vec<IconSemanticRecord>,
     /// 布局/挂载诊断（例如 SplitPane 最小和溢出）；出现时同样以 `UiError` 结束宿主，不静默。
     diagnostics: Vec<String>,
     split_drag: Option<SplitDrag>,
@@ -720,6 +774,8 @@ impl<M: Clone + 'static> MountState<M> {
             semantics: BTreeMap::new(),
             semantic_paths: BTreeMap::new(),
             semantic_records: Vec::new(),
+            icons: Vec::new(),
+            icon_semantic_records: Vec::new(),
             diagnostics: Vec::new(),
             split_drag: None,
             last_divider_press: None,
@@ -744,6 +800,8 @@ impl<M: Clone + 'static> MountState<M> {
         self.semantics.clear();
         self.scroll_mounts.clear();
         self.semantic_paths.clear();
+        self.icons.clear();
+        self.icon_semantic_records.clear();
     }
 }
 
@@ -1040,6 +1098,31 @@ impl<M: Clone + 'static> LowerHook<M> for RuntimeHook<'_, M> {
                 box_path: box_path.to_vec(),
             });
             return Ok(Some(leaf));
+        }
+        // 低层图标元素：在 lowering 阶段捕获图标/尺寸/tone/装饰性/可访问名称与身份路径，返回图标槽尺寸的
+        // 空白盒（布局后由 LaidOutBox 取最终矩形与有效裁剪；绘制项在图标/语义记录中输出）。
+        if let Some(glyph) = crate::icons::icon_glyph_of(element) {
+            let attrs = self
+                .mount
+                .semantics
+                .get(&key)
+                .cloned()
+                .unwrap_or_else(|| semantic_attrs_of(element));
+            self.mount.icons.push(IconRecord {
+                key,
+                icon: glyph.icon(),
+                tone: glyph.glyph_tone(),
+                decorative: glyph.is_decorative(),
+                name: glyph.name().map(|name| name.as_str().to_owned()),
+                attrs,
+                box_path: box_path.to_vec(),
+            });
+            let side = glyph.glyph_size().token();
+            return Ok(Some(
+                GelvBox::new()
+                    .width(crate::box_model::SizeRule::fixed(side))
+                    .height(crate::box_model::SizeRule::fixed(side)),
+            ));
         }
         // 语义包装层透明：外层最先把合并后的语义属性记到该身份（外层优先、内层不再覆盖）。
         if let Some(wrapper) = any.downcast_ref::<SemanticWrapperNode<M>>() {
@@ -1889,6 +1972,8 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         self.live_text_keys.clear();
         self.mount.semantic_records.clear();
         self.semantics_dirty = true;
+        self.mount.icons.clear();
+        self.mount.icon_semantic_records.clear();
     }
 
     /// 当前帧的布局树与元素几何索引克隆（测试扩展 `ViewGeometry` 读回用；同一帧原子快照）。
@@ -1984,6 +2069,11 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 frame.node_rects.insert(record.key.clone(), rect);
             }
         }
+        // 低层图标：信息性图标记录带最终 border box（dp），供语义树 Role::Image 节点的物理 bounds；
+        // 装饰性图标不在记录里（也不出现在语义树）。
+        for record in &self.mount.icon_semantic_records {
+            frame.node_rects.insert(record.key.clone(), record.rect);
+        }
         if self.viewport_dp.width > 0.0 && self.viewport_dp.height > 0.0 {
             let viewport = Rect::new(0.0, 0.0, self.viewport_dp.width, self.viewport_dp.height);
             frame.root_rect = Some(viewport);
@@ -2048,6 +2138,12 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             self.semantics_dirty = true;
         }
         outcome
+    }
+    /// 信息性图标的语义记录（角色固定 `Role::Image`、名称来自 `IconGlyph::accessible_name`、带元素身份路径）；
+    /// 装饰性图标不在其中。语义树构建（runtime-uia）应把这些记录并入语义树（不可聚焦、无动作）。
+    #[allow(dead_code)] // 语义树构建（runtime-uia）随后续任务消费；本任务用单元测试读回。
+    pub(crate) fn icon_semantic_records(&self) -> &[IconSemanticRecord] {
+        &self.mount.icon_semantic_records
     }
 
     /// 当前挂载的布局/挂载诊断（例如 SplitPane 最小和溢出）。
@@ -2427,8 +2523,11 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         self.sync_focus(&seen_targets, &seen_scopes, &laid, &splits);
         // 6) 状态层对账（父层属性/悬停/按下/焦点/焦点可见性）；有变化时请求再跑一轮求值。
         let needs_reeval = self.reconcile_layers();
-        // 7) 场景（状态层叠画、焦点环、文本项、命中映射、分隔条运行记录与滚动条绘制数据）。
-        let scene = self.build_scene(laid, &content_paths, viewport_dp, splits);
+        // 6.5) 低层图标：布局后取最终 border box/有效裁剪与 tone 颜色，生成绘制项与信息性图标语义记录。
+        let (icon_items, icon_semantic_records) = self.resolve_icons(&laid);
+        self.mount.icon_semantic_records = icon_semantic_records;
+        // 7) 场景（状态层叠画、焦点环、图标项、文本项、命中映射、分隔条运行记录与滚动条绘制数据）。
+        let scene = self.build_scene(laid, &content_paths, viewport_dp, splits, icon_items);
         self.scene = Some(scene);
         let scroll_bars = std::mem::take(&mut self.scroll_bars);
         if let Some(scene) = self.scene.as_mut() {
@@ -2766,6 +2865,11 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         }
         // 4) 只带语义附着的元素（无交互角色）：几何取 lowered Box 路径的最终布局。
         for (key, attrs) in &self.mount.semantics {
+            // 低层图标：语义由独立的 `icon_semantic_records` 承载（信息性 → Image + 名称；装饰性不进语义），
+            // 这里不再另生成 `Attrs` 记录，避免同一身份在语义输入里出现两条。
+            if self.mount.icons.iter().any(|icon| &icon.key == key) {
+                continue;
+            }
             if records.iter().any(|record| &record.key == key) {
                 continue;
             }
@@ -2798,14 +2902,57 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         self.mount.semantic_records = records;
     }
 
-    /// 构建一帧的挂载结果：命中映射、状态层叠画、窗口级焦点环与文本项。
-    #[allow(clippy::too_many_lines)] // 场景由命中映射、叠画、焦点环与文本项四段组成，顺序完整展开便于审查绘制层。
+    /// 布局后解析低层图标：laid 路径 → 最终 border box/有效裁剪/tone 颜色（`TextTone → color.text.*`）。
+    /// 信息性图标（非装饰性且有可访问名称）同时生成独立 `IconSemanticRecord`（Role::Image）；装饰性图标
+    /// 不产生语义记录。图标路径经 Adaptive 选中方案翻译；未选中方案里的图标自然跳过。
+    fn resolve_icons(&self, laid: &LaidOutBox) -> (Vec<IconPaintItem>, Vec<IconSemanticRecord>) {
+        let snapshot = self.theme.snapshot();
+        let mut items = Vec::with_capacity(self.mount.icons.len());
+        let mut semantics = Vec::new();
+        for record in &self.mount.icons {
+            let Some(laid_path) = translate_path(&record.box_path, &self.mount.adaptives) else {
+                continue;
+            };
+            let Some(node) = laid_node_at(laid, &laid_path) else {
+                continue;
+            };
+            let rect = node.geometry.border_box;
+            if rect.size.width <= 0.0 || rect.size.height <= 0.0 {
+                continue;
+            }
+            let color = crate::color::resolve(snapshot, record.tone.color_token());
+            items.push(IconPaintItem {
+                icon: record.icon,
+                rect,
+                color,
+                clip: node.geometry.effective_clip,
+            });
+            if !record.decorative
+                && let Some(name) = &record.name
+            {
+                semantics.push(IconSemanticRecord {
+                    key: record.key.clone(),
+                    role: Role::Image,
+                    name: name.clone(),
+                    attrs: record.attrs.clone(),
+                    box_path: record.box_path.clone(),
+                    laid_path: Some(laid_path),
+                    rect,
+                });
+            }
+        }
+        (items, semantics)
+    }
+
+    /// 构建一帧的挂载结果：命中映射、状态层叠画、窗口级焦点环、图标项与文本项。
+    #[allow(clippy::too_many_lines)] // 场景由命中映射、叠画、焦点环、图标与文本项多段组成，顺序完整展开便于审查绘制层。
     fn build_scene(
         &self,
         laid: LaidOutBox,
         content_paths: &[Vec<usize>],
         viewport_dp: Size,
         splits: Vec<SplitRuntime>,
+        icon_items: Vec<IconPaintItem>,
     ) -> FrameScene {
         let ctx = LayoutContext::new(&self.theme, viewport_dp);
         let snapshot = self.theme.snapshot();
@@ -2920,6 +3067,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             laid,
             overlays,
             focus_ring,
+            icon_items,
             text_items,
             geometry,
             hit_targets,
@@ -6013,5 +6161,152 @@ mod tests {
         let text = snapshot.node("window/heading-1").expect("Heading 节点");
         assert_eq!(text.name.as_deref(), Some("标题"));
         assert_eq!(text.bounds, None, "Text 根没有布局帧，不写文本 bounds");
+    }
+    /// 低层图标（`IconGlyph`）在运行时：四 profile 下 lowering 捕获 → 布局后解析出绘制项
+    /// （尺寸/位置/tone 颜色/裁剪）与信息性图标的独立语义记录（Role::Image + 名称 + 附着属性 + 路径）；
+    /// 装饰性图标不进语义记录，图标不注册 Pressable/Scope 目标；语义树中信息性图标为无动作、不可聚焦的
+    /// Role::Image 节点（名称、外层 semantic_id、bounds = 最终 border box 的物理像素），装饰性图标不入树。
+    #[test]
+    #[allow(clippy::too_many_lines)] // 四 profile 循环内完整展开场景构造、绘制项与语义记录断言。
+    fn icon_glyph_records_paint_items_and_image_semantics() {
+        /// 测试用空 update：忽略状态与消息（图标场景不产生激活消息）。
+        fn ignore_update(_state: &mut (), _message: usize, _sender: &MessageSender<usize>) {}
+        use crate::icons::{IconGlyph, IconSize};
+        use crate::layout::Frame;
+        use crate::typography::TextTone;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes");
+        let adapter: Arc<dyn gelv_token::KvAdapter> = Arc::new(gelv_token::CssAdapter);
+        let bundle = gelv_theme::ThemeBundle::from_theme_dir(dir, &adapter);
+        for profile in gelv_theme::ThemeProfile::ALL {
+            let theme = Theme::prepare(&bundle, profile).expect("仓库真实主题必须能准备");
+            let text_primary = crate::color::resolve(theme.snapshot(), crate::tokens::TEXT_PRIMARY);
+            let text_danger = crate::color::resolve(theme.snapshot(), crate::tokens::TEXT_DANGER);
+            let text_muted = crate::color::resolve(theme.snapshot(), crate::tokens::TEXT_MUTED);
+            let view = |_state: &()| -> Element<usize> {
+                Element::from(
+                    Frame::<usize>::column()
+                        .width(crate::box_model::SizeRule::fill(
+                            crate::box_model::FillWeight::ONE,
+                        ))
+                        .height(crate::box_model::SizeRule::fill(
+                            crate::box_model::FillWeight::ONE,
+                        ))
+                        .background(crate::tokens::BG_CANVAS)
+                        .child(
+                            IconGlyph::new(Icon::Info)
+                                .size(IconSize::Lg)
+                                .tone(TextTone::Primary),
+                        )
+                        .child(
+                            IconGlyph::new(Icon::Check)
+                                .size(IconSize::Md)
+                                .tone(TextTone::Danger),
+                        )
+                        .child(
+                            Element::<usize>::from(
+                                IconGlyph::new(Icon::Warning)
+                                    .size(IconSize::Sm)
+                                    .tone(TextTone::Muted)
+                                    .accessible_name("警告提示"),
+                            )
+                            .semantic_id("warn"),
+                        ),
+                )
+            };
+            let sender = MessageSender::new();
+            let initial = view(&());
+            initial.validate().expect("测试初始视图必须有效");
+            check_mountable(&initial).expect("图标根必须可挂载");
+            let parts = ViewHostParts {
+                theme,
+                state: (),
+                view: Box::new(view),
+                update: Box::new(ignore_update),
+                app_scale: 1.0,
+                reduced_motion: ReducedMotion::Full,
+                clock: Arc::new(SystemClock::new()),
+                initial,
+                sender,
+            };
+            let mut core = RuntimeCore::new(parts);
+            drive_frame(&mut core, Duration::ZERO);
+            let scene = core.frame().expect("已布局一帧");
+            assert_eq!(
+                scene.icon_items.len(),
+                3,
+                "{profile:?} 三个图标都应产出绘制项"
+            );
+            let expected = [
+                (Icon::Info, Rect::new(0.0, 0.0, 24.0, 24.0), text_primary),
+                (Icon::Check, Rect::new(0.0, 24.0, 20.0, 20.0), text_danger),
+                (Icon::Warning, Rect::new(0.0, 44.0, 16.0, 16.0), text_muted),
+            ];
+            for (item, (icon, rect, color)) in scene.icon_items.iter().zip(expected) {
+                assert_eq!(item.icon, icon, "{profile:?}");
+                assert_eq!(
+                    item.rect, rect,
+                    "{profile:?} 图标槽最终 border box 由 size.icon.* 与列布局决定"
+                );
+                assert_eq!(
+                    item.color, color,
+                    "{profile:?} tone 与文字同口径解析 color.text.*"
+                );
+                assert!(item.clip.is_none(), "{profile:?} 无裁剪祖先时 clip 为空");
+            }
+            let records = core.icon_semantic_records();
+            assert_eq!(records.len(), 1, "{profile:?} 仅信息性图标产出语义记录");
+            let record = &records[0];
+            assert_eq!(record.role, Role::Image);
+            assert_eq!(record.name, "警告提示");
+            assert_eq!(record.key, "/2");
+            assert_eq!(record.box_path, vec![2]);
+            assert_eq!(record.rect, Rect::new(0.0, 44.0, 16.0, 16.0));
+            assert_eq!(
+                record
+                    .attrs
+                    .id
+                    .as_ref()
+                    .map(crate::semantics::SemanticId::as_str),
+                Some("warn"),
+                "外层 Element::semantic_id 附着到图标语义记录"
+            );
+            assert!(record.laid_path.is_some(), "记录布局后的 laid 路径");
+            assert!(
+                core.semantic_records().is_empty(),
+                "{profile:?} 图标不注册 Pressable/Scope 目标，也不另生成 Attrs 记录"
+            );
+            // 语义树（runtime-uia 已接）：信息性图标作为不可聚焦、无动作的 Role::Image 节点进入语义树
+            //（名称取可访问名称、id 来自外层 semantic_id、bounds 取最终 border box 的物理像素）；
+            // 两枚装饰性图标不产生语义节点。
+            core.refresh_semantics().expect("图标语义树构建成功");
+            let snapshot = core.semantics_snapshot().expect("语义快照已构建");
+            let images: Vec<&crate::semantics::NodeSnapshot> = snapshot
+                .nodes()
+                .iter()
+                .filter(|node| node.role == Role::Image)
+                .collect();
+            assert_eq!(
+                images.len(),
+                1,
+                "{profile:?} 仅信息性图标进入语义树（装饰性图标不存在）"
+            );
+            let image = images[0];
+            assert_eq!(image.name.as_deref(), Some("警告提示"));
+            assert_eq!(
+                image.id.as_str(),
+                "window/warn",
+                "{profile:?} 图标语义 id 来自外层 semantic_id"
+            );
+            assert!(image.actions.is_empty(), "{profile:?} 信息性图标无动作");
+            assert!(
+                !image.states.disabled && !image.states.focused,
+                "{profile:?} 信息性图标不可聚焦且非禁用"
+            );
+            assert_eq!(
+                image.bounds,
+                Some(crate::semantics::PixelBounds::new(0.0, 44.0, 16.0, 16.0)),
+                "{profile:?} 图标语义 bounds 取最终 border box 的物理像素"
+            );
+        }
     }
 }

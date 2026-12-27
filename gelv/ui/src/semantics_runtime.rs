@@ -598,6 +598,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             "focus_scope" => self.emit_focus_scope(element, &attrs, parent, scope, path),
             "split" => self.emit_split(element, &attrs, parent, scope, path),
             "image" => self.emit_image(element, &attrs, parent, scope, path),
+            "icon-glyph" => self.emit_icon(element, &attrs, parent, scope, path),
             _ => {
                 if has_semantic_marks(&attrs) {
                     self.emit_group(element, &attrs, parent, scope, path, false)
@@ -896,6 +897,47 @@ impl<M: Clone + 'static> Walker<'_, M> {
         Ok(())
     }
 
+    /// 信息性 `IconGlyph` 节点（`icon-glyph`）：`accessible_name` 置非装饰性且带名称时暴露 `Role::Image`
+    /// （名称取可访问名称，不从图标登记名推断）；装饰性图标不产生语义节点（accessibility.md §3 / icon-set.md）。
+    /// 图标无动作、不可聚焦；附着属性（`semantic_id`/关系等）经语义包装层合并后随节点保留。
+    /// 图标记录由运行时在布局后产出（`RuntimeCore::icon_semantic_records`），其 `rect` 为语义 bounds 的来源。
+    fn emit_icon(
+        &mut self,
+        element: &Element<M>,
+        attrs: &SemanticAttrs,
+        parent: &NodeId,
+        scope: &str,
+        path: &str,
+    ) -> Result<(), UiError> {
+        let Some(glyph) = crate::icons::icon_glyph_of(element) else {
+            return Err(UiError::new("语义构建内部错误：icon-glyph 节点无法读取"));
+        };
+        if glyph.is_decorative() {
+            return Ok(());
+        }
+        let Some(name) = glyph.name() else {
+            return Ok(());
+        };
+        let id = self.alloc_id(attrs, scope, Role::Image)?;
+        self.record_origin(path, &id);
+        if self.input.hidden.contains(&id) {
+            return Ok(());
+        }
+        let states = states_with_live(attrs, States::default());
+        self.check_error_state(&id, attrs, &states)?;
+        self.push(RawSemanticNode {
+            id,
+            role: Role::Image,
+            parent: Some(parent.clone()),
+            name: Some(name.as_str().to_owned()),
+            description: None,
+            states,
+            actions: Vec::new(),
+            attrs: attrs.clone(),
+            scope: scope.to_owned(),
+        });
+        Ok(())
+    }
     /// 信息性 `Image` 节点：有非空 `alt` 且未声明装饰性时暴露 `Role::Image`（名称取 alt）；装饰性或无 alt 的
     /// 图像不产生语义节点（accessibility.md §3）。Image 节点当前只作为根挂载，身份路径是 `/`。
     fn emit_image(

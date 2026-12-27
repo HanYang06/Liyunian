@@ -45,6 +45,7 @@ use crate::typography::FontCatalog;
 use super::a11y;
 use super::app::{logical_size, render_text_scene, window_options};
 use super::fonts::{self, register_packaged_fonts};
+use super::icon;
 use super::image::ImageStage;
 use super::overlays::{
     OverlayPaintItem, OverlayPaintKind, OverlaySurface, measure_overlay_content, measure_toast,
@@ -505,6 +506,8 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
                 // 基础层：Box 背景/边框/圆角/裁剪/阴影；其上状态层叠画；再其上是文本；焦点环最后在窗口级层。
                 root = root.child(paint::paint_scene(&scene.laid, &render));
                 root = root.children(paint::paint_state_overlays(&scene.overlays, &render));
+                // 低层图标（IconGlyph）：在基础场景与状态层之后、文本之前矢量重画；尊重祖先裁剪。
+                root = root.children(icon::paint_icon_items(&scene.icon_items, &render));
                 if !scene.text_items.is_empty() {
                     match catalog.as_ref() {
                         Some(catalog) => {
