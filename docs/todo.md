@@ -90,7 +90,7 @@ theme-metrics §7.5 的截图验收与 §9 中依赖渲染的缩放、组件条�
 - [x] 动效运行时：TransitionRuntime/TransitionTokens、缓动求值、中断重定向、减少动态效果、15 项标准过渡目录（14 集成 + 12 单元测试）
 - [x] 文本输入内核：`TextInputModel`（grapheme/选区/命令/撤销重做/事务/IME 会话；38 项测试；接线未做）
 - [x] 排版核心：`typography.rs` 字体目录/覆盖、emoji 呈现路由、UAX14/Anywhere/NoWrap 断行、省略/对齐/基线、`Text` 构建器（含 `TextWrap`/`impl Into<String>`/`TextMeasure`）
-- [x] 适配层文本切片：`adapter/text.rs` 显式 run 塑形/测量/绘制、`Node::Text`、emoji 固定 400、打包字体主主体（已由排版集成替换为公开 Text 绘制通道）
+- [x] 适配层文本切片：`adapter/text.rs` 显式 run 塑形/测量/绘制、`Node::Text`、emoji 固定 400、打包字体主字体（已由排版集成替换为公开 Text 绘制通道）
 - [x] 无障碍语义模型：`semantics.rs` 稳定 NodeId、28 角色/状态/动作/动作分发、模态/inert/焦点、确定性 JSON 快照与虚拟列表语义（24 项测试；UIA 桥未接）
 - [x] 抬升与阴影：`elevation.rs` 解析/配对、`Box::elevation`、GPUI 多层外阴影、16 张抬升基线（合入 main e0a7803；lead 独立检查全绿）
 - [x] 交互状态层：`state.rs` 状态机/`paint_state`/`StateLayer` 与 40 项单测（合入 main 289746b；尚未接生产消费者）
