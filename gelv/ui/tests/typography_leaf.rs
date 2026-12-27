@@ -6,7 +6,11 @@
     clippy::too_many_lines,
     clippy::float_cmp,
     clippy::items_after_statements,
-    clippy::similar_names
+    clippy::similar_names,
+    clippy::uninlined_format_args,
+    clippy::manual_assert_eq,
+    clippy::assert_is_empty,
+    clippy::redundant_closure_for_method_calls
 )]
 //! 文本叶测量（`TextMeasure` / `LeafMeasure`）与 Box 接线测试。
 //!
@@ -22,8 +26,8 @@ use gelv_token::{CssAdapter, KvAdapter};
 use gelv_ui::box_model::{Constraints, LeafMeasure};
 use gelv_ui::testing::{self, TextLeafCase};
 use gelv_ui::typography::{
-    FontCatalog, MeasureShaper, ShapeRequest, ShapeResult, Shaper, Text, TextOverflow, TextWrap,
-    TextMeasure, TypographyError,
+    FontCatalog, MeasureShaper, ShapeRequest, ShapeResult, Shaper, Text, TextMeasure, TextOverflow,
+    TextWrap, TypographyError,
 };
 use gelv_ui::{Box, SizeRule, Theme, UiScale};
 
@@ -249,7 +253,9 @@ fn text_measure_maps_invalid_shaper_metrics_to_invalid_shape_and_zero_fallback()
         Arc::new(BadMeasure),
     );
     let constraints = content_constraints(100.0, 100.0);
-    let error = measure.layout_for(constraints).expect_err("非法度量必须报错");
+    let error = measure
+        .layout_for(constraints)
+        .expect_err("非法度量必须报错");
     assert!(
         matches!(error, TypographyError::InvalidShape { .. }),
         "应为 InvalidShape，实际: {error:?}"
@@ -361,17 +367,37 @@ fn real_window_shaper_leaf_measurements_match_typography_layout() {
             case.box_measured.size.width,
             measured.size.width
         );
-        assert!(approx(case.box_measured.size.height, measured.size.height, 1e-9));
+        assert!(approx(
+            case.box_measured.size.height,
+            measured.size.height,
+            1e-9
+        ));
         assert!(approx(case.box_measured.baseline, measured.baseline, 1e-9));
         // 真实 GPUI 塑形的宽度/高度/基线必须有限且量纲合理。
         for trace in &case.shaping {
-            assert!(trace.width_dp.is_finite() && trace.width_dp >= 0.0, "{:?}", trace);
-            assert!(trace.height_dp.is_finite() && trace.height_dp > 0.0, "{:?}", trace);
-            assert!(trace.baseline_dp.is_finite() && trace.baseline_dp > 0.0, "{:?}", trace);
+            assert!(
+                trace.width_dp.is_finite() && trace.width_dp >= 0.0,
+                "{:?}",
+                trace
+            );
+            assert!(
+                trace.height_dp.is_finite() && trace.height_dp > 0.0,
+                "{:?}",
+                trace
+            );
+            assert!(
+                trace.baseline_dp.is_finite() && trace.baseline_dp > 0.0,
+                "{:?}",
+                trace
+            );
             assert!(trace.height_dp >= trace.baseline_dp, "{:?}", trace);
         }
         if !layout.is_empty() {
-            assert!(!case.shaping.is_empty(), "{}: 非空文本必须有塑形留痕", case.name);
+            assert!(
+                !case.shaping.is_empty(),
+                "{}: 非空文本必须有塑形留痕",
+                case.name
+            );
             let strut = case
                 .shaping
                 .iter()
@@ -392,7 +418,11 @@ fn real_window_shaper_leaf_measurements_match_typography_layout() {
     }
     // 长中文在 180dp 内按 Word 换行（多行）且不溢出宽度预算。
     let wrapped = by_name("long-cjk-wrapped");
-    assert!(wrapped.layout.lines.len() >= 3, "长中文应换行: {}", wrapped.layout.lines.len());
+    assert!(
+        wrapped.layout.lines.len() >= 3,
+        "长中文应换行: {}",
+        wrapped.layout.lines.len()
+    );
     assert!(wrapped.layout.content_width <= 180.0 + 1e-6);
     for line in &wrapped.layout.lines {
         assert!(line.width <= 180.0 + 1e-6, "行宽不得超预算: {}", line.width);
@@ -401,7 +431,11 @@ fn real_window_shaper_leaf_measurements_match_typography_layout() {
         }
     }
     let wrapped_shaping = &wrapped.shaping;
-    assert!(wrapped_shaping.iter().all(|trace| trace.missing_glyph_count == 0));
+    assert!(
+        wrapped_shaping
+            .iter()
+            .all(|trace| trace.missing_glyph_count == 0)
+    );
     // 省略号：max_lines(2) + Ellipsis 截断，末行以 U+2026 收尾；塑形留痕包含省略号请求。
     let ellipsis = by_name("ellipsis");
     assert!(ellipsis.layout.truncated);
@@ -428,7 +462,11 @@ fn real_window_shaper_leaf_measurements_match_typography_layout() {
         at_100.measured.size.width,
         at_200.measured.size.width
     );
-    assert!(approx(at_100.measured.size.height, at_200.measured.size.height, 1e-9));
+    assert!(approx(
+        at_100.measured.size.height,
+        at_200.measured.size.height,
+        1e-9
+    ));
     assert!(
         approx(at_100.measured.baseline, at_200.measured.baseline, 0.05),
         "dp 基线 100% vs 200%: {} vs {}",

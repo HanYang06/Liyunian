@@ -6,7 +6,11 @@
     clippy::too_many_lines,
     clippy::float_cmp,
     clippy::items_after_statements,
-    clippy::similar_names
+    clippy::similar_names,
+    clippy::redundant_closure_for_method_calls,
+    clippy::assert_is_empty,
+    clippy::manual_assert_eq,
+    clippy::uninlined_format_args
 )]
 //! 真实窗口里 `typography::Shaper` 的 GPUI 实现与排版核心/适配层测量的一致性测试：
 //! - 逐簇宽度之和 + 每簇 tracking == 行 run 宽度 / 行宽；行基线 = (行高 - (最大 ascent + 最大 descent))/2 + 最大 ascent
@@ -19,15 +23,13 @@
 //! 本文件只启动一次真实窗口会话（`render_typography_cases`）。
 
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use gelv_theme::{ThemeBundle, ThemeProfile, ThemeSource};
-use gelv_token::{CssAdapter, KvAdapter};
 use gelv_ui::geometry::{Point, Rect};
 use gelv_ui::testing::{self, TextItem, TextItemReport, TextShapeReport, TypographyCase};
 use gelv_ui::typography::{
-    FontCatalog, RunKind, Text, TextAlign, TextOverflow, TextWrap, TypographyDiagnostic,
-    segment_text,
+    RunKind, Text, TextAlign, TextOverflow, TextWrap, TypographyDiagnostic, segment_text,
 };
 use gelv_ui::{Box, Theme, UiScale, tokens};
 
@@ -35,14 +37,6 @@ fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
-}
-
-fn catalog() -> &'static FontCatalog {
-    static CATALOG: OnceLock<FontCatalog> = OnceLock::new();
-    CATALOG.get_or_init(|| {
-        FontCatalog::from_bundled_dir(repo_root().join("assets").join("fonts"))
-            .expect("real assets catalog")
-    })
 }
 
 fn theme() -> &'static Theme {
@@ -209,7 +203,10 @@ fn lookup<'a>(
     size_dp: f64,
 ) -> Option<&'a TextShapeReport> {
     shaping.iter().find(|trace| {
-        trace.text == text && trace.family == family && trace.weight == weight && trace.size_dp == size_dp
+        trace.text == text
+            && trace.family == family
+            && trace.weight == weight
+            && trace.size_dp == size_dp
     })
 }
 
@@ -226,15 +223,26 @@ fn verify_item(name: &str, report: &TextItemReport, spec: &Spec, allow_missing: 
     let line_height = plan.style.line_height;
     let tracking = plan.style.tracking;
     for trace in &report.shaping {
-        assert!(trace.width_dp.is_finite() && trace.width_dp >= 0.0, "{name}: {trace:?}");
-        assert!(trace.height_dp.is_finite() && trace.height_dp > 0.0, "{name}: {trace:?}");
         assert!(
-            trace.baseline_dp.is_finite() && trace.baseline_dp > 0.0 && trace.baseline_dp <= trace.height_dp,
+            trace.width_dp.is_finite() && trace.width_dp >= 0.0,
+            "{name}: {trace:?}"
+        );
+        assert!(
+            trace.height_dp.is_finite() && trace.height_dp > 0.0,
+            "{name}: {trace:?}"
+        );
+        assert!(
+            trace.baseline_dp.is_finite()
+                && trace.baseline_dp > 0.0
+                && trace.baseline_dp <= trace.height_dp,
             "{name}: {trace:?}"
         );
         assert!(trace.glyph_count == 0 || trace.missing_glyph_count <= trace.glyph_count);
         if !allow_missing {
-            assert_eq!(trace.missing_glyph_count, 0, "{name}: 出现缺字方框: {trace:?}");
+            assert_eq!(
+                trace.missing_glyph_count, 0,
+                "{name}: 出现缺字方框: {trace:?}"
+            );
         }
     }
     if layout.is_empty() {
@@ -250,7 +258,10 @@ fn verify_item(name: &str, report: &TextItemReport, spec: &Spec, allow_missing: 
         .iter()
         .find(|trace| trace.text.is_empty())
         .unwrap_or_else(|| panic!("{name}: 非空排版必须请求空串 strut"));
-    assert!(approx(strut.width_dp, 0.0, 1e-12), "{name}: strut 宽度必须为 0");
+    assert!(
+        approx(strut.width_dp, 0.0, 1e-12),
+        "{name}: strut 宽度必须为 0"
+    );
     assert_eq!(strut.glyph_count, 0, "{name}: strut 不产生字形");
     assert_eq!(strut.missing_glyph_count, 0);
     let mut content_width = 0.0_f64;
@@ -284,7 +295,9 @@ fn verify_item(name: &str, report: &TextItemReport, spec: &Spec, allow_missing: 
             assert!(
                 approx(run.width, expected_run_width, 1e-6),
                 "{name}: run {:?} 宽度 {} != 留痕合计 {}",
-                run.text, run.width, expected_run_width
+                run.text,
+                run.width,
+                expected_run_width
             );
             expected_line_width += run.width;
             assert_eq!(run.size, plan.style.font_size);
@@ -330,7 +343,8 @@ fn verify_item(name: &str, report: &TextItemReport, spec: &Spec, allow_missing: 
         assert!(
             approx(line.width, expected_line_width, 1e-6),
             "{name}: 第 {index} 行宽 {} != run 合计 {}",
-            line.width, expected_line_width
+            line.width,
+            expected_line_width
         );
         assert_eq!(line.height, line_height);
         assert!(approx(line.top, index as f64 * line_height, 1e-9));
@@ -338,24 +352,33 @@ fn verify_item(name: &str, report: &TextItemReport, spec: &Spec, allow_missing: 
         assert!(
             approx(line.baseline, expected_baseline, 1e-6),
             "{name}: 第 {index} 行基线 {} != 重算 {}",
-            line.baseline, expected_baseline
+            line.baseline,
+            expected_baseline
         );
         content_width = content_width.max(line.width);
     }
     assert!(approx(layout.content_width, content_width, 1e-6));
-    assert!(approx(layout.size.height, layout.lines.len() as f64 * line_height, 1e-9));
+    assert!(approx(
+        layout.size.height,
+        layout.lines.len() as f64 * line_height,
+        1e-9
+    ));
     let reference_width = max_width.unwrap_or(content_width);
     assert!(approx(layout.size.width, reference_width, 1e-9));
     for line in &layout.lines {
-        let expected_offset = match spec.align {
-            TextAlign::Start => 0.0,
-            TextAlign::Center => (reference_width - line.width) / 2.0,
-            TextAlign::End => reference_width - line.width,
+        // TextAlign 是 #[non_exhaustive] 闭集：用相等比较而不是穷尽 match。
+        let expected_offset = if spec.align == TextAlign::Start {
+            0.0
+        } else if spec.align == TextAlign::Center {
+            (reference_width - line.width) / 2.0
+        } else {
+            reference_width - line.width
         };
         assert!(
             approx(line.offset_x, expected_offset, 1e-6),
             "{name}: 对齐偏移 {} != {}",
-            line.offset_x, expected_offset
+            line.offset_x,
+            expected_offset
         );
     }
     assert_eq!(
@@ -416,19 +439,16 @@ fn real_window_shaper_measurements_match_layout_and_diagnostics() {
         "color.text.primary",
         None,
     )];
-    let build_case = |name: &str,
-                      theme: &Theme,
-                      ui_scale: UiScale,
-                      specs: &[Spec]|
-     -> TypographyCase {
-        TypographyCase {
-            name: name.to_string(),
-            theme: theme.clone(),
-            ui_scale,
-            scene: Box::new().background(tokens::BG_CANVAS),
-            items: specs.iter().map(|spec| spec.item.clone()).collect(),
-        }
-    };
+    let build_case =
+        |name: &str, theme: &Theme, ui_scale: UiScale, specs: &[Spec]| -> TypographyCase {
+            TypographyCase {
+                name: name.to_string(),
+                theme: theme.clone(),
+                ui_scale,
+                scene: Box::new().background(tokens::BG_CANVAS),
+                items: specs.iter().map(|spec| spec.item.clone()).collect(),
+            }
+        };
     let tracking_theme = prepare_with(|base| base.replace("tracking: 0dp", "tracking: 1.5dp"));
     let weight_theme = prepare_with(|base| base.replace("font_weight: 400", "font_weight: 700"));
     let cases = vec![
@@ -450,12 +470,7 @@ fn real_window_shaper_measurements_match_layout_and_diagnostics() {
             UiScale::ONE,
             &tracking_specs,
         ),
-        build_case(
-            "weight-700",
-            &weight_theme,
-            UiScale::ONE,
-            &weight_specs,
-        ),
+        build_case("weight-700", &weight_theme, UiScale::ONE, &weight_specs),
         build_case("missing-glyph", theme(), UiScale::ONE, &missing_specs),
     ];
     let session = testing::render_typography_cases(cases).expect("公开 Text 排版会话必须成功");
@@ -485,25 +500,43 @@ fn real_window_shaper_measurements_match_layout_and_diagnostics() {
         .map(|run| (run.text.as_str(), run.family.as_str()))
         .collect();
     assert!(
-        mixed_runs.iter().any(|(text, family)| text.contains("Hello") && *family == "Inter"),
+        mixed_runs
+            .iter()
+            .any(|(text, family)| text.contains("Hello") && *family == "Inter"),
         "混排英文应走 Inter: {mixed_runs:?}"
     );
     assert!(
-        mixed_runs.iter().any(|(text, family)| text.contains("理与念") && *family == "Noto Sans SC"),
+        mixed_runs
+            .iter()
+            .any(|(text, family)| text.contains("理与念") && *family == "Noto Sans SC"),
         "混排中文应走 Noto Sans SC: {mixed_runs:?}"
     );
     assert!(
-        mixed_runs.iter().any(|(text, family)| text.contains('！') && *family == "Noto Sans SC"),
+        mixed_runs
+            .iter()
+            .any(|(text, family)| text.contains('！') && *family == "Noto Sans SC"),
         "全角标点应落中文族: {mixed_runs:?}"
     );
-    assert!(mixed.layout.diagnostics.is_empty(), "{:?}", mixed.layout.diagnostics);
+    assert!(
+        mixed.layout.diagnostics.is_empty(),
+        "{:?}",
+        mixed.layout.diagnostics
+    );
     // 标题 emoji：emoji run 固定 400，文字仍是 600。
     let heading = &at_100.items[1];
     assert!(
-        heading.plan.runs.iter().any(|run| run.kind == RunKind::Emoji && run.weight == 400 && run.requested_weight == 400)
+        heading
+            .plan
+            .runs
+            .iter()
+            .any(|run| run.kind == RunKind::Emoji
+                && run.weight == 400
+                && run.requested_weight == 400)
     );
     assert!(
-        heading.plan.runs.iter().any(|run| run.kind == RunKind::Text && run.weight == 600 && run.family == "Noto Sans SC")
+        heading.plan.runs.iter().any(|run| run.kind == RunKind::Text
+            && run.weight == 600
+            && run.family == "Noto Sans SC")
     );
     // emoji 夹具：路由族、固定 400 字重、真实字形（彩色 / 单色）、无缺字。
     let emoji_item = &at_100.items[2];
@@ -559,12 +592,28 @@ fn real_window_shaper_measurements_match_layout_and_diagnostics() {
     }
     // 任意换行（Anywhere）长 URL：多行且不拆簇、不超预算。
     let url = &at_100.items[6];
-    assert!(url.layout.lines.len() >= 2, "长 URL 应多行: {:?}", url.layout.lines);
+    assert!(
+        url.layout.lines.len() >= 2,
+        "长 URL 应多行: {:?}",
+        url.layout.lines
+    );
     for line in &url.layout.lines {
-        assert!(line.width <= 140.0 + 1e-6, "URL 行宽 {} > 140dp", line.width);
+        assert!(
+            line.width <= 140.0 + 1e-6,
+            "URL 行宽 {} > 140dp",
+            line.width
+        );
         assert!(!line.text.is_empty());
     }
-    assert!(url.layout.lines.iter().map(|l| l.text.as_str()).collect::<String>().replace(' ', "") == "https://example.com/liyunian/gelv/typography/integration?with=long&query=value");
+    assert!(
+        url.layout
+            .lines
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect::<String>()
+            .replace(' ', "")
+            == "https://example.com/liyunian/gelv/typography/integration?with=long&query=value"
+    );
     // 省略号（Ellipsis + max_lines=2）：末行以 U+2026 收尾，留痕有真正的省略号塑形请求。
     let ellipsis = &at_100.items[7];
     assert!(ellipsis.layout.truncated);
@@ -583,9 +632,17 @@ fn real_window_shaper_measurements_match_layout_and_diagnostics() {
     assert!(ellipsis.layout.content_width <= 200.0 + 1e-6);
     // Word 换行：多行，不硬切英文单词/长数字。
     let word = &at_100.items[8];
-    assert!(word.layout.lines.len() >= 2, "Word 段落应多行: {:?}", word.layout.lines);
+    assert!(
+        word.layout.lines.len() >= 2,
+        "Word 段落应多行: {:?}",
+        word.layout.lines
+    );
     for line in &word.layout.lines {
-        assert!(line.width <= 360.0 + 1e-6, "Word 行宽 {} > 360dp", line.width);
+        assert!(
+            line.width <= 360.0 + 1e-6,
+            "Word 行宽 {} > 360dp",
+            line.width
+        );
         assert!(!line.text.trim_end().ends_with("1234"), "不得拆长数字");
     }
     // 空文本：0 行、0×0、无基线、无塑形请求。
@@ -613,9 +670,13 @@ fn real_window_shaper_measurements_match_layout_and_diagnostics() {
         assert!(
             approx(a.layout.content_width, b.layout.content_width, 0.5),
             "[{index}] dp 内容宽 100%={} 200%={}",
-            a.layout.content_width, b.layout.content_width
+            a.layout.content_width,
+            b.layout.content_width
         );
-        assert!(approx(a.layout.size.width, b.layout.size.width, 0.5), "[{index}] dp 尺寸宽");
+        assert!(
+            approx(a.layout.size.width, b.layout.size.width, 0.5),
+            "[{index}] dp 尺寸宽"
+        );
         if let (Some(ba), Some(bb)) = (a.layout.first_baseline, b.layout.first_baseline) {
             assert!(approx(ba, bb, 0.05), "[{index}] dp 首行基线 {ba} vs {bb}");
         } else {
@@ -623,7 +684,12 @@ fn real_window_shaper_measurements_match_layout_and_diagnostics() {
         }
         for (la, lb) in a.layout.lines.iter().zip(b.layout.lines.iter()) {
             assert_eq!(la.text, lb.text, "[{index}] 行文本");
-            assert!(approx(la.width, lb.width, 0.5), "[{index}] 行宽 {} vs {}", la.width, lb.width);
+            assert!(
+                approx(la.width, lb.width, 0.5),
+                "[{index}] 行宽 {} vs {}",
+                la.width,
+                lb.width
+            );
             assert!(approx(la.baseline, lb.baseline, 0.05), "[{index}] 行基线");
             assert_eq!(la.runs.len(), lb.runs.len());
             for (ra, rb) in la.runs.iter().zip(lb.runs.iter()) {
@@ -636,14 +702,31 @@ fn real_window_shaper_measurements_match_layout_and_diagnostics() {
         assert_eq!(a.plan.runs, b.plan.runs, "[{index}] 字体计划与缩放无关");
         assert_eq!(a.plan.diagnostics, b.plan.diagnostics);
         assert_eq!(
-            a.shaping.iter().map(|t| (t.text.as_str(), t.family.as_str(), t.weight)).collect::<Vec<_>>(),
-            b.shaping.iter().map(|t| (t.text.as_str(), t.family.as_str(), t.weight)).collect::<Vec<_>>(),
+            a.shaping
+                .iter()
+                .map(|t| (t.text.as_str(), t.family.as_str(), t.weight))
+                .collect::<Vec<_>>(),
+            b.shaping
+                .iter()
+                .map(|t| (t.text.as_str(), t.family.as_str(), t.weight))
+                .collect::<Vec<_>>(),
             "[{index}] 塑形请求序列与缩放无关"
         );
         for (ta, tb) in a.shaping.iter().zip(b.shaping.iter()) {
-            assert!(approx(ta.width_dp, tb.width_dp, 0.5), "[{index}] 簇宽 dp {} vs {}", ta.width_dp, tb.width_dp);
-            assert!(approx(ta.baseline_dp, tb.baseline_dp, 0.05), "[{index}] 簇基线 dp");
-            assert!(approx(ta.height_dp, tb.height_dp, 0.05), "[{index}] 簇高 dp");
+            assert!(
+                approx(ta.width_dp, tb.width_dp, 0.5),
+                "[{index}] 簇宽 dp {} vs {}",
+                ta.width_dp,
+                tb.width_dp
+            );
+            assert!(
+                approx(ta.baseline_dp, tb.baseline_dp, 0.05),
+                "[{index}] 簇基线 dp"
+            );
+            assert!(
+                approx(ta.height_dp, tb.height_dp, 0.05),
+                "[{index}] 簇高 dp"
+            );
             assert_eq!(ta.glyph_count, tb.glyph_count);
             assert_eq!(ta.missing_glyph_count, 0);
             assert_eq!(ta.emoji_glyph_count, tb.emoji_glyph_count);
@@ -708,19 +791,32 @@ fn real_window_shaper_measurements_match_layout_and_diagnostics() {
         "应输出 Noto Sans SC 700→600 的字重替代诊断: {:?}",
         weight_report.plan.diagnostics
     );
-    for run in weight_report.layout.lines.iter().flat_map(|line| line.runs.iter()) {
+    for run in weight_report
+        .layout
+        .lines
+        .iter()
+        .flat_map(|line| line.runs.iter())
+    {
         assert_eq!(run.requested_weight, 700);
         assert_eq!(run.weight, 600, "合成粗体不启用，实际使用最近可用 600");
     }
     for trace in &weight_report.shaping {
-        assert_eq!(trace.weight, 600, "真实塑形字重必须是替代后的 600: {trace:?}");
+        assert_eq!(
+            trace.weight, 600,
+            "真实塑形字重必须是替代后的 600: {trace:?}"
+        );
         assert_eq!(trace.resolved_weight, Some(600), "{trace:?}");
     }
     assert_eq!(weight_report.plan.style.requested_weight, 700);
 
     // ---- 缺字兜底：系统 emoji 栈尾族 + MissingGlyph 诊断（真实塑形照常给出度量） ----
     let missing = by_name("missing-glyph");
-    verify_item("missing-glyph[0]", &missing.items[0], &missing_specs[0], true);
+    verify_item(
+        "missing-glyph[0]",
+        &missing.items[0],
+        &missing_specs[0],
+        true,
+    );
     let missing_report = &missing.items[0];
     let missing_diag = missing_report
         .plan
@@ -750,10 +846,9 @@ fn real_window_shaper_measurements_match_layout_and_diagnostics() {
     assert!(missing_run.fallback);
     assert_eq!(missing_run.weight, 400);
     assert!(
-        missing_report
-            .shaping
-            .iter()
-            .any(|trace| trace.text == "🫩" && trace.family == missing_diag && trace.width_dp >= 0.0),
+        missing_report.shaping.iter().any(|trace| trace.text == "🫩"
+            && trace.family == missing_diag
+            && trace.width_dp >= 0.0),
         "兜底族也要经过真实塑形并给出度量"
     );
     println!(

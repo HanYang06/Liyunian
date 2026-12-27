@@ -23,7 +23,7 @@ use gelv_ui::typography::{
     FontCatalog, ShapeRequest, ShapeResult, Shaper, TextLayout, TextLayoutRequest, TextRole,
     TextTone, TypographyError, layout_text, resolve_text_style, segment_text,
 };
-use gelv_ui::{Text, TextAlign, TextOverflow, Theme, TextWrap};
+use gelv_ui::{Text, TextAlign, TextOverflow, TextWrap, Theme};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -262,9 +262,7 @@ fn anywhere_breaks_between_graphemes_and_never_inside_them() {
     assert_eq!(layout.size.width, 5.0);
     assert_eq!(layout.content_width, 14.0);
 
-    let request = body("abcdefghij")
-        .wrap(TextWrap::Anywhere)
-        .max_width(15.0);
+    let request = body("abcdefghij").wrap(TextWrap::Anywhere).max_width(15.0);
     let layout = measure_plain(&request);
     let texts: Vec<&str> = layout.lines.iter().map(|line| line.text.as_str()).collect();
     assert_eq!(texts, vec!["ab", "cd", "ef", "gh", "ij"]);
@@ -274,9 +272,7 @@ fn anywhere_breaks_between_graphemes_and_never_inside_them() {
 #[test]
 fn nowrap_clip_and_ellipsis_combinations() {
     // NoWrap + Clip：单行超出预算，内容不裁剪，汇报宽度取预算、内容宽度取实际。
-    let request = body("abcdefghij")
-        .wrap(TextWrap::NoWrap)
-        .max_width(35.0);
+    let request = body("abcdefghij").wrap(TextWrap::NoWrap).max_width(35.0);
     let layout = measure_plain(&request);
     assert_eq!(layout.lines.len(), 1);
     assert_eq!(layout.lines[0].text, "abcdefghij");

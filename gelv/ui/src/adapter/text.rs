@@ -26,11 +26,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use gelv_token::{Color, Token};
 use gpui::{
     Font, FontStyle, FontWeight, Hsla, Pixels, ShapedLine, SharedString, TextRun as GpuiTextRun,
     Window, WindowTextSystem, black, font, px,
 };
-use gelv_token::{Color, Token};
 
 use crate::UiError;
 use crate::contract::{RenderContext, ShapeRequest, TextRunSpec};
@@ -319,12 +319,9 @@ impl<'a> TextShaper<'a> {
                 underline: None,
                 strikethrough: None,
             };
-            let probe = self.text_system.shape_line(
-                SharedString::from(" "),
-                font_size,
-                &[probe_run],
-                None,
-            );
+            let probe =
+                self.text_system
+                    .shape_line(SharedString::from(" "), font_size, &[probe_run], None);
             let (resolved_family, resolved_weight) = self.resolve_font_info(&probe);
             return ClusterShape {
                 width_dp: 0.0,
@@ -428,18 +425,18 @@ impl<'a> TextShaper<'a> {
                 ascent_dp = ascent_dp.max(cluster.ascent_dp);
                 descent_dp = descent_dp.max(cluster.descent_dp);
             }
-            if clusters.is_empty() {
-                if let Some(run) = line.runs.first() {
-                    let probe = self.shape_cluster_text(
-                        "",
-                        &run.family,
-                        effective_weight(run),
-                        font_size,
-                        black(),
-                    );
-                    ascent_dp = probe.ascent_dp;
-                    descent_dp = probe.descent_dp;
-                }
+            if clusters.is_empty()
+                && let Some(run) = line.runs.first()
+            {
+                let probe = self.shape_cluster_text(
+                    "",
+                    &run.family,
+                    effective_weight(run),
+                    font_size,
+                    black(),
+                );
+                ascent_dp = probe.ascent_dp;
+                descent_dp = probe.descent_dp;
             }
             let line_baseline_dp = match line.baseline {
                 Some(baseline) => baseline,
@@ -455,8 +452,8 @@ impl<'a> TextShaper<'a> {
             let mut line_emoji = 0usize;
             let mut run_infos: Vec<ShapedRunInfo> = Vec::new();
             for cluster in &clusters {
-                let own_baseline_dp =
-                    (line_height - cluster.ascent_dp - cluster.descent_dp) / 2.0 + cluster.ascent_dp;
+                let own_baseline_dp = (line_height - cluster.ascent_dp - cluster.descent_dp) / 2.0
+                    + cluster.ascent_dp;
                 glyph_runs.push(ShapedGlyphRun {
                     x_dp: pen_x,
                     y_dp: line_index as f64 * line_height + line_baseline_dp - own_baseline_dp,
@@ -604,19 +601,24 @@ impl RecordedShaper {
         }
         Self { entries }
     }
-
 }
 
 impl MeasureShaper for RecordedShaper {
     fn shape(&self, request: &typography::ShapeRequest<'_>) -> typography::ShapeResult {
-        let key = ShapeKey::new(request.text, request.family, request.weight, request.size_dp);
-        self.entries.iter().find_map(|(existing, result)| {
-            (*existing == key).then_some(*result)
-        }).unwrap_or(typography::ShapeResult {
-            width: f64::NAN,
-            height: f64::NAN,
-            baseline: f64::NAN,
-        })
+        let key = ShapeKey::new(
+            request.text,
+            request.family,
+            request.weight,
+            request.size_dp,
+        );
+        self.entries
+            .iter()
+            .find_map(|(existing, result)| (*existing == key).then_some(*result))
+            .unwrap_or(typography::ShapeResult {
+                width: f64::NAN,
+                height: f64::NAN,
+                baseline: f64::NAN,
+            })
     }
 }
 
@@ -728,7 +730,11 @@ mod tests {
                 "行高",
             ),
             (
-                request(vec![line(vec![run("a", "Inter", 400)])], 14.0, f64::INFINITY),
+                request(
+                    vec![line(vec![run("a", "Inter", 400)])],
+                    14.0,
+                    f64::INFINITY,
+                ),
                 "行高",
             ),
             (bad_offset, "对齐偏移"),

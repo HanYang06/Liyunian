@@ -20,7 +20,7 @@ use gelv_ui::typography::{
     TypographyDiagnostic, is_emoji_presentation_cluster, plan_text_runs, resolve_text_style,
     segment_text,
 };
-use gelv_ui::{Text, TextAlign, TextOverflow, Theme, TextWrap, tokens};
+use gelv_ui::{Text, TextAlign, TextOverflow, TextWrap, Theme, tokens};
 
 const FIXTURES: [&str; 13] = [
     "❤️",
@@ -853,6 +853,13 @@ fn text_builder_exposes_only_semantic_controls() {
             .request(None)
             .preserve_newlines
     );
+    // 语义构造器接受 impl Into<String>（&str 与 String 均可），decorative 默认 false。
+    let owned = Text::title(String::from("拥有字符串"));
+    assert_eq!(owned.content(), "拥有字符串");
+    assert_eq!(owned.role(), TextRole::Title);
+    assert!(!owned.is_decorative());
+    assert!(Text::caption("装饰").decorative(true).is_decorative());
+    assert!(!Text::body("x").decorative(false).is_decorative());
     // Text::plan 只做字体计划。
     let plan = Text::body("你好 ❤️").plan(catalog(), theme());
     assert!(!plan.runs.is_empty());

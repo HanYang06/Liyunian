@@ -341,55 +341,63 @@ where
     for case in cases {
         let catalog_for_case = Arc::clone(&catalog);
         let result = window
-            .update(cx, |_, window, _| -> Result<TextLeafCaseResultRaw, UiError> {
-                let app_scale =
-                    f64::from(case.ui_scale.effective()) / f64::from(window.scale_factor());
-                let bound = case
-                    .constraints
-                    .max_width
-                    .min(case.constraints.available_width);
-                let wrap_width = bound.is_finite().then(|| bound.max(0.0));
-                let trace: Rc<RefCell<Vec<ShapeTrace>>> = Rc::new(RefCell::new(Vec::new()));
-                let mut shaper = super::text::TextShaper::from_window_recording(
-                    window,
-                    app_scale,
-                    Rc::clone(&trace),
-                );
-                // 记录：用与 TextMeasure 相同的换行宽度跑一次排版，捕捉全部簇/空串/省略号请求。
-                case.text
-                    .layout(&mut shaper, catalog_for_case.as_ref(), &case.theme, wrap_width)
-                    .map_err(|error| UiError::new(format!("文本叶测量预排版失败: {error}")))?;
-                let recorded = RecordedShaper::from_trace(&trace.borrow());
-                let measure = TextMeasure::new(
-                    case.text.clone(),
-                    Arc::clone(&catalog_for_case),
-                    case.theme.clone(),
-                    Arc::new(recorded),
-                );
-                let layout = measure
-                    .layout_for(case.constraints)
-                    .map_err(|error| UiError::new(format!("文本叶测量失败: {error}")))?;
-                let measured = LeafMeasure::measure(&measure, case.constraints);
-                let shaper_for_box: Arc<dyn crate::typography::MeasureShaper> =
-                    Arc::new(RecordedShaper::from_trace(&trace.borrow()));
-                let box_content = TextMeasure::new(
-                    case.text.clone(),
-                    Arc::clone(&catalog_for_case),
-                    case.theme.clone(),
-                    shaper_for_box,
-                );
-                let boxed = GelvBox::new()
-                    .width(crate::box_model::SizeRule::hug())
-                    .height(crate::box_model::SizeRule::hug())
-                    .content(Arc::new(box_content));
-                let box_measured = boxed.measure(&case.theme, case.constraints);
-                Ok(TextLeafCaseResultRaw {
-                    measured,
-                    box_measured,
-                    layout,
-                    shaping: trace.borrow().clone(),
-                })
-            })
+            .update(
+                cx,
+                |_, window, _| -> Result<TextLeafCaseResultRaw, UiError> {
+                    let app_scale =
+                        f64::from(case.ui_scale.effective()) / f64::from(window.scale_factor());
+                    let bound = case
+                        .constraints
+                        .max_width
+                        .min(case.constraints.available_width);
+                    let wrap_width = bound.is_finite().then(|| bound.max(0.0));
+                    let trace: Rc<RefCell<Vec<ShapeTrace>>> = Rc::new(RefCell::new(Vec::new()));
+                    let mut shaper = super::text::TextShaper::from_window_recording(
+                        window,
+                        app_scale,
+                        Rc::clone(&trace),
+                    );
+                    // 记录：用与 TextMeasure 相同的换行宽度跑一次排版，捕捉全部簇/空串/省略号请求。
+                    case.text
+                        .layout(
+                            &mut shaper,
+                            catalog_for_case.as_ref(),
+                            &case.theme,
+                            wrap_width,
+                        )
+                        .map_err(|error| UiError::new(format!("文本叶测量预排版失败: {error}")))?;
+                    let recorded = RecordedShaper::from_trace(&trace.borrow());
+                    let measure = TextMeasure::new(
+                        case.text.clone(),
+                        Arc::clone(&catalog_for_case),
+                        case.theme.clone(),
+                        Arc::new(recorded),
+                    );
+                    let layout = measure
+                        .layout_for(case.constraints)
+                        .map_err(|error| UiError::new(format!("文本叶测量失败: {error}")))?;
+                    let measured = LeafMeasure::measure(&measure, case.constraints);
+                    let shaper_for_box: Arc<dyn crate::typography::MeasureShaper> =
+                        Arc::new(RecordedShaper::from_trace(&trace.borrow()));
+                    let box_content = TextMeasure::new(
+                        case.text.clone(),
+                        Arc::clone(&catalog_for_case),
+                        case.theme.clone(),
+                        shaper_for_box,
+                    );
+                    let boxed = GelvBox::new()
+                        .width(crate::box_model::SizeRule::hug())
+                        .height(crate::box_model::SizeRule::hug())
+                        .content(Arc::new(box_content));
+                    let box_measured = boxed.measure(&case.theme, case.constraints);
+                    Ok(TextLeafCaseResultRaw {
+                        measured,
+                        box_measured,
+                        layout,
+                        shaping: trace.borrow().clone(),
+                    })
+                },
+            )
             .map_err(|error| UiError::new(format!("文本叶测量窗口更新失败: {error:#}")))??;
         results.push(result);
     }

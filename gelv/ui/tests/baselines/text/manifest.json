@@ -12,14 +12,14 @@
     1.0,
     2.0
   ],
-  "fonts": "assets/fonts/ 动态扫描全部 TTF（当前 7 族 13 个，开窗前注册）；显式 primary family：Inter / Noto Sans SC / JetBrains Mono / Twemoji Mozilla",
-  "fixture": "三行显式 run 文本（中文/英文/数字/emoji + TEXT_SECONDARY 行 + 等宽代码行），字号 16dp / 行高 26dp / 原点 (40,40)dp",
+  "fonts": "assets/fonts/ 动态扫描全部 TTF（当前 7 族 13 个，开窗前注册）",
+  "fixture": "公开 Text 原语驱动的完整排版样本：标题/正文混排、全角标点、Word/Anywhere/NoWrap、长中文、长 URL、Ellipsis+max_lines、NoWrap+Clip、Start/Center/End、七种 tone（含 Accent 色块上的 OnAccent/Inverse）、13 个 emoji 夹具、空串；另加 tracking=1.5dp 主题用例",
   "cases": [
     "light-100",
     "light-200",
     "dark-100",
     "dark-200",
-    "light-100-clip"
+    "light-100-tracking"
   ],
-  "notes": "同机同配置逐字节比较（零容差）。文本基线由文本适配层切片建立（task-29）；排版层（typography）接入后由真实 Text 原语重建。"
+  "notes": "由公开 Text 驱动的真实窗口截图基线（task-37 排版集成）；同机同配置逐字节比较。旧的显式 ShapeRequest 夹具基线（5 张，含 light-100-clip）已由本目录新基线替换。"
 }

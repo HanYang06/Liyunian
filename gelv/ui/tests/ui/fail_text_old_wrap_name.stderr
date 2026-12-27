@@ -1,0 +1,7 @@
+error[E0432]: unresolved import `gelv_ui::WrapStrategy`
+ --> tests/ui/fail_text_old_wrap_name.rs:2:5
+  |
+2 | use gelv_ui::WrapStrategy;
+  |     ^^^^^^^^^------------
+  |              |
+  |              no `WrapStrategy` in the root

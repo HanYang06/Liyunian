@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, FocusHandle, IntoElement,
-    ParentElement as _, Render, Styled as _, Window, WindowBounds, WindowOptions, div,
-    prelude::*, px, size,
+    ParentElement as _, Render, Styled as _, Window, WindowBounds, WindowOptions, div, prelude::*,
+    px, size,
 };
 use gpui_platform::application;
 
@@ -378,22 +378,18 @@ impl Render for UiRoot {
                 && let Some(scene) = text_scene
             {
                 match catalog.as_deref() {
-                    Some(catalog) => match render_text_scene(
-                        window,
-                        &render,
-                        &state.theme,
-                        catalog,
-                        &scene,
-                    ) {
-                        Ok((elements, reports)) => {
-                            text_elements.extend(elements);
-                            typography = Some(reports);
+                    Some(catalog) => {
+                        match render_text_scene(window, &render, &state.theme, catalog, &scene) {
+                            Ok((elements, reports)) => {
+                                text_elements.extend(elements);
+                                typography = Some(reports);
+                            }
+                            Err(error) => {
+                                text_elements.clear();
+                                text_error = Some(error.to_string());
+                            }
                         }
-                        Err(error) => {
-                            text_elements.clear();
-                            text_error = Some(error.to_string());
-                        }
-                    },
+                    }
                     None => text_error = Some("排版字体目录尚未准备好".to_string()),
                 }
             }
@@ -406,8 +402,7 @@ impl Render for UiRoot {
                 text_error,
             )
         });
-        if let Some((laid, painted, text_elements, typography, text_summary, text_error)) =
-            rendered
+        if let Some((laid, painted, text_elements, typography, text_summary, text_error)) = rendered
         {
             self.last_layout = Some(laid);
             self.last_text = text_summary;
@@ -458,20 +453,21 @@ fn render_text_scene(
     for (index, item) in scene.items.iter().enumerate() {
         // 记录排版阶段的全部 Shaper 请求（逐簇 + 空串 strut + 省略号）留痕：先排版再绘制。
         let trace: Rc<RefCell<Vec<ShapeTrace>>> = Rc::new(RefCell::new(Vec::new()));
-        let mut shaper = TextShaper::from_window_recording(window, app_scale, Rc::clone(&trace));
+        let mut layout_shaper =
+            TextShaper::from_window_recording(window, app_scale, Rc::clone(&trace));
         let layout = item
             .text
-            .layout(&mut shaper, catalog, theme, item.max_width)
+            .layout(&mut layout_shaper, catalog, theme, item.max_width)
             .map_err(|error| UiError::new(format!("第 {index} 个文本项排版失败: {error}")))?;
         let plan = item.text.plan(catalog, theme);
         let style = plan.style.clone();
         let node = TextNode::from_layout(&layout, &style, item.origin, item.clip);
         // 逐簇塑形与绘制与排版同一套 GPUI Shaper/簇边界（见 adapter::text 模块文档）。
-        let shaper = TextShaper::from_window(window, app_scale);
-        let shaped = shaper
+        let paint_shaper = TextShaper::from_window(window, app_scale);
+        let shaped_text = paint_shaper
             .shape_lines(&node.request, render)
             .map_err(|error| UiError::new(format!("第 {index} 个文本项塑形失败: {error}")))?;
-        elements.push(paint::paint_text(&node, &shaped, render));
+        elements.push(paint::paint_text(&node, &shaped_text, render));
         reports.push(RenderedTextItem {
             layout,
             plan,

@@ -21,8 +21,8 @@ use gelv_theme::{ThemeBundle, ThemeProfile};
 use gelv_token::{Color, CssAdapter, KvAdapter, Token};
 
 use crate::UiError;
-use crate::adapter::text::{RenderedTextItem, ShapeTrace};
 use crate::adapter::test_support as raw;
+use crate::adapter::text::{RenderedTextItem, ShapeTrace};
 use crate::adapter::text::{ShapedLineInfo, ShapedRunInfo, ShapedTextInfo};
 use crate::box_model::{Box as GelvBox, Constraints, LaidOutBox, MeasureResult};
 use crate::contract::{
