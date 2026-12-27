@@ -458,6 +458,29 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
                 }
             }
         }
+        // 1.7) 错误占位 chrome：Error 状态图像项画 `error` 图标（danger.default）与空间允许时的
+        // “无法加载图片”短文案（caption / text.primary；盒子尺寸与相邻布局不变）。短文案需要字体目录：
+        // 仅在确有足够大的 Error 盒时惰性准备（与文本根/浮层同一 `ensure_catalog`）。
+        let error_items = self
+            .image_stage
+            .as_ref()
+            .map_or_else(Vec::new, ImageStage::error_items);
+        if error_items
+            .iter()
+            .any(|item| super::image::error_wants_label(&self.theme, item))
+        {
+            match self.ensure_catalog() {
+                Ok(built) => {
+                    if catalog.is_none() {
+                        catalog = Some(built);
+                    }
+                }
+                Err(error) => {
+                    self.fail(error, cx);
+                    return root;
+                }
+            }
+        }
         // 直接按字段构造渲染上下文（不借用整个 self，便于同时可变借用 image_stage 绘制）。
         let render = RenderContext::new(
             &self.theme,
@@ -543,6 +566,34 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
                 }
             }
         }
+        // Error 占位 chrome（图标元素 + 可选短文案）：在图像元素之后追加；短文案排版失败转为运行时错误。
+        let error_chrome = super::image::error_chrome(&render, &error_items);
+        let error_icon_elements = error_chrome.icons;
+        let mut error_text_elements: Vec<AnyElement> = Vec::new();
+        if !error_chrome.labels.is_empty() {
+            match catalog.as_ref().or(self.catalog.as_ref()) {
+                Some(error_catalog) => {
+                    let items: Vec<TextSceneItem> = error_chrome
+                        .labels
+                        .iter()
+                        .map(|label| TextSceneItem {
+                            text: crate::Text::caption(super::image::ERROR_LABEL)
+                                .tone(crate::TextTone::Primary)
+                                .align(crate::TextAlign::Center),
+                            origin: label.origin,
+                            max_width: Some(label.max_width),
+                            clip: label.clip,
+                        })
+                        .collect();
+                    let scene = TextScene { items };
+                    match render_text_scene(window, &render, &self.theme, error_catalog, &scene) {
+                        Ok((elements, _reports)) => error_text_elements = elements,
+                        Err(error) => paint_failure = Some(error),
+                    }
+                }
+                None => paint_failure = Some(UiError::new("排版字体目录尚未准备好")),
+            }
+        }
         if let Some(error) = paint_failure {
             self.fail(error, cx);
             return root;
@@ -553,6 +604,12 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
             root = root.child(element);
         }
         for element in image_elements {
+            root = root.child(element);
+        }
+        for element in error_icon_elements {
+            root = root.child(element);
+        }
+        for element in error_text_elements {
             root = root.child(element);
         }
         for element in scroll_bar_elements {

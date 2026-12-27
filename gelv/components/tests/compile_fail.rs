@@ -11,4 +11,6 @@ fn batch1_component_compile_surface() {
     t.pass("tests/ui/pass_batch2_public_api.rs");
     t.compile_fail("tests/ui/fail_batch3_raw_style.rs");
     t.pass("tests/ui/pass_batch3_public_api.rs");
+    t.compile_fail("tests/ui/fail_image_raw_style.rs");
+    t.pass("tests/ui/pass_image_public_api.rs");
 }

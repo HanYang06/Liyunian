@@ -2,10 +2,11 @@
 //! 以及组件公开构造/变体在四个主题下的静态校验。
 use gelv_components::{
     Badge, Button, Checkbox, ControlSize, Divider, Element, Icon, IconButton, IconName, IconSize,
-    ListRow, RadioGroup, RadioGroupDirection, RadioOption, Surface, Switch, TabItem, Tabs, Text,
-    TextArea, TextAreaHeight, TextField, TextInputState, tokens,
+    Image, ListRow, RadioGroup, RadioGroupDirection, RadioOption, Surface, Switch, TabItem, Tabs,
+    Text, TextArea, TextAreaHeight, TextField, TextInputState, tokens,
 };
 use gelv_theme::ThemeProfile;
+use gelv_ui::image::ImageSource;
 use gelv_ui::testing;
 
 #[test]
@@ -54,6 +55,40 @@ fn control_and_icon_sizes_resolve_from_real_theme_tokens() {
         ] {
             assert!((theme.snapshot().get(size.token()).dp() - dp).abs() < 1e-9);
         }
+    }
+}
+
+#[test]
+fn image_default_radius_and_size_tokens_resolve_from_theme() {
+    // Image 默认圆角 tokens::RADIUS_3（radius.3）与头像常用尺寸 token（space.8/9、size.control.lg）在四主题可解析。
+    for profile in ThemeProfile::ALL {
+        let theme = testing::repository_theme(profile).expect("仓库真实主题必须能准备");
+        assert_eq!(tokens::RADIUS_3.key(), "radius.3");
+        let radius = theme.snapshot().get(tokens::RADIUS_3).dp();
+        assert!(
+            (radius - 6.0).abs() < 1e-9,
+            "{profile:?} radius.3 = {radius}"
+        );
+        let space_8 = theme.snapshot().get(tokens::SPACE_8).dp();
+        let space_9 = theme.snapshot().get(tokens::SPACE_9).dp();
+        assert!((space_8 - 48.0).abs() < 1e-9);
+        assert!((space_9 - 64.0).abs() < 1e-9);
+        // 只做纯 CPU 校验：默认 Image（Hug/Hug + RADIUS_3 + Cover）与显式 Fixed 头像尺寸样例。
+        let source = ImageSource::from_bytes("tokens-avatar", 1, vec![0u8; 8]).expect("合法来源");
+        let defaulted: Element<()> = Image::<()>::new(source.clone(), "头像").into();
+        defaulted.validate().expect("默认 Image 合法");
+        let avatar: Element<()> = Image::<()>::new(source.clone(), "收件人头像")
+            .radius(tokens::RADIUS_FULL)
+            .width(gelv_components::SizeRule::fixed(tokens::SPACE_8))
+            .height(gelv_components::SizeRule::fixed(tokens::SPACE_8))
+            .into();
+        avatar.validate().expect("头像 Image 合法");
+        let thumb: Element<()> = Image::<()>::decorative(source)
+            .radius(tokens::RADIUS_4)
+            .width(gelv_components::SizeRule::fixed(tokens::SPACE_9))
+            .height(gelv_components::SizeRule::fixed(tokens::SPACE_8))
+            .into();
+        thumb.validate().expect("装饰缩略图 Image 合法");
     }
 }
 

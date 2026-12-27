@@ -22,7 +22,7 @@
 | `ScrollArea<M>`、`ScrollState`、`ScrollAxis`、`ScrollBarVisibility`、`ScrollAlign`、`VirtualListState<K>`、`VirtualItemHeight` | 重导出 `gelv_ui`（M4 滚动与虚拟化） | 同一类型（不是第二套壳）；`ScrollArea::new(ScrollState)` 的 `axis/scrollbar/width/height/on_scroll/child` 见 `gelv_ui` §19。`VirtualList<K, M>` 组件壳另起任务（运行时惰性实现/回收机制接点未接），本批不造空壳 |
 | `SplitPane<M>`、`SplitDirection`、`SplitRatio`、`SplitState` | 重导出 `gelv_ui`（M4 布局） | 同一类型（批 1 已重导出；`SplitPane::new(direction, state)` 的 `first/second/min_first/min_second/draggable/divider_name/width/height/on_resize/on_reset` 见 `gelv_ui` §16） |
 
-**不包含（后续批/缺口）：** `Image`/`ImageSource`/`ImageFit`（Image 节点与适配绘制、加载/失败占位未接）；`Select`/`SelectOption`（批 4）；`VirtualList<K, M>` 组件壳（依赖运行时惰性实现/回收机制，另行任务；`VirtualListState`/`VirtualItemHeight` 已重导出）；浮层与反馈（`Tooltip`/`Popover`/`Menu`/`Dialog`/`Toast`/`Spinner`/`Progress`/`StatusTone`）。批 1 的 `Text`、批 2 的 `TextInputState` 与批 3 的 `ListRow`/`Tabs`/滚动/分隔重导出已交付；`Frame<M>` 仍是供组件展开的低层原语（页面应使用组件）。
+**不包含（后续批/缺口）：** `Select`/`SelectOption`（批 4）；`VirtualList<K, M>` 组件壳（依赖运行时惰性实现/回收机制，另行任务；`VirtualListState`/`VirtualItemHeight` 已重导出）；浮层与反馈（`Tooltip`/`Popover`/`Menu`/`Dialog`/`Toast`/`Spinner`/`Progress`/`StatusTone`）。批 1 的 `Text`、批 2 的 `TextInputState`、批 3 的 `ListRow`/`Tabs`/滚动/分隔重导出与 `Image`/`ImageSource`/`ImageFit`（`m5-image-component`）已交付；`Frame<M>` 仍是供组件展开的低层原语（页面应使用组件）。
 
 ## 批 2 输入组件（TextField/TextArea/Checkbox/Switch/RadioGroup + 字段框架）
 
@@ -38,6 +38,15 @@
 
 **批 2 守卫与测试：** `api_surface` 的 `PUBLIC_FILES`/`STYLE_SURFACE_FILES`/导出快照/白名单已扩展（新增 9 个根名字：`TextField`/`TextArea`/`TextAreaHeight`/`Checkbox`/`Switch`/`RadioGroup`/`RadioOption`/`RadioGroupDirection`/`TextInputState`）；`component_api_samples` 增批 2 样例与错误表；`component_tokens` 增 `TextAreaHeight` 规范化/行高公式与四主题构造校验；`compile_fail` 增批 2 裸样式拒绝与调用形状 pass；新增真实窗口 `component_behavior_batch2`（Checkbox/Switch 点击与像素、indeterminate、disabled/invalid、RadioGroup 方向键 FollowFocus/跳过禁用/环绕、Space 选中不取消、点击选择/已选不取消、禁用组/项）。命令见下方。
 
+## 图像组件（`Image<M>`，m5-image-component）
+
+| 组件 / 名字 | 位置 | 状态与说明 |
+| --- | --- | --- |
+| `Image<M>` | 新（转发 `gelv_ui::image::ImageView<M>`） | `new(source: ImageSource, alt: impl Into<AccessibleName>)`（信息性头像等，alt 经 `AccessibleName` 校验非空；空/仅空白字面量构造处 panic「可访问名称不能为空或仅空白」，动态文本先用 `AccessibleName::new` 拿可读 `UiError`）/ `decorative(source)`（装饰性，语义隐藏）+ `fit(ImageFit)`（默认 `Cover`）+ `radius(Token<Length>)`（默认 `tokens::RADIUS_3`）+ `width(SizeRule)`/`height(SizeRule)`（默认 `Hug`，单侧 Fixed/Fill 时另一侧按固有纵横比补齐）+ `on_load(M)`/`on_error(M)`（每来源至多一次）；`Into<Element<M>>`；不可聚焦、不接收指针、无点击；可作根或 `HStack`/`VStack`/`Grid`/`Adaptive`/`SplitPane`/`ScrollArea` 内图像叶（Mail 收件人头像、附件缩略图等） |
+| `ImageSource` / `ImageFit` | 重导出 `gelv_ui::image` | 页面经 `gelv_components` 使用同一类型（`ImageSource::from_bytes/from_decoded/with_variant/with_logical_size`、`ImageFit::{Cover, Contain, Original}`） |
+
+**Image 状态与语义：** 加载/失败占位不改变盒子（像素永不参与加载后布局）；Loading 为 `color.bg.subtle` 中性表面；Error 在同一盒内画 `error` 图标（`color.danger.default` 矢量绘制）+ 空间允许时（宽 ≥ `space.10`=96dp 且高 ≥ `space.8`=48dp）的「无法加载图片」短文案（`Text::caption` + `TextTone::Primary` 居中，满足对比度；图标在上居中、文案在下）；极小盒（如 24×24 圆角头像）只保留居中图标；图标/文案都在既有盒内，不改盒子尺寸与相邻布局。信息性图像在 loading/loaded/error 全部状态保留 alt 名称，装饰性对辅助技术隐藏（运行时导出 `SemanticRecordKind::Image { name, decorative }`；已交付的 `semantics_runtime`/`build_semantics` 从元素树读取图像节点建语义：信息性 → `Role::Image` + alt 名称、装饰性隐藏，全部加载状态保留）；加载/失败不自动触发 live 播报；error 状态目前不附额外非 live「加载失败」描述（语义层缺口，见限制）。**守卫与测试：** `api_surface` 把 `image.rs` 纳入 `PUBLIC_FILES`/`STYLE_SURFACE_FILES`，导出快照新增 `Image`/`ImageFit`/`ImageSource`（共 57 个根名字），签名白名单新增 `ImageSource`/`ImageFit`；`fail_image_raw_style.rs` 拒绝裸数字宽度/圆角（`.width(120.0)`/`.radius(4.0)` 类型不符），`pass_image_public_api.rs` 覆盖调用形状；`component_api_samples` 增加 Mail 收件人头像/附件缩略图式 Image 用例与 alt 规则（空字面量 panic、`AccessibleName` 动态名、装饰性）；`component_tokens` 覆盖默认 `RADIUS_3` 与 `space.8/9` token 四主题解析；`tests/image_behavior.rs`（真实窗口 `ViewSession`）覆盖 HStack 内信息性头像与装饰缩略图加载/像素/默认圆角、`on_load` 一次且 Ping 重建不重复、坏来源 Error 盒内图标+「无法加载图片」文案墨迹与 `on_error` 一次、Ping 不重复、24×24 极小盒仅图标（表面/圆角/盒子不变）。
+
 ## 语义色与状态（决定，详见过程记录）
 
 - **变体色只在语义 token 里选**（color-surfaces §5）：不混色、不做亮度变换、不读主题模式。
@@ -51,10 +60,10 @@
 
 ## 公开 API 守卫与测试
 
-- `tests/api_surface.rs`：根导出名字快照（54 个名字；所有模块私有，只经 `pub use` 暴露）；公共源码禁 GPUI/底座标识符；公共签名禁裸值类型与裸数值（`Color`/`Length`/`Elevation`/`f32`/`f64`/`u32`…）；`STYLE_SURFACE_FILES` 签名白名单（token 句柄/闭集/结构布尔/文本内容/子 Element）；组件 crate 不依赖 gpui；README 清单同步。
-- `tests/component_api_samples.rs`：纯 CPU 的批 1/批 2/批 3 调用形状（批 1：`Surface` + 布局 + `Text`/`Icon`/`Divider`/`Badge`/`Button`/`IconButton` 构造并 `Element::validate()`；批 2：写邮件表单 + 设置项——TextField/TextArea/Checkbox/Switch/RadioGroup 全部属性与回调、全部尺寸/方向/变体；批 3：`ListRow` 全槽位 + `on_press`/静态行、`Tabs`+`TabItem`+`panel` 构造与 `validate`、`ScrollArea`/`VirtualListState`/`SplitPane` 重导出与同类型断言）与错误表（批 1：Button 空标签（契约原文）、`AccessibleName` 空/空白拒绝、`IconButton` 空名称字面量构造期 panic、Badge 空文本诊断、Surface 空表面合法、IconGlyph 信息性缺名诊断；批 2：空标签、TextField 多行/TextArea 单行、空选项标签、缺选项、重复值、空白 error 视为无错误；批 3：`ListRow 标题不能为空（可访问名称来源）`、`TabItem 标签不能为空（可访问名称来源）`、`Tabs 至少需要一个标签`、`Tabs 标签 key 重复`、`Tabs 选中 key 不在标签集合`、`Tabs 选中标签缺面板` 与合法边界）。
-- `tests/component_tokens.rs`：`ControlSize`/`IconSize` → 真实主题 token（`size.control.sm/md/lg` 28/32/40dp、`size.icon.sm/md/lg` 16/20/24dp、`size.hit.min` 24dp；四 profile）与全部变体在四主题下静态校验。批 3 增 `batch3_row_and_tab_tokens_resolve_from_real_theme`（行 padding/gap/最小高度/圆角、标签间距/指示线、状态/强调/文字色 token 在四 profile 下解析，ListRow/Tabs 四主题静态校验）。
-- `tests/compile_fail.rs` + `tests/ui/*`（trybuild）：`fail_batch1_raw_style.rs`（裸颜色/裸尺寸/裸 padding/裸圆角/不存在样式入口/字符串 tone）、`fail_icon_button_missing_name.rs`（缺可访问名称）、`pass_batch1_public_api.rs`。批 3 增 `fail_batch3_raw_style.rs`（ListRow/Tabs/TabItem 裸长度/裸颜色/不存在入口/字符串图标名拒绝）与 `pass_batch3_public_api.rs`（ListRow/Tabs/ScrollArea/SplitPane 调用形状）。
+- `tests/api_surface.rs`：根导出名字快照（57 个名字；所有模块私有，只经 `pub use` 暴露）；公共源码禁 GPUI/底座标识符；公共签名禁裸值类型与裸数值（`Color`/`Length`/`Elevation`/`f32`/`f64`/`u32`…）；`STYLE_SURFACE_FILES` 签名白名单（token 句柄/闭集/结构布尔/文本内容/子 Element）；组件 crate 不依赖 gpui；README 清单同步。
+- `tests/component_api_samples.rs`：纯 CPU 的批 1/批 2/批 3 调用形状（批 1：`Surface` + 布局 + `Text`/`Icon`/`Divider`/`Badge`/`Button`/`IconButton` 构造并 `Element::validate()`；批 2：写邮件表单 + 设置项——TextField/TextArea/Checkbox/Switch/RadioGroup 全部属性与回调、全部尺寸/方向/变体；批 3：`ListRow` 全槽位 + `on_press`/静态行、`Tabs`+`TabItem`+`panel` 构造与 `validate`、`ScrollArea`/`VirtualListState`/`SplitPane` 重导出与同类型断言）与错误表（批 1：Button 空标签（契约原文）、`AccessibleName` 空/空白拒绝、`IconButton` 空名称字面量构造期 panic、Badge 空文本诊断、Surface 空表面合法、IconGlyph 信息性缺名诊断；批 2：空标签、TextField 多行/TextArea 单行、空选项标签、缺选项、重复值、空白 error 视为无错误；批 3：`ListRow 标题不能为空（可访问名称来源）`、`TabItem 标签不能为空（可访问名称来源）`、`Tabs 至少需要一个标签`、`Tabs 标签 key 重复`、`Tabs 选中 key 不在标签集合`、`Tabs 选中标签缺面板` 与合法边界）。；`Image`：信息性头像 + 装饰缩略图（HStack 组合）、全链式调用、动态 `AccessibleName`、空/仅空白 alt 字面量构造期 panic、空白来源 id `UiError`。
+- `tests/component_tokens.rs`：`ControlSize`/`IconSize` → 真实主题 token（`size.control.sm/md/lg` 28/32/40dp、`size.icon.sm/md/lg` 16/20/24dp、`size.hit.min` 24dp；四 profile）与全部变体在四主题下静态校验。批 3 增 `batch3_row_and_tab_tokens_resolve_from_real_theme`（行 padding/gap/最小高度/圆角、标签间距/指示线、状态/强调/文字色 token 在四 profile 下解析，ListRow/Tabs 四主题静态校验）。 `image_default_radius_and_size_tokens_resolve_from_theme`（`RADIUS_3`=6dp、`SPACE_8`=48dp、`SPACE_9`=64dp；默认 Image/头像/装饰缩略图四 profile 校验）。
+- `tests/compile_fail.rs` + `tests/ui/*`（trybuild）：`fail_batch1_raw_style.rs`（裸颜色/裸尺寸/裸 padding/裸圆角/不存在样式入口/字符串 tone）、`fail_icon_button_missing_name.rs`（缺可访问名称）、`pass_batch1_public_api.rs`。批 3 增 `fail_batch3_raw_style.rs`（ListRow/Tabs/TabItem 裸长度/裸颜色/不存在入口/字符串图标名拒绝）与 `pass_batch3_public_api.rs`（ListRow/Tabs/ScrollArea/SplitPane 调用形状）。 `fail_image_raw_style.rs`（Image 裸数字宽度/圆角拒绝）与 `pass_image_public_api.rs`（Image 调用形状）。
 - 单元测试（`src/lib.rs`）：palette 语义组 token/状态优先级/disabled/loading；`ControlSize`→`size.control.*`/`size.icon.*` 与按钮度量（height=control token、padding_x=space.4、gap=space.2、radius=radius.3、hit_min=size.hit.min）；Surface 四等级→`elevation.*`；Badge 五变体；Icon 14 关联常量与 `IconName` 变体一一对应；错误表。批 3 模块单测核对 `list_row.rs`/`tabs.rs` 的 token 常量（space.4/space.3/space.1/space.8/radius.2、space.3/space.2/border.2/radius.3/space.7 等）与错误文本常量。
 - 行为测试（`tests/component_behavior_batch2.rs`，真实窗口 `ViewSession`，1 项，约 28s）：Checkbox/Switch 点击切换（on_change(next) 消息→update→重建、标记/轨道像素、画面变化）、indeterminate 场景 Mixed 视觉与激活→true、disabled 场景点击/键盘无消息且画面不变、invalid 场景错误行取代说明且 invalid Checkbox 仍可交互、RadioGroup 点击已选项不取消/不发消息、点击其它项发一次并移动内点、禁用项不响应、方向键 Right/Left/Down FollowFocus 移动即选中（跳过禁用项、首尾环绕、每次一次 on_change）；几何用 `ViewGeometry` 元素身份路径取按钮/指示器坐标。
 - 行为测试（`tests/component_behavior_batch3.rs`，真实窗口 `ViewSession`，1 项，约 30s）：`ListRow` 初始/选中/禁用/hover/pressed 像素（状态层叠画 vs 静态行铺 state.selected）、点击/Enter 激活、disabled 不激活、无 `on_press` 静态行无按压反馈、行内 trailing `IconButton` 点击只发自身消息（几何来自 ViewGeometry `/0/0/c/2/c`）；`Tabs` 点击标签切换→`on_change`→父层更新→面板像素切换、面板内 `Pressable` 只命中当前选中面板、禁用标签不激活、方向键 FollowFocus 自动激活/跳过禁用/环绕/Home/End（`on_change` 恰好一次）、Md/Sm 标签高度与面板原点/指示线几何与像素。
@@ -71,6 +80,7 @@ cargo test -p gelv-components --test compile_fail
 cargo test -p gelv-components --test component_behavior   # 真实窗口行为（ViewSession，批 1）
 cargo test -p gelv-components --test component_behavior_batch2 # 真实窗口行为（Checkbox/Switch/RadioGroup）
 cargo test -p gelv-components --test component_behavior_batch3   # 批 3 真实窗口行为（ListRow/Tabs）
+cargo test -p gelv-components --test image_behavior            # 真实窗口行为（Image 头像/装饰缩略图/回调/Error 图标+文案）
 cargo clippy -p gelv-components --all-targets --all-features --locked -- -D warnings
 cargo fmt --all -- --check
 ```
@@ -82,7 +92,7 @@ cargo fmt --all -- --check
 - **required/invalid/disabled 的语义状态缺口**：`TextInput` 无 `.required`/显式 name，`FocusScope` 无 required/invalid/disabled 状态入口，`Element` 语义附着只有 id/关系/live；当前 required 只显示标签后 4dp Box 圆点（不进入名称），RadioGroup 的 invalid/required/disabled 体现在视觉/字段消息/选项禁用上，组级语义状态未暴露。错误文本有 `semantic_id("error")` + `Polite` live，说明/错误关系挂在 TextInput/FocusScope 上；语义快照当前为 `None`（runtime-uia 未接），行为测试未断言语义树。
 - **标签点击聚焦与 `show_label(false)`**：当前公开原语没有 focus 请求入口，标签点击聚焦控件未实现（标签为纯 Text + `semantic_id("label")`，不伪造 Pressable 以免抢焦点/成为按钮）；`show_label(false)` 省略可见标签行但控件仍 `.labelled_by("label")`，可访问名称来源需输入原语增加显式 name 或允许视觉隐藏标签节点。`label` 为空/仅空白始终是静态错误（即使隐藏标签）。
 - **Space 切换自动化边界**：`InputScript::key` 只派发 key down（无 key up 步骤）；Checkbox/Switch/RadioButton 的 Space 释放激活由 `gelv_ui` 焦点模型（`FocusRole::space_activates` 含三类角色、Space press/release 路径）覆盖，本批行为测试覆盖点击与方向键；与批 1 记录一致。
-- **IconGlyph 绘制未接**：错误图标只占 `size.icon.*` 空白槽（布局/尺寸正确、无像素）；Checkbox/Switch/Radio 指示器用 Box/Frame 几何（圆点/横条/内点）自绘，不依赖图标绘制。
+- **IconGlyph 绘制未接**：运行时 `IconGlyph` 节点仍只占 `size.icon.*` 空白槽（布局/尺寸正确、无像素；`adapter::icon::paint_icon` 已用于 Error 占位图标）；Checkbox/Switch/Radio 指示器用 Box/Frame 几何（圆点/横条/内点）自绘，不依赖图标绘制。
 - **RadioGroup 重复值诊断**：`V` 无 `Debug` 约束（契约 §3.7 仅 Clone+PartialEq），`RadioGroup 选项值重复：第 i 项与第 j 项` 用序号定位而非 `<value Debug 摘要>`；如需完全按契约表示先修订约束/错误表。选项标签为 `Text::body` 可见文本，与 Pressable 的 name 并存；runtime-uia 语义构建合入后需确认不产生重复可读节点。
 
 - **运行时交互已接（main `3757d1c`）**：`Button`/`IconButton` 生成的 `Pressable` 由运行时消费，行为测试 `tests/component_behavior.rs` 真实窗口覆盖点击/Enter、disabled/loading、hover/pressed 像素、命中区与重建；Space「内部释放才激活」与重复触发阻止由运行时键层/焦点模型测试覆盖（InputScript 无按键释放步骤）。
@@ -92,7 +102,7 @@ cargo fmt --all -- --check
 - **loading 表达**：批 4 `Spinner` 之前用静态 8dp 圆点（图标槽大小、居中、装饰隐藏）；不旋转图标本体、不改变按钮尺寸。
 - **Tooltip**：`IconButton::tooltip` 只记录文本（crate 内 `tooltip_text()`）；Tooltip 原语在批 4/浮层接线，不作为可访问名称的替代。
 - **Text 的 max_lines(0)**：契约错误表要求静态校验 `Text 的 max_lines 必须 ≥ 1`，当前 `gelv_ui` 的 `Text` 节点尚未实现该诊断（排版算法把 0 夹到 1）；属 M4 排版/元素原语缺口，本批不重复造壳，随 `gelv_ui` 修正后组件自动获得。
-- **Image 组件缺口**：`Image`/`ImageSource`/`ImageFit` 不在本批（M4 图像节点与适配绘制存在但 Image 组件壳未交付），页面暂不能经 `gelv_components` 使用 `Image`；按 lead 计划在后续批/任务补。
+- **Image（m5-image-component）**：`Image<M>` 已交付并转发 `gelv_ui::image::ImageView<M>`（根或布局叶）；`ImageSource`/`ImageFit` 重导出。语义：运行时导出 `SemanticRecordKind::Image { name, decorative }`（信息性带 alt 名称、装饰性标记，含 `rect` 最终几何）；已交付的 `semantics_runtime`/`build_semantics` 从元素树读取图像节点（根与布局叶）建 `Role::Image` + alt 名称、装饰性隐藏，`semantic_records` 供几何（bounds）与测试读回。遗留：error 状态的非 live「加载失败」描述尚未在语义层实现（`emit_image` 的 `description` 为空）；真实 UIA/Narrator 门禁未做；`Image` 无点击/焦点。Error 占位图标/文案的适配层实现与口径见 `gelv_ui/README.md` §14。
 - **状态着色路径**：hover/pressed/disabled 背景由运行时 Pressable 状态层叠画（`view` 的 `StateOverlay`），组件内容闭包只给基础表面；quiet 无背景故在闭包里直接选 `state.*`。这是当前原语（`Pressable` 状态层 + `Frame`/`Box` 单层背景）下的统一口径；若未来去除运行时状态层，需要把 hover/pressed/disabled 背景选择移回组件内容闭包（palette 单点改动）。
 - **布局原语重导出范围**：现重导出 `HStack`/`VStack`/`Grid`/`GridTrack`/`Spacer`/`Adaptive`/`SplitPane`/`SplitDirection`/`SplitRatio`/`SplitState` 与相关闭集、`ScrollArea`/`ScrollState`/`ScrollAxis`/`ScrollBarVisibility`/`ScrollAlign`、`VirtualListState`/`VirtualItemHeight`、`Text` 家族、`Box`/`SizeRule`/`tokens`/`Element`/`AccessibleName`/`UiError` 与 `box_model`。`Frame<M>` 是组件展开用低层原语（`gelv_ui::Frame`）；未重导出 `Frame`、`RovingFocus` 等内部/原语配置名。
 - **ListRow 无 `on_press` 的语义缺口**：静态行是普通 `Frame`（`title` 等 `Text` 仍进语义树），不建立 `ListItem` 角色、不表达 `selected` 语义（视觉用 `state.selected`）；`gelv_ui` 目前没有给任意 `Element` 附非交互角色/状态的公开 API，且无 `Pressable` 就没有承载 selected 的状态层；记录为缺口，后续若 `gelv_ui` 提供非交互语义角色附着或 `VirtualList` 宿主补集合语义再接。

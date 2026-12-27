@@ -11,11 +11,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use gelv_components::box_model::FillWeight;
 use gelv_components::{
     AccessibleName, Badge, Box, Button, Checkbox, ControlSize, CrossAxis, Divider, Element, HStack,
-    Icon, IconButton, IconName, IconSize, ListRow, MainAxis, RadioGroup, RadioGroupDirection,
-    RadioOption, ScrollAlign, ScrollArea, ScrollAxis, ScrollBarVisibility, ScrollState, SizeRule,
-    SplitDirection, SplitPane, SplitRatio, SplitState, Surface, Switch, TabItem, Tabs, Text,
-    TextArea, TextAreaHeight, TextField, TextInputState, TextTone, VStack, VirtualItemHeight,
-    VirtualListState, tokens,
+    Icon, IconButton, IconName, IconSize, Image, ImageFit, ImageSource, ListRow, MainAxis,
+    RadioGroup, RadioGroupDirection, RadioOption, ScrollAlign, ScrollArea, ScrollAxis,
+    ScrollBarVisibility, ScrollState, SizeRule, SplitDirection, SplitPane, SplitRatio, SplitState,
+    Surface, Switch, TabItem, Tabs, Text, TextArea, TextAreaHeight, TextField, TextInputState,
+    TextTone, VStack, VirtualItemHeight, VirtualListState, tokens,
 };
 use gelv_ui::icons::IconGlyph;
 use gelv_ui::{Icon as ClosedIcon, tokens as raw_tokens};
@@ -27,7 +27,13 @@ enum Msg {
     CloseNotice,
 }
 
-/// 批 1 组件组合视图：Surface + 布局 + Text/Icon/Divider/Badge + Button/IconButton。
+/// 测试来源：纯 CPU 只校验形状，不解码（字节内容无关；行为像素由真实窗口测试用 `from_decoded`）。
+fn sample_source(id: &str) -> ImageSource {
+    ImageSource::from_bytes(id, 1, vec![0u8; 8]).expect("合法来源 id")
+}
+
+/// 批 1 组件组合视图：Surface + 布局 + Text/Icon/Divider/Badge + Button/IconButton + Image（邮件收件人
+/// 头像与附件缩略图式用法；信息性头像带 alt、附件缩略图装饰性）。
 fn batch1_view(count: usize, loading: bool, disabled: bool) -> Element<Msg> {
     Surface::raised()
         .padding(tokens::SPACE_5)
@@ -40,6 +46,14 @@ fn batch1_view(count: usize, loading: bool, disabled: bool) -> Element<Msg> {
                     HStack::<Msg>::new()
                         .gap(tokens::SPACE_2)
                         .align(CrossAxis::Center)
+                        .child(
+                            Image::new(sample_source("mail-avatar"), "发件人头像")
+                                .fit(ImageFit::Cover)
+                                .width(SizeRule::fixed(tokens::SPACE_8))
+                                .height(SizeRule::fixed(tokens::SPACE_8))
+                                .on_load(Msg::Compose)
+                                .on_error(Msg::Send),
+                        )
                         .child(Text::title("收件箱"))
                         .child(Badge::accent(format!("{count} 个未读")).dot(true))
                         .child(
@@ -49,7 +63,18 @@ fn batch1_view(count: usize, loading: bool, disabled: bool) -> Element<Msg> {
                         ),
                 )
                 .child(Divider::horizontal().inset(tokens::SPACE_4))
-                .child(Text::body("来自理与念的问候").tone(TextTone::Primary))
+                .child(
+                    HStack::<Msg>::new()
+                        .gap(tokens::SPACE_3)
+                        .align(CrossAxis::Center)
+                        .child(Text::body("来自理与念的问候").tone(TextTone::Primary))
+                        .child(
+                            Image::decorative(sample_source("mail-attachment-thumb"))
+                                .fit(ImageFit::Contain)
+                                .width(SizeRule::fixed(tokens::SPACE_9))
+                                .height(SizeRule::fixed(tokens::SPACE_8)),
+                        ),
+                )
                 .child(
                     HStack::<Msg>::new()
                         .gap(tokens::SPACE_3)
@@ -101,6 +126,60 @@ fn batch1_samples_compile_and_validate() {
     loading.validate().expect("loading 样例合法");
     let disabled: Element<Msg> = batch1_view(0, false, true);
     disabled.validate().expect("disabled 样例合法");
+}
+
+/// Image 组件：信息性/装饰性构造、全链式可调项、alt 二选一与 `AccessibleName` 规则、作为布局子项。
+#[test]
+fn image_component_samples_alt_rules_and_contract_shape() {
+    // 信息性图像：new(source, alt) + 全部可调项（fit/radius/width/height/on_load/on_error）→ Into<Element>。
+    let informational: Element<Msg> = Image::new(sample_source("avatar"), "收件人头像")
+        .fit(ImageFit::Contain)
+        .radius(tokens::RADIUS_FULL)
+        .width(SizeRule::fixed(tokens::SPACE_8))
+        .height(SizeRule::hug())
+        .on_load(Msg::Compose)
+        .on_error(Msg::Send)
+        .into();
+    informational.validate().expect("信息性 Image 样例合法");
+    // 装饰性图像：decorative(source)；作为 HStack 子项（与头像并排）。
+    let row: Element<Msg> = HStack::<Msg>::new()
+        .child(Image::<Msg>::new(
+            sample_source("avatar-2"),
+            "第二位收件人头像",
+        ))
+        .child(Image::<Msg>::decorative(sample_source("decor")))
+        .into();
+    row.validate().expect("HStack 内 Image 子项合法");
+    // 默认（Cover + RADIUS_3 + Hug）也合法：仅给来源与 alt。
+    let defaulted: Element<()> = Image::<()>::new(sample_source("plain"), "示例图像").into();
+    defaulted.validate().expect("默认 Image 合法");
+    // 动态 alt：AccessibleName::new 校验；空/仅空白返回可读 UiError 而不是 panic。
+    let err = AccessibleName::new("   ").expect_err("仅空白名称必须失败");
+    assert_eq!(err.message(), "可访问名称不能为空或仅空白");
+    let name = AccessibleName::new("动态头像名称").expect("非空名称");
+    let dynamic: Element<()> = Image::<()>::new(sample_source("dynamic"), name).into();
+    dynamic
+        .validate()
+        .expect("动态 AccessibleName 作为 alt 合法");
+    // 空字面量 alt：From<&str> 在构造处 panic（消息「可访问名称不能为空或仅空白」），不会产出缺 alt 的 Image。
+    for literal in ["", "   "] {
+        let panic = catch_unwind(AssertUnwindSafe(|| {
+            let _ = Image::<()>::new(sample_source("empty-alt"), literal);
+        }));
+        let payload = panic.expect_err("空/仅空白字面量 alt 必须 panic");
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        assert!(
+            message.contains("可访问名称不能为空或仅空白"),
+            "panic 消息应说明可访问名称规则，实际 {message:?}"
+        );
+    }
+    // 非法来源 id（空/仅空白）在构造处返回可读 UiError。
+    let bad = ImageSource::from_bytes("   ", 1, vec![0u8; 8]).expect_err("空白来源 id 必须失败");
+    assert!(bad.message().contains("ImageSource 的 id"));
 }
 
 #[test]

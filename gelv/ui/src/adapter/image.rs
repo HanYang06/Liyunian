@@ -25,9 +25,12 @@ use gpui::{
     canvas, div, point, px, size,
 };
 
+use gelv_token::{Length, Token};
+
 use crate::UiError;
 use crate::contract::{PhysicalRect, RenderContext};
 use crate::geometry::{Point, Rect, Size};
+use crate::icons::Icon;
 use crate::image::{
     ImageBitmap, ImageIntrinsicKey, ImageMetadata, ImageMount, ImageNode, ImageRequestOptions,
     ImageRuntime, ImageRuntimeConfig, ImageScene, ImageSource, ImageState, fit_image,
@@ -358,6 +361,23 @@ impl<M: Clone + 'static> ImageStage<M> {
         std::mem::take(&mut self.messages)
     }
 
+    /// Error 状态图像项的窗口几何（dp）：border box 与有效裁剪（供错误占位图标/文案绘制）。
+    pub(crate) fn error_items(&self) -> Vec<ImageErrorItem> {
+        self.items
+            .iter()
+            .filter(|item| item.mount.state() == ImageState::Error)
+            .map(|item| ImageErrorItem {
+                rect: Rect::new(
+                    item.origin.x,
+                    item.origin.y,
+                    item.box_size.width,
+                    item.box_size.height,
+                ),
+                clip: item.clip,
+            })
+            .collect()
+    }
+
     /// 清理不再被任何当前 Loaded 项引用的纹理（卸载/来源切换/加载中旧图不保留）。
     fn prune_textures(&mut self) {
         let live: HashSet<TextureKey> = {
@@ -577,6 +597,175 @@ fn current_texture_key<M: Clone + 'static>(
     let metadata = runtime.metadata(handle)?;
     let source = item.mount.source()?;
     Some(texture_key(source, metadata))
+}
+
+/// 错误占位短文案（image-assets §4 error：空间允许时显示；极小盒子只保留图标）。
+pub(crate) const ERROR_LABEL: &str = "无法加载图片";
+
+/// 一个 Error 状态图像项的窗口几何（dp）：border box 与有效裁剪（供错误占位 chrome 绘制）。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ImageErrorItem {
+    /// 图像叶的 border box（dp，窗口坐标；布局图像已含滚动平移）。
+    pub(crate) rect: Rect,
+    /// 有效裁剪（dp；布局图像的祖先/视口裁剪）。
+    pub(crate) clip: Option<Rect>,
+}
+
+/// Error 占位短文案的布局位置（dp，窗口坐标）：原点、最大宽与裁剪。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ErrorLabelGeometry {
+    pub(crate) origin: Point,
+    pub(crate) max_width: f64,
+    pub(crate) clip: Option<Rect>,
+}
+
+/// Error 占位 chrome 的几何（dp）：图标正方形与可选短文案。
+#[derive(Clone, Copy, Debug, Default)]
+struct ErrorChromeGeometry {
+    icon: Option<Rect>,
+    label: Option<ErrorLabelGeometry>,
+}
+
+/// 计算 Error 占位 chrome 几何（`length_dp` 解析主题 length token；纯函数）。
+///
+/// 规则（image-assets §4）：盒子短边 < space.4（12dp）不画 chrome（保留表面与边框）；否则内边距取
+/// space.3（8dp；短边不足以容纳图标与两倍内边距时取 space.2=4dp），图标边长取
+/// min(size.icon.md=20dp, 短边 − 2×内边距)，小于 space.3 时不画图标；宽 ≥ space.10（96dp）且
+/// 高 ≥ space.8（48dp）时显示「无法加载图片」短文案（图标在上居中、文案在下居中），否则只保留
+/// 居中图标。所有 chrome 都画在既有盒子内部，不改盒子尺寸或相邻布局。
+fn error_chrome_geometry(
+    length_dp: &impl Fn(Token<Length>) -> f64,
+    rect: Rect,
+    clip: Option<Rect>,
+) -> ErrorChromeGeometry {
+    let space_2 = length_dp(tokens::SPACE_2);
+    let space_3 = length_dp(tokens::SPACE_3);
+    let space_4 = length_dp(tokens::SPACE_4);
+    let space_8 = length_dp(tokens::SPACE_8);
+    let space_10 = length_dp(tokens::SPACE_10);
+    let icon_md = length_dp(tokens::ICON_MD);
+    let (width, height) = (rect.size.width, rect.size.height);
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return ErrorChromeGeometry::default();
+    }
+    let min_side = width.min(height);
+    if min_side < space_4 {
+        return ErrorChromeGeometry::default();
+    }
+    let padding = if min_side >= icon_md + 2.0 * space_3 {
+        space_3
+    } else {
+        space_2
+    };
+    let side = icon_md.min(min_side - 2.0 * padding);
+    if side < space_3 {
+        return ErrorChromeGeometry::default();
+    }
+    let centered_x = rect.origin.x + (width - side) / 2.0;
+    let centered_y = rect.origin.y + (height - side) / 2.0;
+    if width >= space_10 && height >= space_8 {
+        let icon_y = rect.origin.y + padding;
+        ErrorChromeGeometry {
+            icon: Some(Rect::new(centered_x, icon_y, side, side)),
+            label: Some(ErrorLabelGeometry {
+                origin: Point::new(rect.origin.x + padding, icon_y + side + space_2),
+                max_width: (width - 2.0 * padding).max(0.0),
+                clip,
+            }),
+        }
+    } else {
+        ErrorChromeGeometry {
+            icon: Some(Rect::new(centered_x, centered_y, side, side)),
+            label: None,
+        }
+    }
+}
+
+/// 是否存在足够大的 Error 盒需要短文案（ViewRoot 绘制前判断是否惰性准备字体目录）。
+pub(crate) fn error_wants_label(theme: &crate::Theme, item: &ImageErrorItem) -> bool {
+    let snapshot = theme.snapshot();
+    let length_dp = |token: Token<Length>| snapshot.get(token).dp();
+    error_chrome_geometry(&length_dp, item.rect, item.clip)
+        .label
+        .is_some()
+}
+
+/// Error 占位 chrome 的绘制产物：图标元素（绝对定位到窗口/裁剪容器内）与待排版的短文案几何。
+pub(crate) struct ErrorChrome {
+    pub(crate) icons: Vec<AnyElement>,
+    pub(crate) labels: Vec<ErrorLabelGeometry>,
+}
+
+/// 生成 Error 占位图标元素（`error` 图标、danger.default 颜色矢量绘制，经与占位表面相同的祖先裁剪
+/// 包装）与短文案几何（由 ViewRoot 用 `render_text_scene` 以 caption/text.primary、居中排版并追加）。
+pub(crate) fn error_chrome(render: &RenderContext<'_>, items: &[ImageErrorItem]) -> ErrorChrome {
+    let app_scale = render.app_scale();
+    let color = render.color(tokens::DANGER_DEFAULT);
+    let mut icons = Vec::new();
+    let mut labels = Vec::new();
+    for item in items {
+        let geometry = error_chrome_geometry(
+            &|token| render.layout_context().length_dp(token),
+            item.rect,
+            item.clip,
+        );
+        if let Some(label) = geometry.label {
+            labels.push(label);
+        }
+        let Some(icon) = geometry.icon else {
+            continue;
+        };
+        let box_px = render.physical_rect(item.rect);
+        let box_left = render.physical_to_logical(box_px.x);
+        let box_top = render.physical_to_logical(box_px.y);
+        let rel_left = ((icon.origin.x - item.rect.origin.x) * app_scale) as f32;
+        let rel_top = ((icon.origin.y - item.rect.origin.y) * app_scale) as f32;
+        let side = (icon.size.width * app_scale) as f32;
+        let (left, top, wrapper) = match item.clip {
+            Some(clip) => {
+                let clip_px = render.physical_rect(clip);
+                let clip_left = render.physical_to_logical(clip_px.x);
+                let clip_top = render.physical_to_logical(clip_px.y);
+                (
+                    box_left - clip_left + rel_left,
+                    box_top - clip_top + rel_top,
+                    Some((
+                        clip_left,
+                        clip_top,
+                        render.physical_to_logical(clip_px.width),
+                        render.physical_to_logical(clip_px.height),
+                    )),
+                )
+            }
+            None => (box_left + rel_left, box_top + rel_top, None),
+        };
+        let icon_element: AnyElement = canvas(
+            |_, _, _| {},
+            move |bounds, (), window, _cx| {
+                super::icon::paint_icon(window, bounds, Icon::Error, color);
+            },
+        )
+        .absolute()
+        .left(px(left))
+        .top(px(top))
+        .w(px(side))
+        .h(px(side))
+        .into_any_element();
+        let element = match wrapper {
+            Some((clip_left, clip_top, clip_width, clip_height)) => div()
+                .absolute()
+                .left(px(clip_left))
+                .top(px(clip_top))
+                .w(px(clip_width))
+                .h(px(clip_height))
+                .overflow_hidden()
+                .child(icon_element)
+                .into_any_element(),
+            None => icon_element,
+        };
+        icons.push(element);
+    }
+    ErrorChrome { icons, labels }
 }
 
 /// 占位表面：Loading 用 color.bg.subtle 中性表面；Error 另加 1dp color.danger.default 边框。

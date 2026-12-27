@@ -603,13 +603,29 @@ fn image_view_participates_in_layout_as_a_leaf_with_callbacks_and_boxes_before_p
         48.0,
         "Error 图像叶保持 Fixed(SPACE_8) 盒",
     );
+    // error 占位 chrome（image-assets §4）：48×48 盒（宽 < 96dp）只画居中 error 图标（20dp，danger 矢量墨迹），
+    // 不显示短文案；图标之外的 (8,24) 保持 BG_SUBTLE 表面。
     assert_rgb(
         &error.image,
-        24,
+        8,
         24,
         subtle,
         2,
-        "Error 占位表面为 BG_SUBTLE",
+        "Error 占位表面为 BG_SUBTLE（图标之外）",
+    );
+    let icon_ink = (14..34_u32)
+        .flat_map(|y| (14..34_u32).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let pixel = error.image.pixel(x, y).expect("Error 盒图标区域像素");
+            pixel[..3]
+                .iter()
+                .zip(subtle.iter())
+                .any(|(actual, expected)| actual.abs_diff(*expected) > 8)
+        })
+        .count();
+    assert!(
+        icon_ink > 20,
+        "48×48 Error 盒中心应画 error 图标墨迹（图标区域内与表面不同的像素 {icon_ink}）"
     );
     assert_rgb(&error.image, 24, 0, danger, 2, "Error 顶部 1dp danger 边框");
     assert_rgb(
@@ -628,7 +644,14 @@ fn image_view_participates_in_layout_as_a_leaf_with_callbacks_and_boxes_before_p
         [0, 0, 1],
         "同来源重建不重复 on_error"
     );
-    assert_rgb(&error_pinged.image, 24, 24, subtle, 2, "Error 占位保持");
+    assert_rgb(
+        &error_pinged.image,
+        8,
+        24,
+        subtle,
+        2,
+        "Error 占位保持（图标之外）",
+    );
 
     // 9) 同身份切源（/0：坏来源 → 绿色 40×40）：旧图不残留、盒子随布局更新；新来源交付一次 on_load。
     session.sender().send(Msg::Phase(6));

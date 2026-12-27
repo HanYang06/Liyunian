@@ -22,7 +22,7 @@ fn read_public_file(name: &str) -> String {
 }
 
 /// 公开源文件清单：新增公开模块/文件必须登记。
-const PUBLIC_FILES: [&str; 16] = [
+const PUBLIC_FILES: [&str; 17] = [
     "lib.rs",
     "badge.rs",
     "button.rs",
@@ -32,6 +32,7 @@ const PUBLIC_FILES: [&str; 16] = [
     "field.rs",
     "icon.rs",
     "icon_button.rs",
+    "image.rs",
     "list_row.rs",
     "radio_group.rs",
     "surface.rs",
@@ -42,13 +43,14 @@ const PUBLIC_FILES: [&str; 16] = [
 ];
 
 /// 公开样式面构造器文件（签名只允许 token 句柄/闭集/结构布尔/文本内容/子 Element）。
-const STYLE_SURFACE_FILES: [&str; 13] = [
+const STYLE_SURFACE_FILES: [&str; 14] = [
     "badge.rs",
     "button.rs",
     "checkbox.rs",
     "divider.rs",
     "icon.rs",
     "icon_button.rs",
+    "image.rs",
     "list_row.rs",
     "radio_group.rs",
     "surface.rs",
@@ -456,6 +458,9 @@ fn export_list_matches_frozen_snapshot() {
         "IconButton",
         "IconName",
         "IconSize",
+        "Image",
+        "ImageFit",
+        "ImageSource",
         "ListRow",
         "MainAxis",
         "RadioGroup",
@@ -568,6 +573,8 @@ fn style_surface_builders_only_accept_semantic_controls() {
         "TextTone",
         "AccessibleName",
         "ControlSize",
+        "ImageSource",
+        "ImageFit",
         "String",
         "str",
         "Fn",
@@ -634,6 +641,9 @@ fn crate_does_not_depend_on_gpui_and_readme_lists_public_names() {
         "Button",
         "Checkbox",
         "IconButton",
+        "Image",
+        "ImageSource",
+        "ImageFit",
         "ControlSize",
         "AccessibleName",
         "tokens",
@@ -673,6 +683,7 @@ fn crate_does_not_depend_on_gpui_and_readme_lists_public_names() {
         "field.rs",
         "icon.rs",
         "icon_button.rs",
+        "image.rs",
         "list_row.rs",
         "radio_group.rs",
         "surface.rs",
