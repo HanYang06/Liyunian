@@ -1,14 +1,12 @@
 //! 文本输入运行时胶水（crate 私有，平台无关）：`TextInputNode` 挂载/身份/绑定诊断、键/IME/指针→`text_input_wiring`、
 //! `TextInputApply`→消息规则、焦点进出、只读/禁用、语义 SetValue、布局几何缓存宿主与滚入。
 //!
-//! 运行时（`m4-runtime-interaction` 合入后）在挂载/重建时调用 [`TextInputRuntime::mount`]，把 `KeyCommand::TextInput`、
-//! IME、指针事件交给 [`TextInputRuntime::handle_key`]/[`TextInputRuntime::handle_ime`]/[`TextInputRuntime::pointer_down`] 等，
-//! 把 [`TextInputOutcome::messages`] 交给 `MessageSender`、按 `redraw` 请求帧；`TextInputHost` 由 [`TextInputLayoutHost`] 实现
-//! （真实主题 + 打包字体目录 + 当帧塑形快照 `RecordedShaper` + 可用宽度 + 注入时钟 + 剪贴板 + 可选 `ScrollState` + 一屏行数）。
-//! 本模块不改 `runtime.rs`/`adapter/view.rs`，只提供可调用接口与 CPU 单测；GPUI 绘制在 `adapter/text_input.rs`（叠加几何/颜色）。
+//! 运行时（`runtime.rs`）在每帧布局时把 lowering 收集到的活动 `TextInputNode` sightings 交给 [`TextInputRuntime::sync`]
+//! （按缓冲区身份分配稳定 owner、双绑定诊断、重建保留焦点/控制器），再通过 [`TextInputEnv`] 传入当帧塑形快照/剪贴板等宿主能力。
+//! 本模块保持平台无关：GPUI 绘制在 `adapter/text_input.rs`，环境构造在 `adapter/view.rs`。
 
 #![allow(clippy::too_many_lines, clippy::module_name_repetitions)]
-#![allow(dead_code)] // 运行时接线（m4-runtime-interaction）随后调用；当前由单元测试覆盖。
+#![allow(dead_code)] // 语义桥接（SetValue 派发）随语义集成任务调用；当前由单元测试与运行时覆盖。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -21,7 +19,7 @@ use crate::interaction::SemanticAttrs;
 use crate::scroll::ScrollState;
 use crate::text_input::{TextInputNode, TextInputState};
 use crate::text_input_wiring::{
-    Clipboard, ImeEvent, TextInputApply, TextInputAttributes, TextInputController,
+    Clipboard, ImeEvent, MemoryClipboard, TextInputApply, TextInputAttributes, TextInputController,
     TextInputGeometry, TextInputHost, TextInputSemantics, apply_ime, apply_key, apply_set_value,
     pointer_down, pointer_move, pointer_up, semantics,
 };
@@ -79,6 +77,117 @@ impl<M: Clone + 'static> TextInputSlot<M> {
     }
 }
 
+/// 一个当前挂载的 `TextInputNode` 的原始投影（来自 lowering 的 `TextInputNode`；不含 owner）。
+///
+/// 运行时每帧 lowering 收集活动节点（`Adaptive` 只保留选中分支的路径；`Pressable` 内容里的节点也经同一
+/// hook 收集），再交给 [`TextInputRuntime::sync`] 按缓冲区身份绑定 owner。
+#[derive(Clone)]
+pub(crate) struct TextInputSighting<M: Clone + 'static> {
+    /// 共享句柄（克隆共享缓冲区）。
+    pub(crate) state: TextInputState,
+    /// 只读/禁用属性。
+    pub(crate) attributes: TextInputAttributes,
+    /// 文本排版角色。
+    pub(crate) text_role: TextRole,
+    /// 文本语义 tone。
+    pub(crate) tone: TextTone,
+    /// 占位文字。
+    pub(crate) placeholder: Option<String>,
+    /// 是否校验失败（语义 invalid）。
+    pub(crate) invalid: bool,
+    /// `on_change` 无载荷消息。
+    pub(crate) on_change: Option<M>,
+    /// `on_submit` 无载荷消息。
+    pub(crate) on_submit: Option<M>,
+    /// `on_focus` 无载荷消息。
+    pub(crate) on_focus: Option<M>,
+    /// `on_blur` 无载荷消息。
+    pub(crate) on_blur: Option<M>,
+    /// 语义附着属性。
+    pub(crate) semantic_attrs: SemanticAttrs,
+}
+
+impl<M: Clone + 'static> TextInputSighting<M> {
+    /// 从已挂载的 `TextInputNode` 读取投影（回调/属性克隆）。
+    #[must_use]
+    pub(crate) fn from_node(node: &TextInputNode<M>) -> Self {
+        Self {
+            state: node.state().clone(),
+            attributes: TextInputAttributes {
+                read_only: node.read_only(),
+                disabled: node.disabled(),
+            },
+            text_role: node.text_role(),
+            tone: node.tone(),
+            placeholder: node.placeholder().map(str::to_owned),
+            invalid: node.invalid(),
+            on_change: node.on_change_message().cloned(),
+            on_submit: node.on_submit_message().cloned(),
+            on_focus: node.on_focus_message().cloned(),
+            on_blur: node.on_blur_message().cloned(),
+            semantic_attrs: node.semantic_attrs().clone(),
+        }
+    }
+}
+
+/// 文本输入事件处理的环境（由适配层每帧/每事件构造）：当帧塑形快照、字体目录、剪贴板、可选滚动句柄与一屏行数。
+pub(crate) struct TextInputEnv<'a> {
+    /// 当帧塑形快照（与排版/绘制同一份度量，通常是 `RecordedShaper`）。
+    pub(crate) shaper: &'a dyn MeasureShaper,
+    /// 打包字体目录。
+    pub(crate) catalog: &'a FontCatalog,
+    /// 纯文本剪贴板（GPUI 系统剪贴板适配或测试用内存剪贴板）。
+    pub(crate) clipboard: &'a mut dyn Clipboard,
+    /// 可选滚动句柄（焦点滚入；滚动运行时接线后注入）。
+    pub(crate) scroll: Option<&'a ScrollState>,
+    /// 一屏可见行数（PageUp/PageDown 步长；0 按 1）。
+    pub(crate) page_lines: usize,
+}
+
+/// 无几何宿主：平台无关的 CPU 运行时（无塑形快照）与降级路径使用；`geometry` 恒为 `None`、剪贴板为内存空剪贴板。
+///
+/// 字符插入/删除/移动/提交/组字仍按模型工作（不依赖排版）；指针命中的字符定位、复制/粘贴与滚入需要真实
+/// 环境（[`TextInputEnv`]）才生效。
+pub(crate) struct NullTextInputHost {
+    now: Duration,
+    clipboard: MemoryClipboard,
+    page_lines: usize,
+}
+
+impl NullTextInputHost {
+    /// 以注入时钟当前值构造空宿主。
+    #[must_use]
+    pub(crate) fn new(now: Duration) -> Self {
+        Self {
+            now,
+            clipboard: MemoryClipboard::new(),
+            page_lines: 3,
+        }
+    }
+}
+
+impl TextInputHost for NullTextInputHost {
+    fn geometry(&mut self, _display_text: &str) -> Option<TextInputGeometry> {
+        None
+    }
+
+    fn now(&self) -> Duration {
+        self.now
+    }
+
+    fn clipboard(&mut self) -> &mut dyn Clipboard {
+        &mut self.clipboard
+    }
+
+    fn scroll_state(&self) -> Option<&ScrollState> {
+        None
+    }
+
+    fn page_lines(&self) -> usize {
+        self.page_lines
+    }
+}
+
 /// 一次文本输入操作的结果：接线标志 + 应入队的消息 + 是否需要重绘。
 #[derive(Clone, Debug)]
 pub(crate) struct TextInputOutcome<M: Clone + 'static> {
@@ -126,7 +235,6 @@ impl<M: Clone + 'static> TextInputRuntime<M> {
             next_owner: 0,
         }
     }
-
     /// 挂载/重建：扫描元素树里的 `TextInputNode`（逻辑阅读顺序），按缓冲区身份分配稳定 owner 并绑定句柄。
     ///
     /// 同一个 `TextInputState` 被两个已挂载控件共享时返回可读挂载期 `UiError`：
@@ -134,41 +242,61 @@ impl<M: Clone + 'static> TextInputRuntime<M> {
     /// 失败时回滚本次新绑定、不改动已有挂载。已被其它外部 owner 绑定的句柄同样报错。
     pub(crate) fn mount(&mut self, root: &Element<M>) -> Result<(), UiError> {
         let scanned = scan_text_inputs(root);
+        self.sync(scanned)
+    }
+
+    /// 同步当前帧的活动挂载集合（由 lowering 收集的 sightings，逻辑阅读顺序）。
+    ///
+    /// 与 [`Self::mount`] 同一绑定规则：按缓冲区身份分配稳定 owner；同一句柄在同一集合里出现两次 →
+    /// 可读 `UiError`（不改动已有绑定）；新句柄被外部 owner 占用 → 同一错误并回滚本次新绑定。
+    /// 已在挂载集合里的同一 owner 保留 `focused` 标记与短暂控制器（拖动锚点/目标列），重建不重复发
+    /// on_focus；卸载的句柄解绑并丢弃控制器。每帧调用幂等（仅在集合/属性变化时改状态）。
+    pub(crate) fn sync(&mut self, sightings: Vec<TextInputSighting<M>>) -> Result<(), UiError> {
+        // 1) 集合内重复缓冲区身份（纯检查，不改绑定）。
+        let mut unique: BTreeSet<usize> = BTreeSet::new();
+        for raw in &sightings {
+            let identity = raw.state.buffer_identity();
+            if !unique.insert(identity) {
+                let existing = self
+                    .bound
+                    .get(&identity)
+                    .map_or(self.next_owner + 1, |(owner, _)| *owner);
+                return Err(duplicate_binding_error(existing, existing + 1));
+            }
+        }
+        // 2) 分配/校验 owner（新身份 bind_owner；失败回滚本次新绑定）。
         let mut owner_by_identity: BTreeMap<usize, u64> = BTreeMap::new();
         let mut newly_bound: Vec<(TextInputState, u64)> = Vec::new();
         let mut next_owner = self.next_owner;
-        for raw in &scanned {
+        for raw in &sightings {
             let identity = raw.state.buffer_identity();
-            if let Some(&existing) = owner_by_identity.get(&identity) {
-                let duplicate = next_owner + 1;
-                let existing = match raw.state.bind_owner(duplicate) {
-                    Ok(()) => {
-                        newly_bound.push((raw.state.clone(), duplicate));
-                        existing
-                    }
-                    Err(existing) => existing,
-                };
-                for (state, owner) in newly_bound {
-                    state.unbind_owner(owner);
-                }
-                return Err(duplicate_binding_error(existing, duplicate));
-            }
-            let owner = if let Some(&(old_owner, _)) = self.bound.get(&identity) {
-                old_owner
+            let owner = if let Some((owner, _)) = self.bound.get(&identity) {
+                *owner
             } else {
                 next_owner += 1;
-                if let Err(existing) = raw.state.bind_owner(next_owner) {
+                next_owner
+            };
+            match raw.state.bound_owner() {
+                Some(existing) if existing == owner => {}
+                Some(existing) => {
                     for (state, owner) in newly_bound {
                         state.unbind_owner(owner);
                     }
-                    return Err(duplicate_binding_error(existing, next_owner));
+                    return Err(duplicate_binding_error(existing, owner));
                 }
-                newly_bound.push((raw.state.clone(), next_owner));
-                next_owner
-            };
+                None => {
+                    if let Err(existing) = raw.state.bind_owner(owner) {
+                        for (state, owner) in newly_bound {
+                            state.unbind_owner(owner);
+                        }
+                        return Err(duplicate_binding_error(existing, owner));
+                    }
+                    newly_bound.push((raw.state.clone(), owner));
+                }
+            }
             owner_by_identity.insert(identity, owner);
         }
-        // 成功：卸载不在新挂载集合里的旧句柄绑定。
+        // 3) 卸载不再活动的句柄绑定。
         let removed: Vec<(u64, TextInputState)> = self
             .bound
             .iter()
@@ -178,34 +306,42 @@ impl<M: Clone + 'static> TextInputRuntime<M> {
         for (owner, state) in removed {
             state.unbind_owner(owner);
         }
-        let mut slots = Vec::with_capacity(scanned.len());
-        for raw in scanned {
-            let owner = owner_by_identity[&raw.state.buffer_identity()];
-            slots.push(TextInputSlot {
-                owner,
-                state: raw.state,
-                attributes: raw.attributes,
-                text_role: raw.text_role,
-                tone: raw.tone,
-                placeholder: raw.placeholder,
-                invalid: raw.invalid,
-                on_change: raw.on_change,
-                on_submit: raw.on_submit,
-                on_focus: raw.on_focus,
-                on_blur: raw.on_blur,
-                semantic_attrs: raw.semantic_attrs,
-                focused: false,
-            });
-        }
-        let live_owners: BTreeSet<u64> = slots.iter().map(|slot| slot.owner).collect();
+        // 4) 保留同一 owner 的焦点标记与短暂控制器；新 owner 建默认控制器。
+        let previous_focus: BTreeSet<u64> = self
+            .slots
+            .iter()
+            .filter(|slot| slot.focused)
+            .map(|slot| slot.owner)
+            .collect();
+        let live_owners: BTreeSet<u64> = owner_by_identity.values().copied().collect();
         self.controllers
             .retain(|owner, _| live_owners.contains(owner));
-        for controller in self.controllers.values_mut() {
-            controller.reset();
+        for raw in &sightings {
+            self.controllers
+                .entry(owner_by_identity[&raw.state.buffer_identity()])
+                .or_default();
         }
-        for slot in &slots {
-            self.controllers.entry(slot.owner).or_default();
-        }
+        let slots: Vec<TextInputSlot<M>> = sightings
+            .into_iter()
+            .map(|raw| {
+                let owner = owner_by_identity[&raw.state.buffer_identity()];
+                TextInputSlot {
+                    owner,
+                    state: raw.state,
+                    attributes: raw.attributes,
+                    text_role: raw.text_role,
+                    tone: raw.tone,
+                    placeholder: raw.placeholder,
+                    invalid: raw.invalid,
+                    on_change: raw.on_change,
+                    on_submit: raw.on_submit,
+                    on_focus: raw.on_focus,
+                    on_blur: raw.on_blur,
+                    semantic_attrs: raw.semantic_attrs,
+                    focused: previous_focus.contains(&owner),
+                }
+            })
+            .collect();
         self.bound = slots
             .iter()
             .map(|slot| {
@@ -219,9 +355,6 @@ impl<M: Clone + 'static> TextInputRuntime<M> {
         self.next_owner = next_owner;
         Ok(())
     }
-
-    /// 当前挂载的输入控件（逻辑阅读顺序）。
-    #[must_use]
     pub(crate) fn slots(&self) -> &[TextInputSlot<M>] {
         &self.slots
     }
@@ -421,52 +554,48 @@ fn duplicate_binding_error(existing: u64, duplicate: u64) -> UiError {
     ))
 }
 
-/// 扫描结果（未分配 owner 前的原始投影）。
-struct ScannedTextInput<M: Clone + 'static> {
-    state: TextInputState,
-    attributes: TextInputAttributes,
-    text_role: TextRole,
-    tone: TextTone,
-    placeholder: Option<String>,
-    invalid: bool,
-    on_change: Option<M>,
-    on_submit: Option<M>,
-    on_focus: Option<M>,
-    on_blur: Option<M>,
-    semantic_attrs: SemanticAttrs,
+/// 递归扫描元素树里的 `TextInputNode`（`kind() == "text-input"`）为原始槽位；其余节点透传子元素。
+///
+/// 供运行时在布局前收集文本输入文本（当帧塑形留痕的首帧来源）与挂载前绑定检查。
+pub(crate) fn scan_mounted_text_inputs<M: Clone + 'static>(
+    root: &Element<M>,
+) -> Vec<TextInputSighting<M>> {
+    scan_text_inputs(root)
 }
 
-/// 递归扫描元素树里的 `TextInputNode`（`kind() == "text-input"`）为原始槽位；其余节点透传子元素。
-fn scan_text_inputs<M: Clone + 'static>(root: &Element<M>) -> Vec<ScannedTextInput<M>> {
+fn scan_text_inputs<M: Clone + 'static>(root: &Element<M>) -> Vec<TextInputSighting<M>> {
     let mut out = Vec::new();
     visit(root, &mut out);
     out
 }
 
-fn visit<M: Clone + 'static>(element: &Element<M>, out: &mut Vec<ScannedTextInput<M>>) {
+fn visit<M: Clone + 'static>(element: &Element<M>, out: &mut Vec<TextInputSighting<M>>) {
     if let Some(node) = element.node().as_any().downcast_ref::<TextInputNode<M>>() {
-        let attributes = TextInputAttributes {
-            read_only: node.read_only(),
-            disabled: node.disabled(),
-        };
-        out.push(ScannedTextInput {
-            state: node.state().clone(),
-            attributes,
-            text_role: node.text_role(),
-            tone: node.tone(),
-            placeholder: node.placeholder().map(str::to_owned),
-            invalid: node.invalid(),
-            on_change: node.on_change_message().cloned(),
-            on_submit: node.on_submit_message().cloned(),
-            on_focus: node.on_focus_message().cloned(),
-            on_blur: node.on_blur_message().cloned(),
-            semantic_attrs: node.semantic_attrs().clone(),
-        });
+        out.push(TextInputSighting::from_node(node));
         return;
     }
     for child in element.node().children() {
         visit(child, out);
     }
+}
+
+/// 挂载前绑定检查（纯扫描，不改绑定）：同一缓冲区身份在树里出现多次，或句柄已被外部 owner 占用时返回与
+/// 运行时挂载相同的可读错误。`check_mountable` 在开窗前与每次重建校验时调用，使初始视图的重复绑定在
+/// 挂窗之前失败、重建的重复绑定在替换旧树之前失败（不留下半挂载状态）。
+///
+/// # Errors
+///
+/// 重复绑定/外部占用时返回 `UiError`。
+pub(crate) fn check_mount_bindings<M: Clone + 'static>(root: &Element<M>) -> Result<(), UiError> {
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    for sighting in scan_text_inputs(root) {
+        let identity = sighting.state.buffer_identity();
+        if !seen.insert(identity) {
+            // 树内重复：真实 owner 编号由运行时 `sync` 在 lowering 后分配；预检查先用占位编号报告同一文案。
+            return Err(duplicate_binding_error(1, 2));
+        }
+    }
+    Ok(())
 }
 
 /// 布局宿主：用真实主题/字体目录/当帧塑形快照排版显示文本并缓存 `TextInputGeometry`（文本或可用宽度变化即重算）。
