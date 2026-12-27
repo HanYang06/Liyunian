@@ -43,7 +43,7 @@ use crate::image::{
 use crate::metrics::UiScale;
 use crate::motion::ReducedMotion;
 use crate::runtime::MessageSender;
-use crate::semantics::Snapshot;
+use crate::semantics::{ActionOutcome, ActionRequest, Snapshot};
 use crate::theme::Theme;
 use crate::time::ManualClock;
 use crate::typography::{Text, TextLayout, TextRunPlan};
@@ -1658,14 +1658,14 @@ fn view_rect_json(rect: Rect) -> serde_json::Value {
     })
 }
 
-/// 一次视图捕获：当前帧图像、元素几何与语义快照（语义层接入前为 None）。
+/// 一次视图捕获：当前帧图像、元素几何与语义树快照。
 #[derive(Clone, Debug, PartialEq)]
 pub struct ViewCapture {
     /// 当前帧的真实窗口截图。
     pub image: CapturedImage,
     /// 按元素身份路径报告的几何。
     pub geometry: ViewGeometry,
-    /// 语义树快照；语义构造层接入前为 None。
+    /// 运行时每帧构建的确定性语义树快照（Box/Text 根也有最小语义树：Window 根 + 静态 Text 节点）。
     pub semantics: Option<Snapshot>,
 }
 
@@ -1862,7 +1862,8 @@ impl<S: Clone + Send + 'static, M: Clone + Send + 'static> ViewSession<S, M> {
     }
 
     /// 捕获当前帧图像、元素几何与语义快照；先等待已排队消息/帧稳定，不修改应用状态（除非有待处理消息）。
-    /// 语义树快照在运行时语义层接入前为 None。
+    /// `capture().semantics` 是运行时上一帧构建的确定性语义树快照（含 Text/Heading、Pressable、
+    /// FocusScope 组、SplitPane 分隔条、bounds、焦点/模态/inert 与语义动作）。
     ///
     /// # Errors
     ///
@@ -1872,6 +1873,26 @@ impl<S: Clone + Send + 'static, M: Clone + Send + 'static> ViewSession<S, M> {
         self.state = state;
         self.log.push("capture".to_owned());
         Ok(capture)
+    }
+
+    /// 在 UI 线程派发一条语义动作请求（与真实窗口 AccessKit/UIA 动作同一个入口：
+    /// `RuntimeCore::dispatch_semantic_action` → 语义树校验 → 与指针/键盘相同的命令路径）。
+    /// 返回 `Handled`（激活消息已入队/焦点已变化，并已等待下一帧稳定）或 `Rejected`（不可达/inert/
+    /// 禁用/未声明动作/非法值/当前待接线命令），随后更新 `state()`；下一次 `capture().semantics` 反映
+    /// 新的语义快照。请求目标使用语义 `NodeId`（见 `Snapshot::nodes()`）。
+    ///
+    /// # Errors
+    ///
+    /// 会话 UI 线程已退出、等待空闲超时或运行时/绘制失败时返回 `UiError`。
+    pub fn dispatch_action(&mut self, request: &ActionRequest) -> Result<ActionOutcome, UiError> {
+        let (outcome, state) = self.raw.dispatch_action(request)?;
+        self.state = state;
+        self.log.push(format!(
+            "dispatch_action:{}@{}",
+            request.action.as_str(),
+            request.target.as_str()
+        ));
+        Ok(outcome)
     }
 }
 

@@ -34,6 +34,7 @@ use crate::geometry::{Point, Rect};
 use crate::metrics::UiScale;
 use crate::motion::ReducedMotion;
 use crate::runtime::{GeometryNode, GeometryNodeKind, MessageSender, RuntimeCore, ViewHostParts};
+use crate::semantics::{ActionOutcome, ActionRequest};
 use crate::testing::{
     CapturedImage, InputScript, ViewCapture, ViewGeometry, ViewNodeGeometry, ViewNodeKind,
     ViewOverlayGeometry, ViewScriptReport, ViewStepReport,
@@ -55,6 +56,8 @@ enum SessionCommand {
     AdvanceClock(Duration),
     /// 捕获当前帧图像 + 几何 + 状态快照。
     Capture,
+    /// 把一条语义动作请求派发给运行时（与真实窗口 AccessKit 动作同一条命令入口）。
+    DispatchAction(ActionRequest),
     /// 关闭窗口并退出 UI 线程。
     Shutdown,
 }
@@ -69,6 +72,8 @@ enum SessionReply<S> {
     Advance(Result<S, UiError>),
     /// capture 结果与该步后的状态快照。
     Capture(Result<(ViewCapture, S), UiError>),
+    /// 语义动作派发结果（Handled/Rejected）与该步后的状态快照。
+    Action(Result<(ActionOutcome, S), UiError>),
 }
 
 /// 视图会话的原始句柄（crate 私有）：命令发送端、响应接收端、消息发送句柄与 UI 线程。
@@ -265,6 +270,21 @@ impl<S: Clone + Send + 'static, M: Clone + Send + 'static> ViewSessionRaw<S, M> 
         }
     }
 
+    /// 在 UI 线程把语义动作请求派发给运行时（与真实窗口 AccessKit/UIA 动作同一个
+    /// `RuntimeCore::dispatch_semantic_action` 入口）；返回结果与之后的状态快照。
+    pub(crate) fn dispatch_action(
+        &mut self,
+        request: &ActionRequest,
+    ) -> Result<(ActionOutcome, S), UiError> {
+        self.commands
+            .unbounded_send(SessionCommand::DispatchAction(request.clone()))
+            .map_err(|_| UiError::new("视图会话 UI 线程已退出（无法派发语义动作）"))?;
+        match self.recv_reply()? {
+            SessionReply::Action(result) => result,
+            _ => Err(UiError::new("视图会话响应与语义动作命令不匹配")),
+        }
+    }
+
     /// 阻塞等待一个响应；UI 线程退出（发送端断开）时返回可读错误。
     fn recv_reply(&self) -> Result<SessionReply<S>, UiError> {
         self.responses
@@ -411,6 +431,37 @@ async fn view_session_async<S: Clone + Send + 'static, M: Clone + Send + 'static
                     break;
                 }
             }
+            SessionCommand::DispatchAction(request) => {
+                let core = core_slot.borrow().as_ref().map(Rc::clone);
+                let mut failure: Option<UiError> = None;
+                let mut outcome = ActionOutcome::Rejected;
+                match core {
+                    Some(core) => {
+                        let now = clock.now();
+                        outcome = core.borrow_mut().dispatch_semantic_action(&request, now);
+                        // 接受的动作可能已入队消息或改变焦点：请求一帧并等运行时空闲后再读回状态/语义快照。
+                        if outcome == ActionOutcome::Handled {
+                            if let Err(error) = any.update(cx, |_, window, _| window.refresh()) {
+                                failure =
+                                    Some(UiError::new(format!("刷新视图会话窗口失败: {error:#}")));
+                            } else if let Err(error) =
+                                settle_view(cx, &frames, &sender, &runtime_error).await
+                            {
+                                failure = Some(error);
+                            }
+                        }
+                    }
+                    None => failure = Some(UiError::new("运行时核心尚未建立")),
+                }
+                let result = match failure {
+                    Some(error) => Err(error),
+                    None => finish_reply(Ok(outcome), &runtime_error, &core_slot),
+                };
+                let _ = reply.send(SessionReply::Action(result));
+                if is_fatal(&runtime_error) {
+                    break;
+                }
+            }
             SessionCommand::Shutdown => {
                 window
                     .update(cx, |_, window, _| {
@@ -515,12 +566,12 @@ fn capture_on_ui<S: Clone + Send + 'static, M: Clone + Send + 'static>(
                 .map_err(|error| UiError::new(format!("读取视图会话画面失败: {error:#}")))?;
             let system_scale = window.scale_factor();
             let viewport_logical = logical_size(window.viewport_size());
-            let (root_box, root_text, root_image, core_geometry) = {
-                let core_rc = core_slot
-                    .borrow()
-                    .as_ref()
-                    .map(Rc::clone)
-                    .ok_or_else(|| UiError::new("运行时核心尚未建立"))?;
+            let core_rc = core_slot
+                .borrow()
+                .as_ref()
+                .map(Rc::clone)
+                .ok_or_else(|| UiError::new("运行时核心尚未建立"))?;
+            let (root_box, root_text, root_image, core_geometry, semantics_snapshot) = {
                 let borrowed = core_rc.borrow();
                 let current = borrowed.current();
                 let root_image = current.is_some_and(|element| element.as_image().is_some());
@@ -536,7 +587,18 @@ fn capture_on_ui<S: Clone + Send + 'static, M: Clone + Send + 'static>(
                     } else {
                         borrowed.frame_geometry_clone()
                     },
+                    // 语义快照由运行时核心在每帧 `refresh_semantics` 缓存（含 Box/Text/Image 根的最小语义树）。
+                    borrowed.semantics_snapshot().cloned(),
                 )
+            };
+            // 兜底：捕获前若语义树尚未构建（例如无渲染帧），在 UI 线程按当前布局/焦点重建一次。
+            let semantics_snapshot = if semantics_snapshot.is_some() {
+                semantics_snapshot
+            } else {
+                core_rc.borrow_mut().refresh_semantics().map_err(|error| {
+                    UiError::new(format!("语义树构建失败: {}", error.message()))
+                })?;
+                core_rc.borrow().semantics_snapshot().cloned()
             };
             if root_box.is_none() && root_text.is_none() && core_geometry.is_none() && !root_image {
                 return Err(UiError::new("运行时没有当前挂载元素"));
@@ -639,9 +701,7 @@ fn capture_on_ui<S: Clone + Send + 'static, M: Clone + Send + 'static>(
             Ok(ViewCapture {
                 image: CapturedImage::from_image(image),
                 geometry,
-                // 语义快照接点：runtime-uia 的语义树读回（RuntimeCore 快照）合入后在此填 Some；
-                // 当前只有 semantic_records()，不构造假快照，保持 None。
-                semantics: None,
+                semantics: semantics_snapshot,
             })
         })
         .map_err(|error| UiError::new(format!("捕获视图会话画面失败: {error:#}")))?

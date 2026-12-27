@@ -149,10 +149,44 @@ fn view_geometry_layout_root_reports_identity_paths_text_leaves_adaptive_and_spl
 
     // 初始状态：Adaptive 宽 = 根内容宽度（>1024dp）→ Expanded 方案（第 3 个，身份路径 /4/2）。
     let initial = session.capture().expect("布局根捕获应成功");
-    assert!(
-        initial.semantics.is_none(),
-        "runtime-uia 语义快照未接时保持 None，不构造假数据"
+    // 运行时语义快照已接入：静态文本、Adaptive 选中方案与 SplitPane 分隔条都进语义树。
+    let semantics = initial
+        .semantics
+        .as_ref()
+        .expect("布局根应有语义快照（runtime-uia 已接入）");
+    assert_eq!(
+        semantics
+            .node("window")
+            .and_then(|node| node.name.as_deref()),
+        Some("格律应用")
     );
+    assert_eq!(
+        semantics
+            .node("window/text-1")
+            .and_then(|node| node.name.as_deref()),
+        Some("布局几何 0")
+    );
+    assert_eq!(
+        semantics
+            .node("window/text-7")
+            .and_then(|node| node.name.as_deref()),
+        Some("宽屏布局"),
+        "Adaptive 只保留选中方案（Expanded）的语义子树"
+    );
+    assert!(
+        !semantics
+            .nodes()
+            .iter()
+            .any(|node| node.name.as_deref() == Some("紧凑布局")
+                || node.name.as_deref() == Some("中等布局")),
+        "未选 Adaptive 方案不进入语义树"
+    );
+    let separator = semantics
+        .node("window/separator-1")
+        .expect("分隔条语义节点");
+    assert_eq!(separator.role, gelv_ui::semantics::Role::Separator);
+    assert_eq!(separator.name.as_deref(), Some("调整窗格大小"));
+    assert!(separator.bounds.is_some(), "分隔条有最终布局 bounds");
     assert!(initial.geometry.overlays().is_empty());
     let geometry = &initial.geometry;
     let system_scale = f64::from(geometry.system_scale());
@@ -392,13 +426,14 @@ fn view_geometry_layout_root_reports_identity_paths_text_leaves_adaptive_and_spl
     assert!(geometry_json.contains("\"/4/0\""));
     assert!(geometry_json.contains("\"/5#divider\""));
     assert!(geometry_json.contains("\"kind\": \"divider\""));
-    assert_eq!(
-        std::fs::read_to_string(failure_dir.join("semantics.json")).expect("semantics.json"),
-        "null",
-        "语义暂不可得时写 null 并记录"
+    let semantics_json =
+        std::fs::read_to_string(failure_dir.join("semantics.json")).expect("semantics.json");
+    assert!(
+        semantics_json.contains("\"schema\": \"gelv-ui.semantics.v1\""),
+        "失败产物写入语义快照 JSON：{semantics_json}"
     );
     let report_text = std::fs::read_to_string(failure_dir.join("report.txt")).expect("report.txt");
     assert!(report_text.contains("diff_pixels:"));
-    assert!(report_text.contains("semantics: unavailable"));
+    assert!(report_text.contains("semantics: present"));
     assert!(report_text.contains("view-geometry layout fixture"));
 }

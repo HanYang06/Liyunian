@@ -103,6 +103,7 @@ mod host;
 pub mod icons;
 mod overlays_wiring;
 mod runtime_scroll;
+mod runtime_semantics;
 mod scroll_wiring;
 mod semantics_runtime;
 mod state;

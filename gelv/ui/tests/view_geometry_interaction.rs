@@ -257,10 +257,36 @@ fn view_geometry_interaction_root_reports_nested_identity_paths_and_click_hits()
     .expect("交互根 ViewSession 应能打开真实窗口并稳定首帧");
 
     let initial = session.capture().expect("交互根捕获应成功");
-    assert!(
-        initial.semantics.is_none(),
-        "runtime-uia 语义快照未接时保持 None（接点见 adapter/view_session.rs）"
+    // 运行时语义快照已接入：根 FocusScope(Group "表单区域") 带子语义节点与最终布局 bounds。
+    let semantics = initial
+        .semantics
+        .as_ref()
+        .expect("交互根应有语义快照（runtime-uia 已接入）");
+    let root_group = semantics.node("window/form").expect("根组语义节点");
+    assert_eq!(root_group.role, Role::Group);
+    assert_eq!(root_group.name.as_deref(), Some("表单区域"));
+    assert_eq!(
+        semantics
+            .node("window/button-1")
+            .and_then(|node| node.name.as_deref()),
+        Some("增加计数")
     );
+    assert!(
+        semantics
+            .node("window/button-1")
+            .and_then(|node| node.bounds)
+            .is_some(),
+        "按钮有最终布局 bounds"
+    );
+    assert!(
+        semantics
+            .node("window/button-2")
+            .expect("禁用按钮语义节点")
+            .states
+            .disabled
+    );
+    assert!(semantics.node("window/nested-group").is_some());
+    assert!(semantics.node("window/badge").is_some());
     assert!(initial.geometry.overlays().is_empty());
     let geometry = &initial.geometry;
     // 根 FocusScope / → 内容 VStack /c → 标题 /c/0、正文 /c/1、行 /c/2、语义 Box /c/3；

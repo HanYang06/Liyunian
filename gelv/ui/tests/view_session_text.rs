@@ -71,7 +71,20 @@ fn view_session_text_root_reports_layout_size_baseline_and_capture_after_message
     .expect("Text 根 ViewSession 应能打开真实窗口并稳定首帧");
 
     let first = session.capture().expect("初始 Text 根捕获");
-    assert!(first.semantics.is_none());
+    // Text 根的最小语义树：Window 根 + 静态文本节点（名称来自文本内容）。
+    let semantics = first.semantics.as_ref().expect("Text 根应有最小语义树");
+    let ids: Vec<&str> = semantics
+        .nodes()
+        .iter()
+        .map(|node| node.id.as_str())
+        .collect();
+    assert_eq!(ids, vec!["window", "window/text-1"]);
+    assert_eq!(
+        semantics
+            .node("window/text-1")
+            .and_then(|node| node.name.clone()),
+        Some("会话标题".to_owned())
+    );
     let nodes = first.geometry.nodes();
     assert_eq!(nodes.len(), 1, "Text 根只有一个几何节点");
     let node = &nodes[0];

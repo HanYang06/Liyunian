@@ -413,11 +413,14 @@ pub(crate) fn semantic_action_request(
 /// 为快照里所有可访问节点的每个 AccessKit 动作注册监听器；回调收到还原后的语义 `ActionRequest`。
 ///
 /// 运行时集成层在重建/挂载后调用，并把回调接到 `SemanticsRuntime::dispatch_action` + `SemanticCommandSink`
-/// （回调里再按需请求下一帧）。节点 id 由 [`accesskit_node_id`] 计算，与 [`push_synthetic_children`] 一致。
+/// （回调里再按需请求下一帧）。回调同时拿到 GPUI 的 `Window`/`App`，便于 `window.refresh()` 请求下一帧。
+/// GPUI 0.3.0 在每帧 `a11y.begin_frame` 清空动作监听表，因此调用方应在每帧渲染（仅在 `is_a11y_active()` 时）
+/// 重新注册，避免监听丢失或未激活期间累积重复监听。节点 id 由 [`accesskit_node_id`] 计算，与
+/// [`push_synthetic_children`] 一致。
 pub(crate) fn register_action_listeners(
     window: &mut gpui::Window,
     snapshot: &Snapshot,
-    on_request: impl FnMut(ActionRequest) + 'static,
+    on_request: impl FnMut(ActionRequest, &mut gpui::Window, &mut gpui::App) + 'static,
 ) {
     let handler = Rc::new(RefCell::new(on_request));
     for node in snapshot.nodes().iter().filter(|node| node.accessible) {
@@ -425,9 +428,9 @@ pub(crate) fn register_action_listeners(
         for action in node_accesskit_actions(node) {
             let node_snapshot = node.clone();
             let handler = Rc::clone(&handler);
-            window.on_a11y_action(id, action, move |data, _window, _app| {
+            window.on_a11y_action(id, action, move |data, window, app| {
                 if let Some(request) = semantic_action_request(&node_snapshot, action, data) {
-                    (handler.borrow_mut())(request);
+                    (handler.borrow_mut())(request, window, app);
                 }
             });
         }
