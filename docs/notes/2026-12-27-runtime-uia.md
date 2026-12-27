@@ -96,15 +96,18 @@ merge 运行时交互闭环）；交付时 main 已前进到 `68a5594`（图像�
 
 ## 3. 验证（交付前实跑）
 
-- `cargo fmt --all`（通过）；`cargo clippy -p gelv-ui --all-targets --all-features --locked -- -D warnings` → 0。
-- `cargo test -p gelv-ui --lib runtime::tests --features test-support --locked` → 43 passed（含 `semantics_runtime` 16、
-  `runtime::tests` 21、`text_input_runtime` 6）。
-- `cargo test -p gelv-ui --test uia_runtime --features test-support --locked` → 1 passed。
-- `cargo test -p gelv-ui --test runtime_interaction --features test-support --locked` → 1 passed（首轮组合命令中
-  `Tab 在模态内移到第二个按钮` 像素断言偶发失败一次，单独重跑通过；与既有 `runtime_window_text` 记录的环境首帧时序
-  类似，未改该测试）；`runtime_layout`、`runtime_core`、`api_surface`（19）、`view_session`、`view_session_text`、
-  `fixtures_app`、`fixtures_app_layout`、`runtime_window`（首轮组合命令中 `推进 ManualClock 不强制帧` 帧计数断言
-  偶发失败一次，单独重跑通过）、`runtime_window_text` 均通过。
+- `cargo fmt --all -- --check`（通过，提交前 `cargo fmt --all`）；`cargo clippy -p gelv-ui --all-targets --all-features --locked -- -D warnings` → 0（rebase 后重跑）。
+- `cargo test -p gelv-ui --lib runtime::tests --features test-support --locked` → 44 passed（含 `semantics_runtime` 16、
+  `runtime::tests` 22、`text_input_runtime` 6）；`cargo test -p gelv-ui --lib a11y` → 5 passed。
+- `cargo test -p gelv-ui --test uia_runtime --features test-support --locked` → 1 passed（rebase 后重跑）。
+- rebase 后实跑的其它相关测试均通过：`api_surface`（19）、`runtime_core`（4）、`runtime_interaction`（1）、
+  `runtime_layout`（1）、`runtime_window`（1）、`runtime_image`（1）、`fixtures_app`（1）、`fixtures_app_layout`（1）、
+  `view_session`（1）、`view_session_text`（1）、`view_geometry_layout`（1）、`view_geometry_interaction`（1）。
+  其中 `runtime_interaction` 早在 rebase 前的组合命令中 `Tab 在模态内移到第二个按钮` 像素断言偶发失败一次、单独重跑通过，
+  `runtime_window` 曾在 rebase 前的组合命令中 `推进 ManualClock 不强制帧` 帧计数断言偶发失败一次、单独重跑通过；
+  rebase 后 `view_geometry_interaction` 在组合命令首轮焦点环像素断言偶发失败一次、单独重跑通过。三者均与既有环境首帧
+  时序记录类似，未改这些测试。`runtime_window_text`、`runtime_image_frames/gate/scale` 等未在 rebase 后逐个重跑
+  （按 lead 节奏由 lead 批量跑）。
 - 未全量复跑 workspace（按 lead 节奏由 lead 批量跑）。
 
 ## 4. 未完成 / 限制 / 交接
