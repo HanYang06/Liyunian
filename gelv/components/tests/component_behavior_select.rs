@@ -504,9 +504,8 @@ fn select_expanded_listbox_keyboard_pointer_semantics_and_close_protocols() {
         Some("每周"),
         "关闭态 ↑ 打开并后退一项（跳过禁用）"
     );
-    assert_eq!(
+    assert!(
         expanded_up.semantics.as_ref().unwrap().focus().is_some(),
-        true,
         "焦点在列表项上"
     );
     // 异值提交：只发 on_change(2)，页面 update 同时关闭（单消息协议）。
@@ -777,7 +776,7 @@ fn select_expanded_listbox_keyboard_pointer_semantics_and_close_protocols() {
     let options = listbox_options(&opened);
     assert_eq!(options.len(), 2, "全部禁用选项进入语义树");
     for option in &options {
-        assert_eq!(option.states.disabled, true, "禁用项语义");
+        assert!(option.states.disabled, "禁用项语义");
         assert!(!option.states.focused, "无启用项时没有活动项");
     }
     let listbox = by_role_name(snapshot(&opened), Role::ListBox, "全部禁用");

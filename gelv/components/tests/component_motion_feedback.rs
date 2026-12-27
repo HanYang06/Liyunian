@@ -5,6 +5,7 @@
 //!   顶部恢复；聚焦后 Ctrl+End 光标跟随滚动；
 //! - Toast 按钮：悬停/按下状态层按 `fast`（90ms）过渡（半程既非静止底色也非终态，证明非二值）；按下不激活，
 //!   命中区内释放激活一次；拖出/按钮外释放取消且不激活；空格键键盘激活与指针一致、只发一次动作消息。
+//!
 //! 一个测试二进制只启动一次 GPUI 应用：全部场景在同一 `ViewSession` 内顺序执行。
 
 #![allow(
@@ -94,7 +95,7 @@ fn update(state: &mut State, message: Msg, _sender: &MessageSender<Msg>) {
         Msg::ToastRemoved(id, reason) => {
             state
                 .log
-                .push(format!("toast-removed:{}:{}", id.value(), reason.as_str()))
+                .push(format!("toast-removed:{}:{}", id.value(), reason.as_str()));
         }
     }
 }

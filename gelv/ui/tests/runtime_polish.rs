@@ -8,7 +8,10 @@
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::doc_markdown,
     clippy::float_cmp,
+    clippy::needless_pass_by_value,
     clippy::too_many_lines
 )]
 

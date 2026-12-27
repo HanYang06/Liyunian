@@ -45,7 +45,7 @@ use gelv_ui::geometry::Size;
 use gelv_ui::image::ImageBitmap;
 use gelv_ui::motion::ReducedMotion;
 use gelv_ui::semantics::{
-    Action, ActionOutcome, ActionRequest, Collection, Live, NodeSnapshot, RangeValue, Role,
+    Action, ActionOutcome, ActionRequest, Collection, Live, NodeId, NodeSnapshot, RangeValue, Role,
     Snapshot, ToggleState,
 };
 use gelv_ui::testing::{InputScript, ViewCapture, ViewSession};
@@ -533,7 +533,7 @@ fn by_name<'a>(snapshot: &'a Snapshot, role: Role, name: &str) -> &'a NodeSnapsh
         })
 }
 
-fn nodes_of<'a>(snapshot: &'a Snapshot, role: Role) -> Vec<&'a NodeSnapshot> {
+fn nodes_of(snapshot: &Snapshot, role: Role) -> Vec<&NodeSnapshot> {
     snapshot
         .nodes()
         .iter()
@@ -1137,7 +1137,7 @@ fn component_semantic_snapshots_cover_all_m5_components_and_key_states() {
     assert!(dialog.states.modal);
     assert_eq!(dialog.actions, vec![Action::Dismiss]);
     assert_bounds(dialog);
-    assert_eq!(snap.modal().map(|id| id.as_str()), Some(dialog.id.as_str()));
+    assert_eq!(snap.modal().map(NodeId::as_str), Some(dialog.id.as_str()));
     let background = by_name(&snap, Role::Button, "后台按钮");
     assert!(!background.accessible, "模态打开时背景按钮对辅助技术不可达");
     let background_text = by_name(&snap, Role::Text, "后台文本");
@@ -1297,7 +1297,7 @@ fn component_semantic_snapshots_cover_all_m5_components_and_key_states() {
         "焦点在 Toast 动作按钮上时合成语义节点报告 focused"
     );
     assert_eq!(
-        snap.focus().map(|id| id.as_str()),
+        snap.focus().map(NodeId::as_str),
         Some(undo_focused.id.as_str())
     );
     let undo_now = undo_focused.clone();

@@ -367,7 +367,7 @@ mod tests {
         let mut state = ConfirmState::new();
         assert!(!state.popover_open && !state.menu_open && !state.dialog_open);
         assert!(!state.deleted);
-        assert!(state.log.is_empty());
+        assert_eq!(state.log.len(), 0, "初始日志为空");
         assert_eq!(state.record_title(), "季度报告.pdf");
         assert!(view(&state).validate().is_ok(), "初始视图静态校验");
 

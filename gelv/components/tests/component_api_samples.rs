@@ -1563,6 +1563,7 @@ mod sample_delete_dialog {
     };
 
     #[derive(Clone)]
+    #[allow(clippy::enum_variant_names)] // 四个变体都以 Delete 结尾，直接对应删除确认流程的四类回调消息。
     enum Msg {
         RequestDelete,
         CancelDelete,
@@ -1874,6 +1875,7 @@ mod sample_settings {
         Reset,
     }
 
+    #[allow(clippy::struct_excessive_bools)] // 设置页的独立开关/保存标记都是父层受控状态，逐项具名更清楚。
     struct SettingsState {
         notifications: bool,
         sound: bool,
