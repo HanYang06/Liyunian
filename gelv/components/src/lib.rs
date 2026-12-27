@@ -26,6 +26,8 @@
 //! `TextInputState` 从 `gelv_ui` 重导出。`TextField`/`TextArea` 的文本输入行为依赖文本接线运行时（当前仅 CPU 形状/映射），
 //! `Checkbox`/`Switch`/`RadioGroup` 基于 `Pressable`/`FocusScope` 已有真实窗口行为测试。
 //!
+//! 批次 3（组织与集合前半）：`ListRow<M>`（title/description/meta 纯文本 + leading/trailing 任意 `Element` 槽位 + selected/disabled/fixed_height/on_press；有 `on_press` 是 `Pressable` role `ListItem`，否则静态 `Frame` 行）与 `TabItem<K, M>`/`Tabs<K, M>`（`selected` 父层持有；标签条 `FocusScope` role `TabList` + 横向 `FollowFocus` roving 自动激活；只挂载选中标签面板；`on_change` 只在激活另一个启用标签时一次；静态校验空 label/重复 key/selected 不在集合/选中标签缺面板）；重导出 `ScrollArea`/`ScrollState`/`ScrollAxis`/`ScrollBarVisibility`/`ScrollAlign`/`VirtualListState`/`VirtualItemHeight`（`SplitPane` 等批 1 已重导出）。`Element<M>` 实现 `Clone`（共享不可变节点，2026-12-27 lead 裁定）以支持把槽位捕获进 `Fn` 内容闭包。`VirtualList<K, M>` 组件壳与 `Image` 仍不在本批。
+//!
 //! 不在本批：`Select`/`SelectOption`（批 4）、其余组织/浮层组件与 `Image`。
 //! 行为测试（点击/Enter/Space 激活、disabled/loading 不激活、hover/pressed 像素）依赖运行时
 //! interaction 挂载（`Pressable` 消费）合入，见 `docs/notes/2026-12-27-components-batch1.md`。
@@ -41,10 +43,12 @@ mod divider;
 mod field;
 mod icon;
 mod icon_button;
+mod list_row;
 mod palette;
 mod radio_group;
 mod surface;
 mod switch;
+mod tabs;
 mod text_area;
 mod text_field;
 
@@ -52,8 +56,10 @@ pub use gelv_ui::box_model;
 pub use gelv_ui::tokens;
 pub use gelv_ui::{
     AccessibleName, Adaptive, Box, CrossAxis, Element, Grid, GridTrack, HStack, IconSize, MainAxis,
-    SizeClass, SizeRule, Spacer, SplitDirection, SplitPane, SplitRatio, SplitState, Text,
-    TextAlign, TextInputState, TextOverflow, TextRole, TextTone, TextWrap, UiError, VStack,
+    ScrollAlign, ScrollArea, ScrollAxis, ScrollBarVisibility, ScrollState, SizeClass, SizeRule,
+    Spacer, SplitDirection, SplitPane, SplitRatio, SplitState, Text, TextAlign, TextInputState,
+    TextOverflow, TextRole, TextTone, TextWrap, UiError, VStack, VirtualItemHeight,
+    VirtualListState,
 };
 
 pub use crate::badge::Badge;
@@ -63,9 +69,11 @@ pub use crate::control_size::ControlSize;
 pub use crate::divider::Divider;
 pub use crate::icon::{Icon, IconName};
 pub use crate::icon_button::IconButton;
+pub use crate::list_row::ListRow;
 pub use crate::radio_group::{RadioGroup, RadioGroupDirection, RadioOption};
 pub use crate::surface::Surface;
 pub use crate::switch::Switch;
+pub use crate::tabs::{TabItem, Tabs};
 pub use crate::text_area::{TextArea, TextAreaHeight};
 pub use crate::text_field::TextField;
 

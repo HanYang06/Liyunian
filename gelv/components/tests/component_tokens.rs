@@ -2,8 +2,8 @@
 //! 以及组件公开构造/变体在四个主题下的静态校验。
 use gelv_components::{
     Badge, Button, Checkbox, ControlSize, Divider, Element, Icon, IconButton, IconName, IconSize,
-    RadioGroup, RadioGroupDirection, RadioOption, Surface, Switch, Text, TextArea, TextAreaHeight,
-    TextField, TextInputState, tokens,
+    ListRow, RadioGroup, RadioGroupDirection, RadioOption, Surface, Switch, TabItem, Tabs, Text,
+    TextArea, TextAreaHeight, TextField, TextInputState, tokens,
 };
 use gelv_theme::ThemeProfile;
 use gelv_ui::testing;
@@ -299,5 +299,108 @@ fn batch2_components_construct_and_validate_in_every_profile() {
     }
     for view in views {
         view.validate().expect("批 2 组件视图必须通过静态校验");
+    }
+}
+
+#[test]
+fn batch3_row_and_tab_tokens_resolve_from_real_theme() {
+    // 行：水平 12 / 垂直 8 / 间距 8 / 文本列间距 2 / 最小高度 48 / 圆角 4（dp）；选中层/表面颜色来自语义 token。
+    let expected: &[(&str, f64)] = &[
+        ("space.4", 12.0),
+        ("space.3", 8.0),
+        ("space.1", 2.0),
+        ("space.2", 4.0),
+        ("space.8", 48.0),
+        ("radius.2", 4.0),
+        ("radius.3", 6.0),
+        ("border.2", 2.0),
+    ];
+    for profile in ThemeProfile::ALL {
+        let theme = testing::repository_theme(profile).expect("仓库真实主题必须能准备");
+        let resolve = |key: &str| {
+            let token = match key {
+                "space.4" => tokens::SPACE_4,
+                "space.3" => tokens::SPACE_3,
+                "space.1" => tokens::SPACE_1,
+                "space.2" => tokens::SPACE_2,
+                "space.8" => tokens::SPACE_8,
+                "radius.2" => tokens::RADIUS_2,
+                "radius.3" => tokens::RADIUS_3,
+                "border.2" => tokens::BORDER_2,
+                other => panic!("未登记的 token {other}"),
+            };
+            assert_eq!(token.key(), key);
+            theme.snapshot().get(token).dp()
+        };
+        for (key, dp) in expected {
+            assert!(
+                (resolve(key) - dp).abs() < 1e-9,
+                "{profile:?} {key}: {} vs {dp}",
+                resolve(key)
+            );
+        }
+        // 行/标签的状态与强调色：选中层 state.selected、表面 bg.surface、指示线与图标 accent.default、
+        // 文字主色/次色/禁用色、边框 subtle 都存在于每个 profile（主题 token 完整性）。
+        for key in [
+            "color.state.selected",
+            "color.state.hover",
+            "color.state.pressed",
+            "color.bg.surface",
+            "color.accent.default",
+            "color.text.primary",
+            "color.text.secondary",
+            "color.text.disabled",
+        ] {
+            let snapshot = theme.snapshot();
+            let found = [
+                tokens::STATE_SELECTED,
+                tokens::STATE_HOVER,
+                tokens::STATE_PRESSED,
+                tokens::BG_SURFACE,
+                tokens::ACCENT_DEFAULT,
+                tokens::TEXT_PRIMARY,
+                tokens::TEXT_SECONDARY,
+                tokens::TEXT_DISABLED,
+            ]
+            .into_iter()
+            .find(|token| token.key() == key);
+            assert!(found.is_some(), "{profile:?} 缺少 {key}");
+            let color = snapshot.get(found.expect("刚找到的 token"));
+            assert!(
+                color.a() > 0.0,
+                "{profile:?} {key} alpha 应为正：{}",
+                color.a()
+            );
+        }
+        // 标签高度/图标尺寸随 ControlSize（size.control.* / size.icon.*）。
+        for size in ControlSize::ALL {
+            let height = theme.snapshot().get(size.token()).dp();
+            let icon = theme.snapshot().get(size.icon_size().token()).dp();
+            assert!(height >= 28.0 && icon >= 16.0, "{profile:?} {size:?}");
+        }
+        // 批 3 组件在四个主题下静态校验一致（构造与校验不依赖主题，只做纯 CPU 校验）。
+        let row: Element<()> = ListRow::new("行")
+            .description("摘要")
+            .meta("10:30")
+            .selected(true)
+            .fixed_height(tokens::SPACE_9)
+            .on_press(())
+            .into();
+        row.validate().expect("ListRow 合法");
+        let tabs: Element<()> = Tabs::new(
+            0_u8,
+            [
+                TabItem::new(0_u8, "甲")
+                    .icon(Icon::Check)
+                    .panel(Text::body("a")),
+                TabItem::new(1_u8, "乙")
+                    .disabled(true)
+                    .panel(Text::body("b")),
+            ],
+        )
+        .size(ControlSize::Lg)
+        .on_change(|_key| ())
+        .into();
+        tabs.validate().expect("Tabs 合法");
     }
 }

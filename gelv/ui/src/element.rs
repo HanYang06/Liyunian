@@ -8,8 +8,10 @@
 //!
 //! # 公开面
 //!
-//! - `Element<M: Clone + 'static>`：不透明、拥有型、没有生命周期参数、不要求 `Clone`；没有公开字段、
-//!   变体或节点构造器，页面不能 `match`、不能从内部节点拼出元素。
+//! - `Element<M: Clone + 'static>`：不透明、拥有型、没有生命周期参数；**实现 `Clone`：克隆共享同一份
+//!   不可变节点（`Rc::clone`，廉价）**，供组件把 `Element` 槽位捕获进 `Fn` 内容闭包（悬停/按下等状态
+//!   变化时会重复求值）；克隆不是深拷贝，节点树仍不可变；没有公开字段、变体或节点构造器，页面不能
+//!   `match`、不能从内部节点拼出元素。
 //! - [`Element::validate`]：纯函数，按前序（节点自身 → 按声明顺序的子节点）深度优先返回第一条
 //!   可读诊断；不依赖窗口、主题快照或运行时。
 //! - [`Element::diagnostic`]：只携带一条校验诊断、不绘制任何内容的元素；组件在作者错误时返回它。
@@ -84,10 +86,22 @@ pub(crate) trait ElementNode<M: Clone + 'static>: 'static {
 /// 页面元素树的值：不透明、拥有型、拥有消息类型 `M: Clone + 'static`。
 ///
 /// 没有公开字段、变体或节点构造器；元素由原语（`Box`/`Text` 经 `From`，后续布局/交互/浮层等原语）
-/// 与 [`Element::diagnostic`] 产生。`Element<M>` 不实现 `Clone`、不要求生命周期参数；需要跨闭包
-/// 共享的数据由调用方用 `Arc`/克隆值移入回调与消息。
+/// 与 [`Element::diagnostic`] 产生。`Element<M>` 不要求生命周期参数；实现 `Clone`（克隆共享同一份
+/// 不可变节点，见下），供组件把槽位捕获进 `Fn` 内容闭包；需要跨闭包共享的其它数据由调用方用
+/// `Arc`/克隆值移入回调与消息。
 pub struct Element<M: Clone + 'static> {
     node: Rc<dyn ElementNode<M>>,
+}
+
+impl<M: Clone + 'static> Clone for Element<M> {
+    /// 克隆共享同一份不可变节点（`Rc::clone`）：廉价，不是深拷贝；供组件把 `Element` 槽位捕获进
+    /// `Fn` 内容闭包（`Pressable` 的内容闭包会随交互状态重复求值）。节点树仍不可变、页面仍不能从
+    /// 节点层操作；同一节点克隆后可能出现在多处，运行时身份按 access 路径而非节点指针推导。
+    fn clone(&self) -> Self {
+        Self {
+            node: Rc::clone(&self.node),
+        }
+    }
 }
 
 impl<M: Clone + 'static> Element<M> {

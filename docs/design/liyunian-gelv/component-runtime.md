@@ -26,7 +26,7 @@ impl<M: Clone + 'static> Element<M> {
 ```
 
 - `M` 是页面消息类型，约束 `M: Clone + 'static`。`Element<M>` 没有生命周期参数：回调、item 构建器与方案子树都拥有自己的数据（`'static`）；需要跨闭包共享的数据用 `Arc` 或克隆值移入。
-- 不透明：没有公开字段、变体或节点构造器。页面不能 `match`，也不能从内部节点拼出一个 `Element<M>`。元素是拥有型描述值，不要求 `Clone`。
+- 不透明：没有公开字段、变体或节点构造器。页面不能 `match`，也不能从内部节点拼出一个 `Element<M>`。元素是拥有型描述值，**实现 `Clone`：克隆共享同一份不可变节点（`Rc::clone`，廉价），供组件把 `Element` 槽位捕获进 `Fn` 内容闭包（`Pressable` 的内容闭包会随交互状态重复求值；同一节点克隆后可能出现在多处，运行时身份按 access 路径而非节点指针推导）；克隆不是深拷贝，节点树仍不可变，页面仍不能在节点层操作**（2026-12-27 lead 裁定，M5 批 3）。
 - 页面通过布局原语、`Text`、`Surface` 与内核组件产生元素；`gelv_components` 通过 `gelv_ui` 的公开原语产生元素，并在自己的 `Into<Element<M>>` 实现里完成本地校验与语义属性。
 - 转换约定：`gelv_ui` 自己的原语与值类型为 `Element<M>` 实现 `From`；`gelv_components` 的组件构建器为 `Element<M>` 实现 `Into`（例如 `impl<M: Clone + 'static> Into<Element<M>> for Button<M>`）。组件类型在 `gelv_components` 本地而 `Element` 在 `gelv_ui`，孤儿规则下 `impl<M> From<Button<M>> for Element<M>` 不成立；直接实现 `Into` 合法，槽位与容器只约束 `impl Into<Element<M>>`，页面写法不变。
 - `Box` 仍是 `gelv_ui` 的几何原语（非泛型、`child(Box)`），经 `From<Box> for Element<M>` 作为无消息子树嵌入。可容纳组件子树的容器由布局原语、`Surface`、`ScrollArea`、`SplitPane`、`Adaptive` 等构造。`Frame<M>` 是供 `Surface`/`Button`/`Badge` 等组件展开的低层带样式容器原语（token 表面/圆角/抬升/裁剪/内边距/对齐/子元素，不产生语义节点；页面应使用组件而非直接 `Frame`）。
