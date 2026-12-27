@@ -18,3 +18,9 @@
 - `integrate` 从 `main` `ef01e7f` 切出，lead 提交 `097740e`（AGENTS.md/roadmap 规则更新）。
 - 已用新流程广播全部 lane（token-core、theme-base、theme-color、theme-font、theme-tools、iced-scout、runtime-uia、verifier）。
 - 在途任务（分支已存在）：m5-icon-wiring（theme-tools）、m4-overlays-content（iced-scout）、m5-image-component（theme-color）、m5-batch4（theme-base）、m5-batch3b（token-core）、m4-text-wiring-view2→m4-text-followup（theme-font）。
+## 整块交付（2026-12-27 追加，用户要求）
+
+- 一次任务按整块交付派发：完整模块、子系统切片或一批组件（实现、测试、文档、验收证据一体，跨多文件、几百到上千行），不拆成小修小补。
+- 同子系统的相邻缺口/后续项并入同一任务与分支处理；lane agent 在当前任务内发现本子系统相邻未完成项（不依赖未合入工作）就一并做完再回报。
+- lead 的派发消息要写详细，让 agent 一次拿到完成整块交付所需的全部信息与验收要求。
+- 规则已写入 AGENTS.md「Working as a team」与 docs/roadmap.md；提交 `55fdc04`。
