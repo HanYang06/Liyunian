@@ -476,6 +476,7 @@ fn export_list_matches_frozen_snapshot() {
         "pub use overlays::{Popup, ToastEndReason, ToastHost, ToastHostState};",
         "pub use overlays::{ToastId, ToastSpec, ToastTone, Tooltip};",
         "pub use runtime::{MessageSender, ViewHost};",
+        "pub use scroll::ScrollArea;",
         "pub use scroll::{ScrollAlign, ScrollAxis, ScrollBarVisibility, ScrollState};",
         "pub use scroll::{VirtualItemHeight, VirtualListState};",
         "pub use semantics::SemanticId;",
@@ -792,6 +793,151 @@ fn text_builder_exposes_only_semantic_controls() {
         "Text 的公开方法集合必须恰好是语义构造器、五个可调项与测量/访问方法"
     );
 }
+
+/// ScrollArea 原语只暴露契约 §5.3 的六个构造器/可调项：方法名与参数/返回类型都必须是闭集语义类型
+/// （滚动句柄、轴/滚动条闭集枚举、SizeRule、消息 M 与内容子元素 `impl Into<Element<M>>`），
+/// 不接受裸颜色/裸尺寸/GPUI 类型/trait object。`pub(crate)` 的 `into_node` 不算公开方法。
+#[test]
+fn scroll_area_builder_exposes_only_contract_controls() {
+    let code = strip_non_code(&read_public_file("scroll.rs"));
+    let start = code
+        .find("impl<M: Clone + 'static> ScrollArea<M> {")
+        .expect("scroll.rs 应有 ScrollArea 的 impl 块");
+    let rest = &code[start..];
+    let bytes = rest.as_bytes();
+    let mut depth = 0i32;
+    let mut end = rest.len();
+    for (index, byte) in bytes.iter().enumerate() {
+        match byte {
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = index + 1;
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let block = &rest[..end];
+    let expected: BTreeSet<&str> = [
+        "new",
+        "axis",
+        "scrollbar",
+        "width",
+        "height",
+        "on_scroll",
+        "child",
+    ]
+    .into_iter()
+    .collect();
+    let allowed_types: BTreeSet<&str> = [
+        "self",
+        "mut",
+        "ScrollState",
+        "ScrollAxis",
+        "ScrollBarVisibility",
+        "SizeRule",
+        "M",
+        "impl",
+        "Into",
+        "Element",
+    ]
+    .into_iter()
+    .collect();
+    let keywords: BTreeSet<&str> = ["pub", "const", "fn", "Self", "async", "move"]
+        .into_iter()
+        .collect();
+    let mut public_names = BTreeSet::new();
+    let mut violations = Vec::new();
+    for (is_public, name, signature) in fn_signatures(block) {
+        if !is_public {
+            continue;
+        }
+        public_names.insert(name.clone());
+        if !expected.contains(name.as_str()) {
+            violations.push(format!("ScrollArea::{name} 不是契约 §5.3 的构造器/可调项"));
+        }
+        let stripped = strip_token_generics(&signature_type_text(&signature));
+        for identifier in identifiers(&stripped) {
+            if identifier == name || keywords.contains(identifier.as_str()) {
+                continue;
+            }
+            if !allowed_types.contains(identifier.as_str()) {
+                violations.push(format!(
+                    "ScrollArea::{name} 的参数/返回类型出现了非白名单标识符 [{identifier}]"
+                ));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "ScrollArea 只应暴露契约 §5.3 的闭集控件（不接受裸颜色/裸尺寸/GPUI 类型/trait object）:\n{}",
+        violations.join("\n")
+    );
+    let expected_names: BTreeSet<String> = expected.iter().map(|name| (*name).to_owned()).collect();
+    assert_eq!(
+        public_names, expected_names,
+        "ScrollArea 的公开方法集合必须恰好是 new/axis/scrollbar/width/height/on_scroll/child"
+    );
+}
+
+/// `ScrollNode` 与运行协议（`scroll_wiring`）保持 crate 私有：公开面只有 `ScrollArea`；滚动条绘制与
+/// GPUI 事件接入由后续运行时任务消费 crate 内协议。
+#[test]
+fn scroll_node_protocol_and_wiring_stay_crate_private() {
+    let lib = strip_non_code(&read_public_file("lib.rs"));
+    assert!(
+        lib.contains("mod scroll_wiring;"),
+        "scroll_wiring 应以私有模块声明"
+    );
+    for forbidden in [
+        "pub mod scroll_wiring",
+        "pub use scroll_wiring",
+        "pub use crate::scroll_wiring",
+    ] {
+        assert!(
+            !lib.contains(forbidden),
+            "运行协议不得公开：发现 [{forbidden}]"
+        );
+    }
+    assert!(
+        !PUBLIC_FILES.contains(&"scroll_wiring.rs"),
+        "scroll_wiring.rs 保持 crate 私有，不列入公共源文件清单"
+    );
+
+    let code = strip_non_code(&read_public_file("scroll.rs"));
+    assert!(
+        code.contains("pub struct ScrollArea<M: Clone + 'static> {"),
+        "ScrollArea 应是 scroll.rs 的公开项"
+    );
+    assert!(
+        code.contains("pub(crate) struct ScrollNode<M: Clone + 'static>"),
+        "ScrollNode 应存在且保持 crate 私有"
+    );
+    assert!(!code.contains("pub struct ScrollNode"));
+    for accessor in [
+        "pub(crate) fn state(&self)",
+        "pub(crate) fn axis(&self)",
+        "pub(crate) fn scrollbar(&self)",
+        "pub(crate) fn width(&self)",
+        "pub(crate) fn height(&self)",
+        "pub(crate) fn on_scroll(&self)",
+        "pub(crate) fn content(&self)",
+        "pub(crate) fn into_node(self)",
+        "pub(crate) fn as_scroll(&self)",
+    ] {
+        assert!(code.contains(accessor), "缺少 crate 内访问点 {accessor}");
+    }
+    for leaked in ["pub fn into_node", "pub fn as_scroll"] {
+        assert!(
+            !code.contains(leaked),
+            "ScrollNode 访问器不得公开：发现 [{leaked}]"
+        );
+    }
+}
+
 #[test]
 fn private_internal_modules_are_the_only_place_with_backend_code() {
     // 反向确认：adapter 目录确实使用了 gpui（它不是空壳），而公共文件一个都没有。

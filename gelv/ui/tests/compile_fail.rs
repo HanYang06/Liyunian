@@ -38,6 +38,8 @@ fn api_sealing_compile_failures_hold() {
     cases.compile_fail("tests/ui/fail_interaction_raw_style.rs");
     cases.compile_fail("tests/ui/fail_runtime_update_shape.rs");
     cases.compile_fail("tests/ui/fail_overlays_private_node.rs");
+    cases.compile_fail("tests/ui/fail_scroll_area_raw_size.rs");
+    cases.compile_fail("tests/ui/fail_scroll_area_non_clone_message.rs");
     cases.pass("tests/ui/pass_box_public_api.rs");
     cases.pass("tests/ui/pass_text_public_api.rs");
     cases.pass("tests/ui/pass_element_public_api.rs");
@@ -45,4 +47,5 @@ fn api_sealing_compile_failures_hold() {
     cases.pass("tests/ui/pass_layout_public_api.rs");
     cases.pass("tests/ui/pass_interaction_public_api.rs");
     cases.pass("tests/ui/pass_runtime_public_api.rs");
+    cases.pass("tests/ui/pass_scroll_area_public_api.rs");
 }
