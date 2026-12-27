@@ -135,12 +135,25 @@ theme-metrics §7.5 的截图验收与 §9 中依赖渲染的缩放、组件条�
 ## 先不做
 
 - 不写业务页面；不搭陈列室 UI（等 M3 选定底座）；不预研 HTML 邮件正文渲染（放到产品期）；不引入第二套 UI 框架。
-## 2026-12-27 收尾进度（待最终 gate → main + push）
+## 2026-12-27 收尾结果（已完成）
 
-- [x] M6 五个样例：form（9c76f2b）、editor（645cd16）、workspace（ef259bf）、confirm（033f6c9）、mail（7d7a44c）；M6 验收记录（76e6113）、M4 路线图验收资料与 notes 索引（8e2cf99）
-- [x] 陈列室 `gelv/gallery`（e47d3c8）；性能预算冻结（0ba0830）；`scripts/dev` 基础设施与静默测试窗口（7e74a79、79ea033、dbe00cf）；闸门脚本与手册（56f5e24）；文档/API 审计（a4c1edf、eb1f4a6、2442f4a）；团队与 Git skill（4304344）
-- [x] 收尾修复：文本折行（0f5ced9）、Select（8f691f4 + 517568d 收尾）、滚动收尾（3f99c71）、语义收尾（ec5175f）、浮层内容收尾（1fb36ca、7417f55）、运行时收尾（9e15186）、动效与反馈（558b195）、gate-fix（5ba2bb4）、性能收尾/幽灵窗口修复（8c426e0）
-- [x] 最终统一 gate：快照 `cff2bbf` 上四项全绿（fmt、clippy --workspace、cargo test --workspace：1162 passed / 0 failed / 1 ignored（人工门禁 uia_gate）、deny）；trybuild 全过、无抖动；验证者报告 `docs/notes/2026-12-27-final-gate.md`（verify/batch-7）
-- [x] gate 通过后：`integrate` 并入 `main`（fast-forward，一个线性推进）、annotated tag `gate/m4-m5-m6`、push `origin`；本轮修复汇总：`c20d56e`（VirtualKernel clippy allow）、`cff2bbf`（gallery 基线 CRLF 归一化）、`a47ffc1`/`493d36c`（gate-fix-ui/comp：KeyUp harness、VirtualList Fill 收敛、Focus Tab 顺序、TextInput name、Role 29 等）
-- [ ] 人工门禁（Pending，见 docs/notes/2026-12-27-a11y-gate.md、m4-acceptance）：真实 UIA/Narrator、微软拼音 IME、跨机基线、跨显示器 DPI、硬件延迟
-- [ ] 后续 backlog（非 gate 阻塞）：VirtualList 10k 性能基线重测写回 baseline.json（perf-baseline.ps1，修复后窗口离屏）、docs 真相同步（m4-api-audit 后设计文档回写 + check-docs.ps1）、`Frame` 未从 gelv_components 重导出、Tabs 空 key 校验、Select 展开列表组件级真实窗口测试（已加于 select-polish）等
+- [x] 最终统一 gate：快照 `cff2bbf` 上四项全绿（fmt、clippy --workspace、cargo test --workspace：1162 passed / 0 failed / 1 ignored（人工门禁 `uia_gate`）、deny）；trybuild 全过、无抖动；报告 `docs/notes/2026-12-27-final-gate.md`
+- [x] gate 通过后：`integrate` 并入 `main`（`b30f0dd`）、annotated tag `gate/m4-m5-m6`、push `origin`；M4/M5/M6 全部交付（26 个组件、陈列室、5 个样例、验收记录、设计文档同步、dev-infra、两个 skill）
+- [x] 本轮收尾修复汇总：`c20d56e`（VirtualKernel clippy allow）、`cff2bbf`（gallery 基线 CRLF 归一化）、`a47ffc1`/`493d36c`（KeyUp harness、VirtualList Fill 收敛、Focus Tab 顺序、TextInput name、Role 29 等）
+
+## 下一阶段（2026-12-27 重新分配，尚未开工）
+
+原来的剩余 7 项（人工门禁、VirtualList 10k 性能基线、文档真相同步、API 审计小项、devtools Inspector、延迟热载、业务种子页）已隔离重排；对照表与说明见 `docs/notes/2026-12-27-next-stage-replan.md` 与时间线 `tree-5e1429708fa552de`。
+
+- [ ] 文档治理（要项，先立出来；什么时候做后面再定）：
+  - 设计文档 26 份改叙事/陈述体（去祈使规约与过程口吻，按 `liyunian-docs`；吸收原 task-96 的文档回写；`check-docs.ps1` 通过）
+  - notes 98 份统一修订勘验整理（事实核对、去重/合并同日碎片、分类索引、失效链接、历史勘误）
+  - AGENTS.md 与各级 README 进一步完善（现状、入口、限制、命令同步）
+  - API 审计小项清理（原 task-97：Frame 重导出、Tabs 空 key 校验、compile_fail 补 VirtualList 样例等）
+- [ ] 开发工具 devtools（性能并入）：
+  - Inspector P0（语义树/几何/焦点顺序/命中/token/事件与帧轨迹；dev-only）
+  - 真实 P50/P80/P99 与可观测面板设计（吸收原 task-95 的 VirtualList 10k 基线重测写回与 -Check）
+- [ ] 热重载（单独成任务，工程量大）：重叠式双进程延迟热载 + gelv-dev watch supervisor + 资源/主题热载（见 `docs/notes/2026-12-27-hot-reload-design.md`）
+- [ ] 业务种子页（先于人工勘验）：把 `samples::mail` 升格为真实邮件页
+- [ ] 人工勘验（延后）：真实 UIA/Narrator、微软拼音 IME、跨机/跨显示器基线、硬件延迟——不现在验，等业务上线直接拿业务试
+
