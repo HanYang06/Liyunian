@@ -241,7 +241,10 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
             return root;
         }
         // 2) 取当前根元素：Text 根单独走文本项路径；其余（Box 或布局原语节点）降成 Box 布局树。
-        let (text_root, texts): (Option<crate::typography::Text>, Vec<crate::typography::Text>) = {
+        let (text_root, texts): (
+            Option<crate::typography::Text>,
+            Vec<crate::typography::Text>,
+        ) = {
             let core = self.core.borrow();
             match core.current() {
                 Some(element) => {
@@ -268,18 +271,19 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
         } else {
             None
         };
-        let factory: Option<crate::layout::TextLeafFactory> = if text_root.is_none() && !texts.is_empty() {
-            let catalog = catalog.as_ref().expect("字体目录刚刚准备");
-            match self.build_text_factory(window, &texts, catalog) {
-                Ok(factory) => Some(factory),
-                Err(error) => {
-                    self.fail(error, cx);
-                    return root;
+        let factory: Option<crate::layout::TextLeafFactory> =
+            if text_root.is_none() && !texts.is_empty() {
+                let catalog = catalog.as_ref().expect("字体目录刚刚准备");
+                match self.build_text_factory(window, &texts, catalog) {
+                    Ok(factory) => Some(factory),
+                    Err(error) => {
+                        self.fail(error, cx);
+                        return root;
+                    }
                 }
-            }
-        } else {
-            None
-        };
+            } else {
+                None
+            };
         // 非 Text 根：布局原语经 `lower_element` 降成 Box 布局树（Adaptive 选中方案在 ChildLayout 内按
         // 容器可用内联宽度决定；交互节点等未知类别由 lower_element 返回可读错误）。
         let lowered: Option<Result<crate::box_model::Box, UiError>> = if text_root.is_none() {
@@ -316,7 +320,9 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
             Some(Err(error)) => failure = Some(error),
             None => {}
         }
-        if failure.is_none() && let Some(text) = text_root {
+        if failure.is_none()
+            && let Some(text) = text_root
+        {
             // 文本根：作为一个文本项从窗口原点按可用宽度排版（Box 子项文本由布局节点降为 Text 叶）。
             let item = TextSceneItem {
                 text,
@@ -365,17 +371,17 @@ fn collect_text_items(
     next: &mut usize,
     out: &mut Vec<TextSceneItem>,
 ) {
-    if box_tree.content.is_some() {
-        if let Some(text) = texts.get(*next) {
-            *next += 1;
-            let content = laid.geometry.content_box;
-            out.push(TextSceneItem {
-                text: text.clone(),
-                origin: content.origin,
-                max_width: Some(content.size.width),
-                clip: laid.geometry.effective_clip,
-            });
-        }
+    if box_tree.content.is_some()
+        && let Some(text) = texts.get(*next)
+    {
+        *next += 1;
+        let content = laid.geometry.content_box;
+        out.push(TextSceneItem {
+            text: text.clone(),
+            origin: content.origin,
+            max_width: Some(content.size.width),
+            clip: laid.geometry.effective_clip,
+        });
     }
     for (child_box, child_laid) in box_tree.children.iter().zip(laid.children.iter()) {
         collect_text_items(child_box, child_laid, texts, next, out);
@@ -423,7 +429,8 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
         let app_scale = f64::from(self.ui_scale.app_scale(window.scale_factor()));
         let trace: Rc<RefCell<Vec<ShapeTrace>>> = Rc::new(RefCell::new(Vec::new()));
         {
-            let mut shaper = TextShaper::from_window_recording(window, app_scale, Rc::clone(&trace));
+            let mut shaper =
+                TextShaper::from_window_recording(window, app_scale, Rc::clone(&trace));
             for text in texts {
                 if let Err(error) = text.layout(&mut shaper, catalog, &self.theme, None) {
                     return Err(UiError::new(format!("文本叶预排版失败: {error}")));

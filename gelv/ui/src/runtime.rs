@@ -599,7 +599,10 @@ pub(crate) fn check_mountable<M: Clone + 'static>(element: &Element<M>) -> Resul
 struct ProbeLeaf;
 
 impl crate::box_model::LeafMeasure for ProbeLeaf {
-    fn measure(&self, _constraints: crate::box_model::Constraints) -> crate::box_model::MeasureResult {
+    fn measure(
+        &self,
+        _constraints: crate::box_model::Constraints,
+    ) -> crate::box_model::MeasureResult {
         crate::box_model::MeasureResult {
             size: crate::geometry::Size::default(),
             baseline: 0.0,

@@ -44,7 +44,14 @@ fn pixel_rgb(image: &CapturedImage, x: u32, y: u32) -> [u8; 3] {
     [pixel[0], pixel[1], pixel[2]]
 }
 
-fn differing_from(image: &CapturedImage, background: [u8; 3], x0: u32, x1: u32, y0: u32, y1: u32) -> usize {
+fn differing_from(
+    image: &CapturedImage,
+    background: [u8; 3],
+    x0: u32,
+    x1: u32,
+    y0: u32,
+    y1: u32,
+) -> usize {
     let mut count = 0;
     for y in y0..y1.min(image.height()) {
         for x in x0..x1.min(image.width()) {
@@ -167,26 +174,46 @@ fn view_host_lays_out_layout_primitives_and_selects_adaptive_plan() {
     let stack = &report.captures[0].image;
     let bg = pixel_rgb(stack, stack.width() - 8, stack.height() - 8);
     assert_eq!(pixel_rgb(stack, 10, 10), danger, "HStack 第一个子项（红）");
-    assert_eq!(pixel_rgb(stack, 56, 10), bg, "HStack gap 区域应是背景（16dp gap）");
+    assert_eq!(
+        pixel_rgb(stack, 56, 10),
+        bg,
+        "HStack gap 区域应是背景（16dp gap）"
+    );
     assert_eq!(pixel_rgb(stack, 74, 10), accent, "HStack 第二个子项（蓝）");
     let ink = differing_from(stack, bg, 128, 600, 0, 40);
     assert!(ink > 20, "HStack 里的 Text 叶应画出字形墨迹（{ink} 像素）");
     // 2) Adaptive 根（容器宽 1600dp → Expanded）：信息色，无红/蓝。
     let expanded = &report.captures[1].image;
-    assert_eq!(pixel_rgb(expanded, 10, 10), info, "Expanded 方案应显示（信息色）");
+    assert_eq!(
+        pixel_rgb(expanded, 10, 10),
+        info,
+        "Expanded 方案应显示（信息色）"
+    );
     assert_ne!(pixel_rgb(expanded, 10, 10), danger);
     assert_ne!(pixel_rgb(expanded, 10, 10), accent);
     // 3) Adaptive 在 96dp 容器里 → Compact：危险色，未选方案不出现。
     let compact = &report.captures[2].image;
     let compact_bg = pixel_rgb(compact, compact.width() - 8, compact.height() - 8);
-    assert_eq!(pixel_rgb(compact, 10, 10), danger, "Compact 方案应显示（危险色）");
-    assert_eq!(pixel_rgb(compact, 100, 10), compact_bg, "96dp 容器外无 Adaptive 绘制");
+    assert_eq!(
+        pixel_rgb(compact, 10, 10),
+        danger,
+        "Compact 方案应显示（危险色）"
+    );
+    assert_eq!(
+        pixel_rgb(compact, 100, 10),
+        compact_bg,
+        "96dp 容器外无 Adaptive 绘制"
+    );
     // 4) SplitPane 横向 50/50：左红、右蓝（分隔条约 1dp 在中间）。
     let split = &report.captures[3].image;
     let app_scale = UiScale::ONE.app_scale(report.system_scale);
     let dp_width = report.viewport_logical.width / f64::from(app_scale);
     let mid = dp_width / 2.0;
-    assert_eq!(pixel_rgb(split, 20, 10), danger, "SplitPane 第一窗格（左红）");
+    assert_eq!(
+        pixel_rgb(split, 20, 10),
+        danger,
+        "SplitPane 第一窗格（左红）"
+    );
     assert_eq!(
         pixel_rgb(split, (mid + 20.0) as u32, 10),
         accent,
