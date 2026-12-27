@@ -227,14 +227,14 @@ fn enter_and_space_activation_by_role_respects_press_release_repeat_and_focus_ch
         assert!(!keys.dispatch(&mut focus, KeyEvent::press(Key::Space), &env()).consumed);
     }
 
-    // 取消/禁用后释放不激活：按下 Space，控件被禁用，释放被消费但不产生激活。
+    // 取消/禁用后释放不激活：按下 Space，控件被禁用（焦点回退到另一目标），释放不激活原按钮也不激活新目标。
     let (mut focus, _) = focus_one(FocusRole::Button);
     let mut keys = KeyDispatcher::new();
     let _ = keys.dispatch(&mut focus, KeyEvent::press(Key::Space), &env());
     focus.set_enabled(&id("target"), false);
-    assert_eq!(focus.focused(), None, "禁用焦点后回退（这里没有其他目标/默认）");
+    assert_eq!(focus.focused(), Some(&id("other")), "禁用焦点后回退到首个停靠点");
     let outcome = keys.dispatch(&mut focus, KeyEvent::release(Key::Space), &env());
-    assert!(!outcome.consumed);
+    assert!(!outcome.consumed, "挂起目标是旧控件，焦点变化后释放不再消费");
     assert!(outcome.command.is_none());
 }
 
