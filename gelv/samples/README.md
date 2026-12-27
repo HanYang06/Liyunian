@@ -1,16 +1,22 @@
+
+
+
+
 # gelv-samples
 
-格律 M6 的五个薄集成样例（engineering-foundation.md §4.5）：
+格律 M6 的薄集成样例（engineering-foundation.md §4.5 规划五个；当前 crate 已合入 `form`/`editor`/`workspace`/`confirm` 四个，`samples::mail` 在途，由 `task/m6-sample-mail` 负责）：
 
-| 样例 | 模块 | 验证 |
-| --- | --- | --- |
-| 邮箱式多栏 + 虚拟列表 | `samples::mail` | 滚动、选中、键盘、浮层 |
-| 工作区三栏与面板 | `samples::workspace` | SplitPane/Adaptive 三栏、面板切换（ListRow/Tabs）、ScrollArea/Button/IconButton、四主题与 100–200% 缩放 |
-| 设置/表单页 | `samples::form` | 输入、校验、加载与提交（已交付：TextField/TextArea/Select/RadioGroup/Checkbox/Switch/Button + 错误/加载/Toast；真实窗口 `tests/form.rs`） |
-| 删除确认模态流 | `samples::confirm` | 焦点陷阱、归还与危险操作 |
-| 大文本与中文编辑 | `samples::editor` | IME、排版与缩放 |
+| 样例 | 模块 | 状态 | 验证 |
+| --- | --- | --- | --- |
+| 邮箱式多栏 + 虚拟列表 | `samples::mail` | 在途（未合入本分支，未验收） | 滚动、选中、键盘、浮层 |
+| 工作区三栏与面板 | `samples::workspace` | 已交付 | SplitPane/Adaptive 三栏、面板切换（ListRow/Tabs）、ScrollArea/Button/IconButton、四主题与 100–200% 缩放 |
+| 设置/表单页 | `samples::form` | 已交付 | 输入、校验、加载与提交（TextField/TextArea/Select/RadioGroup/Checkbox/Switch/Button + 错误/加载/Toast；真实窗口 `tests/form.rs`） |
+| 删除确认模态流 | `samples::confirm` | 已交付 | 焦点陷阱、归还与危险操作 |
+| 大文本与中文编辑 | `samples::editor` | 已交付 | IME、排版与缩放 |
 
 样例只验证原语组合与公开 API 成立，不引入业务存储、网络或真实邮件协议。
+
+统一验收对照（五样例 × §4.5 验证意图、当前状态、测试名、依赖清理与已知缺口）见 [docs/notes/2026-12-27-m6-accept.md](../../docs/notes/2026-12-27-m6-accept.md)。
 
 ## samples::form（设置/表单页，2026-12-27 交付）
 
@@ -18,7 +24,7 @@
 - 校验：显示名称去空白后必填且 ≤32 字符（`显示名称不能为空`/`显示名称最多 32 个字符`）；备注 ≤120 字符（`备注最多 120 个字符`）；摘要频率必选（`请选择摘要频率`）；首错由「保存」产生，之后字段变化即时重校验；错误非空即 invalid 并取代说明。
 - 保存：校验失败时字段错误 + 危险 Toast；通过后记录保存前快照、进入加载（全部字段 disabled、保存按钮 loading、重复 Save 忽略）、名称去首尾空白；`Saved` → 计数并弹成功 Toast（动作「撤销」+ 关闭）；`SaveFailed` → 结束加载并弹危险 Toast；「撤销」恢复保存前快照（含未去空白名称、digest/plan/开关）；「恢复默认」清空值/错误/加载并保留保存次数。
 - 实现：`src/samples/form.rs`；测试 `tests/form.rs`（CPU 状态机 + 真实窗口 `ViewSession` 1 项：键盘输入/校验/加载/Enter 提交/成功与失败 Toast/撤销动作/关闭按钮/重置）。
-- 缺口：Select 展开列表的真实窗口交互依赖尚未合入的 m4-overlays-content（测试用 `Msg::DigestChanged` 模拟已选）；详情见 `docs/notes/2026-12-27-samples-form.md`。
+- 缺口：Select 展开列表的真实窗口交互依赖 `m4-overlays-content`（现已合入 integrate）；本样例真实窗口测试仍用 `Msg::DigestChanged` 模拟已选，Select 展开菜单的指针/键盘选择由组件测试覆盖；详情见 `docs/notes/2026-12-27-samples-form.md`。
 
 ## samples::editor（大文本与中文编辑）
 
@@ -42,6 +48,7 @@
 - **布局**：`Adaptive` 按可用内联宽度与主题断点（<640dp Compact / 640–1024dp Medium / ≥1024dp Expanded）只挂载选中方案：Compact = 单栏顶部 `Tabs`（收件箱/提醒/待办，只挂载选中标签面板）；Medium = `SplitPane` 两栏（`ListRow` 导航 + 面板内容）；Expanded = `SplitPane` 嵌套三栏（+ 详情栏；两条分隔条带名称、可拖拽/键盘调整/双击复位，`on_resize`/`on_reset` 消息进入事件日志）。
 - **内容组合**：收件箱 `ScrollArea` + 10 个邮件 `ListRow`（leading 头像色块、description 发件人+摘要、meta 时间、selected、on_press 选中）；详情栏 `Surface::raised`（头像/发件人/`Badge` 已完成或待处理/标题/`Divider`/正文段落/`Button` 回复·转发/`IconButton` 标记完成）；提醒面板静态 `ListRow`（无 on_press 的静态行）；待办面板 `Surface::raised` 卡片 + `Button`（新建待办）+ `IconButton`（搜索待办）；导航栏 `Surface::flat` + `ListRow`（selected 由父层传入）+ 重置分栏 `Button`。
 - **交互与状态**：点击导航/邮件/动作/标签 → `WorkspaceMsg` → `update` 改父层状态与事件日志；分隔比例句柄由父层持有后传入视图；完成标记随选中邮件切换而复位。
+- **CPU 状态机测试**：`src/samples/workspace.rs` 的 `workspace_state_machine_and_views_validate_cpu`（不启动 GPUI：面板切换、邮件选择与越界忽略、完成标记与复位、动作/分隔/复位日志、各状态 `view`/`workspace_adaptive` 静态校验）；四主题 × 四缩放静态校验在 `tests/workspace.rs` 同测试内完成。
 - **测试与验收证据**（三个真实窗口测试二进制各启动一次 GPUI 应用；按顺序单次运行）：
   - `cargo test -p gelv-samples --test workspace`（Light + 有效 UiScale 1.0，视口 1600dp → Expanded）：初始语义/几何：导航 `ListItem` 收件箱 selected=true、提醒 selected=false、待办存在；`Separator`「调整导航栏宽度」「调整详情栏宽度」；`Text`（`Text::title`）「收件箱」「周报与下周计划」；三栏横向顺序 导航行 < 导航分隔条 ≤ 主标题 < 详情分隔条 ≤ 详情标题且详情 x > 700dp；`Button` 回复/转发/标记完成存在；回复按钮内取样像素 = Light `accent.default`（容差 3）、按钮高度 20–40 物理像素。点击导航「提醒」→ `panel == Reminders`、日志 `[Panel(Reminders)]`、画面变化、`Text`「团队站会」「周报截止」存在、邮件 `ListItem` 不挂载、提醒导航 selected=true；点击「待办」→ `Text`「今日待办」、静态行标题 `Text`「复核组件守卫」、`Button`「新建待办」「搜索待办」存在，点击分别记录 `NewTodo`/`Refresh`。回「收件箱」→ 点击邮件行「发布检查清单」→ `selected_mail == 2`、日志 `SelectMail(2)`、画面变化、详情 `Text`「发布检查清单」、该行 selected=true；点击「回复」→日志含 `Reply`；点击「标记完成」→ `done == true`、日志末项 `ToggleDone`、`Text`「已完成」、按钮名变「取消完成」且「标记完成」消失。滚动收件箱（在首封邮件中心 scroll dy=200dp）→ `inbox_scroll.offset().y > 0`、画面变化。四主题（`ThemeProfile::ALL`）× 有效缩放 [1.0, 1.25, 1.5, 2.0]：`view`、`workspace_adaptive`、三面板视图各自 `validate()` 通过（纯 CPU）。
   - `cargo test -p gelv-samples --test workspace_scale`（Dark + 有效 UiScale 2.0，800dp → Medium）：`geometry.ui_scale() == 2.0`；导航 `ListItem` 收件箱 selected、导航在内容左侧、主标题 x 在 340–560 物理像素、导航分隔条 x 在 300–420（22%×800dp×2≈352px）；无详情分隔条、无回复/转发按钮；截图宽 1600 物理像素；点击「待办」导航（坐标 = 语义 bounds 物理像素 ÷ 2）→ `panel == Todos`、日志 `[Panel(Todos)]`、画面变化；`Button`「新建待办」高度 ≈56 物理像素（Sm 28dp×2）、表面取样像素 = Dark `accent.default`（容差 3）；点击「新建待办」→日志末项 `NewTodo`。
@@ -64,7 +71,7 @@ Menu 触发器 → `删除…` Dialog 触发器，**破坏性动作放最后**�
 - **公开 API：** `ConfirmState`（`new`/`default`、`popover_open`/`menu_open`/`dialog_open`/`deleted`/`log`、
   `record_title()`）、`ConfirmAction`（`Rename`/`CopyLink`/`Archive`/`Export`/`SaveAs`）、`ConfirmMsg`
   （Popover/Menu/Dialog 开关与关闭协议、菜单选择、删除确认/取消、Toast 撤销、Toast 移除）、`view(&ConfirmState)`、
-  `update(&mut ConfirmState, ConfirmMsg, &MessageSender<ConfirmMsg>)`、`toast_host()`、`reset_toasts()`。
+  `update(&mut ConfirmState, ConfirmMsg)`、`toast_host()`、`reset_toasts()`。
 - **焦点/模态策略：** Dialog `DialogSize::Md`、`description`、`show_close_button(false)`（初始焦点安全落在
   动作行首个「取消」，而不是关闭按钮）、`dismiss_on_escape(true)`、`dismiss_on_outside_press(false)`（遮罩
   点击不关闭）、动作 `[取消, 删除(danger)]`（危险动作最后）；Popover `focus_content(true)`（打开即聚焦内容
@@ -78,6 +85,7 @@ Menu 触发器 → `删除…` Dialog 触发器，**破坏性动作放最后**�
   归还打开它的触发器）→Tab/Shift+Tab 在陷阱内循环→遮罩点击不关闭且无消息→Tab 到「删除」Enter 确认→记录
   已删除 + 危险 Toast→Tab 到 Toast「撤销」Enter 恢复→断言 Toast 栈（归档 Toast 保留、删除 Toast 按
   ActionTriggered 移除、恢复 Toast 出现）与最终只剩 Toast 条目。
+- **CPU 状态机测试：** `src/samples/confirm.rs` 的 `confirm_state_machine_and_views_validate_cpu`（不启动 GPUI：初始状态、Popover/Menu/Dialog 开关与关闭协议日志、取消/确认/撤销/ToastRemoved 日志、各状态视图静态校验）。
 - **运行时配套修复：** 样例 Menu 面板是 Popup 内容根下的 `FocusScope`（roving），原先
   `FocusModel::open_scope` 只接受「初始焦点目标直接属于被打开作用域」，导致 `focus_content(true)` 的初始
   焦点在嵌套非模态作用域时被丢弃、Menu 打开后焦点留在触发器；本任务把初始焦点接受条件放宽为「目标所属

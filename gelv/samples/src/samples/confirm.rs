@@ -27,7 +27,6 @@ use gelv_components::{
 };
 use std::cell::RefCell;
 
-use gelv_ui::MessageSender;
 use gelv_ui::box_model::FillWeight;
 
 thread_local! {
@@ -172,8 +171,9 @@ fn action_label(action: ConfirmAction) -> &'static str {
 /// # Panics
 ///
 /// 样例内建 Toast 文案固定且非空；若文案被改成空串，`Toast::validate().expect(...)` 会 panic（开发者错误）。
-#[allow(clippy::needless_pass_by_value)] // ViewHost 的 update 回调以值传入消息（FnMut(&mut S, M, &MessageSender<M>)）。
-pub fn update(state: &mut ConfirmState, message: ConfirmMsg, _sender: &MessageSender<ConfirmMsg>) {
+/// 纯状态机（不执行异步/存储）：只改样例页面标记与日志，Toast 经线程本地宿主投递；浮层焦点/开关由页面驱动。
+#[allow(clippy::needless_pass_by_value)] // 与 ViewHost 的 update 回调以值传入消息保持一致，便于测试/页面直接调用。
+pub fn update(state: &mut ConfirmState, message: ConfirmMsg) {
     match message {
         ConfirmMsg::PopoverOpen(open) => {
             if open {
@@ -354,4 +354,97 @@ pub fn view(state: &ConfirmState) -> Element<ConfirmMsg> {
                 .child(toast_host),
         )
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// CPU 状态机：开关/取消/确认/撤销/关闭协议/Toast 移除日志与各状态视图静态校验（不启动 GPUI）。
+    #[test]
+    fn confirm_state_machine_and_views_validate_cpu() {
+        reset_toasts();
+        let mut state = ConfirmState::new();
+        assert!(!state.popover_open && !state.menu_open && !state.dialog_open);
+        assert!(!state.deleted);
+        assert!(state.log.is_empty());
+        assert_eq!(state.record_title(), "季度报告.pdf");
+        assert!(view(&state).validate().is_ok(), "初始视图静态校验");
+
+        update(&mut state, ConfirmMsg::PopoverOpen(true));
+        assert!(state.popover_open);
+        assert_eq!(state.log.last().map(String::as_str), Some("popover:open"));
+        assert!(view(&state).validate().is_ok(), "Popover 打开视图合法");
+        update(
+            &mut state,
+            ConfirmMsg::PopoverDismiss(DismissReason::Escape),
+        );
+        assert!(!state.popover_open);
+        assert_eq!(
+            state.log.last().map(String::as_str),
+            Some("popover:dismiss:escape")
+        );
+
+        update(&mut state, ConfirmMsg::MenuOpen(true));
+        assert!(state.menu_open);
+        update(&mut state, ConfirmMsg::MenuSelected(ConfirmAction::Archive));
+        assert!(!state.menu_open, "选择后父层关闭菜单");
+        assert_eq!(
+            state.log.last().map(String::as_str),
+            Some("menu:select:archive")
+        );
+        update(&mut state, ConfirmMsg::MenuOpen(true));
+        update(
+            &mut state,
+            ConfirmMsg::MenuDismiss(DismissReason::OutsidePress),
+        );
+        assert!(!state.menu_open);
+        assert_eq!(
+            state.log.last().map(String::as_str),
+            Some("menu:dismiss:outside-press")
+        );
+        update(&mut state, ConfirmMsg::OpenDialog);
+        assert!(state.dialog_open);
+        assert_eq!(state.log.last().map(String::as_str), Some("dialog:open"));
+        // 取消：关闭而未删除。
+        update(&mut state, ConfirmMsg::CancelDelete);
+        assert!(!state.dialog_open && !state.deleted);
+        assert_eq!(state.log.last().map(String::as_str), Some("dialog:cancel"));
+        // 重开 → 确认：删除 + 唯一 confirm 日志；标题变化；视图合法。
+        update(&mut state, ConfirmMsg::OpenDialog);
+        update(&mut state, ConfirmMsg::ConfirmDelete);
+        assert!(!state.dialog_open && state.deleted);
+        assert_eq!(state.log.last().map(String::as_str), Some("dialog:confirm"));
+        assert_eq!(state.record_title(), "已删除：季度报告.pdf");
+        assert!(view(&state).validate().is_ok(), "已删除视图合法");
+        // 关闭协议兜底（DialogDismiss Escape / DialogOpen(false)）。
+        update(&mut state, ConfirmMsg::OpenDialog);
+        update(&mut state, ConfirmMsg::DialogDismiss(DismissReason::Escape));
+        assert!(!state.dialog_open);
+        assert_eq!(
+            state.log.last().map(String::as_str),
+            Some("dialog:dismiss:escape")
+        );
+        update(&mut state, ConfirmMsg::OpenDialog);
+        update(&mut state, ConfirmMsg::DialogOpen(false));
+        assert!(!state.dialog_open);
+        // 撤销：恢复标记与标题；Toast 移除日志。
+        update(&mut state, ConfirmMsg::UndoDelete);
+        assert!(!state.deleted);
+        assert_eq!(state.record_title(), "季度报告.pdf");
+        assert_eq!(state.log.last().map(String::as_str), Some("toast:undo"));
+        assert!(view(&state).validate().is_ok(), "撤销后视图合法");
+        update(
+            &mut state,
+            ConfirmMsg::ToastRemoved(ToastId::new(9), ToastEndReason::Dismissed),
+        );
+        assert!(
+            state
+                .log
+                .last()
+                .is_some_and(|line| line.starts_with("toast:removed:9:")),
+            "ToastRemoved 日志：{:?}",
+            state.log.last()
+        );
+    }
 }

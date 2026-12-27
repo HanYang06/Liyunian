@@ -9,12 +9,13 @@ publish = false
 workspace = true
 
 [dependencies]
-# 集成样例 crate：只用格律公开 API（gelv_components / gelv_ui / token）组合五个薄样例；不引入业务存储、网络或真实邮件协议。
+# 集成样例 crate：只用格律公开 API（gelv_components / gelv_ui）组合五个薄样例；不引入业务存储、网络或真实邮件协议。
+# gelv-token 只在测试里直接引用（准备真实主题的 CssAdapter/KvAdapter/Color/Token），不进入样例库依赖。
 gelv-ui = { path = "../ui" }
 gelv-components = { path = "../components" }
-gelv-token = { path = "../token" }
 
 [dev-dependencies]
-# 测试用真实主题准备与 test-support（ViewSession 真实窗口捕获）。
+# 测试用真实主题准备与 test-support（ViewSession 真实窗口捕获）；gelv-token 仅测试直接引用。
 gelv-ui = { path = "../ui", features = ["test-support"] }
+gelv-token = { path = "../token" }
 gelv-theme = { path = "../theme" }

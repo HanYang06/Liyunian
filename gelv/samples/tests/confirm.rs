@@ -25,7 +25,7 @@ use gelv_theme::{ThemeBundle, ThemeProfile};
 use gelv_token::{CssAdapter, KvAdapter};
 use gelv_ui::motion::ReducedMotion;
 use gelv_ui::testing::{self, ViewCapture, ViewSession};
-use gelv_ui::{ManualClock, Theme, UiScale};
+use gelv_ui::{ManualClock, MessageSender, Theme, UiScale};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -73,7 +73,11 @@ fn confirm_modal_flow_keyboard_only_focus_trap_restore_and_undo() {
         Arc::new(ManualClock::new()),
         ConfirmState::new(),
         confirm::view,
-        confirm::update,
+        |state: &mut ConfirmState,
+         message: confirm::ConfirmMsg,
+         _sender: &MessageSender<confirm::ConfirmMsg>| {
+            confirm::update(state, message);
+        },
     )
     .expect("ViewSession 应能打开真实窗口并稳定首帧");
     let initial = session.capture().expect("初始捕获");
