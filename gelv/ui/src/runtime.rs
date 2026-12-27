@@ -53,11 +53,13 @@ use crate::layout::{
 use crate::metrics::UiScale;
 use crate::motion::{ReducedMotion, TransitionTokens};
 use crate::overlays::{
-    DismissReason, ModalNode, OverlayKey, OverlayState, PopupNode, ToastHostNode, TooltipNode,
+    DismissReason, ModalNode, OverlayKey, OverlayState, PopupNode, ToastHostNode, ToastId,
+    TooltipNode,
 };
 use crate::overlays_wiring::{
-    OverlayKind, OverlayWiring, ToastHit, collect_overlay_anchors, collect_overlay_declarations,
-    overlay_content, overlay_placeholder_box, overlay_scope_id, wrap_overlay_anchor,
+    OverlayKind, OverlayWiring, ToastAnnouncement, ToastHit, collect_overlay_anchors,
+    collect_overlay_declarations, overlay_content, overlay_placeholder_box, overlay_scope_id,
+    wrap_overlay_anchor,
 };
 use crate::runtime_scroll::{
     ScrollAreaFrame, ScrollBarLayer, ScrollMount, ScrollRuntime, sanitize_viewport,
@@ -1075,6 +1077,45 @@ fn reborrow_env<'a, 'c>(
     env.as_mut().map(|inner| &mut **inner)
 }
 
+/// Toast 动作按钮的稳定焦点 ID（追加在窗口焦点顺序末尾；`toast_action_focus_id`/`toast_close_focus_id` 成对）。
+fn toast_action_focus_id(id: ToastId) -> FocusId {
+    FocusId::new(format!("toast-action:{}", id.value()))
+}
+
+/// Toast 关闭按钮的稳定焦点 ID。
+fn toast_close_focus_id(id: ToastId) -> FocusId {
+    FocusId::new(format!("toast-close:{}", id.value()))
+}
+
+/// 解析 Toast 按钮焦点 ID：返回 (Toast 身份, 是否动作按钮)。
+fn parse_toast_focus_id(focus_id: &FocusId) -> Option<(ToastId, bool)> {
+    let text = focus_id.as_str();
+    if let Some(rest) = text.strip_prefix("toast-action:") {
+        return rest
+            .parse::<u64>()
+            .ok()
+            .map(|value| (ToastId::new(value), true));
+    }
+    if let Some(rest) = text.strip_prefix("toast-close:") {
+        return rest
+            .parse::<u64>()
+            .ok()
+            .map(|value| (ToastId::new(value), false));
+    }
+    None
+}
+
+/// 浮层/Toast 的语义可见性与输入资格快照（供语义树/无障碍桥构建隐藏与 inert 状态）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OverlayVisibility {
+    pub(crate) key: OverlayKey,
+    pub(crate) parent: Option<OverlayKey>,
+    pub(crate) modal: bool,
+    pub(crate) semantic_visible: bool,
+    pub(crate) can_receive_input: bool,
+    pub(crate) state: OverlayState,
+}
+
 /// 在身份表里取或新建目标条目（新建条目时创建状态层并套用父层属性）。
 #[allow(clippy::too_many_arguments)]
 fn ensure_entry<'a, M: Clone + 'static>(
@@ -2005,6 +2046,10 @@ pub(crate) struct RuntimeCore<S: 'static, M: Clone + 'static> {
     pointer_shift: bool,
     /// 基础树 lowering 记录的触发者焦点目标（Popup/Tooltip 触发者子树内首个目标，打开时作焦点 opener）。
     overlay_trigger_focus: BTreeMap<OverlayKey, FocusId>,
+    /// Toast 动作/关闭按钮的焦点目标（每帧同步；每条 Toast 先动作后关闭，追加在窗口焦点顺序末尾）。
+    toast_focus_targets: Vec<FocusId>,
+    /// 尚未被语义树/live region 取走的 Toast 公告暂存（只在模型 Announce 事件时追加，不重复播报）。
+    overlay_announcements: Vec<ToastAnnouncement>,
 }
 
 /// 收集当前帧的元素几何索引（按元素身份路径先序；只含已挂载/选中节点）。
@@ -2217,6 +2262,8 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             overlay_anchors: BTreeMap::new(),
             pointer_shift: false,
             overlay_trigger_focus: BTreeMap::new(),
+            toast_focus_targets: Vec::new(),
+            overlay_announcements: Vec::new(),
         }
     }
 
@@ -2320,6 +2367,95 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             .cloned()
             .or_else(|| self.focus.focused().cloned());
         crate::overlays_wiring::OverlayFocusHint { opener, initial }
+    }
+
+    /// 同步 Toast 可交互按钮为焦点目标：每条可见且可交互 Toast 依次登记动作（有动作时）与关闭（可关闭时）
+    /// 两个 FocusTarget（role Button、tab_stop；追加在窗口焦点顺序末尾——基础树/浮层内容目标之后）；移除已
+    /// 消失/不可交互的 Toast 目标；焦点在这些按钮上时设置模型聚焦（暂停计时）。每帧在 Toast 条目镜像同步后调用。
+    pub(crate) fn sync_toast_focus_targets(&mut self) {
+        let visible = match self.overlays.toast_model() {
+            Some(model) => model.visible_ids(),
+            None => Vec::new(),
+        };
+        let mut desired: Vec<(FocusId, String)> = Vec::new();
+        for id in &visible {
+            let Some(info) = self.overlays.toast_info(*id) else {
+                continue;
+            };
+            if !info.interactive {
+                continue;
+            }
+            if let Some(label) = info.action_label.as_ref() {
+                desired.push((toast_action_focus_id(*id), label.clone()));
+            }
+            if info.dismissible {
+                desired.push((toast_close_focus_id(*id), "关闭通知".to_owned()));
+            }
+        }
+        for (focus_id, label) in &desired {
+            let _ = self.focus.register_target(
+                FocusTarget::new(focus_id.clone())
+                    .role(FocusRole::Button)
+                    .label(label.clone())
+                    .focusable(true)
+                    .tab_stop(true),
+            );
+        }
+        let desired_ids: Vec<FocusId> = desired.into_iter().map(|(id, _)| id).collect();
+        let stale: Vec<FocusId> = self
+            .toast_focus_targets
+            .iter()
+            .filter(|id| !desired_ids.contains(id))
+            .cloned()
+            .collect();
+        for id in stale {
+            let _ = self.focus.remove_target(&id);
+        }
+        self.toast_focus_targets = desired_ids;
+        let focused = self.focus.focused().cloned();
+        for id in &visible {
+            let focused_on = focused.as_ref().is_some_and(|focus| {
+                *focus == toast_action_focus_id(*id) || *focus == toast_close_focus_id(*id)
+            });
+            self.overlays.set_toast_focused(*id, focused_on);
+        }
+    }
+
+    /// 尚未被取走的 Toast 公告（live region：polite/assertive 按 tone；不重复播报由模型 Announce 事件保证）。
+    #[allow(dead_code)] // 语义树/live region 接线（m4-uia）消费。
+    pub(crate) fn overlay_announcements(&self) -> &[ToastAnnouncement] {
+        &self.overlay_announcements
+    }
+
+    /// 取走全部暂存的 Toast 公告（语义树/live region 消费一次）。
+    #[allow(dead_code)] // 语义树/live region 接线（m4-uia）消费。
+    pub(crate) fn take_overlay_announcements(&mut self) -> Vec<ToastAnnouncement> {
+        std::mem::take(&mut self.overlay_announcements)
+    }
+
+    /// 追加 Toast 公告（适配层每帧把接线 tick 产生的公告转入运行时暂存）。
+    pub(crate) fn push_overlay_announcements(&mut self, items: Vec<ToastAnnouncement>) {
+        self.overlay_announcements.extend(items);
+    }
+
+    /// 浮层/Toast 的语义可见性与输入资格快照（按宿主有效顺序；供语义树/无障碍桥构建隐藏与 inert 状态：
+    /// 被模态遮挡/非语义可见的浮层不可达；后台节点在模态打开时 inert 由宿主判断）。
+    #[allow(dead_code)] // 语义树/无障碍桥接线（m4-uia）消费。
+    pub(crate) fn overlay_visibility(&self) -> Vec<OverlayVisibility> {
+        let mut out = Vec::new();
+        for key in self.overlays.host().effective_order() {
+            if let Some(info) = self.overlays.host().info(&key) {
+                out.push(OverlayVisibility {
+                    key,
+                    parent: info.parent.clone(),
+                    modal: info.modal,
+                    semantic_visible: info.semantic_visible,
+                    can_receive_input: info.can_receive_input,
+                    state: info.state,
+                });
+            }
+        }
+        out
     }
 
     /// 焦点模型只读访问（测试与后续焦点环绘制）。
@@ -4439,8 +4575,21 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         self.deferred_commands.push(command);
     }
 
-    /// 焦点目标激活：`PressableNode::activate` → 消息入队（disabled/loading 拒绝且不调用闭包）。
-    fn activate_focus_target(&mut self, focus_id: &FocusId) -> bool {
+    /// 焦点目标激活：Toast 动作/关闭按钮（追加在窗口焦点顺序末尾的焦点目标）先分派到接线
+    /// （activate_toast_action / dismiss_toast，动作消息先于 Removed、关闭按 Dismissed）；其余为
+    /// `PressableNode::activate` → 消息入队（disabled/loading 拒绝且不调用闭包）。
+    fn activate_focus_target(&mut self, focus_id: &FocusId, now: Duration) -> bool {
+        if let Some((id, is_action)) = parse_toast_focus_id(focus_id) {
+            let messages = if is_action {
+                self.overlays.activate_toast_action(id, now)
+            } else {
+                self.overlays.dismiss_toast(id, now)
+            };
+            for message in messages {
+                self.sender.send(message);
+            }
+            return true;
+        }
         let Some(key) = self
             .mount
             .targets
@@ -4750,7 +4899,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     /// 焦点在分隔条上时，方向键/Home/End 由运行时映射为 `SplitNode::apply_key` 并发送 `on_resize`。
     /// 返回是否需要新的一帧（焦点变化、命令消费、分隔条调整或状态层变化）。
     #[allow(clippy::too_many_lines)]
-    // 命令消费（含滚动/浮层/键盘与语义 dirty）逐项展开，显式顺序是正确性的一部分。
+    // 键盘分发/命令消费（滚动/浮层/键盘与语义 dirty）与 Esc 三层兜底按固定顺序展开，显式顺序是正确性的一部分。
     #[allow(dead_code)] // 平台无关的键盘入口（无环境）；真实窗口走 handle_key_with，测试走本包装。
     pub(crate) fn handle_key(&mut self, event: KeyEvent, now: Duration) -> bool {
         self.handle_key_with(event, now, None)
@@ -4804,7 +4953,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 KeyCommand::Activate { target, .. }
                 | KeyCommand::RovingSelect { target, .. }
                 | KeyCommand::RovingConfirm { target, .. } => {
-                    if self.activate_focus_target(&target) {
+                    if self.activate_focus_target(&target, now) {
                         changed = true;
                     }
                 }
@@ -4856,31 +5005,46 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             changed = true;
         }
         if escape_press && !had_command {
-            // 兜底 1：焦点还没有可聚焦目标或焦点不在浮层作用域内时，Esc 仍关闭最上层模态——仅当其
-            // 策略允许 Esc 关闭；不允许时陷阱吞掉 Esc，不落到 Tooltip。
-            // 兜底 2：没有模态时，Esc 隐藏当前悬停/聚焦的 Tooltip（立即隐藏，不产生消息）。
-            let modal_scope = self.overlays.host().topmost_modal().map(|key| {
-                let allow = self
-                    .overlays
-                    .host()
-                    .info(&key)
-                    .is_some_and(|info| info.dismiss_on_escape);
-                (self.overlays.host().scope_for(&key), allow)
-            });
+            // 兜底 1：焦点在 Toast 动作/关闭按钮上 → Esc 按 Dismissed 关闭该条（toast.md：焦点在 Toast 内按 Esc）。
+            // 兜底 2：焦点不在浮层作用域内时，Esc 关闭最上层模态（仅当其策略允许 Esc 关闭；不允许时陷阱吞掉）。
+            // 兜底 3：没有模态时，Esc 隐藏当前悬停/聚焦的 Tooltip（立即隐藏，不产生消息）。
+            let toast_focus = self
+                .focus
+                .focused()
+                .cloned()
+                .and_then(|id| parse_toast_focus_id(&id));
             let mut handled = false;
-            if let Some((Some(scope), allow)) = modal_scope {
+            if let Some((id, _is_action)) = toast_focus {
                 handled = true;
-                if allow {
-                    let messages = self.overlays.dismiss_scope(
-                        &scope,
-                        DismissReason::Escape,
-                        &mut self.focus,
-                        now,
-                    );
-                    for message in messages {
-                        self.sender.send(message);
+                let messages = self.overlays.dismiss_toast(id, now);
+                for message in messages {
+                    self.sender.send(message);
+                }
+                changed = true;
+            }
+            if !handled {
+                let modal_scope = self.overlays.host().topmost_modal().map(|key| {
+                    let allow = self
+                        .overlays
+                        .host()
+                        .info(&key)
+                        .is_some_and(|info| info.dismiss_on_escape);
+                    (self.overlays.host().scope_for(&key), allow)
+                });
+                if let Some((Some(scope), allow)) = modal_scope {
+                    handled = true;
+                    if allow {
+                        let messages = self.overlays.dismiss_scope(
+                            &scope,
+                            DismissReason::Escape,
+                            &mut self.focus,
+                            now,
+                        );
+                        for message in messages {
+                            self.sender.send(message);
+                        }
+                        changed = true;
                     }
-                    changed = true;
                 }
             }
             if !handled && self.overlays.escape_tooltip(&mut self.focus) {

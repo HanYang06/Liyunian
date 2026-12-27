@@ -1663,6 +1663,14 @@ fn overlay_elements_for_frame<S: 'static, M: Clone + 'static>(
         let (wiring, focus) = core.overlays_and_focus();
         wiring.sync_toast_items(&toast_rects, focus);
     }
+    // Toast 动作/关闭按钮登记为焦点目标（追加在窗口焦点顺序末尾；每条先动作后关闭），焦点在其上暂停计时。
+    // 焦点目标增删可能改变当前焦点（移除聚焦的 Toast 按钮时按回退规则转移），有变化则预约下一帧。
+    let focus_before = core.borrow().focus_model().focused().cloned();
+    core.borrow_mut().sync_toast_focus_targets();
+    let focus_after = core.borrow().focus_model().focused().cloned();
+    if focus_before != focus_after {
+        opened_any = true;
+    }
     // 5) 按宿主有效顺序组装绘制项：非 Toast 浮层（Tooltip 文本或 Popup/Modal 内容）按条目状态绘制，
     //    Toast 条目以堆叠矩形单独画在最后（`toast` 区域与 `toast-item:*` 条目只用于输入/语义，不直接绘制）。
     let order = core.borrow().overlays().host().effective_order();
@@ -1802,11 +1810,12 @@ fn overlay_elements_for_frame<S: 'static, M: Clone + 'static>(
         })
         .collect();
     let painted = paint_overlay_layer(window, render, theme, catalog, &paint_items)?;
-    // 公告暂存（live region 语义接入前先清空，避免无界累积）。
-    {
+    // Toast 公告转入运行时暂存（供语义树/live region 消费一次；不再每帧丢弃，模型只在首次可见时 Announce）。
+    let announced = {
         let mut core = core.borrow_mut();
         let (wiring, _focus) = core.overlays_and_focus();
-        let _ = wiring.take_announcements();
-    }
+        wiring.take_announcements()
+    };
+    core.borrow_mut().push_overlay_announcements(announced);
     Ok((painted, opened_any))
 }

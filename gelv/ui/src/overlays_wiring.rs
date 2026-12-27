@@ -1402,6 +1402,13 @@ impl<M: Clone + 'static> OverlayWiring<M> {
         layout_toast_stack(&binding.model.visible_ids(), sizes, viewport, self.insets)
     }
 
+    /// 设置某条 Toast 的键盘焦点状态（焦点在它的动作/关闭按钮上时暂停计时；非 Visible/不存在为无操作）。
+    pub(crate) fn set_toast_focused(&mut self, id: ToastId, focused: bool) {
+        if let Some(binding) = self.toast.as_mut() {
+            let _ = binding.model.set_focused(id, focused);
+        }
+    }
+
     /// 某 Toast 的只读快照（转发宿主模型；不存在为 None）。
     #[must_use]
     pub(crate) fn toast_info(&self, id: ToastId) -> Option<ToastInfo> {
