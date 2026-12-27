@@ -1323,12 +1323,51 @@ pub(crate) fn select_size_class(theme: &Theme, inline_width: f64) -> SizeClass {
 ///
 /// 先调用 `element.validate()`：静态诊断（含布局的静态诊断）以 `UiError` 返回；缺失 `TextLeafFactory`
 /// 的 `Text` 节点或尚不支持的节点类别也返回 `UiError`。
+/// lowering 的扩展点：运行时通过它把交互/包装节点（`Pressable`/`FocusScope`/语义包装等）降为 Box。
+///
+/// `lower` 在 Box/Text/布局原语分支都未命中、即将报「未知节点类别」之前被调用：返回 `Some(Box)`
+/// 表示该节点已被扩展降为 Box（hook 内部可用 `lower_element_with_hook` 递归降低其内容元素、
+/// 并传入同一个 hook 以处理嵌套交互节点）；返回 `None` 则继续原有的未知类别错误。`lower_element`
+/// 使用恒返回 `None` 的 [`NoLowerHook`]，公开 API、布局语义与诊断不变。
+pub(crate) trait LowerHook<M: Clone + 'static> {
+    /// 尝试降低一个未被 Box/Text/布局原语分支处理的元素；`Ok(None)` 交回默认错误。
+    fn lower(&mut self, element: &Element<M>) -> Result<Option<Box>, UiError>;
+}
+
+/// `lower_element` 使用的默认 hook：不接管任何节点（未知类别仍按原错误报告）。
+struct NoLowerHook;
+
+impl<M: Clone + 'static> LowerHook<M> for NoLowerHook {
+    fn lower(&mut self, _element: &Element<M>) -> Result<Option<Box>, UiError> {
+        Ok(None)
+    }
+}
+
+/// 带扩展 hook 的 lowering 入口：[`lower_element`] 的通用形式。
+///
+/// 先做 `element.validate()`（静态诊断以 `UiError` 返回），再与 `lower_element` 相同的递归；
+/// 布局原语子元素（HStack/VStack/Grid/Adaptive 各方案/SplitPane 两窗格）都会用同一个 hook
+/// 递归降低，因此交互节点可嵌套在任意布局容器里。
+///
+/// # Errors
+///
+/// 静态诊断、缺 `TextLeafFactory` 的 `Text`、hook 返回的错误或未接管的未知节点类别时返回 `UiError`。
+pub(crate) fn lower_element_with_hook<M: Clone + 'static>(
+    element: &Element<M>,
+    text_leaf: Option<&TextLeafFactory>,
+    hook: &mut dyn LowerHook<M>,
+) -> Result<Box, UiError> {
+    element.validate()?;
+    lower_inner(element, text_leaf, SpacerFill::Both, hook)
+}
+
+/// 默认 lowering 入口（等价于 `lower_element_with_hook` + 恒 `None` 的 [`NoLowerHook`]）。
 pub(crate) fn lower_element<M: Clone + 'static>(
     element: &Element<M>,
     text_leaf: Option<&TextLeafFactory>,
 ) -> Result<Box, UiError> {
-    element.validate()?;
-    lower_inner(element, text_leaf, SpacerFill::Both)
+    let mut hook = NoLowerHook;
+    lower_element_with_hook(element, text_leaf, &mut hook)
 }
 
 /// 递归 lowering 实现；`spacer_fill` 只影响 Spacer 的轴向与 Adaptive 方案（方案可能是 Spacer）。
@@ -1337,6 +1376,7 @@ fn lower_inner<M: Clone + 'static>(
     element: &Element<M>,
     text_leaf: Option<&TextLeafFactory>,
     spacer_fill: SpacerFill,
+    hook: &mut dyn LowerHook<M>,
 ) -> Result<Box, UiError> {
     if let Some(root) = element.as_box() {
         return Ok(root.clone());
@@ -1362,7 +1402,7 @@ fn lower_inner<M: Clone + 'static>(
         };
         let mut boxes = Vec::with_capacity(node.children.len());
         for child in &node.children {
-            boxes.push(lower_inner(child, text_leaf, child_fill)?);
+            boxes.push(lower_inner(child, text_leaf, child_fill, hook)?);
         }
         let mut root = Box::new();
         root.width = Some(node.width);
@@ -1379,7 +1419,7 @@ fn lower_inner<M: Clone + 'static>(
     if let Some(node) = any.downcast_ref::<GridNode<M>>() {
         let mut boxes = Vec::with_capacity(node.children.len());
         for child in &node.children {
-            boxes.push(lower_inner(child, text_leaf, SpacerFill::Horizontal)?);
+            boxes.push(lower_inner(child, text_leaf, SpacerFill::Horizontal, hook)?);
         }
         let mut root = Box::new();
         root.width = Some(node.width);
@@ -1413,7 +1453,12 @@ fn lower_inner<M: Clone + 'static>(
         for (class_index, present) in node.plan_present.iter().enumerate() {
             if *present {
                 plan_children[class_index] = Some(position);
-                boxes.push(lower_inner(&node.plans[position], text_leaf, spacer_fill)?);
+                boxes.push(lower_inner(
+                    &node.plans[position],
+                    text_leaf,
+                    spacer_fill,
+                    hook,
+                )?);
                 position += 1;
             }
         }
@@ -1427,7 +1472,7 @@ fn lower_inner<M: Clone + 'static>(
     if let Some(node) = any.downcast_ref::<SplitNode<M>>() {
         let mut boxes = Vec::with_capacity(node.children.len());
         for child in &node.children {
-            boxes.push(lower_inner(child, text_leaf, SpacerFill::Both)?);
+            boxes.push(lower_inner(child, text_leaf, SpacerFill::Both, hook)?);
         }
         let mut root = Box::new();
         root.width = Some(node.width);
@@ -1440,6 +1485,10 @@ fn lower_inner<M: Clone + 'static>(
         }));
         root.children = boxes;
         return Ok(root);
+    }
+    // 运行时扩展 hook：在未知类别错误之前给交互/包装节点一次降低机会（wrap/focus_scope/pressable）。
+    if let Some(block) = hook.lower(element)? {
+        return Ok(block);
     }
     Err(UiError::new(format!(
         "布局 lowering 尚不支持元素节点类别：{}",
@@ -4038,5 +4087,95 @@ mod tests {
         assert!(laid.geometry.baseline > 0.0);
         approx(laid.geometry.overflow.width, 0.0);
         approx(laid.geometry.overflow.height, 0.0);
+    }
+    /// 测试用未知节点：只有 hook 能降低它（验证 `lower_element_with_hook` 的接管与递归）。
+    struct UnknownLeaf;
+
+    impl<M: Clone + 'static> crate::element::ElementNode<M> for UnknownLeaf {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn kind(&self) -> &'static str {
+            "unknown-leaf"
+        }
+    }
+
+    /// 把 unknown-leaf 替换成 8×8dp 的叶盒并统计 hook 调用次数的测试 hook。
+    struct ProbeHook {
+        calls: usize,
+    }
+
+    impl<M: Clone + 'static> LowerHook<M> for ProbeHook {
+        fn lower(&mut self, element: &Element<M>) -> Result<Option<Box>, UiError> {
+            if element.node().kind() == "unknown-leaf" {
+                self.calls += 1;
+                let mut root = Box::new();
+                root.width = Some(SizeRule::fixed(crate::tokens::SPACE_3));
+                root.height = Some(SizeRule::fixed(crate::tokens::SPACE_3));
+                root.background = Some(crate::tokens::BG_SURFACE);
+                return Ok(Some(root));
+            }
+            Ok(None)
+        }
+    }
+
+    fn probe_lower(element: &Element<()>, expected_calls: usize) -> Box {
+        let mut hook = ProbeHook { calls: 0 };
+        let block = lower_element_with_hook(element, None, &mut hook).expect("hook 应接管未知节点");
+        assert_eq!(
+            hook.calls, expected_calls,
+            "hook 调用次数应等于未知节点个数"
+        );
+        block
+    }
+
+    #[test]
+    fn lower_hook_replaces_unknown_node_while_default_reports_it() {
+        let unknown: Element<()> = Element::from_node(UnknownLeaf);
+        let error = lower_element(&unknown, None).expect_err("无 hook 时未知类别必须报错");
+        assert!(
+            error.message().contains("unknown-leaf"),
+            "{}",
+            error.message()
+        );
+        let block = probe_lower(&unknown, 1);
+        assert_eq!(block.children.len(), 0);
+        assert_eq!(block.width, Some(SizeRule::fixed(crate::tokens::SPACE_3)));
+    }
+
+    #[test]
+    fn lower_hook_recurses_through_stack_adaptive_and_split_pane() {
+        let leaf = || -> Element<()> { Element::from_node(UnknownLeaf) };
+        let stack: Element<()> = HStack::new()
+            .child(leaf())
+            .child(
+                Adaptive::new()
+                    .compact(leaf())
+                    .medium(leaf())
+                    .expanded(leaf()),
+            )
+            .into();
+        let block = probe_lower(&stack, 4);
+        assert_eq!(block.children.len(), 2);
+        let plan_block = &block.children[1];
+        assert_eq!(
+            plan_block.children.len(),
+            3,
+            "Adaptive 三个方案都被递归 lowering"
+        );
+        let split: Element<()> = SplitPane::new(
+            SplitDirection::Horizontal,
+            SplitState::new(SplitRatio::HALF),
+        )
+        .first(leaf())
+        .second(leaf())
+        .into();
+        let block = probe_lower(&split, 2);
+        assert_eq!(block.children.len(), 2, "SplitPane 两窗格都被递归 lowering");
+        assert_eq!(
+            block.children[0].width,
+            Some(SizeRule::fixed(crate::tokens::SPACE_3))
+        );
     }
 }
