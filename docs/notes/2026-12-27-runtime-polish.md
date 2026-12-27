@@ -4,11 +4,11 @@
 
 ## 1. PointerStyle → 系统光标
 
-- `adapter/view.rs` 新增 `ViewRoot::apply_cursor(&mut self, window: &mut Window)`：读取 `RuntimeCore::pointer_model().pointer_style()`（滚动条拖动中 `scroll_drag_active()` 强制 `Drag`），调用 GPUI 0.3.0 `Window::set_window_cursor_style(CursorStyle)`（`window.rs:4948`，无 hitbox 参数、整窗生效）。
+- `adapter/view.rs` 新增 `ViewRoot::cursor_style(&self) -> CursorStyle`：读取 `RuntimeCore::pointer_model().pointer_style()`（滚动条拖动中 `scroll_drag_active()` 强制 `Drag`）并映射。
 - `cursor_style_for(PointerStyle) -> CursorStyle`：`Clickable → PointingHand`、`TextInput → IBeam`、`Drag → ClosedHand`、`Default | Disabled → Arrow`。禁用目标不接收指针并回默认箭头；`PointerStyle` 的五个角色不扩为系统级“禁止”光标（契约只区分默认/可点击/文本/拖动/禁用）。
-- 调用点：`on_mouse_down`、`on_mouse_up`、`on_mouse_move` 在 `if changed { cx.notify(); }` 前无条件 `apply_cursor`（样式可能变化但帧不变化）。`observe_window_activation` 失焦分支在 `handle_window_activation` 后把光标设回 `Arrow`；新增 `on_mouse_exit` 同样重算。
-- 单测：`adapter/view.rs` `#[cfg(test)] mod cursor_tests::pointer_style_maps_to_system_cursor` 断言五种映射。
-- 限制：GPUI 0.3.0 `set_window_cursor_style` 无对应 getter，真实窗口系统光标样式无法在测试里读回；真实光标样式只由代码路径与映射单测保证（记录为 GPUI 限制）。
+- 应用方式（第一次实现踩坑后修正）：GPUI 0.3.0 的 `Window::set_window_cursor_style` 带 `debug_assert_paint()`，**只能在绘制期调用**；最初在事件回调与窗口激活回调里直接调用，真实窗口测试在 `window.rs:4949` panic「this method can only be called during paint」。改为：`render` 计算 `cursor_style`，由 `render` 末尾整窗 `canvas` 的绘制回调调用 `window.set_window_cursor_style(cursor_style)`（整窗生效并优先于元素级 `set_cursor_style`）；鼠标按下/释放/移动/离窗和 `observe_window_activation` 只更新指针模型并按需 `cx.notify()`，下一帧渲染重算光标（失焦清指针后自然回 `Arrow`）。
+- 单测：`adapter/view.rs` `#[cfg(test)] mod cursor_tests::pointer_style_maps_to_system_cursor` 断言五种映射；真实窗口 `tests/runtime_polish.rs` 覆盖渲染与绘制路径（悬停/按下/释放/光标样式重算不 panic）。
+- 限制：GPUI 0.3.0 无光标样式 getter，真实窗口系统光标样式无法在测试里读回；真实光标样式只由代码路径、映射单测与真实窗口渲染路径保证（记录为 GPUI 限制）。
 
 ## 2. ReducedMotion::Full 定时帧
 
@@ -38,7 +38,7 @@
 
 ## 5. 审计项
 
-- **hover 离开窗口**（修复）：`adapter/view.rs` 根 `div` 新增 `.on_mouse_exit(cx.listener(Self::on_mouse_exit))`；`on_mouse_exit` 调 `RuntimeCore::handle_pointer_leave()`（此前为 `#[allow(dead_code)]` 未接线）：清 hover（`PointerEvent::Leave`）、浮层悬停、滚动条/Toast 悬停与拖动（`scroll_blur`），有变化才 `cx.notify()` 并 `apply_cursor`。`PointerModel::Leave` 只清 hover，按下/捕获保持；`WindowBlur` 才取消事务。
+- **hover 离开窗口**（修复）：`adapter/view.rs` 根 `div` 新增 `.on_mouse_exit(cx.listener(Self::on_mouse_exit))`；`on_mouse_exit` 调 `RuntimeCore::handle_pointer_leave()`（此前为 `#[allow(dead_code)]` 未接线）：清 hover（`PointerEvent::Leave`）、浮层悬停、滚动条/Toast 悬停与拖动（`scroll_blur`），有变化才 `cx.notify()`（光标随下一帧渲染重算）。`PointerModel::Leave` 只清 hover，按下/捕获保持；`WindowBlur` 才取消事务。
 - **WindowBlur 指针清理**：`observe_window_activation` → `handle_window_activation(false)` 已调 `handle_window_blur`（清 hover/pressed/capture、toast 悬停/按下、滚动条拖动、文本输入拖动、split 拖拽；`reconcile_layers`/标记脏；不产生消息），再回 `Arrow` 光标。CPU 单测 `pointer_model_hover_change_requests_frame_and_blur_is_harmless`。
 - **焦点环裁剪**：焦点环由窗口级层（根 `div` 直接 `children(paint_focus_ring)`）绘制，不被内容 `clip(true)` 裁剪。新增 Ring 场景：96×48 按钮包进同尺寸 `clip(true)` Frame（`/1/1/0` 的 `effective_clip` 贴合按钮盒），Tab 聚焦后容器外 (93,120)dp 像素为 `focus.ring` 色、按钮内部保持 `bg.surface`。
 - **按需重绘/schedule_deadline 边界**：只预约未来截止（既有实现，`runtime_polish` 用空闲推进像素不变断言佐证）；`next_deadline` 统一取较早者。

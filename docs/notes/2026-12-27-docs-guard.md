@@ -43,7 +43,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/check-docs.ps1 -
 - **浮层/Toast 视觉与语义**：Toast 按钮 hover/pressed 二值状态层与窗口级焦点环（`adapter/overlays.rs::toast_focus_ring`）、嵌套浮层锚点/父链层序/关闭连带、`OverlayOrigin` 语义映射、`Dialog`/Tooltip/Toast 公告节点、`ViewGeometry::overlays` 内容几何均已落地。
 - **Image 错误占位 chrome**：`adapter/image.rs` 的 `error_chrome_geometry`/`error_chrome` 依据盒子阈值绘制 `error` 图标与空间允许时的「无法加载图片」短文案，盒子不变；`ImageView`/`Image` 的 alt/装饰语义记录与 `Role::Image` 节点已接。
 - **Dialog / Focus**：`DialogSize` 为 `space.10` 的 3/4/5 倍、actions 为 Hug 左对齐 `HStack`、关闭按钮成为 `show_close_button(true)` 时的初始焦点、`FocusModel::open_scope` 允许初始目标位于嵌套非模态作用域（`94cba25`，按作用域祖先链判断）均已落地。
-- **M5 原语与公开形状**：`Element` Clone、`Frame<M>`、`IconGlyph`、`ImageView<M>`、`VirtualList<K, M>`/`VirtualListState`/`VirtualItemHeight`、Select/Toast/RadioGroup 的公开 API 与诊断、`Text::max_lines(0)` 归一为 1（当前实现；见 task-86 在途）、运行时测量/绘制共享换行上界（`TextWrapRecorder` + f64 `app_scale`）均已存在并在设计文档中如实描述。
+- **M5 原语与公开形状**：`Element` Clone、`Frame<M>`、`IconGlyph`、`ImageView<M>`、`VirtualList<K, M>`/`VirtualListState`/`VirtualItemHeight`、Select/Toast/RadioGroup 的公开 API 与诊断、`Text::max_lines(0)` 已由 task-86 改为静态校验诊断「Text 的 max_lines 必须 ≥ 1」（直接排版按 1 行夹取；typography.md/kernel-components.md 已同步）、运行时测量/绘制共享换行上界（`TextWrapRecorder` + f64 `app_scale`）均已存在并在设计文档中如实描述。
 - **样例与工程**：`samples::form`/`editor`/`workspace`/`confirm` 已合入（`samples::mail` 在途）；`gelv-gallery` 陈列室、静默测试窗口、`scripts/dev` 构建锁/合并锁/日志/进程治理已落地（`79ea033`/`5714b8a`）；`gelv/ui/perf/baseline.json` 的 `budget.status = "frozen"`（42 指标 + 13 硬约束，`perf-baseline.ps1 -Check`）；`open_scope` 嵌套初始焦点修复已随 `m6-sample-confirm` 合入。
 - **本次守卫**：106 token key、`gelv_ui` 78 个根导出、`gelv_components` 80 个根导出、26 个内核组件与 270 条链接全部通过；`SystemClock` 文档反引号已补。
 
