@@ -156,7 +156,7 @@ Button::new("记下念头").padding(13.0).color("#4f6bed")
 
 格律的界面底座是 GPUI 0.3.0（Apache-2.0）。Windows 平台后端由 `gpui_platform = "=0.3.0"` 选择 `gpui_platform_windows 0.3.0` 与 `gpui_renderer_d3d11 0.3.0`（D3D11 渲染器）；底座构建要求 Rust 1.101.0。版本精确锁定，不跟随未审阅的底座更新。
 
-选择 GPUI 的根据来自 M3 的预检与擂台实测（见[选型记录](../../notes/2026-12-26-base-selection.md)）：原生 AccessKit/UI Automation 桥提供了可验收的无障碍树；DirectWrite 承担字形塑形、中文排版与输入法接线，断行由 GPUI 的 ICU 分段完成；taffy 布局、高斯 sigma 与正负 spread 的多层阴影、`uniform_list` 一万行虚拟化、PerMonitorV2 的多档 DPI 与真实窗口 `render_to_image` 的同机截图都已在擂台上成立。评估过的另一候选 iced 0.14 没有内置无障碍、圆角裁剪、高斯 sigma + spread 阴影与虚拟化，Box、排版、无障碍与浮层几乎全部要自建；它的工具链、无头截图确定性、CBDT 彩色 emoji 与 RGBA 嵌入优势不足以抵消这些缺口。
+选择 GPUI 的根据来自底座预检与擂台实测（见[选型记录](../../notes/2026-12-26-base-selection.md)）：原生 AccessKit/UI Automation 桥提供了可验收的无障碍树；DirectWrite 承担字形塑形、中文排版与输入法接线，断行由 GPUI 的 ICU 分段完成；taffy 布局、高斯 sigma 与正负 spread 的多层阴影、`uniform_list` 一万行虚拟化、PerMonitorV2 的多档 DPI 与真实窗口 `render_to_image` 的同机截图都已在擂台上成立。评估过的另一候选 iced 0.14 没有内置无障碍、圆角裁剪、高斯 sigma + spread 阴影与虚拟化，Box、排版、无障碍与浮层几乎全部要自建；它的工具链、无头截图确定性、CBDT 彩色 emoji 与 RGBA 嵌入优势不足以抵消这些缺口。
 
 GPUI 提供窗口、GPU 绘制、平台文本系统、输入法与剪贴板接线、布局引擎和 UIA 桥；它不是组件库。格律仍在自己的一侧建立 Box 协议、排版层（字体注册、按脚本选择主字体、emoji 呈现路由、省略与基线）、文本编辑内核（含撤销/重做）、焦点与快捷键分发、浮层宿主与模态、滚动与虚拟化、动效运行时、语义树和全部内核组件。底座的具体限制分别落在 [box-model.md](box-model.md)、[elevation.md](elevation.md)、[typography.md](typography.md)、[accessibility.md](accessibility.md)、[engineering-foundation.md](engineering-foundation.md) 与本文 §7 的约定里。
 
@@ -195,4 +195,4 @@ token 核的验收至少覆盖：CSS 规范源与 JSON/TOML 等价源得到相�
 
 ---
 
-本规格是方向约束，不是视觉定稿。数值表和组件设计以后单独成文。
+本规格是方向约束，不是视觉定稿；数值表与组件设计由系列中的专门文档承载（见 [README.md](README.md)）。

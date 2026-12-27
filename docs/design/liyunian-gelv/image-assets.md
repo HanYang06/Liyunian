@@ -32,14 +32,23 @@ Image 的布局矩形先于像素成立。尺寸与纵横比由以下任一方�
 
 圆角裁剪来自 radius token，内容裁剪到 border box 并跟随圆角；Image 不接受任意圆角数值，也不把阴影画进图像范围。盒子在四种状态下保持同一几何；错误文案与占位图标画在盒子内部，不改变盒子尺寸或相邻控件位置。
 
+### 3.1 组件与布局实现
+
+图像子系统在 `gelv_ui::image` 提供公开资源原语：`ImageSource`（`from_bytes(id, version, bytes)`、`from_decoded(id, version, bitmap, density)`、`with_variant(density, bytes)`、`with_logical_size(Size)`；不可变、克隆共享引用计数；`id`/`version` 组成来源身份，`content_hash` 为按密度排序的全部变体内容哈希）、`ImageBitmap`、`ImageMetadata`、`ImageRequestOptions`、`ImageState { Empty, Loading, Loaded, Error }`、`ImageEvent { Load, Error }`、`ImageFit`、`fit_image`、`ImageRuntime`/`ImageRuntimeConfig`/`ImageDecodeGate`。`ImageRuntimeConfig` 缺省：内存缓存 32 MiB、并发解码 2、来源字节上限 64 MiB、解码尺寸上限 8192、像素上限 16,777,216；`ImageDecodeGate` 是 test-support 的可控解码闸门。
+
+布局与元素层：公开低层原语 `ImageView<M>`（`new(source, alt: impl Into<AccessibleName>)`、`decorative(source)`、`fit(ImageFit)`、`radius(Token<Length>)`、`width(SizeRule)`、`height(SizeRule)`、`on_load(M)`、`on_error(M)`、`Into<Element<M>>`）；`gelv_components::Image<M>` 一对一转发它（默认 `Cover`、`tokens::RADIUS_3`、`Hug`）。`ImageView` 作为布局叶参与 `Box`/`HStack`/`VStack`/`Grid`/`Adaptive`/`SplitPane`/`ScrollArea`/(其内 `Pressable`/`FocusScope`/语义包装)与浮层内容；也可作为 `ViewHost` 根（根图像 bounds 取视口）。盒子先于像素确定：显式宽高规则、来源声明的逻辑尺寸或已缓存元数据给出固有尺寸；三者都没有时挂载期返回可读 `UiError`「Image 无法确定布局盒子：请给 width/height 或提供带固有尺寸的来源」，不静默跳动。来源切换、加载、失败、清空与主题切换都不改变已确定的盒子。`ImageView` 不接收 `empty` 构造：`Empty` 状态由运行时 `ImageNode::empty()` 测试路径或上层无来源时组合承担，`Image` 组件无空来源构造器。
+
+绘制：图像叶与根像由适配层 `ImageStage` 按身份对账纹理、上传 sRGB RGBA8、按 `fit_image` 得到内容矩形并裁到 border box + 圆角（GPUI `overflow_hidden`/圆角遮罩）；`Cover` 超出裁剪、`Contain` 居中完整、`Original` 不放大只缩小；100%–200% 缩放与密度变体按有效 UiScale 重新栅格化/选择；加载占位为 `color.bg.subtle` 中性表面，Error 表面为 `color.bg.subtle` + 1dp `color.danger.default` 边框并在盒内叠加错误 chrome（见 §4）；`Empty` 不画占位。图像内容只受主题影响的仅是占位/边框/错误 chrome，图像像素不随主题改变。
+
 ## 4. 状态与呈现
+
 
 Image 的内部状态是 empty、loading、loaded、error，不适用 hover、pressed、focus-visible、selected 或 disabled 的交互状态；Image 不可聚焦、不进入 Tab 顺序、不接收激活、没有悬停或按压反馈，包在 Button 或列表行里时交互状态属于外层控件。
 
 - **empty**：没有来源。保留声明的布局盒子，但不画占位图形，不产生 Image 语义节点；头像首字母等业务回退由上层在盒子里组合，Image 不猜。
 - **loading**：像素未就绪时显示来自语义 token 的中性占位表面，不猜测图像内容，不加位移、闪烁或渐变动画。内存缓存命中或足够快的解码可以直接从 empty 到 loaded，不显示可见的加载帧，避免闪烁。加载状态不向 live region 播报；信息性图像的 alt 名称在加载期间已经可用。
 - **loaded**：按适合模式绘制。每个来源请求的 loaded 状态首次成立时发出一次 `on_load`（即使来自缓存）；已显示同一来源的普通重渲染不重复发。
-- **error**：来源不可用、解码失败或格式不支持时，在同一盒子里显示失败占位：取自图标集 `error` 图标的语义色失败图标，空间允许时加“无法加载图片”短文案，让颜色之外的图标形状与文字共同表达失败。极小盒子（如紧凑头像）只保留可辨识图标，可访问状态与描述仍完整。失败不自动重试成循环；来源换成新标识或宿主清理失败记录后才重新请求。每个来源请求至多发出一次 `on_error`。
+- **error**：来源不可用、解码失败或格式不支持时，在同一盒子里显示失败占位：取自图标集 `error` 图标的语义色失败图标，空间允许时加“无法加载图片”短文案，让颜色之外的图标形状与文字共同表达失败。极小盒子（如紧凑头像）只保留可辨识图标，可访问状态与描述仍完整。失败不自动重试成循环；来源换成新标识或宿主清理失败记录后才重新请求。每个来源请求至多发出一次 `on_error`。错误占位 chrome 的几何（全部在既有 border box 内）：短边 < `space.4`（12dp）时不画图标/文案，只保留表面与边框；内边距取 `space.3`（8dp），短边 < `size.icon.md`（20dp）+ 2×8 = 36dp 时取 `space.2`（4dp）；图标边长 = min(`size.icon.md` = 20dp, 短边 − 2×内边距)，小于 `space.3`（8dp）不画；宽 ≥ `space.10`（96dp）且高 ≥ `space.8`（48dp）时显示短文案「无法加载图片」（`Text::caption`、`TextTone::Primary`、居中对齐，图标在上、文案在下），否则只保留居中 `error` 图标（`color.danger.default`）。占位表面/边框不变，盒子尺寸与相邻几何不变。此为 `ViewHost` 适配层路径（根图像与布局叶）；`UiRoot` 图像脚本路径（`ImageRenderSession`/`image_paint_states`）只画表面/边框与占位，不含错误 chrome。
 
 Image 没有自带的加载进度条、遮罩动画或淡入要求；像素就绪后立即显示，不以动画延迟可见性。减少动态效果只影响非必要的动效，不影响以上状态语义。主题切换不重新解码、不重新加载、不从缓存里取另一张图；只更新占位表面、错误提示与文字颜色。
 
@@ -73,12 +82,13 @@ v0 支持的光栅格式是 PNG、JPEG、静态 WebP 与 GIF；GIF 以及 APNG�
 
 每张 Image 必须在构造处明确二选一：信息性图像给出非空 alt，或者显式声明为装饰性。既没有 alt 又没有装饰声明是作者的用法错误，在开发期或校验期报出，不能静默发布一个没有名称的 Image。alt 描述图像在语境中的内容或目的，不是文件名、URL 或格式；图中文字要在 alt 里表达；复杂图表或示意图的完整替代说明由上层放在图像附近，Image 只承载名称。
 
-信息性 Image 在 loading、loaded 与 error 状态下都以 Image 角色和 alt 名称暴露；装饰性 Image 在所有状态下都从语义树隐藏，包括加载占位与错误占位。error 状态额外给信息性 Image 一个非 live 的错误状态与“加载失败”描述，alt 名称不会因为失败被替换成“加载失败”；装饰性 Image 的失败保持沉默。图像加载与失败都不自动触发 assertive 播报，也不建立 live region，避免成组图片同时失败时刷屏；需要提醒用户时由上层用自己的 Toast、段落内提示或操作结果表达。Image 不可聚焦，没有点击动作或快捷键；点击打开附件场景的操作由外层按钮或列表行承载，外层控件有自己的名称与键盘路径，Image 的 alt 不替代外层动作名称。
+信息性 Image 在 loading、loaded 与 error 状态下都以 `Role::Image` 和 alt 名称暴露；装饰性 Image 在所有状态下都从语义树隐藏，包括加载占位与错误占位。实现上，`ImageView::new(source, alt: impl Into<AccessibleName>)` 用非空 `AccessibleName` 强制要求信息性 alt，`ImageView::decorative(source)` 明确声明装饰性；运行时为每个图像叶/根产出 `Image { name: Option<String>, decorative: bool }` 语义记录并建节点（信息性：`Role::Image` + alt 名称、无动作、不可聚焦，bounds 为最终 border box 的物理像素；装饰性：不建节点、不出现语义动作/焦点）。当前错误态**没有**额外的非 live「加载失败」描述（`emit_image` 的 `description` 为 `None`，alt 名称不因失败替换），这是尚未接上的语义缺口；加载与失败都不触发 assertive 播报与 live region。信息性图像在加载/失败/重建期间的名称恒定，加载失败不会把名称改为错误文案。图像加载与失败都不自动触发 assertive 播报，也不建立 live region，避免成组图片同时失败时刷屏；需要提醒用户时由上层用自己的 Toast、段落内提示或操作结果表达。Image 不可聚焦，没有点击动作或快捷键；点击打开附件场景的操作由外层按钮或列表行承载，外层控件有自己的名称与键盘路径，Image 的 alt 不替代外层动作名称。
 
-错误占位的图标对辅助技术隐藏，错误文案使用满足对比度的语义角色；高对比主题只增强占位、边框与文字的对比，不改变图像内容。加载与错误反馈不依赖动画，减少动态效果下没有闪烁与位移，状态仍立即成立；200% 缩放与四档缩放、小窗口下占位与错误提示仍可读或至少可由可访问状态获得。
+错误占位的图标是适配层直接绘制的 `error` 图标，对辅助技术隐藏；错误文案使用满足对比度的语义角色（`TextTone::Primary`）；高对比主题只增强占位、边框与文字的对比，不改变图像内容。加载与错误反馈不依赖动画，减少动态效果下没有闪烁与位移，状态仍立即成立；200% 缩放与四档缩放、小窗口下占位与错误提示仍可读或至少可由可访问状态获得。
 
 ## 9. 边界
 
+- 当前实现边界：错误占位的图标/文案只在 `ViewHost` 适配层绘制，`Image` 组件不提供空来源构造；错误态语义描述（「加载失败」非 live 描述）未接；`ImageSource` 未实现 `Hash`（运行时以 `ImageIntrinsicKey` 等内部键替代）；`ImageView` 的 `Original` 与 `Contain`/`Cover` 的几何口径由 `fit_image` 决定，根与布局叶对 `Fill` + `Hug` 的纵横比处理略有差异；`ImageView` 只允许挂在上述布局容器或作为根，不直接作为 `Box` 子项。
 - 与 Icon 不同：Icon 是闭集单色矢量符号，颜色继承语义 tone，随主题与状态着色，不经过解码、缓存与网络；Image 显示内容图像，图像像素不随主题着色。两者不互换，系统图标不通过 Image 加载。
 - 远程获取、鉴权、Cookie/Referer、重试、磁盘缓存与隐私批准属于上层；Image 不接收裸 URL 并自行联网，不因渲染而发送任何请求或遥测。
 - 图片查看器的缩放、平移、旋转、裁剪与编辑不属于 v0；动图播放、视频、HEIC/AVIF 等不在 v0 支持范围。

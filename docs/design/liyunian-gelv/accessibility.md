@@ -66,6 +66,7 @@ SemanticNode
 - 不是每个变更都播报。连续输入、滚动、悬停、每个 loading 帧都不应制造无限通知。
 - 同一事件不要被多个层级重复播报；页面与组件明确谁负责播报。
 - 视觉出现不一定等于播报发生；验证用语义树变化测试而不仅是截图。
+- 实现：闭集角色表没有独立的 LiveRegion/Status/Alert 角色，播报用 `Role::Text` + `States.live`（AccessKit `set_live`）表达；字段错误消息用 `semantic_live(Polite)`，Toast 公告由 `ToastTone::live()` 决定 Polite/Assertive（info/success/warning → Polite，danger → Assertive）。语义树构建把公告作为 Window 根下 `Role::Text` 节点（稳定 id `window/live-announcement-{id}`）保留最近一批，直到新公告到达；同一事件只由字段或 Toast 宿主之一播报，页面不重复包 live 区域。方向键、悬停、滚动、每次 loading 帧不写 live 区域。
 
 ## 6. 视觉与缩放
 
@@ -87,12 +88,13 @@ SemanticNode
 
 ## 8. 实现机制
 
-- 原语（Button 骨架、Box 的语义包装、文本输入、列表、浮层宿主）提供语义节点的构建入口；组件填写角色、名称、状态、值、动作，不直接拼接平台 API。
-- 语义树随一次布局计算产生 bounds，随状态变化更新；适配层把受控语义词汇映射到平台（AccessKit → UI Automation）。
-- Windows 上的平台桥是 GPUI 的 AccessKit/UI Automation 暴露。GPUI 只暴露带角色与名称的节点，静态文本不会自动成为 UIA 节点；格律的语义层为标题、正文、说明、状态消息等静态内容显式建立语义节点，并以受支持的角色、名称与描述补齐平台映射差异（例如 Dialog 角色在 UIA 树中表现为顶层 Window）。语义树快照由格律自己的语义构造层导出，真实窗口的 UIA 冒烟验证名称、状态与动作；Narrator 人工冒烟仍是里程碑门禁。
-- 没有暴露语义的绘制内容默认视为装饰；这会迫使新组件在验收时明确其含义，而不是漏掉。
-- 焦点、可操作行为与语义动作必须来自同一份命令/状态逻辑，防止“读屏能点但键盘不能”或反向分叉。
-- 虚拟化、浮层、模态、z 顺序变更都要同步语义树的可见性与层级。
+- 平台无关语义模型在 `gelv_ui::semantics`：`NodeId`、`SemanticId`、闭集 `Role`（28 个：Window、Dialog、Pane、Group、Button、CheckBox、RadioButton、RadioGroup、Switch、ComboBox、TextInput、MultilineTextInput、List、ListItem、ListBox、ListBoxOption、Menu、MenuItem、TabList、Tab、TabPanel、Tooltip、Progress、Slider、Separator、Image、Text、Heading）、闭集 `Action`（10 个：Invoke、Toggle、Select、Expand、Collapse、SetValue、Increment、Decrement、Focus、Dismiss）、`States`（focused、disabled、selected、checked、pressed、expanded、required、invalid、modal、read_only、busy、multiselectable、live）、`Relation`（labelled_by/described_by/error_message/controls）、`Collection`、`RangeValue`、`PixelBounds`、`Live`、`ToggleState`。`TreeBuilder` 在构建时校验角色允许的动作、必须有名称的角色、关系目标存在且不自指（`error_message` 目标须 invalid）、模态范围与 inert；`SemanticTree::dispatch` 校验后调用 `ActionHandler`，`Snapshot` 是确定性导出（`SNAPSHOT_SCHEMA = "gelv-ui.semantics.v1"`，含 `root`/`focus`/`modal`/`nodes`/accessible 过滤和 JSON 输出）。
+- 语义节点来源分两类：元素树上的语义属性/交互原语（`Pressable`/`FocusScope`/`TextInput`/`ImageView`/`IconGlyph`/语义包装）由运行时 `semantics_runtime` 的 walker 建树；运行时额外提供 `SemanticNodeExtras`（value/help/collection/range/level）与 `hidden`/`focus`/浮层可见性输入。`Text` 静态文本由运行时显式建为 `Text`/`Heading`；字段的 label/description/error 以相对关系指向节点；`TextInput` 名称为显式 `name`（`TextField`/`TextArea` 把 label 写入并在可见标签时设 `labelled_by`），值为已提交文本（不含 preedit），状态含 read_only/disabled/invalid/required，动作为 `SetValue` + `Focus`；`ImageView` 信息性为 `Role::Image` + alt，装饰性隐藏；信息性 `IconGlyph` 为 `Role::Image` + 显式名称，装饰性隐藏；`Progress` 当前只有 `Role::Progress` + 名称（值/范围 `value/min/max/now` 尚未写入 `RangeValue`，是不完整项）；`SplitPane` 分隔条暴露 `Role::Separator`（名称来自 `divider_name`），但 `Role::Separator` 允许动作表为空、没有 `Focus` 动作（焦点在该分隔条时语义快照 `focus` 为 `None`，UIA 不把焦点报告在分隔条上）；`ScrollArea` 的焦点目标 `scroll:<handle>` 尚未建立语义节点与可滚动范围/偏移信息。
+- 浮层与集合语义：`overlay_visibility` 决定浮层内容可见/可达与背景 inert；`Modal` 合成 `Role::Dialog`（名称=标题、描述=description、`states.modal=true`、动作 `Dismiss`、bounds=宿主表面矩形）；`Popup` 内容内 `Menu`/`ListBox`/`MenuItem`/`ListBoxOption` 等来自内容内 `FocusScope`/`Pressable` 角色，bounds 在浮层表面内；`Tooltip` 不建独立节点，文本并入触发者 `description`；`Toast` 公告以 `Role::Text` + `states.live` 进入语义树（保留最近一批，直到新公告到达），可交互 Toast 按钮合成 `Role::Button`（`Invoke`/`Focus`，名称=动作标签/「关闭通知」，bounds 取 Toast 条目内命中矩形）；`VirtualList` 的 `List` 容器与实现项带 `Collection`（总数为逻辑项数，未实现项不建节点但计数不丢）；内容内未选 `Adaptive` 方案、关闭或不可见浮层不进入语义树。`OverlayOrigin` 把运行时 `overlay:<key>/…` 记录键映射为元素树语义 origin，浮层内容几何由宿主表面矩形 + 表面内边距 + 内容 laid 盒合成。
+- 动作桥：`RuntimeCommandSink`（`ActionHandler`）把语义动作派发到与指针/键盘同一路径：`Invoke`/`Select`/`Toggle`/`Expand`/`Collapse` → 对应挂载目标激活/展开入口（Toast 按钮走 Toast 模型，浮层内容目标校验 `can_receive_input`）；`Focus` → `FocusModel`（`FocusCause::AssistiveTech`，文本输入同步 `on_focus`）；`SetValue` → 文本输入 `apply_set_value`（只读/禁用拒绝，值实际变化才发一次 `on_change`）；`Dismiss` → 浮层 `dismiss_scope(Escape)`；模态作用域与 inert 内节点的动作在语义校验/入口被拒。
+- 平台桥在适配层 `adapter/a11y.rs`（AccessKit）：角色映射到 AccessKit 角色（`Dialog`→Dialog、`Separator`→Splitter、`Text`→Label、`Progress`→ProgressIndicator 等），动作映射（`Invoke`/`Toggle`/`Select`→`Click`、`Expand`/`Collapse`→`Expand`/`Collapse`、`SetValue`→`SetValue`、`Focus`→`Focus`、`Increment`/`Decrement`→`Increment`/`Decrement`、`Dismiss`→无独立动作），状态映射到 checked/toggled/disabled/selected/expanded/read_only/invalid/required/busy/live 等，bounds 为物理像素（`PixelBounds::from_dp`，与绘制同一取整）。GPUI 0.3.0 的平台限制：AccessKit/UIA 树只在 `window.is_a11y_active()`（有 UIA 客户端或读屏连接）时构建并发送；`TreeUpdate.focus` 只跟随 GPUI 根节点，经合成子节点挂入的语义节点不能成为 GPUI 的 `FocusedElement`（UIA `SetFocus` 会回调格律焦点监听并更新 `FocusModel`/快照，但 UIA 读回的 `HasKeyboardFocus` 不保证指向合成按钮）；UIA 侧 `Dismiss`/`Increment`/`Decrement` 无独立模式动作（由键盘/关闭按钮走同一命令）；`Dialog` 经 `accesskit_windows` 映射后在 UIA 中表现为顶层 Window。
+- 没有暴露语义的绘制内容默认视为装饰；每次布局/输入/语义状态变化后语义帧重建，快照由格律自己的语义构造层导出，不依赖 GPUI 测试平台（GPUI 的测试平台不暴露 UIA 树更新回调）。
+- 人工门禁：`scripts/uia/uia_readback.ps1` 可按进程 id 读回真实 UIA 树并执行 Focus/Invoke/Toggle/SetValue；`gelv/ui/tests/uia_gate.rs` 是 `#[ignore]` 的真实窗口 UIA 冒烟。自动化脚手架已交付且可编译，但端到端真实 UIA 运行尚未在工人环境完成；Narrator/UIA 与中文输入法人工门禁清单、步骤和记录模板在 `docs/notes/2026-12-27-a11y-gate.md` 与 `docs/notes/2026-12-27-uia-overlay.md`，当前全部为 Pending/未完成状态，因此本文 §10 的 UIA/Narrator 与中文输入法人工验收项保持未完成，不得标为已通过。
 
 ## 9. 不变量
 
@@ -103,6 +105,8 @@ SemanticNode
 - 对比度、高对比、缩放与减少动态效果是基座验收的一部分，不能被“美观”覆盖。
 
 ## 10. 验收
+
+自动化覆盖与当前状态：语义快照由 `ViewSession::capture().semantics`（真实窗口）与 `gelv/ui` 的 CPU 语义测试导出，覆盖静态文本/标题、`Pressable`、焦点作用域、`TextInput` 值/状态/`SetValue`/`Focus`、字段关系与错误播报、`Image`/信息性图标 `Role::Image`、`VirtualList` 的 `Collection`、浮层可见性/`Dialog`/Tooltip description、Toast 公告与按钮动作；`gelv/ui/tests/uia_gate.rs` 的 `#[ignore]` 真实 UIA 冒烟需在门禁批次或人工执行（`cargo test -p gelv-ui --test uia_gate --features test-support --locked -j 4 -- --ignored --nocapture`）；真实 UIA 读回、Narrator 读屏与中文输入法组字/候选/提交/取消目前**尚未人工执行**，`accessibility.md` 的 UIA/Narrator 与中文输入法验收项保持未完成。`Progress` 数值/范围语义、`ScrollArea` 可滚动语义、`SplitPane` 分隔条 `Focus` 动作、`Toast` 按钮在模态/禁用态下的完整语义目前是已记录的实现缺口。
 
 - 语义树快照覆盖每个内核组件的所有状态：角色、名称、状态、动作、值、子节点关系正确。
 - Windows UI Automation/Narrator 冒烟通过：定位按钮、读取输入值、切换选项、打开/关闭对话框、获知错误与加载结果。

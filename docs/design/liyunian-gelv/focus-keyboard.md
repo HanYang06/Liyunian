@@ -24,11 +24,12 @@
 - 一个控件可以有焦点，但不一定是 Tab 停靠点（例如通过指针/脚本获得焦点的区域）。
 - 只有启用且可交互的控件可获得焦点；disabled 不可聚焦。只读文本输入可聚焦、可选择、可复制，但不可编辑。
 - 焦点改变沿焦点作用域进行；没有页面自定义的 tabindex 整数入口。
+- 实现：焦点状态由窗口级 `FocusModel` 持有，公开对象为 `FocusId`/`ScopeId`/`FocusTarget`/`FocusRole`/`FocusCause`/`FocusScope`/`RovingFocus`（`RovingAxis`/`RovingActivation`）/`FocusSnapshot`；`FocusTarget` 记录角色、名称、父子、所属作用域、`tab_stop`（默认 true）、`enabled`/`focusable`、`selected`、`scrollable`。运行时为每个 `Pressable`、`FocusScope`、分隔条、`TextInput` 与滚动区域（`scroll:<handle>`）注册稳定目标；`Tab` 顺序按已挂载树的逻辑顺序，`FocusModel::tab_stops`/`move_focus` 计算停靠点，`FocusCause` 决定是否显示焦点环（仅键盘/辅助技术等 `shows_focus_ring()` 的来源）。
 
 ### 2.2 焦点顺序
 
 - Tab / Shift+Tab 按逻辑阅读顺序在停靠点之间移动。默认与视觉阅读顺序一致，不按绝对 z 坐标排序。
-- 复合控件是一个焦点作用域：例如 Tabs、Radio 组、Menu、List 等，Tab 进入该组时只停在一个项上，组内用方向键切换（roving focus）。具体键位见组件文档。
+- 复合控件是一个焦点作用域：例如 Tabs、Radio 组、Menu、List 等，Tab 进入该组时只停在一个项上，组内用方向键切换（roving focus）。具体键位见组件文档。`FocusScope` 的 roving 配置（轴、激活方式 `FollowFocus`/`OnConfirm`、`wrap`、`home_end`、`typeahead`）由原语声明；roving 组的实际焦点停在组容器/托管目标上，活动项作为活动后代暴露；`FocusModel::move_roving`/`move_roving_to` 与 `KeyDispatcher` 的 typeahead（1 秒缓冲 `TYPEAHEAD_WINDOW`，可用 `reset_typeahead` 清空）实现移动与激活。滚动区域目标 `scroll:<handle>` 默认参与 Tab 顺序（标签「滚动区域」，`scrollable(true)`），可消费 `KeyCommand::Scroll`。
 - 焦点不能逃出模态层：模态打开时，后台控件对键盘和辅助技术变为不可达。
 - 当焦点控件被移除、禁用或所在分支被卸载时，焦点不能无声掉到根：应回到最近的合法祖先，或浮层的打开者；找不到时交回窗口定义的默认焦点位置。非模态浮层关闭时，焦点回打开它的控件。
 
@@ -38,7 +39,7 @@
 - 文本输入框总要有可见的光标或焦点表达；键盘进入时显示完整焦点环，指针进入时至少保持光标明显。
 - 焦点环：
 
-  - 用 color.focus.ring 与 ring offset token；与周围区域至少 3:1 对比；
+  - 用 `color.focus.ring` 与 `color.focus.ringoffset`；与周围区域至少 3:1 对比；实现取 `border.2` 宽度与 `space.1` 间隔，形状取 `Pressable::focus_radius` 或内容 Box 圆角，在窗口级焦点层绘制；
   - 外形跟随控件圆角，绘制在控件边界外或内缩位置均可，但不得改变布局尺寸；
   - 必须完整可见：不得被滚动容器、圆角裁剪或相邻表面吞掉。可绘制在窗口级焦点层；若在布局内画，必须通过预留空间保证不被裁剪；
   - 不能只靠颜色：轮廓/粗细变化也可帮助辨识；高对比主题下要更醒目。
@@ -58,7 +59,7 @@
 - 复选框：Space 切换；开关：Space 切换；单选组：方向键移动并选中，Space 也可选中当前项。
 - Tabs：左右方向键在标签间移动（默认自动激活），Home/End 到首尾；Tab 移入/移出整组。是否支持手动激活在组件文档里写死，不混用。
 - Menu：上下方向键移动，Enter/Space 激活，Esc 关闭并把焦点归还触发者；按首字符 typeahead；跳过 disabled 项。
-- Select：Enter/Space 打开并聚焦选项，方向键选择，Enter 确认，Esc 取消。打开前后焦点归还规则见 overlays。
+- Select（Listbox 契约）：关闭态 Enter/Space/指针激活触发控件打开并聚焦选项（`focus_content(true)`）；打开态方向键/Home/End/typeahead 移动活动项不提交，Enter/Space 或点击启用项提交并关闭，Esc 取消，Tab 离开关闭并继续到下一个 Tab 停靠点；提交/取消/外部关闭的焦点归还规则见 overlays。当前实现中关闭态 Up/Down 打开并前进一步尚未接（见 listbox.md §11）。
 - 列表/虚拟列表：一个焦点作用域内用上下方向键移动活动项，不移动真实焦点到每个已绘制行；焦点隐藏到屏幕外时保持逻辑焦点，并将其滚入视野。
 - TextField/TextArea：按 [text-input.md](text-input.md) 的编辑命令；Enter 的提交/换行差异由组件决定。
 - Tooltip：不可聚焦、不可交互；只能由 hover 或焦点触发展示描述信息。
@@ -86,6 +87,7 @@
 - 同一作用域内注册冲突的快捷键在调试阶段报错或警告；不能靠注册顺序碰运气。
 - 开发者不得用硬编码全局热键绕过焦点上下文。
 - 默认不占用系统保留键（Alt+F4、Win 键等）。
+- 实现：`ShortcutRegistry`/`ShortcutScope`/`KeyChord`/`ActionId`/`ShortcutConflict` 提供应用注册、冲突检测与焦点作用域；`KeyDispatcher::push_context`/`pop_context` 维护作用域上下文栈，`dispatch` 按 IME 处置（`ImeDisposition`）、模态/浮层作用域、当前焦点控件本地键、上下文作用域、全局快捷键的优先级产生 `KeyCommand`（Activate、FocusRequest、DismissOverlay、Scroll、文本输入命令等）。`KeyEvent` 带阶段（press/release）与 repeat 标记，`Space` 的释放激活由 `FocusRole::space_activates` 与按阶段分发实现；输入法组字期间（`ImeDisposition` 为 consumed）不把键交给快捷键或编辑命令。
 
 ## 5. 指针与指针捕获
 
@@ -96,6 +98,7 @@
 - 指针样式由控件角色决定（可点击、文本输入、拖动条、禁用等）；指针样式不是唯一可交互信号。
 - 只读文本可选；禁用控件不接收指针事件，也不得被命中。
 - 鼠标不能作为触发 hover-only 关键信息的唯一途径；tooltip 也应由焦点触发。
+- 实现：`PointerModel` 以 `PointerHit`（目标、`accepts_pointer`、可聚焦、样式、可拖拽、激活信息）与 `PointerEvent`（Move/Down/Up/Leave/WindowBlur 等）驱动 hover/pressed/捕获，`PointerOutcome` 输出事件（Activate、FocusRequest、Hover/Leave 等）；指针捕获记录目标与拖拽状态，`drag_threshold` 默认 4dp；窗口失焦/指针离开/控件禁用或卸载会清 hover/pressed/capture 或按取消处理；指针样式由 `PointerStyle` 决定（可点击、文本输入、拖动条、禁用等）。运行时把命中目标（`Pressable`、`FocusScope`、`SplitPane` 分隔条、`TextInput`、滚动条、Toast 按钮）映射到同一组命令。
 
 ## 6. 状态变化与焦点保持
 
@@ -104,6 +107,7 @@
 - 浮层打开时，焦点按组件规则进入其内；关闭时回到打开者。触发者已被移除时，按 2.2 的规则回退。
 - 异步操作不得偷偷改变焦点；状态更新（loading/error）不改变键盘焦点与选区。
 - 指针点击非焦点容器的空白处可按平台惯例清除焦点，但不能误清模态层内必要的焦点。
+- 实现边界：焦点身份按元素身份路径（`/0/c` 等）或句柄/稳定 key 推导，虚拟列表项路径带 `/@<id>`；Adaptive 只切换选中方案时同一句柄的控件保持身份，未选方案不绑定句柄；浮层内容目标的身份带 `overlay:<key>` 前缀，模态打开时背景目标在 `FocusModel` 中 inert。`SplitPane` 分隔条有焦点目标与键盘调整，但 `Role::Separator` 没有 `Focus` 动作（语义快照焦点为 `None`）；浮层内容内 `ScrollArea` 的 `scroll:<handle>` 焦点目标不带模态作用域父级，不进入模态陷阱的 Tab 循环；`TextInput` 光标/选区滚入与基础树内 `Pressable` 焦点最小滚入走 `ScrollRuntime::reveal_rect`，浮层内容内目标不在此列。焦点环在窗口级焦点层绘制（`color.focus.ring`/`color.focus.ringoffset`，`border.2` 宽，`space.1` 间隔，圆角取 `focus_radius` 或内容圆角），指针聚焦不显示环（文本输入保持光标），Toast 动作/关闭按钮同样绘制焦点环。
 
 ## 7. 不变量
 

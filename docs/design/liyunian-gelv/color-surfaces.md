@@ -54,16 +54,16 @@
 
 v0 的具体颜色角色键如下（`color.bg.*` 另见 §3.1，含 `disabled`）：
 
-- `color.bg.*`：canvas、surface、subtle、raised、overlay、modal、scrim、disabled；
-- `color.text.*`：primary、secondary、muted、disabled、inverse、onaccent、danger；
-- `color.border.*`：subtle、default、strong；
-- `color.focus.*`：ring、ringoffset；
-- `color.accent.*`：default、hover、pressed、onaccent；
-- `color.danger.*`：default、hover、pressed、on；
-- `color.warning.*`、`color.success.*`、`color.info.*`：各 default、on；
-- `color.selection.*`：background、text；
-- `color.state.*`：hover、pressed、selected、disabled（半透明状态层）；
-- `color.shadow.*`：contact、ambient。
+- 背景：`color.bg.canvas`、`color.bg.surface`、`color.bg.subtle`、`color.bg.raised`、`color.bg.overlay`、`color.bg.modal`、`color.bg.scrim`、`color.bg.disabled`；
+- 文字：`color.text.primary`、`color.text.secondary`、`color.text.muted`、`color.text.disabled`、`color.text.inverse`、`color.text.onaccent`、`color.text.danger`；
+- 边框：`color.border.subtle`、`color.border.default`、`color.border.strong`；
+- 焦点：`color.focus.ring`、`color.focus.ringoffset`；
+- 强调：`color.accent.default`、`color.accent.hover`、`color.accent.pressed`、`color.accent.onaccent`；
+- 危险：`color.danger.default`、`color.danger.hover`、`color.danger.pressed`、`color.danger.on`；
+- 状态语义组：`color.warning.default`、`color.warning.on`、`color.success.default`、`color.success.on`、`color.info.default`、`color.info.on`；
+- 选区：`color.selection.background`、`color.selection.text`；
+- 中性状态层：`color.state.hover`、`color.state.pressed`、`color.state.selected`、`color.state.disabled`（半透明状态层）；
+- 阴影：`color.shadow.contact`、`color.shadow.ambient`。
 
 以上为 v0 的必备角色；组件不得发明不在主题登记里的颜色名，主题文件与角色清单按这份集合校验。
 
@@ -164,4 +164,12 @@ v0 的具体颜色角色键如下（`color.bg.*` 另见 §3.1，含 `disabled`�
 - 亮/暗主题切换只换颜色，不改变布局几何、文本断行或焦点顺序。
 - 状态层和颜色 token 的引用找不到、值非法、合成空间不一致的时候能被测试发现。
 - 一个颜色角色在页面控件中被绕过时，API 层无法直接传入裸颜色；代码审查无例外。
+
+## 11. 实现形态与当前边界
+
+- 角色清单：`gelv/theme` 的 `RoleInventory::standard()` 与 `gelv/ui/src/tokens.rs` 的 106 个类型化常量一一对应，其中颜色 42 个（`color.bg.*` 8、`color.text.*` 7、`color.border.*` 3、`color.focus.*` 2、`color.accent.*` 4、`color.danger.*` 4、`color.warning/success/info` 各 2、`color.selection.*` 2、`color.state.*` 4、`color.shadow.*` 2）；四个 profile 必须角色齐全且一一对应，缺角色/多角色/改名残留与对比度由 `gelv-theme` 检查（含状态层 source-over 合成与高对比更高门槛）。
+- 颜色值：`color` 模块封在 `gelv/ui` 私有层，sRGB 带 alpha、source-over 按 sRGB 编码值合成；`Box`/`Frame` 的背景与边框只接收 `Token<Color>`，在渲染上下文经 `ThemeSnapshot` 解析成颜色值交给 GPUI 的 D3D11 路径混合（像素探针见 `gelv/ui/tests/color_blending.rs`）。页面与组件不持有裸颜色或混合结果。
+- 状态层：`gelv/ui` 私有 `state` 模块的 `InteractionState`→`StateLayer`→`StateWeights`→`paint_state` 把 hover/pressed/selected/focus-visible/disabled/loading/invalid 映射为权重与颜色；中性表面用共享 `color.state.hover/pressed/selected/disabled` 叠加，强调/危险表面用各自语义组的 `hover/pressed` 角色与 `bg.disabled`，文字/图标用 `text.disabled` / `text.onaccent` / `text.danger` 等语义角色，**不做整控件乘 opacity**。状态层叠画在底色之上、文字/图标之下（由组件的内容闭包与运行时 `Pressable` 状态层共同配合：有底色的 Button/IconButton 由运行时状态层叠画，quiet 等无底色控件由闭包直接选状态色），状态层颜色过渡用 `StandardTransition`（Hover/Pressed/Selected/Disabled/FocusRing）；焦点环独立在窗口级焦点层绘制（`color.focus.ring` 与 `ringoffset`，`border.2` 宽、`space.1` 间隔），不并入状态层。
+- 表面与抬升配对：`elevation.*` 的 `surface`/`border` 是颜色引用并在主题检查中与等级配对；`Box::elevation`/`Frame::elevation`/`Surface` 按等级解析表面、边界与阴影，组件不单独拼装；`scrim` 用于模态遮罩（sRGB source-over 叠在内容上），`bg.overlay` 用于浮层表面、`bg.modal` 用于模态表面。
+- 当前边界：状态层视觉权重与颜色过渡的精确中间帧由 `motion` 与像素/几何测试覆盖，高对比主题的状态层对比度按主题检查报告；Toast 按钮状态层为二值无过渡；真实 UIA/Narrator 与中文输入法人工门禁不属于颜色子系统但同在验收清单（见 accessibility.md）。
 

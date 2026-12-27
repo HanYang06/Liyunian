@@ -19,7 +19,8 @@
 - 构造函数表达“它是什么”；链式方法表达“怎样”和“发生什么”；槽位表达“里面有什么”。
 - 变体、尺寸、语义状态用闭枚举/语义构造器；不接收裸颜色、裸字号、裸宽度、裸阴影。
 - 事件按动作命名：on_press、on_change、on_submit、on_select、on_dismiss、on_open_change。组件发类型化事件，不执行异步业务。浮层的关闭请求遵循 [overlays.md](overlays.md) §6.2：组件设置了 on_dismiss 时只发 on_dismiss(reason)，否则发 on_open_change(false)；打开请求只走 on_open_change(true)。
-- 父层控制业务状态（value、selected、disabled、loading、error）；组件只保留短暂表现状态和显式交互句柄（TextInputState、ScrollState、浮层打开状态等）。
+- 父层控制业务状态（value、selected、disabled、loading、error）；组件只保留短暂表现状态和显式交互句柄（TextInputState、ScrollState、SplitState、VirtualListState、浮层打开状态等）。
+- `Element<M>` 实现 `Clone`（共享同一份不可变节点）供组件把槽位捕获进 `Fn` 内容闭包；运行时身份按 access 路径/句柄/稳定 key 推导，不按节点指针。组件名与公开入口以 `gelv_components` 根导出为准；`gelv_components` 不定义第二套原语类型，节点种类仍只属于 `gelv_ui`。
 
 ### 2.2 尺寸
 
@@ -33,7 +34,8 @@
 - TextField、TextArea、Select 等输入组件带统一的字段框架：可见标签、可选说明、错误文字。标签、说明、错误必须与其控件建立无障碍语义关联。
 - 如果调用方选择不显示标签，仍必须提供可访问名称；placeholder 不能代替标签。
 - 错误用颜色之外还提供文字与语义（aria-invalid/描述）；字段布局在错误出现时尽量不使相邻控件大幅跳动。
-- IconButton 与无可见文本的控件必须传入可访问名称。
+- IconButton 与无可见文本的控件必须传入可访问名称。实现上 `AccessibleName` 对空/仅空白在构造期拒绝（`new` 返回 `Result`，字面量 `From<&str>` 非法 panic）；`TextField`/`TextArea` 的标签行点击把焦点交给绑定输入（无角色 `Pressable` + `focus_text_input`，不进 Tab 顺序、不建语义节点、不发消息），`Select` 与 `RadioGroup` 的字段标签不委托输入句柄。
+- 字段消息区固定使用 `type.caption` 一行高；实现用空文本占位（`Text::caption(" ")`）维持高度（`Text` 空串高度为 0）。错误行由装饰 `IconGlyph::Error`（Sm/Danger）+ `Text::caption` danger（`semantic_id("error")`、`semantic_live(Polite)`）组成；说明行是 `Text::caption` secondary（`semantic_id("description")`），标签是 `Text::label`（`semantic_id("label")`），必填标记是标签后的 4dp 圆点（danger；禁用时 border.subtle，不进入可访问名称/文本节点）。
 
 ### 2.4 状态
 
@@ -53,223 +55,243 @@ default / hover / pressed / focus-visible / disabled / selected / loading / inva
 
 ### Text
 
-- 作用：展示静态纯文本；由排版层排版。
-- 变体：heading、title、body、bodystrong、label、caption、code，对应 type.* 角色。
-- 可调：tone（primary、secondary、muted、disabled、onAccent、danger 等语义色；tone `onAccent` 取 `color.text.onaccent`）、align、wrap、max_lines、overflow（Clip/Ellipsis）。
+- 作用：展示静态纯文本；由排版层排版，`gelv_components` 原样重导出 `gelv_ui::Text`。
+- 构造：`Text::heading/title/body/bodystrong/label/caption/code(impl Into<String>)`，对应七种 `type.*` 角色。
+- 可调：tone（`TextTone`：primary、secondary、muted、disabled、onAccent、inverse、danger 等语义色；`onAccent` 取 `color.text.onaccent`）、align（Start/Center/End）、wrap（NoWrap/Word/Anywhere）、`max_lines`（`max_lines(0)` 归一为至少一行）、overflow（Clip/Ellipsis）。
 - 事件：无；不可聚焦；不接受编辑输入。需要可编辑用文本输入组件，需要可点击用 Button。
-- 无障碍：静态文本语义；装饰性文字可显式隐藏。Tone 不改变语义角色，disabled tone 不能替代真正禁用控件。
+- 无障碍：静态文本由运行时显式建立 `Text`/`Heading` 语义节点（GPUI 不自动暴露绘制文字）；`Text` 原语不提供装饰性隐藏，需要装饰性隐藏的文字由组件不上语义节点或使用装饰图标。Tone 不改变语义角色，disabled tone 不能替代真正禁用控件。
+- 布局与绘制：`Text` 作为 `ViewHost` 根由适配层按视口宽绘制；布局内的 `Text` 叶由运行时 `TextMeasure` 排版并记录换行上界，绘制使用同一上界与 f64 应用缩放重排（见 typography.md §5）。
 
 ### Icon
 
-- 作用：展示矢量图标。
-- 变体：由图标名标识；尺寸用 icon size；颜色继承当前文字语义 tone，或显式语义 tone。
+- 作用：展示矢量图标；`gelv_components::Icon`（非泛型）展开为 `gelv_ui::icons::IconGlyph`，图标名闭集是 `gelv_ui::Icon` 并重导出为 `IconName`。
+- 构造：`Icon::new(IconName)`（14 个 v0 名字的关联常量如 `Icon::Close`/`Icon::Warning`），`.size(IconSize)`（Sm/Md/Lg，映射 `size.icon.*`）、`.tone(TextTone)`、`.accessible_name(impl Into<AccessibleName>)`。
+- 颜色：由 `TextTone` 选 `color.text.*`；缺省继承所在控件内容闭包的 tone；控件内容闭包可随 `InteractionState` 改 tone。
 - 事件：无；不可聚焦。可点击图标必须用 IconButton。
-- 无障碍：默认装饰性（对辅助技术隐藏）；独立信息图标或图标按钮必须提供名称。图标不是按钮。
-- 约束：一套统一的网格、描边与光学对齐规则；不得把 emoji 当系统图标使用。图标集可以按需扩充，但大小、对齐与语义命名统一。
+- 无障碍：默认装饰性（对辅助技术隐藏）；设置 `accessible_name` 后成为信息性图标（`Role::Image` + 显式名称，无动作、不可聚焦，bounds 为最终 border box 物理像素）；`IconGlyph::decorative(false)` 而无名称是静态诊断。图标登记名不会自动成为可访问名称。图标不是按钮。
+- 约束：一套统一的网格、描边与光学对齐规则（见 icon-set.md）；不得把 emoji 当系统图标使用；图标集可以按需扩充，但大小、对齐与语义命名统一。
 
 ### Image
 
-- 作用：显示位图或矢量图像，支持头像、插图、附件预览等。
-- 属性：来源、适合模式（Cover/Contain/原尺寸的受限模式）、尺寸/纵横比、圆角裁剪、alt（信息性图像必填，装饰性可空）。加载中/失败有占位或回退；布局预留尺寸，避免加载后跳动。
-- 状态：loading、loaded、error、empty（无图）。
-- 事件：无业务事件；可带 on_load/on_error 供上层处理。不可聚焦。
-- 约束：解码异步、不阻塞 UI；卸载取消；大图/远程图策略在上层（如邮件隐私保护）。图像只接受语义色/样式，不因主题改变内容。
+- 作用：显示位图或矢量图像，支持头像、插图、附件预览等；`gelv_components::Image<M>` 一对一转发 `gelv_ui::image::ImageView<M>`。
+- 构造：`Image::new(ImageSource, alt: impl Into<AccessibleName>)`（信息性，alt 非空）或 `Image::decorative(ImageSource)`；链式 `.fit(ImageFit)`（Cover/Contain/Original；默认 Cover）、`.radius(Token<Length>)`（默认 `radius.3`）、`.width(SizeRule)`/`.height(SizeRule)`（默认 Hug）、`.on_load(M)`/`.on_error(M)`。
+- 尺寸：布局盒子先于像素确定（显式规则/来源逻辑尺寸/已缓存元数据）；无法确定时挂载期返回可读 `UiError`「Image 无法确定布局盒子：请给 width/height 或提供带固有尺寸的来源」。盒子在 empty/loading/loaded/error 与来源切换之间不变。
+- 状态：empty（无来源，不画占位）、loading（语义中性表面，不闪烁）、loaded（按适合模式绘制）、error（同一盒子内的失败占位：`error` 图标与空间允许时的「无法加载图片」短文案；极小盒只保留图标）。error 占位由适配层绘制，盒子不随状态改变。
+- 事件：无业务事件；`on_load`/`on_error` 每个来源请求至多一次（缓存命中直接 loaded 也可能发一次 on_load；卸载/切源后不交付旧事件）。不可聚焦、无点击、不进入 Tab 顺序。
+- 约束：解码异步、不阻塞 UI；卸载/切源取消；大图/远程图策略在上层；图像只接受语义色/样式，不因主题改变内容；`Image` 组件不提供空来源构造器（空状态由运行时/上层组合）。
+- 无障碍：信息性图像以 `Role::Image` + alt 名称在全部状态保留；装饰性（或空 alt）隐藏；加载与失败不触发 live 播报。当前 error 态没有额外的「加载失败」非 live 描述（语义缺口，见 image-assets.md §8）。
 
 ### Surface
 
 - 作用：统一背景、边界、圆角与抬升的容器，是所有面板/卡片/浮层表面的基础。
-- 变体：按 elevation 等级选择（flat、raised、overlay、modal），同时应用配对 surface 与 border token；不单独拼背景色与阴影。
-- 子项：任意内容；可按圆角裁剪。
-- 事件：无交互事件；不可点击。需要点击的卡片由上层组合交互元素或提供明确的 on_press 包裹组件（以后另立组件）。
+- 构造：`Surface<M>::flat()/raised()/overlay()/modal()`，链式 `.padding(Token<Length>)`、`.clip(bool)`、`.width(SizeRule)`、`.height(SizeRule)`、`.child(impl Into<Element<M>>)`。
+- 变体：按 elevation 等级选择（flat、raised、overlay、modal），同时应用配对 surface 与 border token（经 `Box::elevation` 解析）；不单独拼背景色与阴影。
+- 子项：任意内容；可按圆角裁剪。事件：无交互事件；不可点击。需要点击的卡片由上层组合交互元素。
 - 无障碍：无独立角色，除非带语义标题成为 Group；不因有背景就成为按钮。
 
 ### Divider
 
 - 作用：分隔视觉区域。
-- 属性：水平/垂直、线宽/颜色语义角色、可选 inset。
-- 无障碍：有分隔语义时暴露 Separator；纯装饰可隐藏。不可聚焦，不承载文字（带标签的分隔不是 v0 内核）。
+- 构造：`Divider::horizontal()/vertical()`（线宽/颜色取语义 token）、`.inset(Token<Length>)`、`.decorative(bool)`（默认 false：以 `FocusScope` + `Role::Separator` 暴露分隔语义；`decorative(true)` 时隐藏语义）。
+- 属性：水平/垂直、线宽/颜色语义角色、可选 inset。不可聚焦，不承载文字（带标签的分隔不是 v0 内核）。
+- 无障碍：有分隔语义时暴露 `Role::Separator`（名称可来自 `divider_name` 等上层）；纯装饰可隐藏；`Role::Separator` 的动作表为空（没有 Focus 动作）。
 
 ## 4. 操作组件
 
 ### Button
 
 - 作用：触发一次动作。
-- 变体：primary、secondary、quiet、danger。尺寸：sm、md、lg。
-- 解剖：文本 label；可选前置/后置图标槽；loading 时保持稳定尺寸并显示忙碌状态。
-- 状态：default、hover、pressed、focus-visible、disabled、loading。
-- 事件：on_press。loading 或 disabled 时不重复触发；按下时焦点不丢失。
-- 键盘：Tab 可聚焦；Enter 立即激活；Space 按下显示 pressed，在按钮内释放才激活。不用键盘重复触发破坏性动作。
-- 约束：标签是文本，不接受任意 UI 子树；需要复杂内容用布局组合或上层产品组件。没有 toggle 语义（切换按钮以后另设）。
-- 无障碍：role button；名称来自 label；loading 时暴露 busy；图标装饰隐藏。
+- 构造：`Button<M>::primary/secondary/quiet/danger(label: impl Into<String>)`；链式 `.size(ControlSize)`（默认 Md）、`.disabled(bool)`、`.loading(bool)`、`.leading_icon(IconName)`、`.trailing_icon(IconName)`、`.width(SizeRule)`（默认 Hug）、`.on_press(M)`。
+- 变体/尺寸：primary、secondary、quiet、danger；sm、md、lg（高度 `size.control.*`，内边距/半径/图标槽由 `ControlSize` 映射）。
+- 解剖：文本 label（`Text::label`）；可选前置/后置图标槽（装饰性 `IconGlyph`）；loading 时保持稳定尺寸与焦点、暴露忙态状态（`busy`）、显示静态忙态圆点（不旋转），阻止激活。
+- 状态：default、hover、pressed、focus-visible、disabled、loading。状态层由运行时对 primary/danger/secondary 的底色表面叠画（hover/pressed 语义组状态色或共享状态层，disabled 到 `bg.disabled`）；quiet 无底色，由内容闭包直接按 `InteractionState` 选 `state.hover`/`state.pressed`。
+- 事件：`on_press` 每次激活恰好一次；loading 或 disabled 时不触发、不产生消息；按下时焦点不丢失。
+- 键盘：Tab 可聚焦；Enter 立即激活；Space 按下显示 pressed，在按钮内释放才激活。
+- 约束：标签是文本，不接受任意 UI 子树；需要复杂内容用布局组合或上层产品组件。没有 toggle 语义。空标签是静态诊断「Button 标签不能为空（可访问名称来源）；无文字按钮请用 IconButton」。
+- 无障碍：`Role::Button`；名称来自 label；loading 时暴露 busy；图标装饰隐藏。
 
 ### IconButton
 
 - 作用：无文本的图标动作按钮。
-- 变体：与 Button 同类变体与尺寸；图标尺寸按 icon size；可带工具提示（不是可访问名称的替代）。
-- 事件、键盘、状态：与 Button 相同。
-- 约束：必须提供名称；命中区不小于 size.hit.min；没有可见名称时禁止静默发布。
-- 无障碍：role button；可访问名称显式给出；图标本身隐藏。
+- 构造：`IconButton<M>::new/primary/secondary/quiet/danger(icon: IconName, name: impl Into<AccessibleName>)`；链式 `.size(ControlSize)`、`.disabled(bool)`、`.loading(bool)`、`.tooltip(impl Into<String>)`、`.width(SizeRule)`、`.on_press(M)`。
+- 变体、尺寸、状态、事件、键盘：与 Button 相同；图标尺寸由 `ControlSize` 映射到 `size.icon.*`，loading 使用与 Button 相同的忙态表达。
+- 约束：必须提供非空名称（`AccessibleName` 对空/空白在构造期拒绝）；tooltip 只记录文本（`tooltip_text()`），不替代名称；命中区是边长为 `size.control.*` 的正方形且不小于 `size.hit.min`；没有可见名称时不能静默发布。
+- 无障碍：`Role::Button`；可访问名称显式给出；图标本身装饰隐藏。
 
 ## 5. 输入组件
 
-所有输入组件共用字段框架与 TextInputState/受控值模型，遵守 [text-input.md](text-input.md)。
+所有输入组件共用字段框架与 `TextInputState`/受控值模型，遵守 [text-input.md](text-input.md)。组件局部静态诊断统一用可读中文；空标签为「<组件> 缺少标签（可访问名称来源）」。
 
 ### TextField
 
 - 作用：单行纯文本输入。
-- 属性：TextInputState、可选值/初始值、label、description、error、placeholder、前置/后置图标槽、清除动作、只读、禁用、尺寸。
-- 状态：default、hover、focus-visible、disabled、readOnly、invalid；loaded? 不适用。
-- 事件：on_change（已提交文本变化）、on_submit（Enter）、on_focus、on_blur。
-- 键盘：按文本输入规则；Enter 提交，Tab 离开，不清除文本；剪贴板换行归约为空格。
-- 无障碍：textbox 角色；label 关联；invalid/readOnly 状态和描述暴露。清除按钮有名称并可通过键盘访问。
+- 构造：`TextField<M>::new(label: impl Into<String>, state: TextInputState)`；链式 `.description(impl Into<String>)`、`.error(impl Into<Option<String>>)`、`.placeholder(impl Into<String>)`、`.required(bool)`、`.read_only(bool)`、`.disabled(bool)`、`.size(ControlSize)`（默认 Md）、`.show_label(bool)`（默认 true）、`.leading_icon(IconName)`、`.trailing_icon(IconName)`、`.clearable(bool)`、`.on_change(M)`（无载荷，已提交文本变化）、`.on_submit(M)`、`.on_focus(M)`、`.on_blur(M)`。
+- 状态：default、hover、focus-visible、disabled、readOnly、invalid；字段框架提供标签/说明/错误与 invalid/required 语义，`TextInput` 提供编辑、光标/选区、IME、只读/禁用。
+- 行为：单行 Enter 提交 `on_submit`，Tab 离开，不清除文本；剪贴板换行与制表符归约为空格；`clearable` 仅在未禁用、未只读、当前文本非空且已设 `on_change` 时显示清除按钮（`Role::Button`、名称「清除输入」、`semantic_id("clear")`），激活调用 `replace_text_with_history("")` 并发一次 `on_change`（不重复发）；清除按钮可聚焦，点击会把焦点从输入移到按钮（`on_blur` 一次）。标签点击把焦点交给绑定输入（`Pressable` + `focus_text_input`，不进 Tab 顺序、不发消息）；`show_label(false)` 时省略标签节点但名称仍由 `label` 提供（`TextInput::name`），不设 `labelled_by`。
+- 诊断：`TextField 缺少标签（可访问名称来源）`、`TextField 需要 TextInputState::single_line()，收到多行状态`。
+- 无障碍：`Role::TextInput`（单行）；名称来自 label；invalid/readOnly/required/disabled 状态与错误关系；清除按钮有名称；placeholder 不进入名称。
 
 ### TextArea
 
 - 作用：多行纯文本输入。
-- 属性：TextInputState、label/description/error、placeholder、只读、禁用、高度策略（固定可见行数或自动增高）、最大可见高度、尺寸。
-- 行为：Enter 插入换行；自动增高到最大高度后内部滚动；v0 不提供手工拖拽改大小；Tab 走焦点顺序。
-- 事件：on_change、on_submit（若启用显式提交键或外部动作）、on_focus、on_blur。
-- 无障碍：多行 textbox；其余同 TextField。
+- 构造：`TextArea<M>::new(label, state)`；链式 `.description`、`.error`、`.placeholder`、`.height(TextAreaHeight)`（默认 `rows(3)`）、`.required`、`.read_only`、`.disabled`、`.size(ControlSize)`、`.show_label`、`.on_change(M)`、`.on_submit(M)`、`.on_focus(M)`、`.on_blur(M)`。
+- `TextAreaHeight`：`rows(n)`（0 归一为 1）固定可见行数；`auto_grow(min_rows, max_rows)`（min≥1、max≥min 夹取）自动增高到最大行数。组件把行数范围交给 `TextInput::min_rows/max_rows`，运行时按真实主题 `type.body` 行高换算输入叶 min/max 高度；外框高度 = 输入叶高度 + 上下 `space.2` + 上下 `border.1`（真实主题 3 行 = 66dp 叶、76dp 外框）。
+- 行为：Enter 插入换行；主修饰键（Ctrl/Cmd）+Enter 在设了 `on_submit` 且非组字时发出一次 `on_submit`（不插入换行、不改文本、不发 on_change）；自动增高超过最大行数后输入内容由内容盒裁剪（内部滚动尚未接，是当前边界）；v0 不提供手工拖拽改大小；Tab 走焦点顺序；标签点击同样聚焦绑定输入。
+- 事件：`on_change`（已提交文本变化）、`on_submit`、`on_focus`、`on_blur`。
+- 诊断：`TextArea 缺少标签（可访问名称来源）`、`TextArea 需要 TextInputState::multiline()，收到单行状态`。
+- 无障碍：`Role::MultilineTextInput`；其余同 TextField（名称、值、选区平台桥接点、只读/无效/必填/禁用状态与关系）。
 
 ### Checkbox
 
 - 作用：选择一个或多个独立选项。
-- 属性：checked、indeterminate（只影响选择状态，不改变 onChange 值）、label、禁用、invalid、尺寸。
-- 事件：on_change(next: bool)。indeterminate 时点击是明确选中/取消选择，结果值由控件约定并文档化。
-- 键盘：Space 切换；点击标签也可切换。
-- 无障碍：role checkbox；名称来自 label；checked/mixed 状态准确。
-- 约束：不是即时开关；用于可提交的表单选择。
+- 构造：`Checkbox<M>::new(label: impl Into<String>)`；链式 `.checked(bool)`、`.indeterminate(bool)`、`.disabled(bool)`、`.invalid(bool)`、`.size(ControlSize)`、`.on_change(impl Fn(bool) -> M + 'static)`。
+- 事件：`on_change(next: bool)`；indeterminate（优先于 checked 呈 `ToggleState::Mixed`）激活时下一次值为 `true`（即使当时 `checked=true`）；没有绑 `on_change` 时不注册激活，组件不自行改值。点击标签/控件与 Space 切换；指针按下显示 pressed、命中区内释放激活、拖出取消。
+- 视觉：指示器用 Box 几何自绘（选中圆点/混合横条，不依赖 `IconGlyph` 绘制）；`size.icon.*` 边长、命中带高度 ≥ `size.control.*`；invalid 边框 `danger.default`；状态色按 accent/state 语义组。
+- 无障碍：`Role::CheckBox`；名称来自 label；`checked` 三态准确（`checked`/`mixed`）；`invalid`/`disabled` 状态；标签可见文本不重复产生语义节点。
+- 诊断：`Checkbox 缺少标签（可访问名称来源）`。
 
-### Radio
+### RadioGroup
 
-- 作用：一组互斥选项中选择一个。
-- 形态：由 RadioGroup 管理当前 value 与变更事件，内部提供多个 Radio 项；每项有 label、可选禁用。组有可访问名称。
-- 事件：on_change(value)，仅用户选择时触发。
-- 键盘：Tab 进入组时停在选中项（无选中则首项）；方向键移动焦点并选中；Space 选中当前焦点项。
-- 无障碍：radio 角色与组语义；checked 状态、组名称、方向键行为齐全。取消选中只能选择组内另一个值；不允许通过再点当前项取消（除非上层单独处理）。
+- 作用：一组互斥选项中选择一个。公开名是 `RadioGroup<V, M>`、`RadioOption<V>` 与 `RadioGroupDirection::{Vertical, Horizontal}`（`V: Clone + PartialEq + 'static`，不要求 `Debug`）。
+- 构造：`RadioGroup::new(label, value: Option<V>, options: impl IntoIterator<Item = RadioOption<V>>)`；链式 `.description(impl Into<String>)`、`.error(impl Into<Option<String>>)`、`.required(bool)`、`.disabled(bool)`、`.direction(RadioGroupDirection)`（默认 Vertical）、`.size(ControlSize)`、`.on_change(impl Fn(V) -> M + 'static)`。`RadioOption::new(value, label)` + `.disabled(bool)`。
+- 绑定与事件：组是受控的，`value` 可为空；属性变化与重渲染不触发 `on_change`；选中项被点击/Space/方向键落到已选项都不发事件也不取消选中；未选中项才有激活（发一次 `on_change(该值)`）；整组或项禁用不产生事件。当前值不在选项集合时呈无选中。
+- 键盘：组是一个 `FocusScope`（`Role::RadioGroup`、名称=label、`RovingFocus::new(RovingAxis::Both, RovingActivation::FollowFocus).wrap(true).home_end(false).typeahead(false)`、`trap(false)`）；Tab 进入组停在选中且启用项（无选中则首个启用项），方向键（上下左右）移动并同时选择（`FollowFocus`）、跳过禁用项、首尾环绕；Space 选中焦点项；Home/End/typeahead 不绑定；Enter 不选择不取消。
+- 指针：命中区内按下/释放选择（与当前值不同才发 `on_change`），拖出取消；已选项只聚焦不发消息；禁用项不接收；指针聚焦按焦点可见性规则决定焦点环。
+- 视觉：选项行 min-height `size.control.*`、gap `space.3`；指示器边长 `size.icon.*`、外圈 1dp（选中 `accent.*` 2dp）、选中内点 8dp；纵向 `VStack` gap `space.3` 且行 Fill(1)，横向 `HStack` gap `space.5` 且行 Hug 不折行；默认/悬停/按下/选中/禁用/焦点环状态与 invalid 错误行由字段框架 + 状态层提供。
+- 无障碍：组 `Role::RadioGroup` 带名称、描述、`required`/`invalid`/`disabled` 状态（`FocusScope` 状态入口）；每项 `Role::RadioButton` 带名称、`checked`/`selected`（两者都由受控 value 决定）、`disabled`、焦点状态；组错误消息是唯一 polite live 播报者；`options` 的“第几项/共几项”集合语义尚未接线（当前语义快照只含角色/名称/状态/动作）。
+- 诊断：`RadioGroup 缺少标签（可访问名称来源）`、`RadioGroup 缺少选项`、`RadioGroup 选项标签不能为空（可访问名称来源）`、重复值 `RadioGroup 选项值重复：第 i 项与第 j 项`（从 1 起，按选项声明序号；因 `V` 无 `Debug` 约束不使用值的 Debug 摘要）。
 
 ### Switch
 
 - 作用：立即生效的布尔设置。
-- 属性：checked、label、禁用、invalid、尺寸。
-- 事件：on_change(next: bool)；点击标签/控件切换，Space 切换。
-- 无障碍：role switch；checked 状态准确；有名称。
-- 约束：用于立即生效的设置；需要提交的表单选择用 Checkbox。
+- 构造：`Switch<M>::new(label: impl Into<String>)`；链式 `.checked(bool)`、`.disabled(bool)`、`.invalid(bool)`、`.size(ControlSize)`、`.on_change(impl Fn(bool) -> M + 'static)`。
+- 事件：`on_change(next)`；点击/标签与 Space 切换；无 `on_change` 时不注册激活。轨道与滑块用 Box/Frame 几何绘制（轨道宽 Sm 32dp / Md·Lg 48dp、高 `size.icon.*`，滑块 12/16dp）；状态色按 accent/state/disabled 语义组，invalid 轨道边框 danger。
+- 诊断：`Switch 缺少标签（可访问名称来源）`。
+- 无障碍：`Role::Switch`；名称来自 label；`checked`/`invalid`/`disabled` 状态准确。用于立即生效的设置；需要提交的表单选择用 Checkbox。
 
 ### Select
 
-- 作用：从一组选项选一个值。
-- 属性：value、选项集合（value、label、可选 disabled）、placeholder、label/description/error、禁用、invalid、尺寸。
-- 行为：闭合状态显示当前标签或占位；打开使用浮层 Menu/Listbox 契约；单选用方向键、typeahead（按可见标签）、Enter 确认、Esc 取消；关闭后焦点回触发按钮。支持滚动与虚拟列表（大选项集）。
-- 事件：on_change(value)、on_open_change；打开/关闭由浮层生命周期提供。
-- 无障碍：combobox 角色，expanded/controls 关系，选项 listbox/option 角色；当前选中项可读。
-- 约束：v0 只做单选；不提供异步搜索/分组/多选，以后另加组件或协议，不偷塞 switch 参数。
+- 作用：从一组选项选一个值。公开名是 `Select<V, M>` 与 `SelectOption<V>`（`V: Clone + PartialEq + 'static`）。
+- 构造：`Select::new(label, value: Option<V>, options: impl IntoIterator<Item = SelectOption<V>>)`；链式 `.placeholder(impl Into<String>)`、`.description`、`.error(impl Into<Option<String>>)`、`.required(bool)`、`.read_only(bool)`、`.disabled(bool)`、`.size(ControlSize)`、`.show_label(bool)`、`.open(bool)`（默认 false）、`.on_change(impl Fn(V) -> M + 'static)`、`.on_open_change(impl Fn(bool) -> M + 'static)`。`SelectOption::new(value, label)` + `.disabled(bool)`。
+- 触发控件：`Pressable`（`Role::ComboBox`、`expanded(open)`、`required`/`read_only`/`disabled`/`invalid`、`value(选中标签)`、`semantic_id("trigger")`、`labelled_by("label")`、有效说明时 `described_by("description")`、错误时 `error_message("error")`、`focusable(!disabled)`、`focus_radius(radius.3)`）；内容是字段外框（高 `size.control.*`、内边距随档位、`radius.3`、`bg.surface`/`border.default`，invalid `danger.default`，禁用 `bg.disabled`/`border.subtle`）+ 当前值标签或 placeholder（`Text::body` NoWrap + Ellipsis + `max_lines(1)`）+ `Spacer` + 装饰 `IconGlyph::ChevronDown`（Sm、Secondary/Disabled）。闭合时 Enter/Space/指针激活触发控件 → `on_open_change(true)`；`disabled`/`read_only` 强制不展开、不注册打开请求、不产生事件；`open` 时点击触发按钮由浮层 `TriggerActivated` 发 `on_open_change(false)`。
+- 展开内容：`Popup`（`open(open && !disabled && !read_only)`、默认 Bottom/Start、外部点击关闭、`focus_content(true)`）；列表是 `FocusScope`（`Role::ListBox`、名称=label、`semantic_id("listbox")`、`roving(RovingFocus::new(Vertical, OnConfirm).wrap(true).home_end(true).typeahead(true))`、`trap(false)`）包 `ScrollArea`（垂直、`Auto` 滚动条）内的选项列（`Frame::column` gap `space.1`）；每项 `Pressable`（`Role::ListBoxOption`、名称=完整标签、`selected`=已提交值、`disabled`、`focusable(!disabled)`、`focus_radius(radius.2)`），行首固定 `size.icon.sm` 标记槽（选中放装饰 `IconGlyph::Check`，未选中留空）、单行省略标签、行高 ≥ `size.control.*`；选中底色 `state.selected`，悬停/按下共享状态层，活动项（`focus_visible`）额外 `accent.default` 轮廓。
+- 键盘/指针与提交/关闭协议（单次激活只产生一条页面消息）：打开时焦点进入列表；方向键/Home/End/typeahead 只移动活动项不提交；Enter/Space 或点击启用项激活选项：若值不同于当前值且设了 `on_change`，只发 `on_change(V)`（页面 `update` 应同时把 `open` 置 false，与 Menu `on_select` 同型）；若未设 `on_change` 或提交当前同值，只发 `on_open_change(false)` 关闭；Esc/外部点击/Tab 离开由浮层运行时发 `on_open_change(false)`。禁用项不成为活动项、不参与 typeahead、不可提交。
+- 诊断：`Select 缺少标签（可访问名称来源）`、`Select 缺少选项`、`Select 选项标签不能为空（可访问名称来源）`、`Select 选项值重复：第 i 项与第 j 项`、`Select 选项标签重复：第 i 项与第 j 项（<label>）`（重复标签按去空白后比较，诊断带标签原文）。当前值不在选项集合时显示 placeholder（不报错）；空选项集是作者错误。`read_only` 可聚焦但不可修改/不展开；`disabled` 抑制错误并显示说明。
+- 当前实现边界（列于 listbox.md §11 与过程记录）：列表初始活动项目前是内容里首个启用可聚焦项，**不是**选中项优先（无初始焦点 hint 接点）；关闭态 Up/Down 打开并前进一步未实现（ComboBox 方向键展开意图无焦点模型入口）；指针悬停只改视觉底色、不把活动项设为持久；typeahead 缓冲在浮层关闭/重开时未清空（`KeyDispatcher::reset_typeahead` 无调用点）；选项列全部一次实现（`ScrollArea` 包列，未接 `VirtualList`）；`ScrollState` 每次构建新建导致重建重置滚动；触发控件 `controls("listbox")` 关系未设；选项活动项自动滚入未接；列表视觉/焦点环近似为活动选项 Pressable 焦点环。
+- 无障碍：触发者 `Role::ComboBox`（`expanded`、值、必填/只读/禁用/无效状态）；列表 `Role::ListBox`（名称=字段标签），选项 `Role::ListBoxOption`（完整标签、selected、disabled）；`controls` 关系缺失如上述。
 
 ## 6. 组织与集合组件
 
 ### Tabs
 
-- 作用：在同一上下文切换并列内容视图。Tabs 组件包含标签列表与面板关联。
-- 属性：当前 selected key（受控）、tab 项（key、label、可选图标、禁用）、对应面板；尺寸/变体统一。
-- 行为：同一时刻一个选中项；Tab 键进入选中标签，左右方向键在标签间移动并自动激活，Home/End 到首尾；Tab 移出到面板/下一焦点。内容面板按 selected 显示，未选面板不占布局；面板内容状态由页面决定是否保留。
-- 事件：on_change(key)。
-- 无障碍：tablist/tab/tabpanel 角色；selected 状态；标签与面板关联名称；无鼠标专属操作。
-- 约束：标签只放短文本与可选小图标；超多标签时水平滚动，不能挤成多行失去 tab 语义。复杂路由导航不是 Tabs。
+- 作用：在同一上下文切换并列内容视图。
+- 构造：`Tabs<K, M>::new(selected: K, tabs: impl IntoIterator<Item = TabItem<K, M>>)`；链式 `.label(impl Into<AccessibleName>)`、`.size(ControlSize)`、`.width(SizeRule)`、`.height(SizeRule)`、`.on_change(impl Fn(K) -> M + 'static)`。`TabItem<K, M>::new(key, label)` + `.icon(IconName)` + `.disabled(bool)` + `.panel(impl Into<Element<M>>)`。
+- 行为：选中 key 由父层持有；标签条是 `FocusScope`（`Role::TabList`，可选名称）+ 横向 `FollowFocus` roving（Tab 进入选中标签、左右方向键移动并自动激活、Home/End 到首尾、`wrap(true)`、`home_end(true)`、`typeahead(false)`）；每个标签是 `Pressable`（`Role::Tab`、名称=label、`selected`、`disabled`、`focusable(!disabled)`、`focus_radius(radius.3)`）；标签激活发 `on_change(key)` 一次（只在激活另一个启用标签时）；只挂载选中标签的面板，未选面板不布局、不绑定句柄、不参与命中与语义；面板的短暂状态不跨切换保留（需要保留的业务状态由页面句柄持有）。
+- 诊断（按优先级）：`Tabs 至少需要一个标签`、`TabItem 标签不能为空（可访问名称来源）`、`Tabs 标签 key 重复`、`Tabs 选中 key 不在标签集合`、`Tabs 选中标签缺少面板`。
+- 无障碍：`tablist`/`tab`/`tabpanel` 角色、`selected` 状态、标签与面板关联（面板语义 id 为 `tab-panel-{i}`）；没有鼠标专属操作。
 
 ### ListRow
 
 - 作用：列表/集合中的一行，用来排版条目内容并表达选中、激活。
-- 解剖：leading、trailing 是命名槽位，放头像、图标或行内动作；title、description、meta 是纯文本字段，title 必需且是行名称来源，description 与 meta 默认单行省略；高度随内容或固定 token；选中状态由父层传入。
-- 状态：default、hover、selected、focus-visible、disabled。
-- 事件：on_press；行被激活（Enter/Space 或指针单击）时发出，选择与激活语义由应用映射为消息；是否可点、是否正在编辑由父层决定。在托管列表中行本身不重复建立 Tab 停靠点，由列表使用 roving focus。
-- 无障碍：单独可交互时是 button/listitem 等价语义；在列表内是 listitem，带选中状态；不允许没有动作的行显示可按压反馈。
-- 约束：这不是产品邮件行/项目行；业务行由它加 leading/trailing 内容或加产品行组合（若确需新槽，先证明是通用语义）。
+- 构造：`ListRow<M>::new(title: impl Into<String>)`；链式 `.leading(impl Into<Element<M>>)`、`.description(impl Into<String>)`、`.meta(impl Into<String>)`、`.trailing(impl Into<Element<M>>)`、`.selected(bool)`、`.disabled(bool)`、`.fixed_height(Token<Length>)`、`.on_press(M)`。
+- 解剖：`title`/`description`/`meta` 是纯文本字段（title 必需且是行名称来源，全部单行省略：`TextWrap::NoWrap` + `max_lines(1)` + `Ellipsis`）；`leading`/`trailing` 是命名槽位，可放头像、图标或行内动作；行根基础高度 `space.8`（48dp）、`padding_x space.4`、`padding_y space.3`、gap `space.3`、圆角 `radius.2`；文本列以 `Fill(1)` 吃掉剩余水平空间，把 `meta`/`trailing` 推到行尾；`fixed_height` 覆盖高度规则。
+- 行为：有 `on_press` 时是 `Pressable`（`Role::ListItem`、名称=title、`selected`/`disabled`、`focusable(!disabled)`），Enter/Space 或指针激活发一次 `on_press`（disabled/无 on_press 不激活）；无 `on_press` 时是静态 `Frame` 行，不显示可按压反馈。disabled 时文本 tone Disabled。
+- 无障碍：交互行是 `ListItem`（可按压时由 `Pressable` 提供角色、名称、选中/禁用状态与焦点）；静态行不产生交互语义，只有文本节点；在 `VirtualList` 中由列表的 roving 托管，行不各自成为额外的 Tab 停靠点。
+- 诊断：`ListRow 标题不能为空（可访问名称来源）`。
 
 ### ScrollArea
 
-- 作用：滚动视口组件，具体机制见 [scrolling.md](scrolling.md)。
-- 属性：滚动轴、ScrollState、滚动条显示策略、离屏内容裁剪；内容可大于视口。
-- 事件：on_scroll（可节流），最终值准确。
-- 无障碍：可滚动区域语义、键盘与辅助技术滚动动作。
+- 作用：滚动视口组件，机制见 [scrolling.md](scrolling.md)。
+- 构造：`ScrollArea<M>::new(ScrollState)` + `.axis(ScrollAxis)`（默认 `Vertical`）、`.scrollbar(ScrollBarVisibility)`（默认 `Auto`）、`.width(SizeRule)`/`.height(SizeRule)`（默认 `Fill(1)`）、`.on_scroll(M)`、`.child(impl Into<Element<M>>)`；`gelv_components` 根重导出 `ScrollArea`/`ScrollState`/`ScrollAxis`/`ScrollBarVisibility`/`ScrollAlign`。
+- 诊断：缺内容时 `validate()` 返回「ScrollArea 缺少内容」；在无界轴声明 Fill 报告布局溢出诊断（`Overflow.unbounded_fill`）。
+- 无障碍与限制：滚动条 overlay 不占布局；滚轮/键盘/滚动条拖动/程序化滚动共用同一 `ScrollState`；`on_scroll` 帧末入队；焦点目标 `scroll:<handle>` 尚无独立语义节点（可滚动范围/偏移 UIA 未接）。
 
 ### VirtualList
 
 - 作用：大列表的虚拟化容器，机制见 [scrolling.md](scrolling.md)。
-- 属性：count、稳定 key、item builder、固定或估计高度、overscan、父层受控的选中 key（selected_key，用于 roving 焦点落点与集合语义）、滚动状态；支持 scroll_to_key/index。
-- 行为：只实现视口附近项；保留逻辑焦点与选中；可变高度测量修正但保持阅读锚点。活动项（roving 焦点）是按稳定 key 保留的组件内部短暂状态，不是父层属性，也不产生事件；方向键/Home/End 只移动活动项并滚入视野，Enter/Space 或指针单击调用行的 on_press 完成选择与激活。
-- 无障碍：list/listitem 集合语义、总数与当前索引；未实现项不丢计数。
+- 构造：`VirtualList<K, M>::new(count, key_at: impl Fn(usize) -> K + 'static)` + `.item(build: impl Fn(usize) -> Element<M> + 'static)` + `.state(VirtualListState<K>)` + `.item_height(VirtualItemHeight)`（默认 `Estimated(tokens::SPACE_10)` = 96dp）+ `.selected_key(Option<K>)` + `.overscan(usize)`（默认 4）+ `.width(SizeRule)`/`.height(SizeRule)`（默认 `Fill(1)`）；`gelv_components` 根重导出 `VirtualList` 与 `VirtualListState`/`VirtualItemHeight`。
+- 诊断（按 item → state 顺序报第一条）：`VirtualList 缺少 item 构建器`、`VirtualList 缺少 VirtualListState`；运行期实现窗口内重复 key 报 `VirtualList key 重复：index i 与 index j`。
+- 行为：只实现视口可见 ± overscan 与固定项（活动/焦点/IME/锚点）；未实现项只保留计数与估计高度（`Collection` 总数仍为逻辑项数）；`Estimated` 按实测回填并在 `PendingCorrection` 时修正一次，`Fixed` 忽略回填；稳定 key 身份段 `/@<id>` 使回收重实现后身份不变；单个 `FocusScope(Role::List)` 承载 roving，方向键/Home/End/PageUp/PageDown 只移动活动项并最小必要滚入，Enter/Space 或指针激活行的 `Pressable::on_press`（行自身 `on_press` 是消息来源，无列表级事件）；`selected_key` 用于 roving 初始落点与集合语义索引；只支持纵向虚拟化，无滚动条 builder（固定 `Auto`），行内 typeahead 不做，项需自身可聚焦才能成为活动焦点落点。
+- 无障碍：`List` 容器与实现项 `ListItem` 带 `Collection`（总数/逻辑索引）；未实现项不建节点但计数不丢；roving 活动项通过行根 `Pressable` 焦点/选中暴露。
 
 ### SplitPane
 
 - 作用：带可拖拽分隔条的双窗格布局，机制见 [layout-responsive.md](layout-responsive.md)。
-- 属性：方向、两个窗格内容、每侧最小尺寸、初始比例/状态、分隔条命中区、是否可拖拽。
-- 事件：on_resize（最终值准确，拖动时可节流）；可选 on_reset。
-- 键盘：焦点在分隔条上时方向键调整，Home/End 到约束边界；双击复位。分隔条有名称（如“调整侧栏宽度”）。
+- 构造：`SplitPane<M>::new(direction: SplitDirection, state: SplitState)`；链式 `.first(impl Into<Element<M>>)`、`.second(impl Into<Element<M>>)`、`.min_first(Token<Length>)`、`.min_second(Token<Length>)`、`.draggable(bool)`（默认 true）、`.divider_name(impl Into<AccessibleName>)`、`.width(SizeRule)`/`.height(SizeRule)`、`.on_resize(M)`、`.on_reset(M)`；`gelv_components` 根重导出 `SplitPane`/`SplitState` 等。
+- 行为：分隔条命中优先于窗格内容（可命中区宽于视觉线，至少 8dp）；指针按下/拖动/释放经 `PointerModel` 捕获（捕获到释放，拖出窗格/窗口继续，`draggable=false` 不响应）；键盘焦点在分隔条时方向键调整、Home/End 到 min 约束边界；双击复位；`on_resize` 仅在比例实际变化时发出（最终值准确）、`on_reset` 复位时发出；最小尺寸之和超过可用宽度时报告诊断 `SplitPane 溢出：min_first + min_second > 可用宽度`，不产生负尺寸；窗格各自可含 `ScrollArea`。
+- 无障碍：分隔条以 `Role::Separator` 暴露名称（`divider_name`）与命中区；`Role::Separator` 当前没有 `Focus` 动作（焦点在分隔条时语义 `focus` 为 `None`，是模型限制）；焦点目标仍参与键盘 Tab/方向键调整。
 
 ## 7. 浮层与反馈组件
 
-具体层叠、锚定、模态与关闭原因见 [overlays.md](overlays.md)。
+具体层叠、锚定、模态与关闭原因见 [overlays.md](overlays.md)；实现接线与限制见 overlays.md §13.7。
 
 ### Tooltip
 
-- 作用：为触发元素提供简短的补充描述。
-- 行为：hover 延迟出现、键盘焦点触发可立即出现；Esc/离开/失焦隐藏；不抢焦点、不可交互、不能包含按钮或必需信息。同一时间最多显示一个 Tooltip。
-- 无障碍：文本作为触发者 description；触发者本身必须有名称；Tooltip 自身不建立焦点节点。
-- 约束：内容只放短文本（不堆复杂排版）；触屏/无 hover 场景不能依赖它存在。
+- 作用：为触发元素提供简短的补充描述。`Tooltip<M>::new(trigger, text)`；空/空白文本是静态诊断「Tooltip 提示文本不能为空」。
+- 行为：hover 延迟出现（`TooltipState` 缺省延迟 400ms，可 `with_delay` 覆盖）、键盘焦点触发立即出现；Esc/离开/失焦/锚点丢失隐藏；不抢焦点、不可交互、不能包含按钮或必需信息；同一时间最多显示一个 Tooltip。
+- 无障碍：文本作为触发者 `description`（已有描述以 `；` 合并），触发者本身必须有名称；Tooltip 自身不建立焦点节点、不作为独立节点被朗读。
+- 约束：内容只放短文本；触屏/无 hover 场景不能依赖它存在。
 
 ### Menu
 
 - 作用：一组可执行动作的弹出列表。
-- 解剖：菜单项（label、可选图标、可选快捷键提示、禁用）、分隔线；点击外部/Esc 关闭；v0 只有单层菜单。
-- 事件：on_select(key)、on_open_change、on_dismiss（关闭请求协议见 §2.1 与 [overlays.md](overlays.md) §6.2）；动作由应用处理，Menu 不执行命令。
-- 键盘：焦点进入菜单项，上下移动，Enter/Space 激活，Esc 关闭并归还，首字符 typeahead；跳过禁用项。
-- 无障碍：menu/menuitem 角色，expanded 状态在触发者；快捷键提示可读但不代替实际键处理。
+- 构造：`MenuItem<K>::new(key, label)` + `.icon(IconName)`、`.shortcut(impl Into<String>)`、`.disabled(bool)`；`MenuEntry<K>`（`#[non_exhaustive]`）由 `MenuEntry::item(menu_item)`/`MenuEntry::separator()`/`From<MenuItem<K>>` 构造；`Menu<K, M>::new(trigger: impl Into<Element<M>>)` + `.open(bool)`、`.items(impl IntoIterator<Item = MenuEntry<K>>)`、`.placement(OverlayPlacement)`、`.on_select(impl Fn(K) -> M + 'static)`、`.on_open_change(...)`、`.on_dismiss(...)`（`K: Clone + Eq + 'static`）。
+- 解剖：面板是 `FocusScope`（`Role::Menu`、`semantic_id("menu")`、`roving(RovingFocus::new(Vertical, OnConfirm).wrap(true).home_end(true).typeahead(true))`、`trap(false)`）；项是 `Pressable`（`Role::MenuItem`、名称=标签、`disabled`、`focusable(!disabled)`、`on_press_with` 仅在启用且设 `on_select` 时发一次 `on_select(key.clone())`）；`Separator` 是 1dp 装饰线（宽 `space.8`、色 `border.subtle`、不聚焦）；项行 min-height `size.control.*`、gap `space.3`、`padding_x space.2`、`radius.3`，悬停/按下用状态层语义色，可选装饰 `IconGlyph`（Sm、Secondary/Disabled）、`Text::body` 标签、可选 `Text::caption` 快捷键（Muted）。
+- 键盘：打开后焦点进入菜单项（`focus_content(true)`），上下移动（wrap）、Home/End、Enter/Space 激活、Esc 关闭并归还；首字符 typeahead；跳过禁用项；Tab 离开菜单视为关闭并继续到下一个焦点。v0 只有单层菜单。
+- 诊断：`Menu 缺少菜单项`、`MenuItem 缺少标签（可访问名称来源）`、`Menu 菜单项 key 不能为空`（仅 `&'static str`/`String` 可静态判定）、`Menu 菜单项 key 重复：第 i 项与第 j 项`（按 Item 声明序号）。
+- 打开/关闭：打开由页面在触发者激活时发 `on_open_change(true)` 并写回 `open`；原语只报告关闭请求（`on_dismiss` 优先，否则 `on_open_change(false)`）。触发者的 `expanded`/`controls` 语义关系当前未自动注入。
 - 约束：仅动作，不放任意表单/大段内容（用 Popover）；不嵌套子菜单。
 
 ### Popover
 
 - 作用：锚定在触发元素旁的非模态浮层容器，承载任意内容。
-- 属性：锚点/触发者、内容槽位、首选位置、是否点击外部关闭、是否聚焦内容；没有独立外观变体，使用 Surface + elevation.overlay。
-- 行为：Esc 关闭；外部点击按策略；不设遮罩、不做焦点陷阱；关闭后焦点回触发者（若之前在内）。
-- 事件：on_open_change、on_dismiss(reason)（关闭请求协议见 §2.1 与 [overlays.md](overlays.md) §6.2）。
-- 无障碍：触发者暴露 expanded/controls 关系；内容有语义；不以 Popover 代替必须模态的操作。
+- 构造：`Popover<M>::new(trigger)` + `.open(bool)`（默认 false）、`.content(impl Into<Element<M>>)`（必填；缺 content 静态诊断「Popover 缺少内容」）、`.placement(OverlayPlacement)`、`.dismiss_on_outside_press(bool)`（默认 true）、`.focus_content(bool)`（默认 false）、`.on_open_change(...)`、`.on_dismiss(...)`。映射到 `Popup` 原语，无独立表面/阴影（运行时按 `elevation.overlay` 绘制）。
+- 行为：`focus_content(false)` 不移动焦点；`true` 时打开焦点进入内容首个可聚焦项（`Menu`/`Select` 语义用）；Esc/外部点击按策略关闭（唯一关闭消息）；非模态、无遮罩、无焦点陷阱；关闭后焦点归还触发者（若此前在浮层内）。
+- 无障碍：触发者应暴露 `expanded`/`controls`（由页面/组件接线）；内容有语义；不以 Popover 代替必须模态的操作。
 
 ### Dialog
 
 - 作用：模态确认、设置或需要独占上下文的短任务。
-- 解剖：可访问标题（必需）、可选描述、内容区、actions 区、可选关闭按钮；尺寸用语义档位。宽度受视口约束，长内容滚动；操作区留在视野内。
-- 行为：模态（遮罩、焦点陷阱、背景 inert、Esc 可关闭），初始焦点为声明项或第一个可交互项，关闭后回触发者。点击遮罩是否关闭可配置，危险确认默认不因误点关闭。
-- 事件：on_open_change、on_dismiss(reason)（关闭请求协议见 §2.1 与 [overlays.md](overlays.md) §6.2）；actions 中的按钮自行发事件。加载中禁止重复提交但不要销毁焦点。
-- 无障碍：dialog 角色与模态语义；名称来自标题，描述来自可选描述；焦点循环正确。
-- 约束：不用于简单轻量提示（用 Toast/Tooltip/Menu）；不在 Dialog 里塞完整页面；嵌套模态要谨慎并仍遵守栈规则。
+- 构造：`Dialog<M>::new(title: impl Into<String>)` + `.open(bool)`（默认 false）、`.description(impl Into<String>)`、`.body(impl Into<Element<M>>)`、`.actions(impl IntoIterator<Item = impl Into<Element<M>>>)`、`.size(DialogSize)`（默认 Md）、`.show_close_button(bool)`（默认 false）、`.dismiss_on_escape(bool)`（默认 true）、`.dismiss_on_outside_press(bool)`（默认 true，危险确认建议 false）、`.on_open_change(...)`、`.on_dismiss(...)`。映射 `Modal` 原语；空/空白标题是静态诊断「Dialog 标题不能为空（可访问名称来源）」。
+- 尺寸：`DialogSize`（`#[non_exhaustive]`，Sm/Md/Lg）宽度 = 3/4/5 × `space.10`（96dp）= 288/384/480dp，加浮层表面内边距 `space.4`（12dp×2）后宿主矩形宽 312/408/504dp，受安全区约束并居中；无专用 `dialog.width` token。
+- 布局：内容 `Frame::column` gap `space.3`：零高宽度标尺（cells × `space.10` 的 Box 行）+ 标题行（`Text::title` + 可选关闭 `Pressable`：名称「关闭」、`size.hit.min` 方形、`IconGlyph::Close` Sm Secondary、`radius.3`、`semantic_id("close")`）+ 可选 description（`Text::body` Secondary、Word 换行）+ 可选 body + 可选 actions 行（`HStack` gap `space.2`、`CrossAxis::Center`、Hug 左对齐，不加 Fill）。
+- 关闭按钮：点击消息在组件展开时按关闭协议预先计算——设了 `on_dismiss` 发 `on_dismiss(CloseButton)`，否则发 `on_open_change(false)`；`show_close_button` 同时透传给 `Modal`（原语保留该字段，不自行渲染按钮）。
+- 行为：模态（遮罩、焦点陷阱、背景 inert、Esc 按策略关闭），初始焦点取内容里 lowering 顺序最靠前的启用可聚焦目标——`show_close_button(true)` 时标题行关闭按钮在内容中先于 body/actions，因此它是初始焦点，否则是 body/actions 中的首个可交互项（actions 顺序决定、破坏性动作放最后）；关闭后焦点归还打开者（触发者或打开瞬间的焦点目标）。打开期间修改 `dismiss_on_escape`/`dismiss_on_outside_press` 不热更新宿主策略，需关闭重开后生效。
+- 事件：`on_open_change`/`on_dismiss`（关闭请求协议）；actions 中的按钮各自发消息，Dialog 不拦截/不重复发。加载中禁止重复提交但不要销毁焦点。
+- 无障碍：`Modal` 合成 `Role::Dialog` 节点，名称=标题、描述=description、`states.modal=true`、动作 `Dismiss`、bounds=宿主表面矩形；焦点循环正确。
+- 约束：不用于简单轻量提示；不在 Dialog 里塞完整页面；嵌套模态谨慎并遵守栈规则。
 
 ### Toast
 
-- 作用：短暂通知系统级结果或背景消息。
-- 解剖：文本信息、可选状态图标、可选单个动作、可选关闭；语义 tone（info/success/warning/danger）。
-- 行为：不抢焦点；默认显示约 4 秒，悬停/聚焦可暂停自动消失；可配置手工关闭；最多堆叠 3 条，其余排队，超出时间策略由 toast 规则管理。含需要用户行动的关键错误不能只靠短暂 Toast。
-- 无障碍：live region 播报（通常 polite，错误用 assertive）；有可访问名称与值；可交互 Toast 的控件必须能被键盘到达，不能只靠 hover。
+- 作用：短暂通知系统级结果或背景消息；由 `Toast<M>`（内容）与 `ToastHost<M>`（宿主挂载点）组成，映射到 `ToastSpec<M>`/`ToastHostState<M>`/`ToastHost` 原语。
+- 构造：`Toast<M>::info/success/warning/danger(message: impl Into<String>)` + `.action(label, message)`（单槽位，后设覆盖先设）+ `.dismissible(bool)`（默认 false）；`Toast::validate() -> Result<(), UiError>`（空/空白消息「Toast 消息不能为空」，空动作标签「Toast 动作标签不能为空（可访问名称来源）」；`Toast` 不是元素节点，`Element::validate()` 不覆盖其内容，页面投递前须自行调用 `Toast::validate()` 或保证入参合法）；`ToastHost<M>::new(state: ToastHostState<M>)` + `.on_remove(impl Fn(ToastId, ToastEndReason) -> M + 'static)`。`Toast<M>` 实现 `IntoToastSpec<M>`；页面也可直接投递 `ToastSpec`。
+- 队列/时长/暂停：可见堆叠 ≤3；等待队列 FIFO ≤16；模态暂缓区 ≤3；无动作 4 秒、带动作 8 秒（仅关闭按钮不延长），退场 90ms（`motion.duration.fast`，减少动态效果为 0）；悬停、焦点在按钮上、窗口失活暂停并从剩余时长继续；等待/暂缓不计时；模态期间只有无动作且无关闭按钮的信息型可显示/播报/计时，交互式等待项跳过且保持相对顺序；可见可交互 Toast 在模态打开时以冻结剩余时长进入暂缓区、全部模态关闭后优先于等待队列恢复且不重播；`push`/`clear` 只入队，宿主下一次 `tick` 按顺序消费，有待处理操作时 `next_deadline` 返回当前时刻。
+- 结束原因与消息：`on_remove(id, reason)` 的 `ToastEndReason` 为 `Timeout`/`Dismissed`/`ActionTriggered`/`HostCleared`；动作激活只发一次动作消息并以 `ActionTriggered` 结束（不再另发用户关闭）；关闭按钮或焦点在 Toast 内按 Esc → `Dismissed`；宿主清理/等待队列溢出丢弃 → `HostCleared`（不显示、不播报、不触发动作）。
+- 交互与焦点：不抢焦点、不移动当前焦点、无焦点陷阱；每条可见可交互 Toast 的动作按钮与关闭按钮是焦点目标（先动作后「关闭通知」，追加在普通焦点顺序末尾），焦点进入暂停计时、显示窗口级焦点环与二值 hover/pressed 状态层（无过渡动画）；指针命中的按钮在按下时激活一次（动作/关闭在按下时生效，退场期间仍有 pressed 可绘制），表面其他区域不关闭 Toast；焦点在 Toast 按钮上按 Esc 关闭该条。
+- 无障碍与播报：公告首次进入可见堆叠时以 `Role::Text` + `states.live` 节点进入语义树（info/success/warning → Polite，danger → Assertive），保留最近一批；等待、暂缓、重显、丢弃、移除都不再播报；动作/关闭按钮合成 `Role::Button`（`Invoke`/`Focus`，bounds 取 Toast 条目内的命中矩形），不在 live 内容里；Toast 自身没有独立的文本容器节点；图标对辅助技术隐藏。
+- 诊断/安全：Toast 内容不能为空（`Toast::validate()`），`ToastHost` 自身无静态诊断；`ToastHostState` 是 `Clone` 共享句柄；`ToastHost` 元素非 `Send`（含 `Rc` 闭包），`ViewSession` 的 `M: Send` 约束下含 ToastHost 的页面在真实窗口测试中使用非 Send 生产 `ViewHost` 或受限路径（见 README 限制）。
 
 ### Spinner
 
 - 作用：表示正在进行的非定量等待。
-- 属性：尺寸、语义 tone、可访问名称/文本。
-- 行为：动画只表达忙碌；减少动态效果下停止旋转但保留可见加载语义（文本或静态图形）。不抢焦点。
-- 无障碍：role progressbar 或 status，名称表达“加载中”；不是按钮，不响应点击。
+- 构造：`Spinner::new(name: impl Into<AccessibleName>)`（名称必填，空/空白 panic）+ `.size(ControlSize)`（默认 Md；直径 = `size.icon.*` = 16/20/24dp）+ `.tone(StatusTone)`（`Neutral`/`Accent`(默认)/`Success`/`Warning`/`Danger`）；展开为 `FocusScope`（`Role::Progress`、名称、`trap(false)`）包裹的圆环 `Frame`（固定边长、居中、`radius.full`、`border(tone, border.2)`）与中心点 `Box`（`space.2` 4dp 圆点，语气色）。
+- 行为：当前静态圆环 + 中心点，不旋转（旋转动画与动效运行时接点未接）；减少动态效果下仍可辨；不抢焦点，不响应点击。
+- 无障碍：`Role::Progress` + 名称；当前未写入 range/value 语义（`Progress`/Spinner 的 `min`/`max`/`now` 待接）。
 
 ### Progress
 
 - 作用：表示 0–100% 的确定性或不确定性进度。
-- 属性：value（0..1）、是否不确定、可见标签、语义 tone、尺寸。
-- 行为：不确定进度不伪造百分比；确定性进度值改变通过状态传入；不自动回退到 0。
-- 无障碍：progressbar 角色，min/max/now 值准确；可见标签与可访问名称一致。减少动态效果下仍能读出变化。
+- 构造：`Progress::new(name: impl Into<AccessibleName>)`（名称必填）+ `.value(f64)`（0.0..=1.0 归一化：NaN→0、越界夹取）+ `.indeterminate(bool)` + `.label(impl Into<String>)`（可见 `Text::label` Secondary，同时覆盖可访问名称）+ `.size(ControlSize)`（轨道厚 Sm/Md/Lg = `space.1/space.2/space.3` = 2/4/8dp）+ `.tone(StatusTone)`；展开为 `FocusScope`（`Role::Progress`、名称、`trap(false)`）包裹 `Frame::column` gap `space.1`：可选标签 + 轨道 `Frame` 行（宽 `Fill(1)`、高尺寸 token、`radius.full`、`bg.subtle`）+ 进度段 `Box`。
+- 分段：确定模式 0 无填充段，≥100% 单段 (1)，其它 (filled, 100−filled) 两段按水平 FillWeight 分配、高 Fill(1)、`radius.full`，填充段用语气色；不确定模式静态 (1, true)/(2, false) 两段（约 1/3 强调段），不伪造百分比；当前不做动画（不定循环与值过渡待动效运行时接点）；确定与不确定不自动回退到 0。
+- 无障碍：`Role::Progress` + 名称；值/最小/最大/now 的 `RangeValue` 语义尚未接（`FocusScope` 无值/范围入口），为当前缺口；减少动态效果下静态分段仍可辨。
 
 ### Badge
 
 - 作用：展示简短计数、状态或标签。
-- 变体：neutral、accent、success、warning、danger；尺寸随文字角色；可选状态点/计数格式由上层数据决定。
+- 构造：`Badge::neutral/accent/success/warning/danger(text: impl Into<String>)` + `.dot(bool)`；全圆角胶囊 + 可选装饰点；空/仅空白文本是静态诊断「Badge 文本不能为空（含义由文本表达）」。
+- 变体：neutral（`bg.subtle`/`text.secondary`）、accent（`accent.default`/`text.onaccent`）、success、warning、danger（各自 `color.<tone>.default`/`.on`）；尺寸随文字角色（`Text::caption`）。
 - 事件：无；不可聚焦；可放在其他组件 trailing 槽，但不改变它们的行为。
-- 无障碍：作为文本/状态的一部分可读；纯装饰点隐藏；计数 badge 给出完整含义（如“3 个未读”）而非孤立读数字。颜色之外还要有文字或图标。
+- 无障碍：作为文本/状态的一部分可读；纯装饰点隐藏；计数 badge 给出完整含义（如「3 个未读」）而非孤立读数字；颜色之外还要有文字或图标。
 
 ## 8. 组件共同的不变量
 

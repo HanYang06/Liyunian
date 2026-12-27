@@ -45,13 +45,13 @@ v0 的主题由两个轴组成：
 | space.* | 间距刻度 | space.3、space.5 | 本文 |
 | size.* | 控件/图标/命中区等固定尺寸 | size.control.md、size.icon.sm | 本文 |
 | radius.* | 圆角刻度 | radius.2、radius.full | 本文 |
-| border.* | 线宽 | border.hairline、border.thick | 本文 |
+| border.* | 线宽 | border.1、border.2、border.3（`border.hairline` 是渲染适配层的保留物理像素语义，不是 KV 声明的 token） | 本文 |
 | type.* | 完整排版角色（复合值） | type.body、type.title | typography.md |
 | elevation.* | 抬升/阴影角色（复合值） | elevation.raised、elevation.overlay | elevation.md |
 | motion.* | 时长与缓动 | motion.duration.fast、motion.easing.standard | motion.md |
 | layer.* | 浮层层级 | layer.popover、layer.modal | overlays.md |
 | layout.* | 响应式断点等布局 token | layout.breakpoint.compact、layout.breakpoint.expanded | layout-responsive.md |
-| opacity.* | 经命名的透明度 | opacity.disabled、opacity.scrim | 本文 |
+| opacity.* | 经命名的透明度 | opacity.1、opacity.6（opacity.0–opacity.6） | 本文 |
 
 这个表是约定，不是运行时 schema。Token 运行时对 key 前缀没有语义理解。新族可以增加，但必须先在本文或对应设计文档登记，不能由页面私造。
 
@@ -61,7 +61,7 @@ v0 的主题由两个轴组成：
 
 - 度量的基础单位是逻辑像素 **dp**：在 100% 缩放下 1dp 对应 1 物理像素；它是布局坐标、字体尺寸、间距、边框、圆角的统一计量单位。
 - 布局计算全程使用逻辑单位与浮点数；不在中间步骤按设备取整。
-- 物理像素 = 逻辑值 × 有效缩放。有效缩放由宿主把系统 DPI 缩放与应用缩放合成后传给格律；格律内部只用一个 UiScale。
+- 物理像素 = 逻辑值 × 有效缩放。有效缩放由宿主把系统 DPI 缩放与应用缩放合成后传给格律；格律内部只用一个 `UiScale`（`system_dpi × app_scale`，`UiScale::new`/`ONE`/`app_scale`/`app_scale_f64`/`recompute`）。应用缩放变化在 `ViewHost` 创建时给出；窗口 DPI 变化时适配层用 `UiScale::recompute(previous_system_dpi, new_system_dpi, None)` 重算并整窗重建布局。缩放后的几何非负有限；`UiScale` 提供 `snap_len`/`border_px` 等取整与 `hairline_px()`（恒 1 物理像素）。
 - 对齐到物理像素只发生在绘制边界：矩形边、线、图标与屏幕对齐处按设备像素取整；文字塑形与字形定位允许子像素。
 - 命中测试使用与实际绘制相同的最终几何，不另算一套。
 - hairline 是保留语义：border.hairline 表示最细可见线（通常 1 物理像素），不是固定的 1dp，也不是“尽量小”。
@@ -194,3 +194,10 @@ opacity.6 = 1
 - 度量如何进入布局：[box-model.md](box-model.md)、[layout-responsive.md](layout-responsive.md)
 - 排版与动效的复合值：[typography.md](typography.md)、[motion.md](motion.md)
 - 高度的视觉效果：[elevation.md](elevation.md)
+
+## 11. 实现形态与当前边界
+
+- `gelv_ui::tokens` 维护 106 个标准语义角色的类型化句柄（颜色 42、间距 11、控件/图标/命中区尺寸 7、圆角 7、线宽 3、透明度 7、动效时长 5、缓动 4、层级 4、断点 2、字体角色 3、排版角色 7、抬升 4）；`gelv/theme` 的 `RoleInventory::standard()` 与 `tokens.rs` 单元测试核对 key 与数量，四个 profile 的真实主题在 `themes/base.css` + `themes/{light,dark,light-high,dark-high}.css`。`themes/base.css` 落盘标量（space、size、radius、border、opacity、motion.duration、motion.easing、layer、layout.breakpoint）与 `font.*`、`type.*`、`elevation.*` 复合 token；`border.hairline` 不写进 KV，由渲染适配层恒按 1 物理像素解释。
+- 主题校验：`gelv/theme` 检查角色齐全、跨 profile 一一对应、改名残留、引用检查、elevation 配对（flat 无阴影、raised/overlay/modal 至少两层且 surface/border 配对）与 WCAG 2.x 对比度（含状态层 source-over 合成与高对比更高门槛）；缺失/非法值在 prepare 前失败，不 partial fallback。快照不可变、显式传入、无全局主题。
+- 当前边界：`theme-metrics.md` 的刻度初值可由主题数据整体调整（角色名与语义不变）；独立字号缩放、密度切换、用户自定义配色不在 v0；应用缩放变化在 `ViewHost` 创建时给出，运行中窗口 DPI 变化由 `UiScale::recompute` 整窗重建。
+

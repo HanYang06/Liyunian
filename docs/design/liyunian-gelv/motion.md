@@ -118,3 +118,11 @@ motion.easing.linear   = cubic-bezier(0.0, 0.0, 1.0, 1.0)
 - 抬升变化的限制：[elevation.md](elevation.md)
 - 时间 token 与度量体系：[theme-metrics.md](theme-metrics.md)
 
+## 11. 实现形态与当前边界
+
+- Token：`themes/base.css` 落盘 `motion.duration.{instant,fast,normal,slow,deliberate}` = 0/90/150/240/320ms 与 `motion.easing.{standard,enter,exit,linear}` 的四条 cubic-bezier；公开句柄在 `gelv_ui::tokens`（`DURATION_*`/`EASING_*`）。
+- 运行时：公开 `TransitionRuntime<V: Interpolate>`（`new(&Theme, Arc<dyn Clock + Send + Sync>, ReducedMotion)`、`track(Track, from, to, TransitionTiming)`、`retarget(Track, to, timing)`、`tick(now)`、`poll_completed() -> Vec<CompletedTransition<V>>`、`is_idle()`、`next_deadline()`、`track_count()`、`set_reduced_motion`），公开 `Track`（身份 + 属性键）、`StandardTransition`（15 个标准条目，`ALL` 与 `timing()`：`Hover`/`Pressed`/`Selected`/`Disabled`/`FocusRing`/`OverlayEnter`/`OverlayExit`/`TooltipEnter`/`TooltipHide`/`ToastEnter`/`ToastExit`/`ScrollbarFade`/`ScrollTo`/`ProgressLoop`/`LayoutResize`）、`DurationRole`/`EasingRole`/`EasingCurve`/`TransitionTokens`/`TransitionTiming`/`TransitionStatus`/`TransitionView`/`Interpolate`/`CompletedTransition`。时长与曲线只从主题 token 解析；`Track` 按“身份 + 属性”命名，重建后同一轨道继续、`retarget` 从当前值续接；完成事件至多一次，取消/卸载不再产生。
+- 减少动态效果：`ReducedMotion::Full`/`Reduced`（`from_flag`/`is_reduced`/`name`）；`Reduced` 下运行中的过渡立即到达目标并各入队一次完成事件、不产生过渡帧；之后新建的过渡也立即完成；切回 `Full` 不恢复已完成的过渡。状态、焦点、命中与计时不受影响。
+- 接线：运行时每窗口持有一份 `TransitionRuntime`，`next_deadline` 参与帧调度（无活动过渡与到期计时器时请求不到帧）；状态层（`StateLayer` + `paint_state`）使用 Hover/Pressed/Selected/Disabled/FocusRing 过渡与权重插值；浮层进退场、Toast/Tooltip、滚动条淡出与 scroll-to 使用对应 `StandardTransition`；减少动态效果下状态立即成立。状态层颜色在 sRGB 编码值上 source-over 合成。
+- 当前边界：`Spinner` 旋转与 `Progress` 不定段循环/确定值过渡尚未接运行时（当前为静态视觉，减少动态效果下仍可辨）；Toast 按钮的 hover/pressed 状态层为二值无过渡动画；`LayoutResize` 默认不使用（SplitPane 拖拽跟手真实布局）；真实窗口在 100%–200% 与减少动态效果下的动效端点由截图/像素测试与 lead 统一验证覆盖，真实 UIA 等人工门禁见 accessibility.md。
+

@@ -28,7 +28,7 @@
 | 中 | `size.icon.md` | 20dp |
 | 大 | `size.icon.lg` | 24dp |
 
-Icon 单独使用时的布局盒是这个尺寸的正方形，默认取中档；调用方可以在三档中选择，不能传像素值。控件里的图标槽由宿主控件的尺寸档唯一决定：`ControlSize` 的 Sm、Md、Lg 分别对应 `size.icon.sm`、`size.icon.md`、`size.icon.lg`。Button、IconButton 与字段的图标槽不另外暴露图标尺寸，不允许在大按钮里塞小图标或反过来。
+Icon 单独使用时的布局盒是这个尺寸的正方形，默认取中档；调用方可以在三档中选择，不能传像素值。`IconSize` 是 `#[non_exhaustive]` 闭集（`Sm`/`Md`/`Lg`，`ALL`、`token()` 映射到 `size.icon.*`、`dp(&Theme)` 从主题快照解析）。控件里的图标槽由宿主控件的尺寸档唯一决定：`ControlSize` 的 Sm、Md、Lg 分别对应 `size.icon.sm`、`size.icon.md`、`size.icon.lg`。Button、IconButton 与字段的图标槽不另外暴露图标尺寸，不允许在大按钮里塞小图标或反过来。
 
 IconButton 的命中区是边长为对应 `size.control.*`（sm 28dp、md 32dp、lg 40dp）的正方形，默认 Hug，图标在其中居中；需要更宽时由父布局约束或 Fill 决定。命中区不小于 `size.hit.min`，视觉图形本身永远不会决定命中范围。Icon 自身不可聚焦、没有命中区；需要点击时必须由 IconButton 或其它公开控件承载，不能给 Icon 挂点击事件。
 
@@ -36,7 +36,7 @@ IconButton 的命中区是边长为对应 `size.control.*`（sm 28dp、md 32dp�
 
 图标名使用小写 ASCII 与连字符，例如 chevron-down。名字描述一般概念而不是某个页面的动作：关闭、清除输入、关闭通知共用 close；动作语义由所在按钮的可访问名称和提示文本给出。一个名字对应一个图形，一个图形只登记一个名字，同一图形在不同语境里不重复登记别名。方向与镜像在源几何里维护成独立名字，例如 chevron-left 与 chevron-right；运行时没有旋转、翻转或按书写方向自动镜像的参数。
 
-图标名经生成成为闭集，页面看到的是由名字映射出的枚举式标识（如 `Icon::Close`）。名字一经发布，含义不随造型微调而改变；删除或改名按公开 API 的弃用周期处理。缺少某个名字是构建期错误，不在运行时静默回退到占位图或空白。
+图标名经生成成为闭集，页面看到的是由名字映射出的枚举式标识（如 `Icon::Close`）。`gelv_ui::Icon` 是 14 个 v0 名字的枚举（`ALL`、`index()`、`name()`、`from_name(&str)`，按稳定顺序声明）；`gelv_components` 把它重导出为 `IconName`，`Icon` 组件以关联常量提供 `Icon::Close` 等 14 个名字。名字一经发布，含义不随造型微调而改变；删除或改名按公开 API 的弃用周期处理。缺少某个名字是构建期错误，不在运行时静默回退到占位图或空白。
 
 v0 的起点词表覆盖内核组件直接需要的含义：
 
@@ -64,11 +64,17 @@ v0 的起点词表覆盖内核组件直接需要的含义：
 
 运行用的图标表在构建期由矢量源生成：把每个图标编译成规范化的几何数据，把名字收进闭集清单，并核对画布范围、关键线、描边、名字格式与唯一性。生成物是只读的，不手改；构建不联网、不调用第三方在线服务。运行时与页面不解析 SVG、不读图标文件、不联网取图标；图标资源缺失是构建失败，不是界面上的加载状态。
 
+格律的实现是 `gelv/ui/build.rs` 与共享生成器 `icon_gen.rs`：构建期读取 `assets/icons/src/<name>.svg` 与登记表，编译为 `ICON_GEOMETRIES`（经 `OUT_DIR/icon_table.rs` 引入的 14 项只读表），校验受限 SVG 子集（仅形状/路径/圆/矩形与描边属性，无样式、脚本、事件、滤镜、位图、文字、外部引用）、内容区（20×20，边距 2）、主描边 2 与关键线、名字与登记项一一对应、唯一性与顺序；失败使构建失败。公开只读入口是 `icons::icon_geometry(Icon) -> &'static IconGeometry`（`IconGeometry { icon, shapes: &'static [IconShape], ink_bounds: IconInkBounds }`；`IconShape` 为 `StrokePath(&[IconPathCommand])`/`StrokeCircle`/`FilledCircle`；`IconPathCommand` 为 `MoveTo`/`LineTo`/`Close`；几何常量为 `ICON_CANVAS = 24.0`、`ICON_CONTENT_MIN = 2.0`、`ICON_CONTENT_MAX = 22.0`、`ICON_STROKE_WIDTH = 2.0`、`ICON_CENTER = (12.0, 12.0)`）。
+
 ## 6. Icon 与 IconButton 如何消费
 
 Icon 的构造只接受图标名；可调项是尺寸档与语义 tone。tone 缺省继承所在控件的文字语义 tone；独立使用时显式传入语义 tone。颜色只从 `color.text.*` 等语义角色取得，不接收裸颜色。Icon 没有事件、不可聚焦，状态中也没有 hover、pressed、selected 或 loading；需要这些状态的是按钮。
 
 Icon 默认是装饰性的，对辅助技术隐藏。当图标单独承担信息（旁边没有等价文字，也不是按钮的一部分）时，所在组件必须为它提供显式可访问名称，此时它按 Image 角色与名称暴露；图标登记名本身不自动成为可访问名称，读屏不应把 warning 读成英文词。放进 Button、IconButton、字段图标槽的图标一律装饰性；名称由按钮的可见文本或 IconButton 的名称提供。
+
+实现上，Icon 组件（非泛型 `gelv_components::Icon`）展开为低层原语 `gelv_ui::icons::IconGlyph`：`IconGlyph::new(icon)` 默认 `IconSize::Md`、`TextTone::Primary`、装饰性；`.size()`/`.tone()`/`.decorative(false)`/`.accessible_name(impl Into<AccessibleName>)`（设置名称同时标记为非装饰性）。`Icon::new(name)`/`.size()`/`.tone()`/`.accessible_name()` 转发到它；`Icon` 的 `tone` 可来自所在控件内容闭包对 `InteractionState` 的选择（例如 `Pressable` 内容闭包在 hover/pressed 时换语义 tone），因此图标的最终颜色随闭包重求值更新。
+
+运行时 lowering 把 `IconGlyph` 降为尺寸档占位槽（`size.icon.*` 的正方形，参与 Box 布局与祖先裁剪），布局后按最终 tone 解析 `color.text.*` 颜色记录绘制项：适配层（crate 私有 `adapter::icon`）在 `IconGlyph` 的最终 border box 内以矢量路径重画 14 个图标的生成几何（缩放比例按当前 UiScale/设备像素，不栅格化缓存、不解析 SVG），受祖先/自身 `effective_clip` 的矩形裁剪；`IconGlyph` 参与 `IconPaintItem` 绘制并在每个主题/缩放/尺寸档下保持清晰。光标 `hover`/`pressed`/`selected`/`disabled`/`loading` 状态属于承载控件：`Button`/`IconButton` 的图标 tone 只随 `disabled` 变为 `TextTone::Disabled`（其余状态色由状态层叠画），内容闭包自行选 tone 的 `Pressable`/`IconGlyph` 场景随闭包重求值。
 
 IconButton 必须接收一个非空的可访问名称，例如 `IconButton::new(Icon::Close, "关闭")`。图标名只决定图形，不决定名称；工具提示可以补充说明，但不能代替名称。缺少名称是构造期或校验期的错误，不能静默发布一个匿名按钮。IconButton 的变体、尺寸档、状态与键盘行为与 Button 完全相同：Enter 激活、Space 按下并在内部释放时激活、disabled 或 loading 不激活，loading 保持边长不变并暴露忙碌状态；图标在 loading 时由按钮的忙态原语替代显示，不旋转图标本身。指针在命中区内按下并释放激活，拖出后释放取消，行为与 Button 相同；键盘焦点与指针操作都只作用在 IconButton 上。图标在按钮中居中，不拉伸、不裁掉 20×20 内容区；禁用使用 `color.text.disabled` 等语义角色，不用整体降透明度代替。
 
@@ -76,7 +82,7 @@ IconButton 必须接收一个非空的可访问名称，例如 `IconButton::new(
 
 ## 7. 无障碍
 
-装饰性图标保持在语义树之外，包括按钮内图标、状态图标、错误提示图标与图标槽；信息性图标以 Image 角色和显式名称暴露。图标按钮的名称完整表达动作及其对象，例如“关闭通知”而不是“关闭图标”。状态图标与文本一起出现，文案本身表达含义，颜色和图标都不是唯一线索；高对比主题下图标颜色与相邻背景达到必要图形 3:1、高对比 4.5:1 的对比度（见 [color-surfaces.md](color-surfaces.md)）。
+装饰性图标保持在语义树之外，包括按钮内图标、状态图标、错误提示图标与图标槽；信息性图标以 `Role::Image` 和显式 `IconGlyph::accessible_name` 暴露（名称不从图标登记名推断；无动作、不可聚焦，bounds 为最终 border box 的物理像素；自动语义 id 以 `window/` 开头，显式 `semantic_id` 参与作用域前缀）。`decorative(false)` 而未给名称是 `IconGlyph` 的静态校验错误（诊断文本含 `IconGlyph` 与 `accessible_name`）；装饰性图标即使被外层 `semantic_id` 包装也不产生语义节点。图标按钮的名称完整表达动作及其对象，例如“关闭通知”而不是“关闭图标”。状态图标与文本一起出现，文案本身表达含义，颜色和图标都不是唯一线索；高对比主题下图标颜色与相邻背景达到必要图形 3:1、高对比 4.5:1 的对比度（见 [color-surfaces.md](color-surfaces.md)）。
 
 焦点环属于承载图标的控件，由焦点子系统绘制，不随图标几何缩放或被图标裁剪；图标按钮的命中区不小于 `size.hit.min`。减少动态效果下图标保持静态，按钮忙态用静态可见的加载表达；图标不参与任何必须靠动画才能理解的状态。100%–200% 缩放下图标边缘清晰、光学中心不漂移，200% 时仍落在独立的布局盒内。
 
@@ -88,6 +94,7 @@ IconButton 必须接收一个非空的可访问名称，例如 `IconButton::new(
 - Icon 不是按钮、不可点击；可点击图标必须用 IconButton，不能绕过命中区与焦点规则。
 - 页面不能提供图标路径、注册名字、选择描边粗细或叠颜色；缺图标时扩充图标集，不在页面拼装。
 - 图标登记名不表达业务语义；把 mail 图标用于“收件箱”按钮时，业务含义由按钮名称承担。
+- 当前实现中，图标的绘制裁剪沿祖先/自身的有效矩形 clip（与 Box 的裁剪一致，不切圆角）；`Button`/`IconButton` 的图标 tone 不随 hover/pressed 变化（按控件状态层叠画），信息性图标的语义已入树但真实 UIA/读屏输出仍待人工门禁；`IconGlyph` 在浮层内容中同样按 `overlay:<key>` 前缀解析、绘制并产生语义记录（仅内容 live 时）。
 
 ## 9. 不变量
 
