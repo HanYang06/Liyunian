@@ -1,6 +1,6 @@
 # 2026-12-27 M5 批 4 浮层与反馈（task-67 / m5-batch4）过程记录
 
-> 过程与决策记录，2026-12-27。Timeline `tree=tree-d6410adbbe657be9`；任务板 `m5-batch4`（task-67），owner `theme-base`。worktree `D:/Project/Liyunian-worktrees/m5-batch4`，分支 `task/m5-batch4`，从 main `5264392`（M5 批 2 合并后）切出。任务期间流程改为 lead 管控集成分支 `integrate`：同步只 `git rebase integrate`、不 merge；回报前只跑基本检查（fmt + cargo check 或本 crate clippy），全套测试/trybuild/真实窗口全量/workspace 由 lead 收口统一跑；worker 不合并、不 commit 到 integrate/main。写作用域：`gelv/components/src/{tooltip.rs,popover.rs,menu.rs,dialog.rs,toast.rs,spinner.rs,progress.rs,lib.rs}`、`gelv/components/tests/*`（component_api_samples/component_tokens/api_surface/compile_fail/新 component_behavior_batch4 与 ui 样例）、`gelv/components/README.md`、本记录。未改 `gelv/ui/src`、运行时/adapter/testing、其它 lane 文件、根 Cargo/AGENTS/roadmap/todo、既有基线；未新增依赖。
+> 过程与决策记录，2026-12-27。Timeline `tree=tree-d6410adbbe657be9`；任务板 `m5-batch4`（task-67），owner `theme-base`。worktree `D:/Project/Liyunian-worktrees/m5-batch4`，分支 `task/m5-batch4`，从 main `5264392`（M5 批 2 合并后）切出；任务期间 rebase 到 `integrate`（含批 3、runtime-uia、icon wiring、Image 组件、text wiring 等合并；最终基点为 `094b67f`）。任务期间流程改为 lead 管控集成分支 `integrate`：同步只 `git rebase integrate`、不 merge；回报前只跑基本检查（fmt + cargo check 或本 crate clippy），全套测试/trybuild/真实窗口全量/workspace 由 lead 收口统一跑；worker 不合并、不 commit 到 integrate/main。写作用域：`gelv/components/src/{tooltip.rs,popover.rs,menu.rs,dialog.rs,toast.rs,spinner.rs,progress.rs,lib.rs}`、`gelv/components/tests/*`（component_api_samples/component_tokens/api_surface/compile_fail/新 component_behavior_batch4 与 ui 样例）、`gelv/components/README.md`、本记录。未改 `gelv/ui/src`、运行时/adapter/testing、其它 lane 文件、根 Cargo/AGENTS/roadmap/todo、既有基线；未新增依赖。
 
 ## 1. 交付
 
@@ -28,12 +28,16 @@
 
 ## 3. 测试与自测（记录）
 
-- 组件相关测试（在本地 worktree 运行，供 lead 收口复核；新流程下回报前只保留 fmt + clippy 基本检查）：
-  - `cargo fmt --all -- --check`：通过（最终提交前复核）。
-  - `cargo clippy -p gelv-components -p gelv-ui --all-targets --all-features --locked -- -D warnings`：在加入批 4 组件/守卫后通过；加入 `component_behavior_batch4` 后最终再跑 `cargo clippy -p gelv-components --all-targets --all-features --locked -- -D warnings`（见末尾）。
-  - `cargo test -p gelv-components --test component_api_samples --test component_tokens --test api_surface --locked`：通过（component_tokens 6 passed；api_surface 5 passed；api_samples 批 4 样例 + 错误表通过）。
-  - `cargo test -p gelv-components --test compile_fail --locked`（`TRYBUILD=overwrite` 生成 `fail_batch4_raw_style.stderr` 后复跑）：1 passed，7 个样例全通过。
-  - `cargo test -p gelv-components --test component_behavior_batch4 --locked -- --nocapture`：1 passed（约 54s；一次性通过，此前因真实桌面指针事件打断悬停出现过重试场景，见 `4）。
+- 组件相关测试（在本地 worktree 运行，供 lead 收口复核；新流程下回报前只保留 fmt + clippy 基本检查；以下含此前按旧流程跑过的全套组件测试记录与最终 rebase 后的定向复跑）：
+  - 最终基点：`integrate` `094b67f`（含批 3、runtime-uia、icon wiring、Image 组件、text wiring 等合并；batch4 分支在其上线性重放）。
+  - 最终 `cargo fmt --all -- --check`：通过（最终提交前已重新 fmt 并复核）。
+  - 最终 `cargo clippy -p gelv-components -p gelv-ui --all-targets --all-features --locked -- -D warnings`：通过。
+  - 最终 `cargo test -p gelv-components --test api_surface --test component_tokens --test component_api_samples --locked`：通过（component_api_samples 11 passed；component_tokens 8 passed；api_surface 5 passed）。
+  - 最终 `cargo test -p gelv-ui --test api_surface --locked`：20 passed（含 interaction.rs 公开面/守卫，FocusScope 新方法未破坏守卫）。
+  - 最终 `cargo test -p gelv-components --test component_behavior_batch2 --locked`：1 passed（约 28s；此前在 integrate 上因 RadioGroup error_message 缺 invalid 失败，见 §4b，修复后通过）。
+  - 最终 `cargo test -p gelv-components --test component_behavior_batch4 --locked`：1 passed（约 53.5s）。
+  - `cargo test -p gelv-components --test compile_fail --locked`（在更早基点上以 `TRYBUILD=overwrite` 生成 `fail_batch4_raw_style.stderr` 后复跑）：1 passed（7 个样例全通过）；**最终 rebase 后未复跑 trybuild**（按新流程由 lead 收口统一跑；`compile_fail.rs` 合并了解析后的批 3/Image/批 4 样例清单，`fail_batch4_raw_style.stderr` 由当前组件代码生成，本批源码在其后未变）。
+  - `gelv-ui` 语义单测定向过滤 `cargo test -p gelv-ui --lib semantics_runtime --locked`：16 passed（在 9bc6859 基点；最终基点未复跑）。
 - `component_behavior_batch4` 覆盖（真实窗口 `ViewSession` + 运行时浮层接线 B；`ReducedMotion::Full`、`UiScale::ONE`、`ManualClock`、`repository_theme(Light)`）：
   - 根 HStack：background/spacer/Tooltip(按钮触发)/Popover(按钮触发)/Dialog/ToastHost/Spinner/Progress，几何路径 `/2/0`、`/3/0`、`/6/c`、`/6/c/0`、`/7/c/0`、`/7/c/0/0..1`；浮层键 `root/2`、`root/3`、`root/4`、`toast-item:N`。
   - Spinner Md：环 20dp（边框 2dp 强调色、中心点 4dp 强调色、环内画布）；Progress Md：轨道 4dp、Fill 剩余宽度、0.5 值等宽两段、25% 强调填充/75% `bg.subtle`。
@@ -50,14 +54,24 @@
   3. **Popover**：`focus_content(true)` 初始焦点进入内容、内容内交互、Esc/外部点击关闭后焦点归还触发者；触发器 expanded/controls 语义。
   4. **Toast**：动作/关闭按钮指针命中已由运行时覆盖并有行为测试；Toast 内焦点/Tab 顺序（先动作后关闭通知）、Toast 内 Esc → Dismissed、悬停/焦点/失活暂停已由运行时测试覆盖；无障碍 live 等级（danger assertive）与文案播报待语义/UIA 验收。
   5. **语义树**：Tooltip 文本作为触发者 description（原语/运行时语义层补；组件不做）；Menu/menuitem 名称与角色去重；Dialog role/dialog/modal、名称=标题、描述关系；Progress role 名称/value/min/max/now（`FocusScope` 目前无值/范围语义入口）；Toast live。
-  6. **IconGlyph 绘制**：Menu 项前置图标与 Dialog 关闭图标当前是图标槽空白盒（图标绘制由 theme-tools/运行时接线）；组件/测试只按装饰语义与几何核对。
+  6. **IconGlyph 绘制**：integrate 现已合入 icon-wiring（`755c17b`：IconGlyph 运行时矢量绘制与信息性图标语义）与 Image 组件；Menu 项前置图标与 Dialog 关闭图标由运行时真实绘制，本批行为测试不核对图标像素（只核对组件几何、表面与文本墨迹）。
 - **Tooltip 触发器名称**：`Tooltip::new(trigger, text)` 只包装通用 `Element<M>`，组件无法读取触发者可访问名称，也无法在 `validate()` 要求「触发器必须有名称」；需在语义树/验收核对。
 - **Dialog 打开期间改关闭策略**：`dismiss_on_escape`/`dismiss_on_outside_press` 在浮层打开时由运行时捕获（`complete_open`），打开期间只更新声明、宿主条目策略不变；需关闭重开后生效（行为测试 D3/D3b 按先关后改验证）。组件属性仍由父层传回；若运行时后续支持热更新，可在验收时加一条。
 - **Menu 空 key 判定**：仅 `&'static str`/`String` 可静态判定为空；其它 K 类型由数据侧保证（不要求 Debug/Display）。重复 key 用 Item 序号定位。
 - **Toast 空消息静态校验**：`Toast` 非元素节点、`ToastHostState` 无待处理内容读取，`Element::validate()` 无法覆盖；本批以 `Toast::validate()` 供页面投递前调用；若需静态校验进 `gelv_ui` 的 `ToastSpec`/`push`，由 gelv_ui 侧补。
 - **Spinner/Progress 动画与语义值**：动画未接（静态视觉 + 减少动态效果可辨）；`Role::Progress` 当前只挂 role + 名称；value/min/max/valuenow（progressbar 语义）待 `FocusScope` 能力或语义桥接。Spinner 名称来自 `AccessibleName`；Progress `label` 文本同时作为可访问名称。
-- **真实窗口悬停测试环境波动**：见 `3；批 4 行为测试内置重试，每次重试仍完整核对 399/400/150ms 时序，不改变组件代码。
+- **真实窗口悬停测试环境波动**：见 §3；批 4 行为测试内置重试，每次重试仍完整核对 399/400/150ms 时序，不改变组件代码。
 - **未运行全套/workspace**：按新流程，最终仅 fmt + clippy 基本检查回报；完整 `cargo test`/trybuild/真实窗口由 lead 收口统一运行。
+
+## 4b. 随访修复：RadioGroup 组级 invalid 语义（lead 指派，同一分支）
+
+- **背景**：集成分支合入 runtime-uia（语义树运行时构建/关系校验）后，`component_behavior_batch2` 在干净 worktree 上失败：`语义关系 error_message 要求节点 window/group-1/group 的 invalid 状态为 true（错误消息与 invalid 必须同时成立）`。来源：批 2 的 RadioGroup 组 `FocusScope` 声明了 `error_message("error")` 但 `FocusScope` 没有 invalid 状态入口（`let _ = invalid;` 丢弃了 invalid），此前语义快照为 `None` 未暴露。
+- **修复**（按 lead 指示在本分支顺手修，超出原写作用域但经 lead 明确授权）：
+  - `gelv/ui/src/interaction.rs`：`FocusScope`/`FocusScopeNode` 新增私有字段 `required/invalid/disabled` 与公开链式方法 `required(bool)`/`invalid(bool)`/`disabled(bool)`（只写入语义状态，不改变焦点/roving/键盘行为；组内各项禁用仍由组件逐项 `Pressable::disabled`/`focusable(false)` 负责）；`FocusScopeNode::semantics()` 把三者写入 `ScopeSemantics.states`（`modal = trap`、`live` 仍来自语义附着）；`ScopeSemantics` 文档同步。未改 `gelv_ui` 其它公开名字/导出快照。
+  - `gelv/components/src/radio_group.rs`：组 `FocusScope` 增 `.required(props.required).invalid(invalid).disabled(props.disabled)`；`invalid = props.is_invalid()`（= `effective_error().is_some()`，禁用时 effective_error 为 None → invalid=false），与 `if active_error { group.error_message("error") }` 成对成立；移除 `let _ = invalid;`。
+  - `gelv/components/README.md`：更新「required/invalid/disabled 语义状态」限制条目（Pressable/TextInput/FocusScope 各自可用状态；required 目前仅 FocusScope 组级）。
+- **验证**（见 §3 末尾记录）：最终 rebase 到 `integrate` `094b67f` 后，`cargo fmt --all -- --check`、`cargo clippy -p gelv-components -p gelv-ui --all-targets --all-features --locked -- -D warnings` 通过；`gelv-ui` `api_surface` 20 passed、`semantics_runtime` 过滤单测 16 passed（更早基点）；`component_behavior_batch2`（此前失败项）1 passed（约 28s）；`component_behavior_batch4` 1 passed（约 53.5s）；`component_api_samples` 11 passed、`component_tokens` 8 passed、`api_surface` 5 passed。
+- **测试**：未新增专门断言语义树的组件测试（`ViewSession` 语义快照/组件级语义验收按 lead 收口节奏）；`component_behavior_batch2` 原断言无需修改即可通过（失败发生在挂载/语义构建阶段，修复后不再触发）；如需更细的组级状态断言（required/invalid/disabled 的 `States`）可在 `gelv-ui` 语义单测/后续验收补。
 
 ## 5. lead 收口时可复核的命令
 

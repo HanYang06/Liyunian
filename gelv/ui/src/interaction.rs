@@ -928,6 +928,9 @@ pub struct FocusScope<M: Clone + 'static> {
     role: Option<Role>,
     name: Option<String>,
     description: Option<String>,
+    required: bool,
+    invalid: bool,
+    disabled: bool,
     attrs: SemanticAttrs,
 }
 
@@ -942,6 +945,9 @@ impl<M: Clone + 'static> FocusScope<M> {
             role: None,
             name: None,
             description: None,
+            required: false,
+            invalid: false,
+            disabled: false,
             attrs: SemanticAttrs::default(),
         }
     }
@@ -958,6 +964,27 @@ impl<M: Clone + 'static> FocusScope<M> {
     #[must_use]
     pub fn trap(mut self, trap: bool) -> Self {
         self.trap = trap;
+        self
+    }
+
+    /// 组语义：必填（表单控件与单选组；只写入语义状态，不改变焦点/键盘行为）。
+    #[must_use]
+    pub fn required(mut self, required: bool) -> Self {
+        self.required = required;
+        self
+    }
+
+    /// 组语义：校验失败（带 `error_message` 关联时它必须为 true；禁用时是否抑制由组件决定）。
+    #[must_use]
+    pub fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
+        self
+    }
+
+    /// 组语义：禁用（只写入语义状态；组内各项的焦点/激活由组件逐项禁用）。
+    #[must_use]
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -1023,6 +1050,9 @@ impl<M: Clone + 'static> From<FocusScope<M>> for Element<M> {
             role: scope.role,
             name: scope.name,
             description: scope.description,
+            required: scope.required,
+            invalid: scope.invalid,
+            disabled: scope.disabled,
             attrs: scope.attrs,
         })
     }
@@ -1037,6 +1067,9 @@ pub(crate) struct FocusScopeNode<M: Clone + 'static> {
     role: Option<Role>,
     name: Option<String>,
     description: Option<String>,
+    required: bool,
+    invalid: bool,
+    disabled: bool,
     attrs: SemanticAttrs,
 }
 
@@ -1101,7 +1134,8 @@ impl<M: Clone + 'static> FocusScopeNode<M> {
         scope
     }
 
-    /// 组语义描述（只读）：`modal = trap`、`live` 来自语义附着；动作按 `Role::allows` 推导：
+    /// 组语义描述（只读）：`modal = trap`、`live` 来自语义附着、`required/invalid/disabled` 来自
+    /// `FocusScope::required/invalid/disabled` 显式声明；动作按 `Role::allows` 推导：
     /// `Focus`（RadioGroup/List/TabList/Menu/ListBox）与 `Dismiss`（Dialog/Menu/ListBox），按 `Action::ALL` 顺序。
     pub(crate) fn semantics(&self) -> ScopeSemantics {
         ScopeSemantics {
@@ -1111,6 +1145,9 @@ impl<M: Clone + 'static> FocusScopeNode<M> {
             states: States {
                 modal: self.trap,
                 live: self.attrs.live.unwrap_or_default(),
+                required: self.required,
+                invalid: self.invalid,
+                disabled: self.disabled,
                 ..States::default()
             },
             actions: scope_actions(self.role),
@@ -1143,7 +1180,7 @@ pub(crate) struct ScopeSemantics {
     pub(crate) name: Option<String>,
     /// 组描述。
     pub(crate) description: Option<String>,
-    /// 组语义状态（`modal = trap`、`live` 来自语义附着）。
+    /// 组语义状态（`modal = trap`、`live` 来自语义附着、`required/invalid/disabled` 来自 FocusScope 显式声明）。
     pub(crate) states: States,
     /// 可用动作（`Focus`/`Dismiss`，已按 `Role::allows` 过滤）。
     pub(crate) actions: Vec<Action>,
