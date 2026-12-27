@@ -1623,6 +1623,8 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
+ "resvg",
+ "roxmltree",
  "serde_json",
  "trybuild",
  "ttf-parser",

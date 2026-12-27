@@ -4,9 +4,10 @@
 //! 来源是显式传入的不透明 [`ImageSource`]（稳定 id + version + 字节提供者/已解码结果），
 //! 组件不打开文件、不解析路径、不发网络请求；像素解码在 UI 线程之外的有界工作池中完成。
 //!
-//! v0 支持的光栅格式是 PNG、JPEG、静态 WebP 与 GIF；格式按内容识别，不按扩展名猜测；GIF 与
-//! 动画 WebP/APNG 只显示首帧，动图不播放。受限 SVG 子集留给下一步的图像任务，本模块把 SVG
-//! 与其它未支持格式统一拒绝为解码错误。
+//! v0 支持的光栅格式是 PNG、JPEG、静态 WebP 与 GIF，以及受限静态 SVG 子集；格式按内容识别，
+//! 不按扩展名猜测；GIF 与动画 WebP/APNG 只显示首帧，动图不播放。SVG 经同一来源/请求/工作池/
+//! 缓存/失败/取消路径栅格化，白名单校验与目标尺寸规则见 crate 私有 `svg` 模块与 README §14；
+//! 违反子集或其它未支持格式统一拒绝为解码错误。
 //!
 //! 颜色约定：解码结果是**直通 alpha** 的 sRGB RGBA8 缓冲（`ImageBitmap::rgba8`），不做线性化、
 //! 预乘或主题着色；绘制层按 color-surfaces §2 的 sRGB 编码值 source-over 与背景合成。
@@ -44,9 +45,11 @@ use crate::geometry::{Rect, Size};
 
 // ---------- 公共纯值类型 ----------
 
-/// 按内容识别出的 v0 光栅格式。
+/// 按内容识别出的 v0 图像格式。
 ///
-/// 格式识别只看字节魔数，不看文件名或扩展名；SVG 不在 v0 的 [`ImageSource`] 解码范围内。
+/// 格式识别只看内容，不看文件名或扩展名：光栅格式看魔数；SVG 看 UTF-8 BOM、空白、可选 XML
+/// 声明与注释之后的根元素 `<svg`。SVG 只接受受限静态子集（白名单与拒绝规则见 `svg` 模块），
+/// 不满足子集的 SVG 会在解码阶段进入 error，而不是被当作其它格式。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ImageFormat {
@@ -58,12 +61,15 @@ pub enum ImageFormat {
     WebP,
     /// GIF（动画 GIF 只取首帧）。
     Gif,
+    /// 受限静态 SVG 子集（按目标密度/尺寸栅格化为直通 alpha 的 RGBA8）。
+    Svg,
 }
 
 impl ImageFormat {
-    /// 按内容魔数识别格式；未知、截断或不支持的格式返回 `None`。
+    /// 按内容识别格式；未知、截断或不支持的格式返回 `None`。
     ///
-    /// 识别 PNG 签名、JPEG `FF D8 FF`、`GIF87a`/`GIF89a` 与 `RIFF....WEBP`；不看扩展名。
+    /// 识别 PNG 签名、JPEG `FF D8 FF`、`GIF87a`/`GIF89a`、`RIFF....WEBP`，以及根元素为 `<svg`
+    /// 的 XML（跳过 UTF-8 BOM、空白、XML 声明、注释与 DOCTYPE 后判定）；不看扩展名。
     #[must_use]
     pub fn detect(bytes: &[u8]) -> Option<Self> {
         const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
@@ -78,6 +84,9 @@ impl ImageFormat {
         }
         if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
             return Some(Self::WebP);
+        }
+        if crate::svg::looks_like_svg(bytes) {
+            return Some(Self::Svg);
         }
         None
     }
@@ -1795,13 +1804,14 @@ fn decode_job(config: &ImageRuntimeConfig, job: &Job) -> Result<DecodedPayload, 
         )));
     }
     let format = ImageFormat::detect(bytes).ok_or_else(|| {
-        UiError::new("不支持的图像格式：按内容识别仅支持 PNG、JPEG、WebP 与 GIF 首帧")
+        UiError::new("不支持的图像格式：按内容识别仅支持 PNG、JPEG、WebP、GIF 首帧与受限静态 SVG")
     })?;
     let raster_format = match format {
         ImageFormat::Png => RasterFormat::Png,
         ImageFormat::Jpeg => RasterFormat::Jpeg,
         ImageFormat::WebP => RasterFormat::WebP,
         ImageFormat::Gif => RasterFormat::Gif,
+        ImageFormat::Svg => return decode_svg_job(config, job),
     };
     let mut limits = Limits::default();
     limits.max_image_width = Some(config.max_dimension);
@@ -1854,6 +1864,31 @@ fn decode_job(config: &ImageRuntimeConfig, job: &Job) -> Result<DecodedPayload, 
             density: job.density,
             format: Some(format),
         },
+    })
+}
+
+/// 受限静态 SVG 子集：白名单校验后按请求密度与目标像素上限栅格化（在工作线程内完成）。
+///
+/// 目标像素 = 逻辑尺寸 × 请求密度（四舍五入到至少 1 像素），再按 `max_pixels` 等比夹到目标盒；
+/// 逻辑尺寸取清单声明值，未声明时取 SVG 的 width/height（px 视为 dp）或 viewBox。
+/// 元数据 `density` 记录请求密度，`format` 为 `Svg`，输出为直通 alpha 的 sRGB RGBA8。
+fn decode_svg_job(config: &ImageRuntimeConfig, job: &Job) -> Result<DecodedPayload, UiError> {
+    let density = job.options.density();
+    let raster = crate::svg::decode(
+        job.bytes.as_ref(),
+        density,
+        job.declared_logical,
+        job.options.max_pixels(),
+        config,
+    )?;
+    Ok(DecodedPayload {
+        metadata: ImageMetadata {
+            pixel_size: raster.bitmap.pixel_size(),
+            logical_size: raster.logical_size,
+            density: raster.density,
+            format: Some(ImageFormat::Svg),
+        },
+        bitmap: raster.bitmap,
     })
 }
 
@@ -1922,8 +1957,15 @@ mod tests {
         );
         assert_eq!(
             ImageFormat::detect(b"<svg xmlns='http://www.w3.org/2000/svg'"),
-            None
+            Some(ImageFormat::Svg)
         );
+        assert_eq!(
+            ImageFormat::detect(b"\xEF\xBB\xBF  <?xml version='1.0'?>\n<!-- c -->\n<svg>"),
+            Some(ImageFormat::Svg)
+        );
+        assert_eq!(ImageFormat::detect(b"<svgfoo></svgfoo>"), None);
+        assert_eq!(ImageFormat::detect(b"<SVG></SVG>"), None);
+        assert_eq!(ImageFormat::detect(b"<html><body/></html>"), None);
         assert_eq!(ImageFormat::detect(b"BM\0\0\0\0"), None);
         assert_eq!(ImageFormat::detect(b"\xFF\xD8"), None);
         assert_eq!(ImageFormat::detect(b"RIFF\0\0\0\0WAVE"), None);
