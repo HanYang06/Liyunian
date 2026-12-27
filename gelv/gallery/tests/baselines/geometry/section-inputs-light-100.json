@@ -2038,7 +2038,7 @@
     },
     {
       "path": "/1/1/c",
-      "kind": "box",
+      "kind": "scroll",
       "border_box": {
         "x": 16.0,
         "y": 88.0,
@@ -2511,7 +2511,7 @@
     },
     {
       "path": "/1/1/c/0/1/1/1/0",
-      "kind": "box",
+      "kind": "icon",
       "border_box": {
         "x": 25.0,
         "y": 184.0,
@@ -2655,7 +2655,7 @@
     },
     {
       "path": "/1/1/c/0/1/1/1/2/c/0",
-      "kind": "box",
+      "kind": "icon",
       "border_box": {
         "x": 1555.0,
         "y": 186.0,
@@ -3015,7 +3015,7 @@
     },
     {
       "path": "/1/1/c/0/1/2/2/0",
-      "kind": "box",
+      "kind": "icon",
       "border_box": {
         "x": 16.0,
         "y": 291.0,
@@ -3518,7 +3518,43 @@
       }
     },
     {
-      "path": "/1/1/c/0/2/1/0/0",
+      "path": "/1/1/c/0/2/1/0/c",
+      "kind": "box",
+      "border_box": {
+        "x": 16.0,
+        "y": 506.0,
+        "width": 57.99999809265137,
+        "height": 18.0
+      },
+      "padding_box": {
+        "x": 16.0,
+        "y": 506.0,
+        "width": 57.99999809265137,
+        "height": 18.0
+      },
+      "content_box": {
+        "x": 16.0,
+        "y": 506.0,
+        "width": 57.99999809265137,
+        "height": 18.0
+      },
+      "baseline": 520.6679999828339,
+      "has_baseline": true,
+      "clip_rect": null,
+      "effective_clip": {
+        "x": 16.0,
+        "y": 88.0,
+        "width": 1568.0,
+        "height": 900.0
+      },
+      "overflow": {
+        "width": 0.0,
+        "height": 0.0,
+        "unbounded_fill": false
+      }
+    },
+    {
+      "path": "/1/1/c/0/2/1/0/c/0",
       "kind": "text",
       "border_box": {
         "x": 16.0,
@@ -3554,7 +3590,7 @@
       }
     },
     {
-      "path": "/1/1/c/0/2/1/0/1",
+      "path": "/1/1/c/0/2/1/0/c/1",
       "kind": "box",
       "border_box": {
         "x": 69.99999809265137,
@@ -7587,7 +7623,7 @@
     },
     {
       "path": "/1/1/c/0/5/1/2/0",
-      "kind": "box",
+      "kind": "icon",
       "border_box": {
         "x": 16.0,
         "y": 973.0,
@@ -8378,5 +8414,32 @@
       }
     }
   ],
-  "overlays": []
+  "overlays": [],
+  "scrollbars": [
+    {
+      "path": "/1/1/c#scrollbar-v",
+      "area": "/1/1/c",
+      "orientation": "vertical",
+      "track": {
+        "x": 1574.0,
+        "y": 90.0,
+        "width": 8.0,
+        "height": 896.0
+      },
+      "thumb": {
+        "x": 1574.0,
+        "y": 90.0,
+        "width": 8.0,
+        "height": 806.4
+      },
+      "clip_rect": {
+        "x": 16.0,
+        "y": 88.0,
+        "width": 1568.0,
+        "height": 900.0
+      },
+      "visible": false,
+      "opacity": 0.0
+    }
+  ]
 }

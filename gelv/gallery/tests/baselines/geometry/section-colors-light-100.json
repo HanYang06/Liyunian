@@ -2038,7 +2038,7 @@
     },
     {
       "path": "/1/1/c",
-      "kind": "box",
+      "kind": "scroll",
       "border_box": {
         "x": 16.0,
         "y": 88.0,
@@ -6794,5 +6794,6 @@
       }
     }
   ],
-  "overlays": []
+  "overlays": [],
+  "scrollbars": []
 }
