@@ -1,0 +1,20 @@
+[package]
+name = "gelv-samples"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# 集成样例 crate：只用格律公开 API（gelv_components / gelv_ui / token）组合五个薄样例；不引入业务存储、网络或真实邮件协议。
+gelv-ui = { path = "../ui" }
+gelv-components = { path = "../components" }
+gelv-token = { path = "../token" }
+
+[dev-dependencies]
+# 测试用真实主题准备与 test-support（ViewSession 真实窗口捕获）。
+gelv-ui = { path = "../ui", features = ["test-support"] }
+gelv-theme = { path = "../theme" }
