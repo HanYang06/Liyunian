@@ -711,13 +711,14 @@ pub(crate) struct FrameScene {
 /// 布局内图像叶的每帧场景项：身份路径、节点快照（来源/适合/圆角/回调/alt/装饰）与布局确定的盒子。
 ///
 /// 由 `layout_frame` 在 lowering → 布局后按最终 laid 路径收集（Adaptive 只保留选中方案内的图像叶），
-/// 适配层据此用每窗口 `ImageStage` 对账、轮询并绘制；图像不参与命中/焦点/语义记录（不可聚焦、
-/// 不接收指针），alt/decorative 只随节点快照交给后续 uia 语义任务。
+/// 适配层据此用每窗口 `ImageStage` 对账、轮询并绘制；图像不参与命中/焦点/状态层（不可聚焦、
+/// 不接收指针），但作为 `SemanticRecordKind::Image` 进入 `semantic_records`（alt/装饰性供
+/// `m4-uia` 的语义树构建消费：信息性 → `Role::Image` + alt 名称，装饰性隐藏）。
 #[derive(Clone)]
 pub(crate) struct FrameImageItem<M: Clone + 'static> {
     /// 元素身份路径（`access_key`，如 `/0/c`）。
     pub(crate) key: String,
-    /// 节点快照（含 on_load/on_error 回调消息）。
+    /// 节点快照（含 on_load/on_error 回调消息、alt 与 decorative）。
     pub(crate) node: ImageNode<M>,
     /// 布局确定的 border box（dp）。
     pub(crate) border_box: Rect,
@@ -6308,5 +6309,65 @@ mod tests {
                 "{profile:?} 图标语义 bounds 取最终 border box 的物理像素"
             );
         }
+    }
+
+    /// 布局内图像叶进入 `semantic_records`（alt/装饰性；`m4-uia` 语义树消费：信息性 → `Role::Image` +
+    /// alt 名称，装饰性 → 标记隐藏）。根图像的语义由 `m4-uia` 从根元素读取（不在 `image_items` 表）。
+    #[test]
+    fn image_leaves_export_semantic_records_with_alt_and_decorative_flag() {
+        use crate::image::{ImageSource, ImageView};
+        let source: ImageSource =
+            image_source_for_tests("semantic-image", 32, 32, Some((32.0, 32.0)));
+        let view_source = source.clone();
+        let view = move |_state: &()| -> Element<()> {
+            Element::from(
+                crate::layout::HStack::<()>::new()
+                    .child(ImageView::new(view_source.clone(), "收件人头像"))
+                    .child(ImageView::<()>::decorative(view_source.clone())),
+            )
+        };
+        let (mut core, _sender) = core_with((), view, |_state, _message, _sender| {});
+        drive_frame(&mut core, Duration::ZERO);
+        let records = core.semantic_records();
+        let find = |key: &str| -> &SemanticRecord {
+            records
+                .iter()
+                .find(|record| record.key == key)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "应存在图像语义记录 {key}；现有记录键 {:?}",
+                        records
+                            .iter()
+                            .map(|record| record.key.as_str())
+                            .collect::<Vec<_>>()
+                    )
+                })
+        };
+        let informational = find("/0");
+        match &informational.kind {
+            SemanticRecordKind::Image { name, decorative } => {
+                assert_eq!(
+                    name.as_deref(),
+                    Some("收件人头像"),
+                    "信息性图像记录带 alt 名称"
+                );
+                assert!(!decorative, "信息性图像不标记装饰性");
+            }
+            other => panic!("信息性图像记录应为 Image，实际 {other:?}"),
+        }
+        assert_eq!(informational.box_path, vec![0]);
+        assert_eq!(informational.laid_path, Some(vec![0]));
+        let decorative = find("/1");
+        match &decorative.kind {
+            SemanticRecordKind::Image { name, decorative } => {
+                assert_eq!(name.as_deref(), None, "装饰性图像不带 alt 名称");
+                assert!(
+                    *decorative,
+                    "装饰性图像记录带 decorative 标志（语义树据此隐藏）"
+                );
+            }
+            other => panic!("装饰性图像记录应为 Image，实际 {other:?}"),
+        }
+        let _ = source;
     }
 }

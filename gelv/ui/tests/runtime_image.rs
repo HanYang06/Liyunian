@@ -246,8 +246,25 @@ fn view_host_loads_paints_and_rebuilds_image_root_with_callbacks_and_switches() 
     });
     assert_eq!(session.state().errors, 1, "on_error 恰好一次");
     assert_eq!(session.state().loads, 3, "失败不增加 on_load");
-    assert_rgb(&error_image, 32, 32, subtle, 2, "Error 中性占位表面");
+    // error 占位 chrome（image-assets §4）：盒内居中画 error 图标（danger.default 矢量墨迹），
+    // 表面仍是 BG_SUBTLE、边框仍是 danger；图标之外的 (10,10) 与 (2,2) 保持中性表面。
+    assert_rgb(
+        &error_image,
+        10,
+        10,
+        subtle,
+        2,
+        "Error 中性占位表面（图标之外）",
+    );
     assert_rgb(&error_image, 2, 2, subtle, 2, "Error 表面内部");
+    let icon_center = error_image.pixel(32, 32).expect("Error 盒中心像素");
+    assert!(
+        icon_center[..3]
+            .iter()
+            .zip(subtle.iter())
+            .any(|(actual, expected)| actual.abs_diff(*expected) > 8),
+        "Error 占位中心应画 error 图标墨迹（danger 矢量路径），实际 {icon_center:?}"
+    );
     assert_rgb(&error_image, 0, 0, danger, 2, "Error 1dp danger 边框");
     assert_rgb(
         &error_image,
@@ -261,7 +278,22 @@ fn view_host_loads_paints_and_rebuilds_image_root_with_callbacks_and_switches() 
     let after_ping = session.capture().expect("失败后 Ping 捕获");
     assert_eq!(session.state().errors, 1, "同来源重建不重复 on_error");
     assert_eq!(session.state().loads, 3);
-    assert_rgb(&after_ping.image, 32, 32, subtle, 2, "失败占位保持");
+    assert_rgb(
+        &after_ping.image,
+        10,
+        10,
+        subtle,
+        2,
+        "失败占位保持（图标之外）",
+    );
+    let icon_center_after = after_ping.image.pixel(32, 32).expect("Error 盒中心像素");
+    assert!(
+        icon_center_after[..3]
+            .iter()
+            .zip(subtle.iter())
+            .any(|(actual, expected)| actual.abs_diff(*expected) > 8),
+        "重建后 error 图标仍在，实际 {icon_center_after:?}"
+    );
 
     // 5) SVG（40×40）：在 ViewHost 中加载并绘制（左半品红、右半青）；边界清晰。
     session.sender().send(Msg::SetSource(svg, 40.0));
