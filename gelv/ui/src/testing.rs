@@ -1546,7 +1546,9 @@ impl ViewNodeGeometry {
     }
 }
 
-/// 浮层区域几何（预留）：当前最小运行时没有浮层节点，ViewGeometry::overlays 为空。
+/// 浮层区域几何：浮层宿主条目（Popup/Modal/Tooltip 的声明键，如 `root/3`）、Toast 堆叠条目
+/// （`toast-item:<id>`）与已定位浮层内容的元素几何（元素树身份路径，如 `/3/0/1`；内容内访问路径
+/// 与语义 origin 同一编码，Popup 内容子项下标 1、Modal 为 0）；矩形为窗口 dp。
 #[derive(Clone, Debug, PartialEq)]
 pub struct ViewOverlayGeometry {
     /// 浮层宿主/节点的身份路径。
@@ -1558,7 +1560,8 @@ pub struct ViewOverlayGeometry {
 /// 视图元素树几何报告：按元素身份路径报告 Box/Text/Divider 几何（布局原语、交互子树与 Text 叶）；
 /// 与既有 Box 场景的 GeometryReport 完全独立，不改变其字段或 16 张基线。几何单位为逻辑 dp；
 /// 捕获图像为物理像素（`image_size`），物理像素与 dp 的换算沿用既有 `UiScale`/系统 DPI 口径。
-/// `overlays` 在浮层运行时接线前为空；语义快照由 `ViewCapture::semantics` 单独提供。
+/// `overlays` 报告浮层宿主条目、Toast 条目与已定位浮层内容元素几何（见 [`ViewOverlayGeometry`]）；
+/// 语义快照由 `ViewCapture::semantics` 单独提供。
 #[derive(Clone, Debug, PartialEq)]
 pub struct ViewGeometry {
     pub(crate) profile: String,
@@ -1613,7 +1616,7 @@ impl ViewGeometry {
         self.nodes.iter().find(|node| node.path == path)
     }
 
-    /// 浮层区域（当前为空，浮层节点接入后填入）。
+    /// 浮层区域（宿主条目、Toast 条目与已定位浮层内容元素几何，按报告顺序；无浮层时为空）。
     #[must_use]
     pub fn overlays(&self) -> &[ViewOverlayGeometry] {
         &self.overlays

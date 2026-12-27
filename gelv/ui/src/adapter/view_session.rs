@@ -686,6 +686,38 @@ fn capture_on_ui<S: Clone + Send + 'static, M: Clone + Send + 'static>(
                             }
                         }
                     }
+                    // 浮层内容元素几何：内容元素身份路径（与语义 origin 同一编码，如 /3/1/0）→ 窗口矩形
+                    // （宿主窗口矩形 + 表面内边距 + 内容 laid 树局部 border box；仅在宿主已定位时报告）。
+                    if let Some(frame) = core.frame() {
+                        let padding = theme.snapshot().get(crate::tokens::SPACE_4).dp();
+                        for (key, scene) in &frame.overlay_contents {
+                            if scene.geometry.is_empty() {
+                                continue;
+                            }
+                            let Some(host_rect) = wiring.host().info(key).and_then(|info| {
+                                matches!(
+                                    info.state,
+                                    crate::overlays::OverlayState::Opening
+                                        | crate::overlays::OverlayState::Open
+                                        | crate::overlays::OverlayState::Closing
+                                )
+                                .then_some(info.position.rect)
+                            }) else {
+                                continue;
+                            };
+                            for (path, local) in &scene.geometry {
+                                out.push(ViewOverlayGeometry {
+                                    path: path.clone(),
+                                    rect: Rect::new(
+                                        host_rect.origin.x + padding + local.origin.x,
+                                        host_rect.origin.y + padding + local.origin.y,
+                                        local.size.width,
+                                        local.size.height,
+                                    ),
+                                });
+                            }
+                        }
+                    }
                 }
                 out
             };

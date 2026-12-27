@@ -57,6 +57,9 @@ pub(crate) struct ScrollAreaFrame {
     /// 该区域占位盒在 lowered Box 树里的子项索引路径（由运行时从 `ScrollMount::box_path` 填入）；
     /// 焦点滚入按「目标盒路径是否位于本区域内容（`box_path + [0]`）之下」找祖先滚动链，不依赖目标当前是否可见。
     pub(crate) box_path: Vec<usize>,
+    /// 是否是浮层内容 laid 树里的滚动帧（内容局部坐标经宿主矩形平移为窗口坐标；基础树为 false）。
+    /// 焦点滚入只按基础树滚动帧找祖先链；内容滚动帧不参与基础文本输入的滚入。
+    pub(crate) overlay: bool,
 }
 
 impl ScrollAreaFrame {
@@ -74,6 +77,7 @@ impl ScrollAreaFrame {
             visibility,
             visible_rect,
             box_path: Vec::new(),
+            overlay: false,
         }
     }
 
@@ -88,6 +92,13 @@ impl ScrollAreaFrame {
     #[must_use]
     pub(crate) fn with_box_path(mut self, box_path: Vec<usize>) -> Self {
         self.box_path = box_path;
+        self
+    }
+
+    /// 标记该滚动帧属于浮层内容 laid 树（窗口坐标已平移；基础树为 false）。
+    #[must_use]
+    pub(crate) fn with_overlay(mut self, overlay: bool) -> Self {
+        self.overlay = overlay;
         self
     }
 
@@ -711,6 +722,8 @@ pub(crate) struct ScrollMount<M: Clone + 'static> {
     pub(crate) on_scroll: Option<M>,
     /// 占位盒在 lowered Box 树里的子项索引路径（交互目标与文本项路径以它为前提）。
     pub(crate) box_path: Vec<usize>,
+    /// 元素身份键（与 lowering 同一规则；基础树为元素路径，浮层内容内带 overlay:<key>/ 前缀；几何读回用）。
+    pub(crate) key: String,
 }
 
 impl<M: Clone + 'static> ScrollMount<M> {
@@ -728,6 +741,7 @@ impl<M: Clone + 'static> ScrollMount<M> {
             scrollbar,
             on_scroll,
             box_path: box_path.to_vec(),
+            key: String::new(),
         }
     }
 
@@ -739,7 +753,15 @@ impl<M: Clone + 'static> ScrollMount<M> {
             scrollbar: node.scrollbar(),
             on_scroll: node.on_scroll().cloned(),
             box_path: box_path.to_vec(),
+            key: String::new(),
         }
+    }
+
+    /// 记录挂载点的元素身份键（浮层内容 lowering 传入带 overlay 前缀的键；基础树保持空串）。
+    #[must_use]
+    pub(crate) fn with_key(mut self, key: &str) -> Self {
+        key.clone_into(&mut self.key);
+        self
     }
 }
 

@@ -34,7 +34,9 @@ use crate::overlays_wiring::{
     TOAST_ACTION_HEIGHT_DP, TOAST_ACTION_WIDTH_DP, TOAST_CLOSE_SIZE_DP, TOAST_MAX_WIDTH_DP,
     TOAST_PADDING_DP, toast_action_rect, toast_close_rect,
 };
-use crate::runtime::{FocusRingPaint, OverlayContentScene};
+use crate::runtime::{FocusRingPaint, OverlayContentScene, ToastButtonState, ToastPaintState};
+use crate::state as state_layer;
+use crate::state::{StateSurface, StateWeights};
 use crate::theme::Theme;
 use crate::time::Clock;
 use crate::tokens;
@@ -42,8 +44,12 @@ use crate::typography::{FontCatalog, Text, TextWrap};
 use gelv_token::Elevation;
 
 use super::app::render_text_scene;
-use super::paint::to_hsla;
+use super::icon::paint_icon_items;
+use super::image::ImageStage;
+use super::paint::{OverlayBandGroup, paint_bands, paint_focus_ring, to_hsla};
 use super::text::TextShaper;
+use super::text_input;
+use super::view::{text_input_bands, text_input_scene_item};
 
 /// Tooltip 文本的最大宽度（dp；超出换行；完整显示不省略）。
 pub(crate) const TOOLTIP_MAX_WIDTH_DP: f64 = 320.0;
@@ -73,10 +79,12 @@ pub(crate) enum OverlayPaintKind<'a> {
         /// 提示文本。
         text: &'a str,
     },
-    /// 单条 Toast（表面 + 消息 + 可选动作/关闭按钮）。
+    /// 单条 Toast（表面 + 消息 + 可选动作/关闭按钮；按钮状态层与焦点环）。
     Toast {
         /// Toast 快照（消息/tone/动作标签/关闭按钮）。
         info: ToastInfo,
+        /// 动作/关闭按钮的 hover/pressed/focus 绘制状态（运行时按指针与焦点模型给出）。
+        state: ToastPaintState,
     },
 }
 
@@ -243,12 +251,46 @@ pub(crate) fn paint_overlay_content_scene(
         &content.overlays,
         render,
     ));
-    if !content.text_items.is_empty() {
-        let scene = TextScene {
-            items: content.text_items.clone(),
-        };
-        let (text_elements, _reports) = render_text_scene(window, render, theme, catalog, &scene)?;
+    // 低层图标：内容 laid 树局部坐标，裁剪 = 有效裁剪 ∩ 内容内矩形（tone 已在运行时按当前状态闭包解析）。
+    inner_elements.extend(paint_icon_items(&content.icons, render));
+    // 文本项 + 内容内文本输入（文本/占位/光标/选区/组字下划线；局部坐标与裁剪，随内容内边距平移）。
+    if !content.text_items.is_empty() || !content.text_inputs.is_empty() {
+        let input_start = content.text_items.len();
+        let mut items = content.text_items.clone();
+        for placement in &content.text_inputs {
+            items.push(text_input_scene_item(placement));
+        }
+        let scene = TextScene { items };
+        let (text_elements, reports) = render_text_scene(window, render, theme, catalog, &scene)?;
+        // 文本输入选区背景在文本之下；光标/组字下划线在文本之上（与基础树同一规则）。
+        let mut selection_groups: Vec<OverlayBandGroup> = Vec::new();
+        let mut caret_groups: Vec<OverlayBandGroup> = Vec::new();
+        for (placement, report) in content
+            .text_inputs
+            .iter()
+            .zip(reports.iter().skip(input_start))
+        {
+            let (selection, above) = text_input_bands(placement, report, theme, render);
+            let clip_px = render.physical_rect(placement.clip);
+            let clip = text_input::PaintRect {
+                x: f64::from(clip_px.x),
+                y: f64::from(clip_px.y),
+                width: f64::from(clip_px.width),
+                height: f64::from(clip_px.height),
+            };
+            if !selection.is_empty() {
+                selection_groups.push(OverlayBandGroup {
+                    clip,
+                    bands: selection,
+                });
+            }
+            if !above.is_empty() {
+                caret_groups.push(OverlayBandGroup { clip, bands: above });
+            }
+        }
+        inner_elements.extend(paint_bands(&selection_groups, render));
         inner_elements.extend(text_elements);
+        inner_elements.extend(paint_bands(&caret_groups, render));
     }
     let pad_logical = render.physical_to_logical(render.physical_len(padding));
     let inner_w = render.physical_to_logical(
@@ -282,6 +324,75 @@ fn shifted_focus_ring(ring: &FocusRingPaint, rect: Rect, padding: f64) -> FocusR
         ring.rect.size.height,
     );
     shifted
+}
+
+/// Toast 按钮悬停/按下状态层背景（局部坐标；表面 = 抬升 overlay 表面 BG_OVERLAY + 共享状态层）。
+/// 仅 hover/pressed 至少一个为真时返回背景元素；焦点环单独在窗口级绘制。
+fn toast_button_background(
+    render: &RenderContext<'_>,
+    theme: &Theme,
+    rect: Rect,
+    state: ToastButtonState,
+) -> Option<AnyElement> {
+    if !state.hovered && !state.pressed {
+        return None;
+    }
+    let weights = StateWeights {
+        hover: if state.hovered { 1.0 } else { 0.0 },
+        pressed: if state.pressed { 1.0 } else { 0.0 },
+        ..StateWeights::default()
+    };
+    let snapshot = theme.snapshot();
+    let paint = state_layer::paint_state(
+        weights,
+        StateSurface::Neutral(tokens::BG_OVERLAY),
+        tokens::TEXT_PRIMARY,
+        snapshot,
+    );
+    let physical = render.physical_rect(rect);
+    let radius_dp = snapshot.get(tokens::RADIUS_2).dp();
+    let radius_px = render.radius_px(radius_dp, physical.width, physical.height);
+    let mut element = div()
+        .absolute()
+        .left(px(render.physical_to_logical(physical.x)))
+        .top(px(render.physical_to_logical(physical.y)))
+        .w(px(render.physical_to_logical(physical.width)))
+        .h(px(render.physical_to_logical(physical.height)))
+        .bg(to_hsla(paint.background));
+    if radius_px > 0 {
+        element = element.rounded(px(render.physical_to_logical(radius_px)));
+    }
+    Some(element.into_any_element())
+}
+
+/// Toast 动作/关闭按钮的焦点环（窗口坐标；焦点可见且焦点在该按钮上时返回）。
+fn toast_focus_ring(
+    render: &RenderContext<'_>,
+    theme: &Theme,
+    info: &ToastInfo,
+    state: ToastPaintState,
+    rect: Rect,
+) -> Option<FocusRingPaint> {
+    let local = Rect::new(0.0, 0.0, rect.size.width, rect.size.height);
+    let snapshot = theme.snapshot();
+    let ring_for =
+        |button: Option<Rect>, state: Option<ToastButtonState>| -> Option<FocusRingPaint> {
+            let (button, state) = (button?, state?);
+            state.focus_visible.then(|| FocusRingPaint {
+                rect: Rect::new(
+                    rect.origin.x + button.origin.x,
+                    rect.origin.y + button.origin.y,
+                    button.size.width,
+                    button.size.height,
+                ),
+                radius_dp: snapshot.get(tokens::RADIUS_2).dp(),
+                color: render.color(tokens::FOCUS_RING),
+                width_dp: snapshot.get(tokens::BORDER_2).dp(),
+                gap_dp: snapshot.get(tokens::SPACE_1).dp(),
+            })
+        };
+    ring_for(toast_action_rect(local, info), state.action)
+        .or_else(|| ring_for(toast_close_rect(local, info), state.close))
 }
 
 /// 测量 Tooltip 文本（caption，换行在 TOOLTIP_MAX_WIDTH_DP 内；含表面内边距）。
@@ -384,6 +495,7 @@ pub(crate) fn paint_toast(
     theme: &Theme,
     catalog: &Arc<FontCatalog>,
     info: &ToastInfo,
+    state: ToastPaintState,
     rect: Rect,
     progress: f32,
     offset: Point,
@@ -407,6 +519,17 @@ pub(crate) fn paint_toast(
         )
         .into_any_element(),
     );
+    // 按钮状态层（hover/pressed 背景）：在表面之上、文本之下；焦点环在窗口级叠加。
+    if let (Some(button), Some(button_state)) = (toast_action_rect(local, info), state.action)
+        && let Some(background) = toast_button_background(render, theme, button, button_state)
+    {
+        children.push(background);
+    }
+    if let (Some(button), Some(button_state)) = (toast_close_rect(local, info), state.close)
+        && let Some(background) = toast_button_background(render, theme, button, button_state)
+    {
+        children.push(background);
+    }
     // 消息文本（完整换行，不省略）。
     let mut items: Vec<TextSceneItem> = vec![TextSceneItem {
         text: Text::body(info.message.clone()).wrap(TextWrap::Word),
@@ -453,12 +576,13 @@ pub(crate) fn paint_toast(
 ///
 /// 内容项用运行时产出的内容场景绘制；内容内目标获得焦点时，其焦点环（内容局部坐标）平移成窗口坐标后
 /// 紧跟在内容项之后叠加绘制（窗口级、不被内容容器裁剪）。
-pub(crate) fn paint_overlay_layer(
+pub(crate) fn paint_overlay_layer<M: Clone + 'static>(
     window: &mut Window,
     render: &RenderContext<'_>,
     theme: &Theme,
     catalog: &Arc<FontCatalog>,
     items: &[OverlayPaintItem<'_>],
+    mut image_stage: Option<&mut ImageStage<M>>,
 ) -> Result<Vec<AnyElement>, UiError> {
     let mut elements: Vec<AnyElement> = Vec::new();
     for item in items {
@@ -478,10 +602,55 @@ pub(crate) fn paint_overlay_layer(
                     item.progress,
                     item.offset,
                 )?);
+                // 内容内的图像叶：ImageStage 已按身份键（overlay 前缀）对账/解码/轮询；这里按该内容的
+                // 精确键集合在其浮层层序里绘制（窗口坐标，裁剪已与内容内矩形相交 + 自身有效裁剪）。
+                if let Some(stage) = image_stage.as_deref_mut()
+                    && !scene.image_keys.is_empty()
+                {
+                    let in_scene = |key: &str| scene.image_keys.iter().any(|own| own == key);
+                    elements.extend(stage.paint_filtered(render, in_scene)?);
+                    // Error 占位 chrome（图标 + 可选短文案）：仅本内容键集合内的 Error 项。
+                    let errors: Vec<_> = stage
+                        .error_items()
+                        .into_iter()
+                        .filter(|error| in_scene(&error.key))
+                        .collect();
+                    if !errors.is_empty() {
+                        let chrome = super::image::error_chrome(render, &errors);
+                        elements.extend(chrome.icons);
+                        if !chrome.labels.is_empty() {
+                            let items: Vec<TextSceneItem> = chrome
+                                .labels
+                                .iter()
+                                .map(|label| TextSceneItem {
+                                    text: Text::caption(super::image::ERROR_LABEL)
+                                        .tone(crate::TextTone::Primary)
+                                        .align(crate::TextAlign::Center),
+                                    origin: label.origin,
+                                    max_width: Some(label.max_width),
+                                    clip: label.clip,
+                                })
+                                .collect();
+                            let scene = TextScene { items };
+                            let (label_elements, _reports) =
+                                render_text_scene(window, render, theme, catalog, &scene)?;
+                            elements.extend(label_elements);
+                        }
+                    }
+                }
+                // 内容内 ScrollArea 的滚动条层（窗口坐标；随浮层层序绘制在内容与图像之上、焦点环之下）。
+                if !scene.scroll_bars.is_empty() {
+                    let style = super::scroll::ScrollBarStyle::from_theme(theme);
+                    elements.extend(super::scroll::paint_scroll_bar_layers(
+                        render,
+                        &scene.scroll_bars,
+                        style,
+                    ));
+                }
                 if let Some(ring) = scene.focus_ring.as_ref() {
                     let padding = surface_padding(item.surface, false, theme);
                     let shifted = shifted_focus_ring(ring, item.rect, padding);
-                    elements.extend(super::paint::paint_focus_ring(Some(&shifted), render));
+                    elements.extend(paint_focus_ring(Some(&shifted), render));
                 }
             }
             OverlayPaintKind::Tooltip { text } => {
@@ -496,17 +665,21 @@ pub(crate) fn paint_overlay_layer(
                     item.offset,
                 )?);
             }
-            OverlayPaintKind::Toast { info } => {
+            OverlayPaintKind::Toast { info, state } => {
                 elements.push(paint_toast(
                     window,
                     render,
                     theme,
                     catalog,
                     info,
+                    *state,
                     item.rect,
                     item.progress,
                     item.offset,
                 )?);
+                if let Some(ring) = toast_focus_ring(render, theme, info, *state, item.rect) {
+                    elements.extend(paint_focus_ring(Some(&ring), render));
+                }
             }
         }
     }
