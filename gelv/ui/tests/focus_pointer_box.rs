@@ -1,11 +1,19 @@
-#![allow(clippy::doc_markdown, clippy::assert_is_empty, clippy::float_cmp, clippy::too_many_lines)]
+#![allow(
+    clippy::doc_markdown,
+    clippy::assert_is_empty,
+    clippy::float_cmp,
+    clippy::too_many_lines,
+    clippy::borrow_as_ptr
+)]
 //! 指针模型与 Box 命中测试的一致性测试：运行时用 `LaidOutBox::hit_test`（最终布局矩形 + 有效裁剪）解析出
 //! 目标后把结果交给 [`PointerModel`]；本文件验证指针 hover/pressed/activate 与这套命中结果同源一致：
 //! 重叠时命中最后绘制的最深子项、圆角不缩命中、margin 不命中、阴影不参与命中、clip 裁掉的部分不命中。
 
 use gelv_theme::ThemeProfile;
 use gelv_ui::box_model::{LaidOutBox, Margin};
-use gelv_ui::focus::{PointerButton, PointerEvent, PointerEventOut, PointerHit, PointerModel, PointerTargetId};
+use gelv_ui::focus::{
+    PointerButton, PointerEvent, PointerEventOut, PointerHit, PointerModel, PointerTargetId,
+};
 use gelv_ui::geometry::{Point, Size};
 use gelv_ui::{Box, SizeRule, Theme, tokens};
 
@@ -79,7 +87,10 @@ fn pointer_targets_follow_laid_out_hit_test_with_overlapping_children_and_blank_
     assert!(!over.geometry.hit_rect.contains(under_only));
     let hit = laid.hit_test(under_only);
     assert!(std::ptr::eq(hit.expect("under 命中"), under));
-    assert_eq!(label_hit(&laid, &labels, hit).map(|id| id.as_str().to_owned()), Some("under".to_owned()));
+    assert_eq!(
+        label_hit(&laid, &labels, hit).map(|id| id.as_str().to_owned()),
+        Some("under".to_owned())
+    );
 
     // 根盒内的空白处（两子项之外）：命中根盒。
     let blank = Point::new(
@@ -105,10 +116,15 @@ fn pointer_targets_follow_laid_out_hit_test_with_overlapping_children_and_blank_
         hit: Some(PointerHit::new(over_target.clone())),
     });
     assert_eq!(pointer.hovered(), Some(&over_target));
-    assert_eq!(outcome.events, vec![
-        PointerEventOut::HoverEnter { target: over_target.clone() },
-        PointerEventOut::StyleChanged(gelv_ui::focus::PointerStyle::Clickable),
-    ]);
+    assert_eq!(
+        outcome.events,
+        vec![
+            PointerEventOut::HoverEnter {
+                target: over_target.clone()
+            },
+            PointerEventOut::StyleChanged(gelv_ui::focus::PointerStyle::Clickable),
+        ]
+    );
     let _ = pointer.handle(PointerEvent::Down {
         position: overlap,
         button: PointerButton::Primary,
@@ -147,7 +163,10 @@ fn pointer_targets_follow_laid_out_hit_test_with_overlapping_children_and_blank_
             .map(PointerHit::new),
     });
     assert_eq!(pointer.hovered(), None);
-    assert_eq!(pointer.pointer_style(), gelv_ui::focus::PointerStyle::Default);
+    assert_eq!(
+        pointer.pointer_style(),
+        gelv_ui::focus::PointerStyle::Default
+    );
 }
 
 #[test]
@@ -166,15 +185,24 @@ fn hit_test_clip_radius_margin_and_elevation_shape_pointer_targets() {
         laid.geometry.border_box.origin.y + 1.0,
     );
     let hit = laid.hit_test(corner);
-    assert!(std::ptr::eq(hit.expect("圆角外角仍命中"), &laid), "圆角不缩小命中范围");
+    assert!(
+        std::ptr::eq(hit.expect("圆角外角仍命中"), &laid),
+        "圆角不缩小命中范围"
+    );
     let beyond = Point::new(
         laid.geometry.border_box.origin.x - 4.0,
         laid.geometry.border_box.origin.y + 10.0,
     );
-    assert!(laid.hit_test(beyond).is_none(), "阴影不参与命中：border box 外不命中");
+    assert!(
+        laid.hit_test(beyond).is_none(),
+        "阴影不参与命中：border box 外不命中"
+    );
     let mut pointer = PointerModel::new();
     let target = label_hit(&laid, &[], laid.hit_test(corner)).expect("卡片目标");
-    let _ = pointer.handle(PointerEvent::Move { position: corner, hit: Some(PointerHit::new(target.clone())) });
+    let _ = pointer.handle(PointerEvent::Move {
+        position: corner,
+        hit: Some(PointerHit::new(target.clone())),
+    });
     assert_eq!(pointer.hovered(), Some(&target));
     let _ = pointer.handle(PointerEvent::Move {
         position: beyond,
@@ -194,10 +222,16 @@ fn hit_test_clip_radius_margin_and_elevation_shape_pointer_targets() {
     let laid = scene.layout(&theme, viewport());
     let node = &laid.children[0];
     let border = node.geometry.border_box;
-    assert!(border.origin.x >= 1.0 && border.origin.y >= 1.0, "margin 把 border box 推离原点");
+    assert!(
+        border.origin.x >= 1.0 && border.origin.y >= 1.0,
+        "margin 把 border box 推离原点"
+    );
     let margin_point = Point::new(border.origin.x - 0.5, border.origin.y + 1.0);
     let hit = laid.hit_test(margin_point);
-    assert!(std::ptr::eq(hit.expect("根盒命中"), &laid), "margin 不属于命中区域");
+    assert!(
+        std::ptr::eq(hit.expect("根盒命中"), &laid),
+        "margin 不属于命中区域"
+    );
     let inside = Point::new(border.origin.x + 1.0, border.origin.y + 1.0);
     let hit = laid.hit_test(inside);
     assert!(std::ptr::eq(hit.expect("节点命中"), node));
@@ -207,9 +241,15 @@ fn hit_test_clip_radius_margin_and_elevation_shape_pointer_targets() {
     assert_eq!(margin_target.as_str(), "root");
     let inside_target = label_hit(&laid, &labels, laid.hit_test(inside)).expect("节点目标");
     assert_eq!(inside_target.as_str(), "node");
-    let _ = pointer.handle(PointerEvent::Move { position: margin_point, hit: Some(PointerHit::new(margin_target.clone())) });
+    let _ = pointer.handle(PointerEvent::Move {
+        position: margin_point,
+        hit: Some(PointerHit::new(margin_target.clone())),
+    });
     assert_eq!(pointer.hovered(), Some(&margin_target));
-    let _ = pointer.handle(PointerEvent::Move { position: inside, hit: Some(PointerHit::new(inside_target.clone())) });
+    let _ = pointer.handle(PointerEvent::Move {
+        position: inside,
+        hit: Some(PointerHit::new(inside_target.clone())),
+    });
     assert_eq!(pointer.hovered(), Some(&inside_target));
 
     // 有效裁剪：子项溢出被 clip 裁掉的部分不命中子项（命中外层根盒）；padding 环命中父项；裁剪内命中子项。
@@ -229,7 +269,10 @@ fn hit_test_clip_radius_margin_and_elevation_shape_pointer_targets() {
     let laid = scene.layout(&theme, viewport());
     let parent = &laid.children[0];
     let child = &parent.children[0];
-    let clip_rect = parent.geometry.effective_clip.expect("clip(true) 有有效裁剪");
+    let clip_rect = parent
+        .geometry
+        .effective_clip
+        .expect("clip(true) 有有效裁剪");
     // 裁剪内、子项可见部分：命中子项。
     let visible = Point::new(
         child.geometry.hit_rect.origin.x + 1.0,
@@ -237,7 +280,10 @@ fn hit_test_clip_radius_margin_and_elevation_shape_pointer_targets() {
     );
     assert!(clip_rect.contains(visible));
     let hit = laid.hit_test(visible);
-    assert!(std::ptr::eq(hit.expect("子项命中"), child), "裁剪内命中子项");
+    assert!(
+        std::ptr::eq(hit.expect("子项命中"), child),
+        "裁剪内命中子项"
+    );
     // 被裁掉的溢出部分（父 border box 之外、子项 border box 内）：命中外层根盒而不是子项。
     let clipped_away = Point::new(
         child.geometry.border_box.right() - 2.0,
@@ -246,7 +292,10 @@ fn hit_test_clip_radius_margin_and_elevation_shape_pointer_targets() {
     assert!(child.geometry.border_box.contains(clipped_away));
     assert!(!clip_rect.contains(clipped_away));
     let hit = laid.hit_test(clipped_away);
-    assert!(std::ptr::eq(hit.expect("根盒命中"), &laid), "被 clip 裁掉的溢出部分不命中子项");
+    assert!(
+        std::ptr::eq(hit.expect("根盒命中"), &laid),
+        "被 clip 裁掉的溢出部分不命中子项"
+    );
     // 父的 padding/border 环：命中父项。
     let ring = Point::new(
         parent.geometry.border_box.origin.x + 0.5,
@@ -263,14 +312,31 @@ fn hit_test_clip_radius_margin_and_elevation_shape_pointer_targets() {
     assert_eq!(visible_target.as_str(), "child");
     assert_eq!(clipped_target.as_str(), "root");
     assert_eq!(ring_target.as_str(), "parent");
-    let _ = pointer.handle(PointerEvent::Move { position: visible, hit: Some(PointerHit::new(visible_target.clone())) });
+    let _ = pointer.handle(PointerEvent::Move {
+        position: visible,
+        hit: Some(PointerHit::new(visible_target.clone())),
+    });
     assert_eq!(pointer.hovered(), Some(&visible_target));
-    let _ = pointer.handle(PointerEvent::Move { position: clipped_away, hit: Some(PointerHit::new(clipped_target.clone())) });
+    let _ = pointer.handle(PointerEvent::Move {
+        position: clipped_away,
+        hit: Some(PointerHit::new(clipped_target.clone())),
+    });
     assert_eq!(pointer.hovered(), Some(&clipped_target));
-    let _ = pointer.handle(PointerEvent::Move { position: ring, hit: Some(PointerHit::new(ring_target.clone())) });
+    let _ = pointer.handle(PointerEvent::Move {
+        position: ring,
+        hit: Some(PointerHit::new(ring_target.clone())),
+    });
     assert_eq!(pointer.hovered(), Some(&ring_target));
-    let outcome = pointer.handle(PointerEvent::Move { position: visible, hit: Some(PointerHit::disabled("child")) });
+    let outcome = pointer.handle(PointerEvent::Move {
+        position: visible,
+        hit: Some(PointerHit::disabled("child")),
+    });
     assert_eq!(pointer.hovered(), None, "disabled 目标不接收指针/不可命中");
-    assert!(outcome.events.iter().any(|event| matches!(event, PointerEventOut::HoverLeave { .. })));
+    assert!(
+        outcome
+            .events
+            .iter()
+            .any(|event| matches!(event, PointerEventOut::HoverLeave { .. }))
+    );
     assert_eq!(pointer.pressed(), None);
 }

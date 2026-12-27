@@ -31,11 +31,12 @@ fn read_public_file(name: &str) -> String {
 }
 
 /// 公共 API 所在的源文件清单；新增公开模块时必须把文件加进来。
-const PUBLIC_FILES: [&str; 16] = [
+const PUBLIC_FILES: [&str; 17] = [
     "lib.rs",
     "box_model.rs",
     "element.rs",
     "error.rs",
+    "focus.rs",
     "geometry.rs",
     "host.rs",
     "image.rs",
@@ -421,6 +422,7 @@ fn export_list_matches_frozen_snapshot() {
     let expected_modules: BTreeSet<String> = [
         "box_model",
         "element",
+        "focus",
         "geometry",
         "image",
         "metrics",

@@ -77,7 +77,18 @@
     clippy::missing_panics_doc,
     clippy::struct_excessive_bools,
     clippy::similar_names,
-    clippy::doc_markdown
+    clippy::doc_markdown,
+    // 本模块用逐条展开的 if/if-let 与 match 把设计规则（回退链、分发优先级、指针事务）直接写出来，
+    // 不改成 let-chain/`?`/合并分支的机械折叠，也不为 clone 风格做微调：可读性与可审查性优先。
+    clippy::collapsible_if,
+    clippy::question_mark,
+    clippy::manual_contains,
+    clippy::map_unwrap_or,
+    clippy::match_same_arms,
+    clippy::option_as_ref_cloned,
+    clippy::semicolon_if_nothing_returned,
+    clippy::assigning_clones,
+    clippy::assert_is_empty
 )]
 
 use std::collections::BTreeMap;
@@ -267,7 +278,10 @@ impl FocusRole {
     /// 该角色是否在 Enter 按下时立即激活。
     #[must_use]
     pub fn enter_activates(self) -> bool {
-        matches!(self, Self::Button | Self::Link | Self::ListItem | Self::MenuItem | Self::Option)
+        matches!(
+            self,
+            Self::Button | Self::Link | Self::ListItem | Self::MenuItem | Self::Option
+        )
     }
 
     /// 该角色是否使用 Space 激活（按下挂起、释放激活）。
@@ -275,7 +289,14 @@ impl FocusRole {
     pub fn space_activates(self) -> bool {
         matches!(
             self,
-            Self::Button | Self::Link | Self::CheckBox | Self::Switch | Self::RadioButton | Self::ListItem | Self::MenuItem | Self::Option
+            Self::Button
+                | Self::Link
+                | Self::CheckBox
+                | Self::Switch
+                | Self::RadioButton
+                | Self::ListItem
+                | Self::MenuItem
+                | Self::Option
         )
     }
 
@@ -390,7 +411,10 @@ impl fmt::Display for FocusError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnknownTarget(id) => write!(formatter, "焦点目标 `{id}` 未注册"),
-            Self::Unavailable(id) => write!(formatter, "焦点目标 `{id}` 当前不可聚焦（禁用/不可聚焦/inert）"),
+            Self::Unavailable(id) => write!(
+                formatter,
+                "焦点目标 `{id}` 当前不可聚焦（禁用/不可聚焦/inert）"
+            ),
         }
     }
 }
@@ -869,7 +893,12 @@ impl FocusModel {
             let parent = self.targets[pos].parent.clone();
             let scope = self.targets[pos].scope.clone();
             let next = self.fallback_after_loss(parent.as_ref(), scope.as_ref());
-            return self.transition(Some(id.clone()), next, FocusCause::Programmatic, FocusReason::TargetDisabled);
+            return self.transition(
+                Some(id.clone()),
+                next,
+                FocusCause::Programmatic,
+                FocusReason::TargetDisabled,
+            );
         }
         None
     }
@@ -956,7 +985,11 @@ impl FocusModel {
     /// 显式聚焦：目标必须已注册、启用、可聚焦且不在 inert 子树；失败返回 [`FocusError`]。
     ///
     /// 已聚焦同一目标且来源相同时不产生变化；来源改变只更新 focus-visible（可能返回变化）。
-    pub fn focus(&mut self, id: &FocusId, cause: FocusCause) -> Result<Option<FocusChange>, FocusError> {
+    pub fn focus(
+        &mut self,
+        id: &FocusId,
+        cause: FocusCause,
+    ) -> Result<Option<FocusChange>, FocusError> {
         let Some(t) = self.target(id) else {
             return Err(FocusError::UnknownTarget(id.clone()));
         };
@@ -979,14 +1012,20 @@ impl FocusModel {
     /// Tab/Shift+Tab 按逻辑顺序移动停靠点；模态陷阱内首尾环绕，非模态到边界不移动（返回 None）。
     ///
     /// 当前焦点不在停靠点（例如非停靠点可聚焦区域）时，从它的逻辑位置之后/之前的第一个停靠点开始。
-    pub fn move_focus(&mut self, direction: TabDirection, cause: FocusCause) -> Option<FocusChange> {
+    pub fn move_focus(
+        &mut self,
+        direction: TabDirection,
+        cause: FocusCause,
+    ) -> Option<FocusChange> {
         let stops = self.tab_stops();
         if stops.is_empty() {
             return None;
         }
         let trap = self.top_modal_scope().is_some();
         let current = self.focused.clone();
-        let stop_index = current.as_ref().and_then(|c| stops.iter().position(|s| s == c));
+        let stop_index = current
+            .as_ref()
+            .and_then(|c| stops.iter().position(|s| s == c));
         let current_order = current.as_ref().and_then(|c| self.target_index(c));
         let next = match (direction, stop_index) {
             (TabDirection::Forward, Some(i)) => {
@@ -1009,13 +1048,17 @@ impl FocusModel {
             }
             (TabDirection::Forward, None) => stops
                 .iter()
-                .find(|s| current_order.is_none_or(|pos| self.target_index(s).is_some_and(|i| i > pos)))
+                .find(|s| {
+                    current_order.is_none_or(|pos| self.target_index(s).is_some_and(|i| i > pos))
+                })
                 .cloned()
                 .or_else(|| if trap { stops.first().cloned() } else { None }),
             (TabDirection::Backward, None) => stops
                 .iter()
                 .rev()
-                .find(|s| current_order.is_none_or(|pos| self.target_index(s).is_some_and(|i| i < pos)))
+                .find(|s| {
+                    current_order.is_none_or(|pos| self.target_index(s).is_some_and(|i| i < pos))
+                })
                 .cloned()
                 .or_else(|| if trap { stops.last().cloned() } else { None }),
         };
@@ -1111,11 +1154,20 @@ impl FocusModel {
         if next == current {
             return None;
         }
-        self.transition(Some(current), Some(next), cause, FocusReason::Roving { step })
+        self.transition(
+            Some(current),
+            Some(next),
+            cause,
+            FocusReason::Roving { step },
+        )
     }
 
     /// 把焦点移到当前 roving 组内的指定启用成员（typeahead 用）；target 必须与当前焦点同组。
-    pub fn move_roving_to(&mut self, id: &FocusId, cause: FocusCause) -> Result<Option<FocusChange>, FocusError> {
+    pub fn move_roving_to(
+        &mut self,
+        id: &FocusId,
+        cause: FocusCause,
+    ) -> Result<Option<FocusChange>, FocusError> {
         let Some(current) = self.focused.clone() else {
             return Err(FocusError::Unavailable(id.clone()));
         };
@@ -1441,7 +1493,11 @@ impl FocusModel {
     }
 
     /// 关闭浮层/从丢失处回退：打开者 → 旧焦点（若仍合法）→ 默认。
-    fn restore_target(&self, opener: Option<&FocusId>, old_focused: Option<&FocusId>) -> Option<FocusId> {
+    fn restore_target(
+        &self,
+        opener: Option<&FocusId>,
+        old_focused: Option<&FocusId>,
+    ) -> Option<FocusId> {
         if let Some(opener) = opener {
             if let Some(t) = self.target(opener) {
                 if self.target_legal(t) {
@@ -1463,7 +1519,11 @@ impl FocusModel {
     }
 
     /// 焦点目标被移除/禁用/不可聚焦后的回退链：roving 组入口 → 最近合法祖先 → 浮层打开者 → 顶层模态首项 → 默认。
-    fn fallback_after_loss(&self, parent: Option<&FocusId>, scope: Option<&ScopeId>) -> Option<FocusId> {
+    fn fallback_after_loss(
+        &self,
+        parent: Option<&FocusId>,
+        scope: Option<&ScopeId>,
+    ) -> Option<FocusId> {
         if let Some(scope_id) = scope {
             if self.scope(scope_id).is_some_and(|s| s.roving.is_some()) {
                 if let Some(entry) = self.roving_entry(scope_id, false) {
@@ -1514,7 +1574,8 @@ impl FocusModel {
     ) -> Option<FocusChange> {
         let visible = cause.shows_focus_ring() && next.is_some();
         let next_cause = next.as_ref().map(|_| cause);
-        if self.focused == next && self.focus_visible == visible && self.focused_cause == next_cause {
+        if self.focused == next && self.focus_visible == visible && self.focused_cause == next_cause
+        {
             return None;
         }
         self.focused = next.clone();
@@ -1654,13 +1715,23 @@ impl KeyEvent {
     /// 无修饰键的按下事件。
     #[must_use]
     pub const fn press(key: Key) -> Self {
-        Self { key, modifiers: Modifiers::NONE, phase: KeyPhase::Press, repeat: false }
+        Self {
+            key,
+            modifiers: Modifiers::NONE,
+            phase: KeyPhase::Press,
+            repeat: false,
+        }
     }
 
     /// 无修饰键的释放事件。
     #[must_use]
     pub const fn release(key: Key) -> Self {
-        Self { key, modifiers: Modifiers::NONE, phase: KeyPhase::Release, repeat: false }
+        Self {
+            key,
+            modifiers: Modifiers::NONE,
+            phase: KeyPhase::Release,
+            repeat: false,
+        }
     }
 
     /// 替换修饰键。
@@ -1680,7 +1751,10 @@ impl KeyEvent {
     /// 该事件对应的键组合（忽略阶段与重复标志）。
     #[must_use]
     pub const fn chord(&self) -> KeyChord {
-        KeyChord { key: self.key, modifiers: self.modifiers }
+        KeyChord {
+            key: self.key,
+            modifiers: self.modifiers,
+        }
     }
 }
 
@@ -1701,25 +1775,37 @@ impl KeyChord {
     /// 无修饰键的组合。
     #[must_use]
     pub const fn plain(key: Key) -> Self {
-        Self { key, modifiers: Modifiers::NONE }
+        Self {
+            key,
+            modifiers: Modifiers::NONE,
+        }
     }
 
     /// 主修饰键 + 键（例如 Ctrl/Cmd+S）。
     #[must_use]
     pub const fn with_primary(key: Key) -> Self {
-        Self { key, modifiers: Modifiers::PRIMARY }
+        Self {
+            key,
+            modifiers: Modifiers::PRIMARY,
+        }
     }
 
     /// Shift + 键。
     #[must_use]
     pub const fn with_shift(key: Key) -> Self {
-        Self { key, modifiers: Modifiers::SHIFT }
+        Self {
+            key,
+            modifiers: Modifiers::SHIFT,
+        }
     }
 
     /// 主修饰键 + Shift + 键。
     #[must_use]
     pub const fn with_primary_shift(key: Key) -> Self {
-        Self { key, modifiers: Modifiers::PRIMARY.union(Modifiers::SHIFT) }
+        Self {
+            key,
+            modifiers: Modifiers::PRIMARY.union(Modifiers::SHIFT),
+        }
     }
 
     /// 逻辑键。
@@ -1761,9 +1847,15 @@ impl fmt::Display for ShortcutConflict {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.scope {
             ShortcutScope::Global => write!(formatter, "全局快捷键冲突: {:?}", self.chord)?,
-            ShortcutScope::Scope(scope) => write!(formatter, "作用域 `{scope}` 快捷键冲突: {:?}", self.chord)?,
+            ShortcutScope::Scope(scope) => {
+                write!(formatter, "作用域 `{scope}` 快捷键冲突: {:?}", self.chord)?
+            }
         }
-        write!(formatter, " 已有 `{}`，又注册 `{}`", self.existing, self.requested)
+        write!(
+            formatter,
+            " 已有 `{}`，又注册 `{}`",
+            self.existing, self.requested
+        )
     }
 }
 
@@ -1786,7 +1878,12 @@ impl ShortcutRegistry {
     /// 注册快捷键：同作用域同组合已有不同动作时记录冲突并返回 `Err`（该组合此后不分发任何动作）。
     ///
     /// 同一动作重复注册是幂等的；同组合在不同作用域注册不冲突（按分发优先级解析）。
-    pub fn register(&mut self, scope: ShortcutScope, chord: KeyChord, action: ActionId) -> Result<(), ShortcutConflict> {
+    pub fn register(
+        &mut self,
+        scope: ShortcutScope,
+        chord: KeyChord,
+        action: ActionId,
+    ) -> Result<(), ShortcutConflict> {
         let entry = self.entries.entry((scope.clone(), chord)).or_default();
         if entry.iter().any(|registered| registered == &action) {
             return Ok(());
@@ -1965,13 +2062,30 @@ impl KeyOutcome {
     /// 未被任何层消费（可作为默认动作/命令返回给调用方）。
     #[must_use]
     pub fn unhandled(event: KeyEvent) -> Self {
-        Self { event, consumed: false, source: None, command: None, focus_change: None }
+        Self {
+            event,
+            consumed: false,
+            source: None,
+            command: None,
+            focus_change: None,
+        }
     }
 
     /// 被某一层消费的结果。
     #[must_use]
-    pub fn consumed(event: KeyEvent, source: KeySource, command: Option<KeyCommand>, focus_change: Option<FocusChange>) -> Self {
-        Self { event, consumed: true, source: Some(source), command, focus_change }
+    pub fn consumed(
+        event: KeyEvent,
+        source: KeySource,
+        command: Option<KeyCommand>,
+        focus_change: Option<FocusChange>,
+    ) -> Self {
+        Self {
+            event,
+            consumed: true,
+            source: Some(source),
+            command,
+            focus_change,
+        }
     }
 
     /// 是否允许把原事件当作默认动作处理。
@@ -2035,7 +2149,12 @@ impl KeyDispatcher {
     }
 
     /// 注册快捷键（同作用域冲突返回 [`ShortcutConflict`] 并记录）。
-    pub fn register_shortcut(&mut self, scope: ShortcutScope, chord: KeyChord, action: impl Into<ActionId>) -> Result<(), ShortcutConflict> {
+    pub fn register_shortcut(
+        &mut self,
+        scope: ShortcutScope,
+        chord: KeyChord,
+        action: impl Into<ActionId>,
+    ) -> Result<(), ShortcutConflict> {
         self.shortcuts.register(scope, chord, action.into())
     }
 
@@ -2066,7 +2185,12 @@ impl KeyDispatcher {
     }
 
     /// 分发一次按键；`focus` 是窗口焦点模型（分发可能移动焦点或清挂起激活）。
-    pub fn dispatch(&mut self, focus: &mut FocusModel, event: KeyEvent, env: &KeyEnvironment) -> KeyOutcome {
+    pub fn dispatch(
+        &mut self,
+        focus: &mut FocusModel,
+        event: KeyEvent,
+        env: &KeyEnvironment,
+    ) -> KeyOutcome {
         if event.phase == KeyPhase::Press && !matches!(event.key, Key::Character(_)) {
             self.typeahead.clear();
         }
@@ -2112,7 +2236,11 @@ impl KeyDispatcher {
     }
 
     /// 最顶层浮层/模态局部键：Esc 关闭请求；非模态浮层内 Tab 关闭浮层并按正常顺序继续。
-    fn dispatch_overlay_keys(&mut self, focus: &mut FocusModel, event: KeyEvent) -> Option<KeyOutcome> {
+    fn dispatch_overlay_keys(
+        &mut self,
+        focus: &mut FocusModel,
+        event: KeyEvent,
+    ) -> Option<KeyOutcome> {
         let plain = !event.modifiers.primary() && !event.modifiers.alt();
         if event.key == Key::Escape && plain {
             let scope_id = focus.overlay_scope_for_focus()?;
@@ -2157,23 +2285,36 @@ impl KeyDispatcher {
     }
 
     /// 当前焦点控件的本地键：roving 组 → 激活键 → 文本输入编辑键 → 滚动上下文导航键。
-    fn dispatch_control_keys(&mut self, focus: &mut FocusModel, event: KeyEvent, env: &KeyEnvironment) -> Option<KeyOutcome> {
+    fn dispatch_control_keys(
+        &mut self,
+        focus: &mut FocusModel,
+        event: KeyEvent,
+        env: &KeyEnvironment,
+    ) -> Option<KeyOutcome> {
         let current = focus.focused().cloned()?;
         let target = focus.target(&current)?.clone();
         if !target.is_enabled() {
             return None;
         }
         let plain = !event.modifiers.primary() && !event.modifiers.alt();
-        let roving: Option<(ScopeId, RovingFocus)> = focus
-            .roving_scope_of(&current)
-            .and_then(|scope| scope.roving_config().map(|config| (scope.id().clone(), *config)));
+        let roving: Option<(ScopeId, RovingFocus)> =
+            focus.roving_scope_of(&current).and_then(|scope| {
+                scope
+                    .roving_config()
+                    .map(|config| (scope.id().clone(), *config))
+            });
         let in_roving = roving.is_some();
         if let Some((scope_id, config)) = roving {
             if plain {
                 if let Some(step) = roving_step_for_key(config.axis_value(), event.key) {
                     let change = focus.move_roving(step, FocusCause::Keyboard);
-                    let command = if change.is_some() && config.activation_value() == RovingActivation::FollowFocus {
-                        focus.focused().map(|f| KeyCommand::RovingSelect { scope: scope_id.clone(), target: f.clone() })
+                    let command = if change.is_some()
+                        && config.activation_value() == RovingActivation::FollowFocus
+                    {
+                        focus.focused().map(|f| KeyCommand::RovingSelect {
+                            scope: scope_id.clone(),
+                            target: f.clone(),
+                        })
                     } else {
                         None
                     };
@@ -2187,10 +2328,19 @@ impl KeyDispatcher {
                     });
                 }
                 if matches!(event.key, Key::Home | Key::End) && config.has_home_end() {
-                    let step = if event.key == Key::Home { RovingStep::First } else { RovingStep::Last };
+                    let step = if event.key == Key::Home {
+                        RovingStep::First
+                    } else {
+                        RovingStep::Last
+                    };
                     let change = focus.move_roving(step, FocusCause::Keyboard);
-                    let command = if change.is_some() && config.activation_value() == RovingActivation::FollowFocus {
-                        focus.focused().map(|f| KeyCommand::RovingSelect { scope: scope_id.clone(), target: f.clone() })
+                    let command = if change.is_some()
+                        && config.activation_value() == RovingActivation::FollowFocus
+                    {
+                        focus.focused().map(|f| KeyCommand::RovingSelect {
+                            scope: scope_id.clone(),
+                            target: f.clone(),
+                        })
                     } else {
                         None
                     };
@@ -2214,12 +2364,18 @@ impl KeyDispatcher {
                             .filter(|t| t.is_enabled() && t.is_focusable())
                             .cloned()
                             .collect();
-                        let labels: Vec<(&FocusId, &str)> = members.iter().map(|t| (t.id(), t.label_text())).collect();
+                        let labels: Vec<(&FocusId, &str)> =
+                            members.iter().map(|t| (t.id(), t.label_text())).collect();
                         let current_index = members.iter().position(|t| t.id() == &current);
                         typeahead_match(&labels, current_index, self.typeahead.text())
                             .map(|index| members[index].id().clone())
                     };
-                    let change = next_id.and_then(|id| focus.move_roving_to(&id, FocusCause::Keyboard).ok().flatten());
+                    let change = next_id.and_then(|id| {
+                        focus
+                            .move_roving_to(&id, FocusCause::Keyboard)
+                            .ok()
+                            .flatten()
+                    });
                     return Some(KeyOutcome {
                         event,
                         consumed: true,
@@ -2236,12 +2392,18 @@ impl KeyDispatcher {
                 self.typeahead.clear();
                 return Some(KeyOutcome::consumed(event, KeySource::Control, None, None));
             }
-            if event.key == Key::Enter && plain && config.activation_value() == RovingActivation::OnConfirm {
+            if event.key == Key::Enter
+                && plain
+                && config.activation_value() == RovingActivation::OnConfirm
+            {
                 self.typeahead.clear();
                 let command = if event.repeat {
                     None
                 } else {
-                    Some(KeyCommand::RovingConfirm { scope: scope_id.clone(), target: current.clone() })
+                    Some(KeyCommand::RovingConfirm {
+                        scope: scope_id.clone(),
+                        target: current.clone(),
+                    })
                 };
                 return Some(KeyOutcome {
                     event,
@@ -2258,7 +2420,10 @@ impl KeyDispatcher {
                     let command = if event.repeat {
                         None
                     } else {
-                        Some(KeyCommand::Activate { target: current.clone(), key: ActivationKey::Enter })
+                        Some(KeyCommand::Activate {
+                            target: current.clone(),
+                            key: ActivationKey::Enter,
+                        })
                     };
                     return Some(KeyOutcome {
                         event,
@@ -2324,13 +2489,24 @@ impl KeyDispatcher {
             let scope_id = scope.id().clone();
             let activation = scope
                 .roving_config()
-                .map_or(RovingActivation::OnConfirm, |config| config.activation_value());
+                .map_or(RovingActivation::OnConfirm, |config| {
+                    config.activation_value()
+                });
             match activation {
-                RovingActivation::FollowFocus => Some(KeyCommand::RovingSelect { scope: scope_id, target: pending.clone() }),
-                RovingActivation::OnConfirm => Some(KeyCommand::RovingConfirm { scope: scope_id, target: pending.clone() }),
+                RovingActivation::FollowFocus => Some(KeyCommand::RovingSelect {
+                    scope: scope_id,
+                    target: pending.clone(),
+                }),
+                RovingActivation::OnConfirm => Some(KeyCommand::RovingConfirm {
+                    scope: scope_id,
+                    target: pending.clone(),
+                }),
             }
         } else if target.role_value().space_activates() {
-            Some(KeyCommand::Activate { target: pending.clone(), key: ActivationKey::Space })
+            Some(KeyCommand::Activate {
+                target: pending.clone(),
+                key: ActivationKey::Space,
+            })
         } else {
             None
         };
@@ -2368,12 +2544,16 @@ impl KeyDispatcher {
             }
         }
         for scope in candidates {
-            if let Some(outcome) = resolve_shortcut(&self.shortcuts, &ShortcutScope::Scope(scope), event, chord) {
+            if let Some(outcome) =
+                resolve_shortcut(&self.shortcuts, &ShortcutScope::Scope(scope), event, chord)
+            {
                 return Some(outcome);
             }
         }
         if modal.is_none() {
-            if let Some(outcome) = resolve_shortcut(&self.shortcuts, &ShortcutScope::Global, event, chord) {
+            if let Some(outcome) =
+                resolve_shortcut(&self.shortcuts, &ShortcutScope::Global, event, chord)
+            {
                 return Some(outcome);
             }
         }
@@ -2382,7 +2562,12 @@ impl KeyDispatcher {
 }
 
 /// 在一个作用域里解析快捷键：冲突或无匹配 → None/冲突结果；重复按键不重复执行动作（仍消费该组合）。
-fn resolve_shortcut(registry: &ShortcutRegistry, scope: &ShortcutScope, event: KeyEvent, chord: KeyChord) -> Option<KeyOutcome> {
+fn resolve_shortcut(
+    registry: &ShortcutRegistry,
+    scope: &ShortcutScope,
+    event: KeyEvent,
+    chord: KeyChord,
+) -> Option<KeyOutcome> {
     let actions = registry.actions(scope, chord)?;
     let source = if matches!(scope, ShortcutScope::Global) {
         KeySource::Global
@@ -2402,7 +2587,10 @@ fn resolve_shortcut(registry: &ShortcutRegistry, scope: &ShortcutScope, event: K
     let command = if event.repeat {
         None
     } else {
-        Some(KeyCommand::Shortcut { scope: scope.clone(), action })
+        Some(KeyCommand::Shortcut {
+            scope: scope.clone(),
+            action,
+        })
     };
     Some(KeyOutcome {
         event,
@@ -2448,7 +2636,10 @@ fn is_text_editing_key(event: KeyEvent) -> bool {
     if modifiers.primary() && !modifiers.alt() {
         match event.key {
             Key::Character(character) => {
-                return matches!(character.to_ascii_lowercase(), 'a' | 'c' | 'v' | 'x' | 'z' | 'y');
+                return matches!(
+                    character.to_ascii_lowercase(),
+                    'a' | 'c' | 'v' | 'x' | 'z' | 'y'
+                );
             }
             Key::Backspace
             | Key::Delete
@@ -2480,7 +2671,11 @@ fn scroll_command_for(key: Key) -> Option<ScrollCommand> {
 }
 
 /// typeahead 查找：返回应在的成员下标（忽略大小写前缀匹配、跳过标签开头空白；规则见 listbox.md §5）。
-fn typeahead_match(labels: &[(&FocusId, &str)], current: Option<usize>, buffer: &str) -> Option<usize> {
+fn typeahead_match(
+    labels: &[(&FocusId, &str)],
+    current: Option<usize>,
+    buffer: &str,
+) -> Option<usize> {
     let count = labels.len();
     if count == 0 {
         return None;
@@ -2491,7 +2686,10 @@ fn typeahead_match(labels: &[(&FocusId, &str)], current: Option<usize>, buffer: 
         .collect();
     let query = buffer.to_lowercase();
     if let Some(index) = current {
-        if normalized.get(index).is_some_and(|label| label.starts_with(&query)) {
+        if normalized
+            .get(index)
+            .is_some_and(|label| label.starts_with(&query))
+        {
             return Some(index);
         }
     }
@@ -2523,7 +2721,9 @@ pub struct PointerOptions {
 
 impl Default for PointerOptions {
     fn default() -> Self {
-        Self { drag_threshold: DRAG_THRESHOLD_DEFAULT }
+        Self {
+            drag_threshold: DRAG_THRESHOLD_DEFAULT,
+        }
     }
 }
 
@@ -2831,7 +3031,10 @@ impl PointerModel {
     /// 使用指定选项新建指针模型。
     #[must_use]
     pub fn with_options(options: PointerOptions) -> Self {
-        Self { options, ..Self::default() }
+        Self {
+            options,
+            ..Self::default()
+        }
     }
 
     /// 当前选项。
@@ -2891,13 +3094,20 @@ impl PointerModel {
                 self.update_hover(valid_hit(hit), &mut events);
                 self.advance_capture(position, &mut events);
             }
-            PointerEvent::Down { position, button, hit } => {
+            PointerEvent::Down {
+                position,
+                button,
+                hit,
+            } => {
                 self.last_position = Some(position);
                 self.update_hover(valid_hit(hit.clone()), &mut events);
                 if self.capture.is_none() {
                     if let Some(valid) = valid_hit(hit) {
                         let target = valid.target.clone();
-                        self.capture = Some(PointerCapture { target: target.clone(), button });
+                        self.capture = Some(PointerCapture {
+                            target: target.clone(),
+                            button,
+                        });
                         self.transaction = Some(PointerTransaction {
                             target: target.clone(),
                             button,
@@ -2905,15 +3115,25 @@ impl PointerModel {
                             draggable: valid.draggable,
                             activation: valid.activation,
                         });
-                        events.push(PointerEventOut::Press { target: target.clone(), button });
-                        events.push(PointerEventOut::CaptureAcquired { target: target.clone(), button });
+                        events.push(PointerEventOut::Press {
+                            target: target.clone(),
+                            button,
+                        });
+                        events.push(PointerEventOut::CaptureAcquired {
+                            target: target.clone(),
+                            button,
+                        });
                         if valid.focusable {
                             events.push(PointerEventOut::FocusRequest { target });
                         }
                     }
                 }
             }
-            PointerEvent::Up { position, button, hit } => {
+            PointerEvent::Up {
+                position,
+                button,
+                hit,
+            } => {
                 self.last_position = Some(position);
                 self.update_hover(valid_hit(hit), &mut events);
                 self.finish_release(position, button, &mut events);
@@ -2930,7 +3150,10 @@ impl PointerModel {
             }
         }
         self.refresh_style(&mut events);
-        PointerOutcome { events, pointer_style: self.style }
+        PointerOutcome {
+            events,
+            pointer_style: self.style,
+        }
     }
 
     /// 目标被禁用/卸载/移出命中树：清 hover 与相关按下/捕获/拖拽事务（不补发激活）。
@@ -2938,7 +3161,9 @@ impl PointerModel {
         let mut events = Vec::new();
         if self.hover.as_ref().is_some_and(|hit| &hit.target == target) {
             self.hover = None;
-            events.push(PointerEventOut::HoverLeave { target: target.clone() });
+            events.push(PointerEventOut::HoverLeave {
+                target: target.clone(),
+            });
         }
         if self
             .capture
@@ -2954,7 +3179,10 @@ impl PointerModel {
             self.transaction = None;
         }
         self.refresh_style(&mut events);
-        PointerOutcome { events, pointer_style: self.style }
+        PointerOutcome {
+            events,
+            pointer_style: self.style,
+        }
     }
 
     /// 更新 hover 目标；捕获期间指针重新进入原捕获目标时补发 Press 以恢复 pressed 视觉。
@@ -2963,13 +3191,20 @@ impl PointerModel {
         let old_target = self.hover.as_ref().map(|h| h.target.clone());
         if old_target != new_target {
             if let Some(old) = &old_target {
-                events.push(PointerEventOut::HoverLeave { target: old.clone() });
+                events.push(PointerEventOut::HoverLeave {
+                    target: old.clone(),
+                });
             }
             if let Some(new) = &new_target {
-                events.push(PointerEventOut::HoverEnter { target: new.clone() });
+                events.push(PointerEventOut::HoverEnter {
+                    target: new.clone(),
+                });
                 if let Some(capture) = &self.capture {
                     if &capture.target == new {
-                        events.push(PointerEventOut::Press { target: new.clone(), button: capture.button });
+                        events.push(PointerEventOut::Press {
+                            target: new.clone(),
+                            button: capture.button,
+                        });
                     }
                 }
             }
@@ -3018,7 +3253,12 @@ impl PointerModel {
     }
 
     /// 释放按键：仅与捕获按键一致时结束事务；目标内释放且未开始拖拽才激活，目标外释放取消。
-    fn finish_release(&mut self, position: Point, button: PointerButton, events: &mut Vec<PointerEventOut>) {
+    fn finish_release(
+        &mut self,
+        position: Point,
+        button: PointerButton,
+        events: &mut Vec<PointerEventOut>,
+    ) {
         let Some(capture) = self.capture.clone() else {
             return;
         };
@@ -3036,7 +3276,10 @@ impl PointerModel {
             .as_ref()
             .filter(|hit| hit.target == target)
             .cloned();
-        events.push(PointerEventOut::Release { target: target.clone(), button });
+        events.push(PointerEventOut::Release {
+            target: target.clone(),
+            button,
+        });
         if let Some(drag) = self.drag.take() {
             events.push(PointerEventOut::DragEnd {
                 target: target.clone(),
@@ -3046,7 +3289,10 @@ impl PointerModel {
             });
         } else if let Some(hit) = hovered {
             if hit.activation && hit.accepts_pointer && transaction.activation {
-                events.push(PointerEventOut::Activate { target: target.clone(), button });
+                events.push(PointerEventOut::Activate {
+                    target: target.clone(),
+                    button,
+                });
             }
         }
         events.push(PointerEventOut::CaptureReleased { target, button });
@@ -3061,7 +3307,10 @@ impl PointerModel {
             return;
         };
         let target = capture.target.clone();
-        events.push(PointerEventOut::CancelInteraction { target: target.clone(), button: capture.button });
+        events.push(PointerEventOut::CancelInteraction {
+            target: target.clone(),
+            button: capture.button,
+        });
         if let Some(drag) = self.drag.take() {
             events.push(PointerEventOut::DragEnd {
                 target: target.clone(),
@@ -3070,7 +3319,10 @@ impl PointerModel {
                 cancelled: true,
             });
         }
-        events.push(PointerEventOut::CaptureReleased { target, button: capture.button });
+        events.push(PointerEventOut::CaptureReleased {
+            target,
+            button: capture.button,
+        });
         self.transaction = None;
     }
 
@@ -3079,7 +3331,9 @@ impl PointerModel {
         let next = if self.drag.is_some() {
             PointerStyle::Drag
         } else {
-            self.hover.as_ref().map_or(PointerStyle::Default, |hit| hit.style)
+            self.hover
+                .as_ref()
+                .map_or(PointerStyle::Default, |hit| hit.style)
         };
         if next != self.style {
             self.style = next;
@@ -3096,10 +3350,11 @@ fn valid_hit(hit: Option<PointerHit>) -> Option<PointerHit> {
 #[cfg(test)]
 mod tests {
     use super::{
-        FocusId, FocusRole, FocusTarget, ImeDisposition, Key, KeyChord, KeyEnvironment, KeyEvent, KeyPhase,
-        KeySource, Modifiers, PointerModel, PointerOptions, PointerStyle, RovingAxis, RovingFocus, RovingStep,
-        ScrollCommand, ShortcutRegistry, ShortcutScope, ActionId, TYPEAHEAD_WINDOW, is_text_editing_key,
-        roving_step_for_key, scroll_command_for, typeahead_match,
+        ActionId, FocusId, FocusRole, FocusTarget, ImeDisposition, Key, KeyChord, KeyEnvironment,
+        KeyEvent, KeyPhase, KeySource, Modifiers, PointerModel, PointerOptions, PointerStyle,
+        RovingAxis, RovingFocus, RovingStep, ScrollCommand, ShortcutRegistry, ShortcutScope,
+        TYPEAHEAD_WINDOW, is_text_editing_key, roving_step_for_key, scroll_command_for,
+        typeahead_match,
     };
 
     #[test]
@@ -3123,9 +3378,17 @@ mod tests {
 
         let mut registry = ShortcutRegistry::new();
         let scope = ShortcutScope::Global;
-        assert!(registry.register(scope.clone(), event.chord(), ActionId::new("save")).is_ok());
+        assert!(
+            registry
+                .register(scope.clone(), event.chord(), ActionId::new("save"))
+                .is_ok()
+        );
         // 同动作重复注册幂等。
-        assert!(registry.register(scope.clone(), event.chord(), ActionId::new("save")).is_ok());
+        assert!(
+            registry
+                .register(scope.clone(), event.chord(), ActionId::new("save"))
+                .is_ok()
+        );
         assert!(registry.conflicts().is_empty());
         // 同作用域不同动作：注册失败并记录冲突；该组合保留两个动作，分发时不选边。
         let conflict = registry
@@ -3134,11 +3397,25 @@ mod tests {
         assert_eq!(conflict.existing, ActionId::new("save"));
         assert_eq!(conflict.requested, ActionId::new("search"));
         assert_eq!(registry.conflicts().len(), 1);
-        assert_eq!(registry.actions(&scope, event.chord()).map(<[ActionId]>::len), Some(2));
+        assert_eq!(
+            registry
+                .actions(&scope, event.chord())
+                .map(<[ActionId]>::len),
+            Some(2)
+        );
         // 不同作用域同组合不冲突。
         let scoped = ShortcutScope::Scope("panel".into());
-        assert!(registry.register(scoped.clone(), event.chord(), ActionId::new("other")).is_ok());
-        assert_eq!(registry.actions(&scoped, event.chord()).map(<[ActionId]>::len), Some(1));
+        assert!(
+            registry
+                .register(scoped.clone(), event.chord(), ActionId::new("other"))
+                .is_ok()
+        );
+        assert_eq!(
+            registry
+                .actions(&scoped, event.chord())
+                .map(<[ActionId]>::len),
+            Some(1)
+        );
     }
 
     #[test]
@@ -3147,18 +3424,30 @@ mod tests {
             .iter()
             .map(|id| FocusId::new(*id))
             .collect();
-        let labels = [("a", "Apple"), ("b", "Banana"), ("c", "Blueberry"), ("d", "  cherry")];
-        let pairs: Vec<(&FocusId, &str)> = ids.iter().zip(labels).map(|(id, (_, label))| (id, label)).collect();
+        let labels = [
+            ("a", "Apple"),
+            ("b", "Banana"),
+            ("c", "Blueberry"),
+            ("d", "  cherry"),
+        ];
+        let pairs: Vec<(&FocusId, &str)> = ids
+            .iter()
+            .zip(labels)
+            .map(|(id, (_, label))| (id, label))
+            .collect();
         // 首字符：从活动项之后环绕找第一个前缀匹配。
         assert_eq!(typeahead_match(&pairs, Some(0), "b"), Some(1));
         // 当前项仍以完整缓冲区为前缀则保持不动。
         assert_eq!(typeahead_match(&pairs, Some(1), "ba"), Some(1));
         // 缓冲区内追加字符当前项不匹配时，从当前项之后环绕查找。
         assert_eq!(typeahead_match(&pairs, Some(1), "bl"), Some(2));
-        // 完整缓冲无匹配时退回最后一个字符，可在同首字符项间循环。
+        // 完整缓冲无匹配时退回最后一个字符，可在同首字符项间循环（当前 Banana 之后是 Blueberry）。
         assert_eq!(typeahead_match(&pairs, Some(1), "x"), None);
-        assert_eq!(typeahead_match(&pairs, Some(1), "bb"), Some(1));
-        assert_eq!(typeahead_match(&pairs, Some(2), "b"), Some(1));
+        assert_eq!(typeahead_match(&pairs, Some(1), "bb"), Some(2));
+        // 当前项仍匹配时保持（Blueberry 以 b 开头）；当前项不匹配时环绕。
+        assert_eq!(typeahead_match(&pairs, Some(2), "b"), Some(2));
+        assert_eq!(typeahead_match(&pairs, Some(3), "b"), Some(1));
+        assert_eq!(typeahead_match(&pairs, None, "b"), Some(1));
         // 标签开头空白被跳过；大小写不敏感。
         assert_eq!(typeahead_match(&pairs, Some(2), "c"), Some(3));
         assert_eq!(typeahead_match(&pairs, Some(3), "BL"), Some(2));
@@ -3171,29 +3460,69 @@ mod tests {
         assert!(is_text_editing_key(KeyEvent::press(Key::Character('a'))));
         assert!(is_text_editing_key(KeyEvent::press(Key::Space)));
         assert!(is_text_editing_key(KeyEvent::press(Key::Backspace)));
-        assert!(is_text_editing_key(KeyEvent::press(Key::ArrowLeft).with_modifiers(Modifiers::SHIFT)));
-        assert!(is_text_editing_key(KeyEvent::press(Key::Character('a')).with_modifiers(Modifiers::PRIMARY)));
-        assert!(is_text_editing_key(KeyEvent::press(Key::Character('z')).with_modifiers(Modifiers::PRIMARY.union(Modifiers::SHIFT))));
-        assert!(is_text_editing_key(KeyEvent::press(Key::Backspace).with_modifiers(Modifiers::PRIMARY)));
+        assert!(is_text_editing_key(
+            KeyEvent::press(Key::ArrowLeft).with_modifiers(Modifiers::SHIFT)
+        ));
+        assert!(is_text_editing_key(
+            KeyEvent::press(Key::Character('a')).with_modifiers(Modifiers::PRIMARY)
+        ));
+        assert!(is_text_editing_key(
+            KeyEvent::press(Key::Character('z'))
+                .with_modifiers(Modifiers::PRIMARY.union(Modifiers::SHIFT))
+        ));
+        assert!(is_text_editing_key(
+            KeyEvent::press(Key::Backspace).with_modifiers(Modifiers::PRIMARY)
+        ));
         assert!(!is_text_editing_key(KeyEvent::press(Key::Tab)));
         assert!(!is_text_editing_key(KeyEvent::press(Key::Escape)));
-        assert!(!is_text_editing_key(KeyEvent::press(Key::Character('s')).with_modifiers(Modifiers::PRIMARY)));
-        assert!(!is_text_editing_key(KeyEvent::press(Key::Character('a')).with_modifiers(Modifiers::PRIMARY.union(Modifiers::ALT))));
-        assert!(!is_text_editing_key(KeyEvent::press(Key::Enter).with_modifiers(Modifiers::PRIMARY)));
+        assert!(!is_text_editing_key(
+            KeyEvent::press(Key::Character('s')).with_modifiers(Modifiers::PRIMARY)
+        ));
+        assert!(!is_text_editing_key(
+            KeyEvent::press(Key::Character('a'))
+                .with_modifiers(Modifiers::PRIMARY.union(Modifiers::ALT))
+        ));
+        assert!(!is_text_editing_key(
+            KeyEvent::press(Key::Enter).with_modifiers(Modifiers::PRIMARY)
+        ));
     }
 
     #[test]
     fn scroll_mapping_and_roving_axis_steps_follow_closed_tables() {
-        assert_eq!(scroll_command_for(Key::ArrowUp), Some(ScrollCommand::LineUp));
-        assert_eq!(scroll_command_for(Key::ArrowDown), Some(ScrollCommand::LineDown));
-        assert_eq!(scroll_command_for(Key::PageDown), Some(ScrollCommand::PageDown));
+        assert_eq!(
+            scroll_command_for(Key::ArrowUp),
+            Some(ScrollCommand::LineUp)
+        );
+        assert_eq!(
+            scroll_command_for(Key::ArrowDown),
+            Some(ScrollCommand::LineDown)
+        );
+        assert_eq!(
+            scroll_command_for(Key::PageDown),
+            Some(ScrollCommand::PageDown)
+        );
         assert_eq!(scroll_command_for(Key::Home), Some(ScrollCommand::Home));
         assert_eq!(scroll_command_for(Key::Character('a')), None);
-        assert_eq!(roving_step_for_key(RovingAxis::Vertical, Key::ArrowUp), Some(RovingStep::Previous));
-        assert_eq!(roving_step_for_key(RovingAxis::Vertical, Key::ArrowRight), None);
-        assert_eq!(roving_step_for_key(RovingAxis::Horizontal, Key::ArrowRight), Some(RovingStep::Next));
-        assert_eq!(roving_step_for_key(RovingAxis::Both, Key::ArrowLeft), Some(RovingStep::Previous));
-        assert_eq!(roving_step_for_key(RovingAxis::Both, Key::ArrowDown), Some(RovingStep::Next));
+        assert_eq!(
+            roving_step_for_key(RovingAxis::Vertical, Key::ArrowUp),
+            Some(RovingStep::Previous)
+        );
+        assert_eq!(
+            roving_step_for_key(RovingAxis::Vertical, Key::ArrowRight),
+            None
+        );
+        assert_eq!(
+            roving_step_for_key(RovingAxis::Horizontal, Key::ArrowRight),
+            Some(RovingStep::Next)
+        );
+        assert_eq!(
+            roving_step_for_key(RovingAxis::Both, Key::ArrowLeft),
+            Some(RovingStep::Previous)
+        );
+        assert_eq!(
+            roving_step_for_key(RovingAxis::Both, Key::ArrowDown),
+            Some(RovingStep::Next)
+        );
     }
 
     #[test]
@@ -3209,10 +3538,20 @@ mod tests {
         assert!((options.drag_threshold(7.5).drag_threshold_dp() - 7.5).abs() < f64::EPSILON);
         let model = PointerModel::with_options(options);
         assert_eq!(model.pointer_style(), PointerStyle::Default);
-        assert!(model.hovered().is_none() && model.pressed().is_none() && model.captured().is_none());
+        assert!(
+            model.hovered().is_none() && model.pressed().is_none() && model.captured().is_none()
+        );
         // 一个最小的目标构造检查（构建器默认值）。
-        let target = FocusTarget::new("t").role(FocusRole::Button).label("保存").scrollable(true);
-        assert!(target.is_tab_stop() && target.is_enabled() && target.is_focusable() && target.is_scrollable());
+        let target = FocusTarget::new("t")
+            .role(FocusRole::Button)
+            .label("保存")
+            .scrollable(true);
+        assert!(
+            target.is_tab_stop()
+                && target.is_enabled()
+                && target.is_focusable()
+                && target.is_scrollable()
+        );
         assert!(!target.is_selected());
         assert_eq!(target.role_value(), FocusRole::Button);
         assert_eq!(target.label_text(), "保存");
