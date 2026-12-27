@@ -74,7 +74,9 @@ theme-metrics §7.5 的截图验收与 §9 中依赖渲染的缩放、组件条�
 
 - [x] M3：用 M1.5 的 Token 核与能跑的主题开擂台，产出带截图、数字和结论的选型报告并选定底座（两侧擂台、选型报告、设计同步与独立验收通过；GPUI 0.3.0 已选定）；原型放 `experiments/`，不保留为产品代码
 
-## M4 · 基座原语（进行中）
+## M4 · 基座原语（暂停中）
+
+> 2026-12-27：subagent 因账户配额（HTTP 402）中断并收到暂停请求，任务树已标 paused。m4-elevation 与 m4-state 已在暂停前合入 main；其余 WIP 检查点与恢复顺序见 `docs/notes/2026-12-27-pause-checkpoint.md`。
 
 - [x] 适配层边界、API 封口与确定性测试环境：`gelv/ui` 私有 GPUI 适配层、导出检查/禁止裸样式 compile-fail、固定字体/UiScale 的截图与几何基线、统一输入脚本、可控时钟、第一个 Box 绘制原语基线（已合入 main；16 张截图/几何基线与 4×4 缩放、API 守卫与 trybuild、动态字体注册、Box 首段）
 - [x] 用 GPUI 实际底座冻结组件 API 精确签名与五段调用样例（`docs/notes/2026-12-26-component-api-contract.md` + component-api/kernel-components/overlays 同步；编译验证在 M5 组件壳后执行）
@@ -89,7 +91,9 @@ theme-metrics §7.5 的截图验收与 §9 中依赖渲染的缩放、组件条�
 - [x] 排版核心：`typography.rs` 字体目录/覆盖、emoji 呈现路由、UAX14/Anywhere/NoWrap 断行、省略/对齐/基线、`Text` 构建器（26 项测试；`WrapStrategy`→`TextWrap` 与 `impl Into<String>` 命名对齐并入集成任务）
 - [x] 适配层文本切片：`adapter/text.rs` 显式 run 塑形/测量/绘制、`Node::Text`、emoji 固定 400、打包字体主字体、5 张文本基线（集成进行中）
 - [x] 无障碍语义模型：`semantics.rs` 稳定 NodeId、28 角色/状态/动作/动作分发、模态/inert/焦点、确定性 JSON 快照与虚拟列表语义（24 项测试；UIA 桥未接）
-- [ ] 其余子系统：布局、焦点/键盘/指针、UIA/AccessKit 桥、文本输入接线、状态层、抬升与阴影、浮层、滚动与虚拟化、图像资源（并行推进中）
+- [x] 抬升与阴影：`elevation.rs` 解析/配对、`Box::elevation`、GPUI 多层外阴影、16 张抬升基线（合入 main e0a7803；lead 独立检查全绿）
+- [x] 交互状态层：`state.rs` 状态机/`paint_state`/`StateLayer` 与 40 项单测（合入 main 289746b；尚未接生产消费者）
+- [ ] 其余子系统：布局、焦点/键盘/指针、UIA/AccessKit 桥、文本输入接线、浮层、滚动与虚拟化、图像资源（暂停中；WIP 检查点：`m4-element`@29a1f7c、`m4-typography-integration`@107d441、`m4-focus-model`@0e61194、`m4-image`@9f734c0；`m4-scroll` 未开始）
 - M4 按原语子系统分线并行，M5 按四批做，步骤与出口见路线图。
 
 ## 先不做
