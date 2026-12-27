@@ -26,7 +26,7 @@
 //! - [`interaction`]：交互原语——[`InteractionState`]（组件内容闭包的只读状态快照）、[`Pressable`]（可激活原语：语义角色/名称/状态/语义关系、`on_press`/`on_press_with`、`focus_radius` token 与按状态求值的视觉闭包）与 [`FocusScope`]（roving 配置/模态陷阱/组语义）；以及任意 [`Element`] 上的语义附着（`semantic_id`/`semantic_scope`/关系/`semantic_live`，相对 [`SemanticId`]）；
 //! - [`overlays`]：浮层、锚定与层级——关闭原因/位置闭集（[`DismissReason`]、[`OverlayPlacement`]）、定位数学（`place_overlay`）、窗口级浮层宿主（`OverlayHost`）、Tooltip 显示模型（`TooltipState`）与 Toast 宿主模型（`ToastHostState`/`ToastHostModel`），以及冻结的公开原语 [`Popup`]/[`Modal`]/[`Tooltip`]/[`ToastHost`]；
 //! - [`semantics`]：平台无关的无障碍语义树模型（稳定节点 ID、闭集角色/状态/动作、关系、模态与 inert、动作分发与确定性快照）；
-//! - [`text_input`]：纯逻辑的文本输入编辑内核 [`TextInputModel`](text_input::TextInputModel)（grapheme 边界、选区、编辑命令、撤销重做、事务与输入法组字会话；接线由后续任务补）；
+//! - [`text_input`]：文本输入——纯逻辑编辑内核 [`TextInputModel`](text_input::TextInputModel)（grapheme 边界、选区、编辑命令、撤销重做、事务与输入法组字会话）、父层共享句柄 [`TextInputState`] 与输入原语 [`TextInput`]；键盘/IME/指针/选区/光标/滚入/textbox 语义的纯接线在 crate 私有 `text_input_wiring`（GPUI 键盘/IME/剪贴板事件、光标/选区/preedit 绘制与运行时命令分发由后续接线任务补）；
 //! - [`focus`]：平台无关的焦点/键盘/指针模型——窗口级焦点顺序与 roving/模态陷阱/归还回退、按键分发优先级与快捷键、指针捕获与拖拽状态机；
 //! - [`runtime`]：视图宿主 [`ViewHost`] 与可克隆消息句柄 [`MessageSender`]（消息队列/批处理/帧步进、元素树根视图与真实输入事件归一化；最小切片当前只挂载 Box/Text，其余节点类别随后续子系统接入）；
 //! - `testing`（仅 `test-support` 特性；条件公开模块，故不作 intra-doc 链接）：真实窗口截图与几何读取、统一输入脚本、驻留测量；
@@ -103,6 +103,7 @@ mod scroll_wiring;
 mod semantics_runtime;
 mod state;
 mod svg;
+mod text_input_wiring;
 
 pub mod box_model;
 pub mod element;
@@ -146,6 +147,7 @@ pub use scroll::ScrollArea;
 pub use scroll::{ScrollAlign, ScrollAxis, ScrollBarVisibility, ScrollState};
 pub use scroll::{VirtualItemHeight, VirtualListState};
 pub use semantics::SemanticId;
+pub use text_input::{TextInput, TextInputState};
 pub use theme::Theme;
 pub use time::{Clock, ManualClock, SystemClock};
 pub use typography::{Text, TextAlign, TextOverflow, TextRole, TextTone, TextWrap};
