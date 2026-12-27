@@ -464,6 +464,9 @@ pub(crate) trait VirtualListRuntime<M: Clone + 'static> {
 }
 
 /// 具体的虚拟列表内核（`K` 在内部）。
+// 虚拟列表内核的若干布尔标记（已测视口、已挂载、键盘/指针态等）分别记录独立事实，
+// 不是互斥状态机；拆成枚举反而增加无意义包装，故整体放行该 lint。
+#[allow(clippy::struct_excessive_bools)]
 struct VirtualKernel<K: Clone + Eq + 'static, M: Clone + 'static> {
     // 列表身份路径（`FocusScope` 内容槽的访问键）。
     origin: String,
