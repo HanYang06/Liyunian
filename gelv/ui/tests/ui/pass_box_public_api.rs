@@ -54,6 +54,7 @@ fn main() {
         .border(tokens::BORDER_DEFAULT, tokens::BORDER_1)
         .radius(tokens::RADIUS_5)
         .clip(true)
+        .elevation(tokens::ELEVATION_RAISED)
         .child(chip)
         .child(Box::new().width(SizeRule::hug()).height(SizeRule::hug()).content(Arc::new(FixedText)))
         .child(
@@ -63,7 +64,22 @@ fn main() {
                 .height(SizeRule::fixed(tokens::SPACE_5))
                 .margin(Margin::xy(tokens::SPACE_2, tokens::SPACE_0)),
         );
-    let _scene = Box::new().background(tokens::BG_CANVAS).child(card);
+    let overlay = Box::new()
+        .width(SizeRule::fixed(tokens::SPACE_9))
+        .height(SizeRule::fixed(tokens::SPACE_9))
+        .radius(tokens::RADIUS_6)
+        .elevation(tokens::ELEVATION_OVERLAY);
+    let flat = Box::new().elevation(tokens::ELEVATION_FLAT);
+    let modal = Box::new()
+        .width(SizeRule::fixed(tokens::SPACE_10))
+        .height(SizeRule::fixed(tokens::SPACE_10))
+        .elevation(tokens::ELEVATION_MODAL);
+    let _scene = Box::new()
+        .background(tokens::BG_CANVAS)
+        .child(card)
+        .child(overlay)
+        .child(flat)
+        .child(modal);
 }
 
 // 公开测量/布局/命中协议的调用形状（不执行，只做类型检查）。

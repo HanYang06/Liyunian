@@ -7,20 +7,26 @@
 //! - 所有 dp 几何都先吸附到物理像素网格（`RenderContext::physical_rect`），再换算回
 //!   GPUI 的窗口逻辑像素，保证 1dp 线不出现半物理像素的双线；边框线宽与圆角分别走
 //!   `border_px`（至少 1 物理像素）与 `radius_px`（取整后夹到半边长）。
+//! - `Box::elevation` 的配对表面与边界来自解析后的 `ResolvedElevation`；外阴影映射为 GPUI 的
+//!   `BoxShadow`：`blur_radius` 直接对应高斯标准差 σ（GPUI/D3D11 把它当作 σ，不做 CSS 的
+//!   2σ 换算），`spread_radius` 允许正负，偏移与圆角都用同一份物理像素吸附后的几何；
+//!   阴影画在盒子的 border box 外、遵守本盒圆角，不被本盒 clip 裁掉，但受祖先 `overflow_hidden`
+//!   矩形遮罩裁剪；阴影长度按逻辑单位（dp × 应用缩放）交给 GPUI，由它在着色器/场景里按系统 DPI
+//!   重算，不拉伸位图。
 //! - 颜色来自 `crate::color::Srgb`（sRGB 编码值，带 alpha）。半透明颜色不在 CPU 预合成，
 //!   而是交给 GPUI 的 D3D11 路径：渲染目标 `B8G8R8A8_UNORM`（非 `_SRGB`），混合状态
 //!   `SRC_ALPHA` / `INV_SRC_ALPHA` / `ADD`，着色器输出 sRGB 编码值，因此混合结果就是
 //!   color-surfaces §2 约定的 sRGB 编码值 source-over，不需要线性空间转换；真实窗口
 //!   像素探针见 `tests/color_blending.rs`，路径出处见 `docs/notes/2026-12-26-metrics-color.md`。
 
-use gpui::{
-    AnyElement, Div, Hsla, Rgba, Styled as _, TextAlign, canvas, div, point, prelude::*, px,
-};
-
 use crate::box_model::LaidOutBox;
 use crate::color::Srgb;
 use crate::contract::{RenderContext, TextNode};
 use crate::geometry::Rect;
+use gpui::{
+    AnyElement, BoxShadow, Div, Hsla, Rgba, Styled as _, TextAlign, canvas, div, point, prelude::*,
+    px,
+};
 
 use super::text::ShapedText;
 
@@ -63,18 +69,46 @@ fn append_node(
         .top(px(render.physical_to_logical(rel_y)))
         .w(px(render.physical_to_logical(border_box.width)))
         .h(px(render.physical_to_logical(border_box.height)));
-    if let Some(background) = node.paint.background {
-        box_element = box_element.bg(to_hsla(render.color(background)));
+    // elevation 统一配对：背景与边框颜色只来自等级解析结果；没有 elevation 时走原来的语义色 token。
+    let (background, border_color) = if let Some(elevation) = &node.paint.elevation {
+        (Some(elevation.surface), elevation.border)
+    } else {
+        (
+            node.paint.background.map(|token| render.color(token)),
+            node.paint.border_color.map(|token| render.color(token)),
+        )
+    };
+    if let Some(background) = background {
+        box_element = box_element.bg(to_hsla(background));
     }
     let border_px = render.border_px(node.paint.border_width);
-    if let (Some(border_color), true) = (node.paint.border_color, border_px > 0) {
+    if let (Some(border_color), true) = (border_color, border_px > 0) {
         box_element = box_element
             .border(px(render.physical_to_logical(border_px)))
-            .border_color(to_hsla(render.color(border_color)));
+            .border_color(to_hsla(border_color));
     }
     let radius_px = render.radius_px(node.paint.radius, border_box.width, border_box.height);
     if radius_px > 0 {
         box_element = box_element.rounded(px(render.physical_to_logical(radius_px)));
+    }
+    // 多层外阴影：列表顺序即绘制顺序（后列出的层叠在上面）；blur_radius 就是高斯 sigma。
+    if let Some(elevation) = &node.paint.elevation
+        && !elevation.shadow.is_empty()
+    {
+        let shadows: Vec<BoxShadow> = elevation
+            .shadow
+            .iter()
+            .map(|layer| {
+                BoxShadow::new(
+                    px(render.shadow_logical_px(layer.offset_x)),
+                    px(render.shadow_logical_px(layer.offset_y)),
+                    to_hsla(layer.color),
+                )
+                .blur_radius(px(render.shadow_logical_px(layer.blur)))
+                .spread_radius(px(render.shadow_logical_px(layer.spread)))
+            })
+            .collect();
+        box_element = box_element.shadow(shadows);
     }
     elements.push(box_element.into_any_element());
 

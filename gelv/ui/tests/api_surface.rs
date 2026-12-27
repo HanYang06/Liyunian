@@ -769,3 +769,40 @@ fn color_value_layer_stays_crate_private() {
         "color.rs 保持 crate 私有，不列入公共源文件清单"
     );
 }
+
+#[test]
+fn elevation_layer_stays_crate_private() {
+    // 阴影解析、配对与换算只服务 crate 内部绘制；页面只能传 Token<Elevation> 选语义等级，
+    // 不得导入 elevation 模块或接触裸阴影/模糊/偏移。
+    let lib = strip_non_code(&read_public_file("lib.rs"));
+    assert!(
+        lib.contains("mod elevation;"),
+        "抬升解析模块应以私有模块声明：mod elevation;"
+    );
+    for forbidden in [
+        "pub mod elevation",
+        "pub use elevation",
+        "pub use crate::elevation",
+    ] {
+        assert!(
+            !lib.contains(forbidden),
+            "抬升解析层不得公开：发现 [{forbidden}]"
+        );
+    }
+    assert!(
+        src_dir().join("elevation.rs").exists(),
+        "src/elevation.rs 应存在并保持私有"
+    );
+    assert!(
+        !PUBLIC_FILES.contains(&"elevation.rs"),
+        "elevation.rs 保持 crate 私有，不列入公共源文件清单"
+    );
+    // 解析层不接触 GPUI，GPUI 阴影类型只出现在私有 adapter 里。
+    let elevation_code = strip_non_code(&read_public_file("elevation.rs"));
+    assert!(
+        !identifiers(&elevation_code)
+            .iter()
+            .any(|name| name == "gpui"),
+        "elevation.rs 不应出现 gpui 标识符"
+    );
+}
