@@ -6460,6 +6460,9 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             self.focus.register_scope(model);
         }
         // 注册/更新焦点目标（逻辑顺序 = lowering 的 seen_targets 过滤活动目标）。
+        // 每帧按 lowering（逻辑阅读）顺序重排焦点模型里的目标：虚拟列表回收重建或条件分支让目标卸载后
+        // 重新挂载时，注册表会把它追加到末尾；不重排会让 Tab 顺序随回收漂移（如列表行跑到工具栏按钮之后）。
+        let mut logical_order: Vec<crate::focus::FocusId> = Vec::new();
         for key in seen_targets {
             let Some(entry) = self.mount.targets.get(key) else {
                 continue;
@@ -6493,6 +6496,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             if let Some(scope) = &entry.scope {
                 target = target.scope(scope.clone());
             }
+            logical_order.push(entry.focus_id.clone());
             let _ = self.focus.register_target(target);
         }
         // 注册/更新文本输入的焦点目标（按 lowering 顺序注册在 Pressable 之后，作为 Tab 停靠点；禁用不可聚焦）。
@@ -6514,6 +6518,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         }
         for place in &self.mount.text_input_places {
             let enabled = !place.disabled;
+            logical_order.push(place.focus_id.clone());
             let mut target = FocusTarget::new(place.focus_id.clone())
                 .role(FocusRole::TextInput)
                 .enabled(enabled)
@@ -6592,6 +6597,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                     target = target.parent(parent.clone());
                 }
             }
+            logical_order.push(id.clone());
             let _ = self.focus.register_target(target);
             scroll_ids.push(id);
         }
@@ -6605,6 +6611,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             let _ = self.focus.remove_target(&id);
         }
         self.scroll_targets = scroll_ids;
+        self.focus.reorder_targets(&logical_order);
         self.rebuild_semantic_records(laid, splits);
     }
 

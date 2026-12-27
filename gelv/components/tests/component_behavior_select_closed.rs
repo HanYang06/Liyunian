@@ -124,13 +124,15 @@ fn select_trigger_closed_state_semantics_focus_and_open_requests() {
     let initial = session.capture().expect("初始捕获");
     assert!(initial.geometry.overlays().is_empty(), "闭合 Select 无浮层");
     assert!(session.state().log.is_empty(), "初始无消息");
-    let main_trigger = node_rect(&initial, "/2/1/0");
+    // 触发控件在字段根子项 1（Popup）的触发者内容槽 `/c` 上（几何约定：Pressable/Popup 触发者为 `/c`，
+    // 与 component_behavior_batch4 的 `/2/c`、`/3/c` 一致）；字段子项 0=label、1=Popup、2=message。
+    let main_trigger = node_rect(&initial, "/2/1/c");
     assert!(
         main_trigger.size.width > 0.0 && main_trigger.size.height >= 28.0,
         "主触发控件几何（Md 高至少 28dp）：{main_trigger:?}"
     );
-    let disabled_trigger = node_rect(&initial, "/1/1/0");
-    let read_only_trigger = node_rect(&initial, "/3/1/0");
+    let disabled_trigger = node_rect(&initial, "/1/1/c");
+    let read_only_trigger = node_rect(&initial, "/3/1/c");
     assert!(
         disabled_trigger.size.height >= 28.0 && read_only_trigger.size.height >= 28.0,
         "禁用/只读触发控件几何：{disabled_trigger:?} {read_only_trigger:?}"
@@ -169,15 +171,15 @@ fn select_trigger_closed_state_semantics_focus_and_open_requests() {
         "只读触发控件可聚焦但不发打开请求"
     );
     // 指针：点击禁用/只读触发控件不发消息；点击主触发控件发打开请求。
-    click_center(&mut session, "/1/1/0");
-    click_center(&mut session, "/3/1/0");
+    click_center(&mut session, "/1/1/c");
+    click_center(&mut session, "/3/1/c");
     assert_eq!(
         session.state().log.len(),
         1,
         "点击禁用/只读触发控件不产生消息：{:?}",
         session.state().log
     );
-    click_center(&mut session, "/2/1/0");
+    click_center(&mut session, "/2/1/c");
     assert_eq!(
         session.state().log,
         vec!["open:true".to_owned(), "open:true".to_owned()],

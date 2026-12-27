@@ -1067,7 +1067,8 @@ pub fn measure_text_leaf_cases(cases: Vec<TextLeafCase>) -> Result<TextLeafSessi
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum InputStep {
-    /// 一个按键（`Keystroke::parse` 语法，如 `a`、`ctrl-a`）；探针窗口只绑定了 `a`。
+    /// 一个完整按键：先按下、再释放同一击键（`Keystroke::parse` 语法，如 `a`、`ctrl-a`、`space`）；
+    /// 探针窗口只绑定了 `a`。释放阶段让 Space 激活（按钮/组合框/选项按下挂起、释放激活）可被真实窗口测试覆盖。
     Key(&'static str),
     /// 在给定 dp 坐标左键点击（先移动、按下、再释放）。
     Click {
