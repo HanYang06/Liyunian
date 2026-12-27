@@ -22,6 +22,7 @@
 //! - [`element`]：页面元素树 [`Element`]（不透明拥有型元素、`validate`/`diagnostic`、`From<Box>`/`From<Text>` 与 crate 内可扩展节点协议）；
 //! - [`semantics`]：平台无关的无障碍语义树模型（稳定节点 ID、闭集角色/状态/动作、关系、模态与 inert、动作分发与确定性快照）；
 //! - [`text_input`]：纯逻辑的文本输入编辑内核 [`TextInputModel`](text_input::TextInputModel)（grapheme 边界、选区、编辑命令、撤销重做、事务与输入法组字会话；接线由后续任务补）；
+//! - [`focus`]：平台无关的焦点/键盘/指针模型——窗口级焦点顺序与 roving/模态陷阱/归还回退、按键分发优先级与快捷键、指针捕获与拖拽状态机；
 //! - `testing`（仅 `test-support` 特性；条件公开模块，故不作 intra-doc 链接）：真实窗口截图与几何读取、统一输入脚本、驻留测量；
 //! - [`Host`]：宿主入口，把显式主题与场景放进真实窗口运行。
 //!
@@ -94,6 +95,7 @@ mod state;
 
 pub mod box_model;
 pub mod element;
+pub mod focus;
 pub mod geometry;
 pub mod image;
 pub mod metrics;
