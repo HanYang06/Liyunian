@@ -58,6 +58,8 @@ use std::time::Duration;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::element::{Element, ElementNode};
+use crate::interaction::SemanticAttrs;
+use crate::semantics::SemanticId;
 use crate::text_input_wiring::{DisplayComposition, TextInputDisplay};
 use crate::typography::{TextRole, TextTone};
 
@@ -1369,6 +1371,12 @@ impl TextInputState {
 /// 属性：`disabled` 不接收焦点/指针/编辑；`read_only` 可聚焦、可选择、可复制但不能修改文本与历史；
 /// `invalid` 只影响语义与视觉，不改变文本也不拦截下一次输入（text-input.md §6）。文本用 `text_role`/`tone`
 /// 选排版角色与语义颜色，不暴露字体、字号、字重或裸颜色。
+///
+/// 语义属性：`semantic_id`/`labelled_by`/`described_by`/`error_message(impl Into<SemanticId>)` 写入节点的
+/// `SemanticAttrs`（与 `Pressable`/`FocusScope` 同一约定）；运行时用 `interaction::semantic_attrs_of` 从内到外
+/// 合并读取（外层 `Element::semantic_id` 等附着可覆盖 id/labelled_by/error_message 并追加 described_by）。
+/// `SemanticId` 是 `semantics` 的相对标识（非空、无 `/` 与空白）；名称/标签/说明/错误关系由字段组件通过
+/// 语义属性建立，本原语不设置名称。
 pub struct TextInput<M: Clone + 'static> {
     state: TextInputState,
     text_role: TextRole,
@@ -1381,6 +1389,7 @@ pub struct TextInput<M: Clone + 'static> {
     on_submit: Option<M>,
     on_focus: Option<M>,
     on_blur: Option<M>,
+    attrs: SemanticAttrs,
 }
 
 impl<M: Clone + 'static> TextInput<M> {
@@ -1400,6 +1409,7 @@ impl<M: Clone + 'static> TextInput<M> {
             on_submit: None,
             on_focus: None,
             on_blur: None,
+            attrs: SemanticAttrs::default(),
         }
     }
 
@@ -1472,13 +1482,46 @@ impl<M: Clone + 'static> TextInput<M> {
         self.on_blur = Some(message);
         self
     }
+
+    /// 相对语义 id（相对当前语义作用域，见组件契约 §6.6）；运行时按 `semantic_attrs_of` 合并读取。
+    #[must_use]
+    pub fn semantic_id(mut self, id: impl Into<SemanticId>) -> Self {
+        self.attrs.id = Some(id.into());
+        self
+    }
+
+    /// 关联标签节点（相对当前语义作用域的 id；字段组件用它指向 label）。
+    #[must_use]
+    pub fn labelled_by(mut self, id: impl Into<SemanticId>) -> Self {
+        self.attrs.labelled_by = Some(id.into());
+        self
+    }
+
+    /// 关联描述节点（相对当前语义作用域的 id）；按调用顺序累积，重复 id 只保留第一次。
+    #[must_use]
+    pub fn described_by(mut self, id: impl Into<SemanticId>) -> Self {
+        let id = id.into();
+        if !self.attrs.described_by.contains(&id) {
+            self.attrs.described_by.push(id);
+        }
+        self
+    }
+
+    /// 关联错误消息节点（相对当前语义作用域的 id；字段组件用它指向错误文案）。
+    #[must_use]
+    pub fn error_message(mut self, id: impl Into<SemanticId>) -> Self {
+        self.attrs.error_message = Some(id.into());
+        self
+    }
 }
 
 /// `TextInput` 的元素树节点（crate 内运行时用 `node.as_any().downcast_ref::<TextInputNode<M>>()` 读取）。
 ///
 /// 子元素为空、静态校验没有诊断（单行/多行与 TextField/TextArea 的匹配由 M5 字段组件校验；同一句柄被两个
 /// 已挂载控件绑定是运行时挂载诊断，用 `TextInputState::bind_owner` 检查）。节点不是 `Clone`：元素树重建时
-/// 由视图函数重新构造，父层句柄（`TextInputState`）的克隆保持同一缓冲区。
+/// 由视图函数重新构造，父层句柄（`TextInputState`）的克隆保持同一缓冲区。节点自身携带 `SemanticAttrs`
+/// （`semantic_id`/`labelled_by`/`described_by`/`error_message`），运行时用 `interaction::semantic_attrs_of`
+/// 与外层语义附着合并读取（合并链的底层）。
 #[allow(dead_code)] // 运行时通过 downcast 读取句柄/属性/回调；运行时接线接入前暂无生产读取方。
 pub(crate) struct TextInputNode<M: Clone + 'static> {
     state: TextInputState,
@@ -1492,6 +1535,7 @@ pub(crate) struct TextInputNode<M: Clone + 'static> {
     on_submit: Option<M>,
     on_focus: Option<M>,
     on_blur: Option<M>,
+    attrs: SemanticAttrs,
 }
 
 #[allow(dead_code)]
@@ -1561,6 +1605,12 @@ impl<M: Clone + 'static> TextInputNode<M> {
     pub(crate) fn on_blur_message(&self) -> Option<&M> {
         self.on_blur.as_ref()
     }
+
+    /// 语义附着属性（相对 id、标签/描述/错误关系；由 `interaction::semantic_attrs_of` 从内到外合并读取）。
+    #[must_use]
+    pub(crate) fn semantic_attrs(&self) -> &SemanticAttrs {
+        &self.attrs
+    }
 }
 
 impl<M: Clone + 'static> ElementNode<M> for TextInputNode<M> {
@@ -1588,6 +1638,7 @@ impl<M: Clone + 'static> From<TextInput<M>> for Element<M> {
             on_submit: input.on_submit,
             on_focus: input.on_focus,
             on_blur: input.on_blur,
+            attrs: input.attrs,
         })
     }
 }
@@ -1668,5 +1719,96 @@ mod tests {
         assert_eq!(Selection::new(4, 4).range(), 4..4);
         assert!(Selection::new(4, 4).is_collapsed());
         assert!(!backward.is_collapsed());
+    }
+
+    /// TextInput 的语义属性写入节点 `SemanticAttrs`；外层 `Element::semantic_id` 等附着按 interaction 的
+    /// 合并约定覆盖/追加；`semantic_attrs_of` 直接读取 TextInputNode 自身属性。
+    #[test]
+    fn semantic_attributes_of_text_input_merge_with_element_attachments() {
+        use crate::interaction::{SemanticAttrs, semantic_attrs_of};
+
+        let state = TextInputState::single_line();
+        // 未设置语义属性时是默认值。
+        let plain: Element<()> = TextInput::<()>::new(state.clone()).into();
+        assert_eq!(semantic_attrs_of(&plain), SemanticAttrs::default());
+        // 四个 builder 写入节点自身属性；described_by 按顺序累积并去重。
+        let node_element: Element<()> = TextInput::<()>::new(state.clone())
+            .semantic_id("recipient")
+            .labelled_by("label")
+            .described_by("hint")
+            .described_by("hint")
+            .described_by("extra")
+            .error_message("error")
+            .into();
+        assert!(node_element.validate().is_ok());
+        let node = node_element
+            .node()
+            .as_any()
+            .downcast_ref::<TextInputNode<()>>()
+            .expect("TextInput 元素节点应为 TextInputNode");
+        let attrs = node.semantic_attrs();
+        assert_eq!(attrs.id.as_ref().map(SemanticId::as_str), Some("recipient"));
+        assert_eq!(
+            attrs.labelled_by.as_ref().map(SemanticId::as_str),
+            Some("label")
+        );
+        assert_eq!(
+            attrs
+                .described_by
+                .iter()
+                .map(SemanticId::as_str)
+                .collect::<Vec<_>>(),
+            vec!["hint", "extra"],
+            "described_by 按顺序累积并去重"
+        );
+        assert_eq!(
+            attrs.error_message.as_ref().map(SemanticId::as_str),
+            Some("error")
+        );
+        let direct = semantic_attrs_of(&node_element);
+        assert_eq!(
+            direct.id.as_ref().map(SemanticId::as_str),
+            Some("recipient")
+        );
+        assert_eq!(direct.described_by.len(), 2);
+        assert!(!direct.scope);
+        // 外层 Element 语义附着（同一约定）：id/labelled_by/error_message 后者覆盖，described_by 追加去重，
+        // semantic_scope 取或；内层 TextInput 节点属性是合并链的底层。
+        let wrapped = node_element
+            .described_by("hint")
+            .described_by("outer-hint")
+            .semantic_id("outer")
+            .labelled_by("outer-label")
+            .error_message("outer-error")
+            .semantic_scope();
+        let merged = semantic_attrs_of(&wrapped);
+        assert_eq!(merged.id.as_ref().map(SemanticId::as_str), Some("outer"));
+        assert_eq!(
+            merged.labelled_by.as_ref().map(SemanticId::as_str),
+            Some("outer-label")
+        );
+        assert_eq!(
+            merged.error_message.as_ref().map(SemanticId::as_str),
+            Some("outer-error")
+        );
+        assert_eq!(
+            merged
+                .described_by
+                .iter()
+                .map(SemanticId::as_str)
+                .collect::<Vec<_>>(),
+            vec!["hint", "extra", "outer-hint"]
+        );
+        assert!(merged.scope);
+        // 只读/禁用等属性不影响语义附着；语义描述仍给出相同的角色/值/状态（§semantics 的接线在 text_input_wiring）。
+        let disabled: Element<()> = TextInput::new(state)
+            .disabled(true)
+            .semantic_id("off")
+            .into();
+        let disabled_attrs = semantic_attrs_of(&disabled);
+        assert_eq!(
+            disabled_attrs.id.as_ref().map(SemanticId::as_str),
+            Some("off")
+        );
     }
 }

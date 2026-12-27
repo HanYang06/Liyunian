@@ -3,7 +3,7 @@
 //! 消息类型只需 `Clone + 'static`。运行时的绑定、键/IME/指针/几何接线与语义描述是 crate 内接口
 //! （`text_input_wiring` 单元测试覆盖）。
 
-use gelv_ui::{Element, TextInput, TextInputState, TextRole, TextTone};
+use gelv_ui::{Element, SemanticId, TextInput, TextInputState, TextRole, TextTone};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Msg {
@@ -27,6 +27,10 @@ fn text_input_builder_chain_builds_a_valid_element() {
         .on_submit(Msg::Submitted)
         .on_focus(Msg::Focused)
         .on_blur(Msg::Blurred)
+        .semantic_id("recipient")
+        .labelled_by("recipient-label")
+        .described_by("recipient-hint")
+        .error_message("recipient-error")
         .into();
     assert!(element.validate().is_ok());
     // on_change 无载荷：应用在读消息时取 state.text()。
@@ -94,4 +98,28 @@ fn element_diagnostic_remains_the_single_invalid_element_channel() {
     // TextInput 节点本身没有静态诊断：单/多行匹配由 M5 组件校验，句柄双重绑定是运行时挂载诊断。
     let input: Element<Msg> = TextInput::new(TextInputState::multiline()).into();
     assert!(input.validate().is_ok());
+}
+
+#[test]
+fn semantic_builders_accept_str_string_and_semantic_id() {
+    // 语义属性与 Pressable/FocusScope 同一约定：semantic_id/labelled_by/described_by/error_message 接受
+    // impl Into<SemanticId>（字面量 &str、String 与校验过的 SemanticId）；described_by 可多次累积。
+    let state = TextInputState::single_line();
+    let element: Element<Msg> = TextInput::new(state.clone())
+        .semantic_id(SemanticId::new("subject-input").expect("合法语义 id"))
+        .labelled_by("subject-label")
+        .described_by(String::from("subject-hint"))
+        .described_by("subject-extra")
+        .error_message("subject-error")
+        .into();
+    assert!(element.validate().is_ok());
+    // 外层 Element 的语义附着（同一约定）可与原语属性叠加：覆盖 id、追加 described_by。
+    let wrapped: Element<Msg> = element
+        .semantic_id("outer-subject")
+        .described_by("outer-hint")
+        .semantic_scope();
+    assert!(wrapped.validate().is_ok());
+    // 语义附着不改变输入句柄与文本。
+    state.set_text("ab");
+    assert_eq!(state.text(), "ab");
 }

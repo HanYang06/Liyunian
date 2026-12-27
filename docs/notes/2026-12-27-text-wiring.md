@@ -1,8 +1,8 @@
 # 文本输入接线模型（M4 文本输入接线·模型段）过程记录（2026-12-27）
 
-任务：M4 文本输入接线（task-46，Timeline tree=tree-d6410adbbe657be9，tasks=m4-text-wiring-model）。分支 `task/m4-text-wiring-model`，worktree `D:/Project/Liyunian-worktrees/m4-text-wiring-model`，从 main `e16f4c6`（含 `text_input` 内核、`focus` 模型、排版集成、`semantics`、`scroll` 模型）切出；本分支先在该基线上提交功能提交，再按新规 `git rebase main` 到最新 main（见 §6）。写作用域：`gelv/ui/src/text_input.rs`、`gelv/ui/src/text_input_wiring.rs`（新，crate 私有）、`gelv/ui/src/lib.rs`、`gelv/ui/tests/text_wiring_state.rs`（新）、`gelv/ui/tests/text_wiring_primitive.rs`（新）、`gelv/ui/tests/api_surface.rs`、`gelv/ui/tests/compile_fail.rs`、`gelv/ui/tests/ui/pass_text_input_public_api.rs`（新）、`gelv/ui/tests/ui/fail_text_input_raw_style.rs` + `.stderr`（新）、`gelv/ui/README.md`、`docs/notes/`。未改 `adapter/`、`contract/`、`paint`、`focus.rs`、`layout.rs`、`interaction.rs`、`typography.rs`、父级设计文档、根 `Cargo.toml`、`AGENTS.md`、`docs/roadmap.md`、`docs/todo.md`，未新增依赖与基线。
+任务：M4 文本输入接线（task-46，Timeline tree=tree-d6410adbbe657be9，tasks=m4-text-wiring-model）。分支 `task/m4-text-wiring-model`，worktree `D:/Project/Liyunian-worktrees/m4-text-wiring-model`，从 main `e16f4c6`（含 `text_input` 内核、`focus` 模型、排版集成、`semantics`、`scroll` 模型）切出；本分支先在该基线上提交功能提交，再按新规 `git rebase main` 到最新 main（见 §6）。写作用域：`gelv/ui/src/text_input.rs`、`gelv/ui/src/text_input_wiring.rs`（新，crate 私有）、`gelv/ui/src/lib.rs`、`gelv/ui/tests/text_wiring_state.rs`（新）、`gelv/ui/tests/text_wiring_primitive.rs`（新）、`gelv/ui/tests/api_surface.rs`、`gelv/ui/tests/compile_fail.rs`、`gelv/ui/tests/ui/pass_text_input_public_api.rs`（新）、`gelv/ui/tests/ui/fail_text_input_raw_style.rs` + `.stderr`（新）、`gelv/ui/README.md`、`docs/notes/`。未改 `adapter/`、`contract/`、`paint`、`focus.rs`、`layout.rs`、`typography.rs`、父级设计文档、根 `Cargo.toml`、`AGENTS.md`、`docs/roadmap.md`、`docs/todo.md`，未新增依赖与基线；`interaction.rs` 只在 `semantic_attrs_of` 追加 `TextInputNode` 分支（+import、文档一行），不改既有语义。
 
-本记录是过程记录：记下设计依据、取舍、接口与证据；当前事实以 `gelv/ui/README.md` §17、§3、§10、§11 与源码文档为准。
+本记录是过程记录：记下设计依据、取舍、接口与证据；当前事实以 `gelv/ui/README.md` §20、§3、§10、§11 与源码文档为准。
 
 ## 1. 依据与起点
 
@@ -10,7 +10,7 @@
 
 起点：`gelv/ui/src/text_input.rs` 已有纯值内核 `TextInputModel`（`&mut self`；`Selection`/`Composition`/`Motion`/`EditCommand`/`EditOutcome`/撤销重做/显式事务/IME 会话/`prepare_input` 归一化；`tests/text_input*.rs` 既有 38 项测试语义保持不变）；`focus.rs` 的 `KeyEvent`/`Key`/`Modifiers`/`KeyPhase`/`KeyCommand::TextInput(KeyEvent)`/`ImeDisposition`；`typography.rs` 的 `TextLayout`/`LineBox`/`LaidOutRun`/`TextLayoutRequest`/`layout_text`/`Shaper`/`MeasureShaper`/`segment_text`/`TextRole`/`TextTone`；`scroll.rs` 的 `ScrollState::scroll_rect_into_view(Rect) -> bool`（在 rebase 到含 `scroll` 的 main 后直接调用，不再自造滚动量类型）；`semantics.rs` 的 `Role::{TextInput, MultilineTextInput}`、`States`、`Action::{SetValue, Focus}`、`ActionValue::Text`；`element.rs` 的 `Element<M>`/`ElementNode<M>` 私有节点协议。
 
-`SemanticId` 在 main 尚未存在（`m4-interaction` 尚未合入），本任务按 lead 裁定不定义占位/第二份 `SemanticId`：`TextInput` 的 `semantic_id`/`labelled_by`/`described_by`/`error_message` 四个 builder 方法与 `TextInputNode` 的语义属性留待 `m4-interaction` 合入后 `git rebase main` 再补（见 §6/§7）。
+`SemanticId` 起步时不在 main（`m4-interaction` 未合入）：第一版按 lead 裁定不定义占位/第二份 `SemanticId`，先交付其余部分；随后 main `40b80c6` 合入 `m4-interaction`（`semantics::SemanticId` 与元素语义附着 `SemanticAttrs`/`semantic_attrs_of`），本分支 rebase 后补齐 `TextInput` 的 `semantic_id`/`labelled_by`/`described_by`/`error_message(impl Into<SemanticId>)` 四个 builder 与 `TextInputNode` 的 `SemanticAttrs`（复用 `crate::semantics::SemanticId` 与 interaction 的附着约定，未造第二份类型），并在 `interaction::semantic_attrs_of` 的合并链追加 `TextInputNode` 分支（只读合并，不改既有语义）。
 
 ## 2. 决定
 
@@ -101,19 +101,21 @@ crate 私有 `Clipboard` trait：`read_text(&mut self) -> Option<String>`、`wri
 
 `TextInputSemantics { role, value, selection, read_only, disabled, invalid, accepts_set_value }` + `ACTIONS = [SetValue, Focus]`；`semantics(state, attributes, invalid)` 只读内核文本/选区，不改变状态、不产生 live 播报。`role` 只区分 `Role::TextInput`/`Role::MultilineTextInput`；名称/标签/说明/错误关系由组件语义属性给出（不在描述里重复）。当前 `semantics` 模型没有选区字段：`selection` 作为平台桥接点暴露并记录在 README §10/§16 与本节。`apply_set_value(state, attributes, value, host)`：禁用/只读 → 未消费（拒绝）；否则 `replace_text_with_history(value)`（按单/多行归一化、取消组字、单个可撤销事务、清空重做栈），`text_changed` 为真时一次 on_change，相同文本为假。运行时把语义 `ActionValue::Text` 交给它并按结果发消息、在下一次语义快照体现新值。
 
+语义附着属性：`TextInput<M>::semantic_id`/`labelled_by`/`described_by`/`error_message(impl Into<SemanticId>)` 写入 `TextInputNode` 的 `SemanticAttrs`（与 `Pressable`/`FocusScope` 同一约定；`described_by` 按调用顺序累积去重；`SemanticId` 非法字面量按 `From<&str>` 约定 panic、动态文本走 `SemanticId::new`）。`interaction::semantic_attrs_of(element)` 从内到外合并：外层 `Element::semantic_id`/`labelled_by`/`error_message` 覆盖、`described_by` 追加去重、`semantic_scope` 取或；`TextInputNode` 是该合并链的底层分支（本任务只给 `semantic_attrs_of` 添加该分支与 import，不改其它语义）。`semantics(state, attrs, invalid)` 与此处分开：前者是值/状态/动作描述，后者是节点相对 id 与关联关系；运行时合并两者建 `semantics::Node`。
+
 ### 2.9 未做与边界
 
 - 不改 `adapter/`/`contract/`/`paint`：不做 GPUI 键盘/IME/剪贴板事件接入、不做光标/选区/preedit 绘制、不接 `ViewHost` 运行时与命令分发；
-- 不改 `focus.rs`/`layout.rs`/`interaction.rs`/`typography.rs` 既有语义；不新增公开模块（`text_input_wiring` 私有）；`lib.rs` 只加 `mod text_input_wiring;` 与 `pub use text_input::{TextInput, TextInputState};`；
-- 不定义第二份 `SemanticId`：`semantic_id`/`labelled_by`/`described_by`/`error_message` 待 `m4-interaction` 合入 main 后 rebase 再补；
+- 不改 `focus.rs`/`layout.rs`/`typography.rs` 既有语义；`interaction.rs` 只加 `semantic_attrs_of` 的 `TextInputNode` 分支、其 import 与文档一行（不改既有语义）；不新增公开模块（`text_input_wiring` 私有）；`lib.rs` 只加 `mod text_input_wiring;` 与 `pub use text_input::{TextInput, TextInputState};`；
+- 不定义第二份 `SemanticId`：复用 `crate::semantics::SemanticId`（根重导出）与 `crate::interaction::SemanticAttrs`；
 - `text_input.rs` 的 crate 内身份/绑定/显示快照与 `TextInputNode` 读取、以及 `text_input_wiring` 都还没有生产调用点：`text_input_wiring.rs` 模块级 `#![allow(dead_code)]`，`text_input.rs` 的 crate 内 impl/节点加 `#[allow(dead_code)]`；运行时（`m4-text-wiring` / `ViewHost`）接入后移除。
 - 不做真实中文输入法（微软拼音等）人工验收、真实窗口冒烟与截图回归；内核既有 38 项测试与 `text_input*.rs` 集成测试保持不变。
 
 ## 3. 接口（crate 内运行时/适配层）
 
-- 公开：`TextInputState::{single_line, multiline, is_multiline, text, set_text, replace_text_with_history}`；`TextInput<M>::{new, text_role, tone, placeholder, disabled, read_only, invalid, on_change, on_submit, on_focus, on_blur}` + `From<TextInput<M>> for Element<M>`。
+- 公开：`TextInputState::{single_line, multiline, is_multiline, text, set_text, replace_text_with_history}`；`TextInput<M>::{new, text_role, tone, placeholder, disabled, read_only, invalid, on_change, on_submit, on_focus, on_blur, semantic_id, labelled_by, described_by, error_message}` + `From<TextInput<M>> for Element<M>`。
 - crate 内 `TextInputState`：`buffer_identity`、`same_buffer`、`bind_owner`、`unbind_owner`、`bound_owner`、`with_model`、`display`。
-- `TextInputNode<M>`：`state`、`text_role`、`tone`、`placeholder`、`disabled`、`read_only`、`invalid`、`on_change_message`、`on_submit_message`、`on_focus_message`、`on_blur_message`（`Element::node().as_any().downcast_ref::<TextInputNode<M>>()`）。
+- `TextInputNode<M>`：`state`、`text_role`、`tone`、`placeholder`、`disabled`、`read_only`、`invalid`、`on_change_message`、`on_submit_message`、`on_focus_message`、`on_blur_message`、`semantic_attrs`（`Element::node().as_any().downcast_ref::<TextInputNode<M>>()`；`interaction::semantic_attrs_of` 识别该节点并读取其 `SemanticAttrs`）。
 - `text_input_wiring`：`Clipboard`、`MemoryClipboard`、`TextInputAttributes { read_only, disabled }`、`TextInputHost { geometry, now, clipboard, scroll_state, page_lines }`、`TextInputController { new, reset, is_dragging, goal_x }`、`TextInputApply`、`TextInputDisplay`/`DisplayComposition`、`KeyIntent`/`map_key_event`、`apply_key`、`apply_ime`/`ImeEvent`、`pointer_down`/`pointer_move`/`pointer_up`、`apply_set_value`、`TextInputGeometry::{layout_with, new, layout, line_count, line_of, line_edge, caret, selection_rects, offset_at, offset_at_x, move_vertical}`、`CaretGeometry`/`SelectionRect`、`caret_geometry`/`selection_geometry`/`composition_geometry`、`TextInputSemantics`/`semantics`。
 
 ## 4. 测试与证据
@@ -127,7 +129,7 @@ crate 私有 `Clipboard` trait：`read_text(&mut self) -> Option<String>`、`wri
   - 指针：按下/拖动/Shift 扩展/越界夹取/抬起/未拖动不消费/空行点击/只读允许/禁用拒绝；组字中点击先确认再定位；
   - 语义：角色/值/选区/状态/`accepts_set_value`/`ACTIONS`；`SetValue` 的单行 CRLF 归一化、重复文本不报变化、可撤销、只读/禁用拒绝、多行保留换行；
   - 句柄：克隆共享缓冲区、身份不同、绑定冲突/幂等/非持有者不能解除、共享内核状态、`replace_text_with_history` 可撤销、锁中毒恢复。
-- 公开面集成（纯 CPU）：`tests/text_wiring_state.rs` 4 项（单/多行归一化、`replace_text_with_history` 规范化与整段替换、克隆共享与 `Send + Sync`、`text()` 快照）；`tests/text_wiring_primitive.rs` 5 项（TextField/TextArea 调用形状、默认/属性、消息类型只需 `Clone + 'static`、属性不改文本、`Element::diagnostic` 是唯一无效元素通道）；
+- 公开面集成（纯 CPU）：`tests/text_wiring_state.rs` 4 项（单/多行归一化、`replace_text_with_history` 规范化与整段替换、克隆共享与 `Send + Sync`、`text()` 快照）；`tests/text_wiring_primitive.rs` 6 项（TextField/TextArea 调用形状、默认/属性、消息类型只需 `Clone + 'static`、属性不改文本、`Element::diagnostic` 是唯一无效元素通道、语义 builder 接受 `&str`/`String`/`SemanticId` 并与外层 `Element` 语义附着叠加）；
 - API 守卫：`api_surface.rs` 的 `STYLE_SURFACE_FILES` 加 `text_input.rs`（白名单加 `TextInput`/`TextInputState`/`TextInputModel`/`EditCommand`/`EditOutcome`/`Composition`/`Selection`/`Duration`/`Range`/`M`/`SemanticId`）、`expected_uses` 加 `pub use text_input::{TextInput, TextInputState};`、新增 `text_input_builder_exposes_only_semantic_controls` 与 `text_input_wiring_stays_crate_private`；`PUBLIC_FILES` 长度不变（18，`text_input.rs` 已在清单；`text_input_wiring.rs` 不入）；
 - trybuild：`tests/compile_fail.rs` 新增 `fail_text_input_raw_style.rs`（6 个不存在的方法：`font_size`/`text_color`/`background`/`font_family`/`padding`/`max_length`）与 `pass_text_input_public_api.rs`；`.stderr` 已用 `TRYBUILD=overwrite` 生成并审阅（仅新文件，既有 `.stderr` 无变化）。
 
@@ -139,29 +141,40 @@ crate 私有 `Clipboard` trait：`read_text(&mut self) -> Option<String>`、`wri
 2. 运行时：每个挂载的 `TextInput` 节点持有 `TextInputController` + 实现 `TextInputHost` 的宿主（`geometry` 用当前显示文本 + 当帧排版与 `RecordedShaper` 快照构造 `TextInputGeometry`；`now` 用注入 `Clock`；`clipboard` 用适配层实现；`scroll_state` 为单行/多行配置好的 `ScrollState`；`page_lines` 给可见行数）。焦点 `TextInput` 目标的 `KeyCommand::TextInput(event)` → `apply_key`；IME 回调 → `apply_ime`；指针命中并按下/移动/抬起（含指针捕获）→ `pointer_*`；语义 `SetValue`（`ActionValue::Text`）→ `apply_set_value`；按 `TextInputApply` 发 `on_change`/`on_submit`，焦点变化发 `on_focus`/`on_blur`，`needs_relayout` 时重排并重建几何，`redraw()` 时重绘，`scrolled` 时刷新滚动条/裁剪内容；挂载时 `bind_owner` 并处理冲突、卸载时 `unbind_owner` 与 `controller.reset()`。
 3. 绘制：用 `caret_geometry`/`selection_geometry`/`composition_geometry` 画光标、选区高亮、preedit 下划线（颜色 `color.selection.*` 与正文语义色，像素对齐在适配层）；`TextInputGeometry::layout()` 给占位/裁剪尺寸；占位文字由运行时在文本为空时排版 `placeholder`（不进值、不影响 on_change/语义值）。
 4. 语义：运行时把 `semantics()` 映射为语义节点（角色、value、read_only/disabled/invalid 状态、`SetValue` 动作、bounds），名称/描述/错误关系由 M5 字段组件通过语义属性建立；`selection` 作为平台桥接点（当前语义模型无选区字段）。
-5. 等 `SemanticId`（`m4-interaction`）合入 main 后：在本分支 `git rebase main`，给 `TextInput<M>` 加 `semantic_id`/`labelled_by`/`described_by`/`error_message(impl Into<SemanticId>)`，`TextInputNode` 保存并暴露这些属性，`api_surface` 的 `text_input_builder_exposes_only_semantic_controls` 期望集合加这四个名字，`pass_text_input_public_api` 加调用形状；随后补文档与过程记录。
+5. 语义：运行时用 `interaction::semantic_attrs_of(element)` 读取 `TextInput` 的 `SemanticAttrs`（含外层 `Element` 语义附着）与 `semantics(state, attributes, invalid)` 的值/状态/动作描述，组成语义节点（相对 id 加作用域前缀、关系解析到 label/description/error 目标）；`SemanticId` 的非法字面量在 `From<&str>` 处按既有约定 panic，动态文本走 `SemanticId::new`；四个语义 builder 与 `TextInputNode::semantic_attrs` 已交付（见 §2.8）。
 
 ## 6. 分支、rebase 与最终检查
 
-基线：从 main `e16f4c6`（含 `scroll` 模型）切出，功能提交 `4c96511`（12 文件，+4290/−20）。按新规同步 main 一律 `git rebase main`（不使用 `git merge main`）。
+基线：从 main `e16f4c6`（含 `scroll` 模型）切出，功能提交 `4c96511`（12 文件，+4290/−20）。按新规同步 main 一律 `git rebase main`（不使用 `git merge main`），共六次：
 
-第一次 rebase 到 main `75f5fe2`（含布局原语/`AccessibleName`、SVG 等）：冲突 `gelv/ui/src/lib.rs`、`gelv/ui/tests/api_surface.rs`、`gelv/ui/tests/compile_fail.rs`、`gelv/ui/README.md`（`text_input.rs`、`text_input_wiring.rs`、新增测试与 note 自动合并成功）。解决：
+1. **第一次 rebase 到 `75f5fe2`**（布局原语/`AccessibleName`、SVG）：冲突 `lib.rs`/`api_surface.rs`/`compile_fail.rs`/`README.md`，保留双方（`lib.rs`：`mod svg;` + `mod text_input_wiring;`；`compile_fail`：布局 3 个 fail + 布局 pass + 文本输入 fail/pass；`api_surface`：`STYLE_SURFACE_FILES` 4 项、白名单合并、`expected_uses` 合并、布局与文本输入守卫并存；`README`：「还没做」取 main 版并改文本输入措辞、§10 保留 main 条目并插内核改写与接线模型条目、模块地图/私有清单/命令速查合并、文本输入章由 §16 改 §17 并同步引用）。自测 fmt/clippy `-p gelv-ui`/lib 182/api_surface 11/text_wiring 4+5/trybuild 通过后 amend 为 `f872ea6`。
+2. **第二次 rebase 到 `40b80c6`**（`m4-interaction`：`Pressable`/`FocusScope`/`SemanticId`/元素语义附着、以及 `runtime` §17 与 `interaction` §18）：再冲突 `lib.rs`/`api_surface.rs`/`compile_fail.rs`/`README.md`，保留双方（`lib.rs`：`pub use semantics::SemanticId;` 与 `pub use text_input::{TextInput, TextInputState};` 并存；`api_surface`：`STYLE_SURFACE_FILES` 5 项（box_model/interaction/layout/typography/text_input）、白名单合并 interaction 词表（`InteractionState`/`ToggleState`/`Role`/`SemanticId`/`Live`/`RovingFocus`/`Fn`/`static`）与文本输入词表、`expected_uses` 同时保留 runtime 与 text_input 行；`compile_fail`：保留 interaction/runtime/layout 的 fail/pass 与文本输入的 fail/pass；`README`：5 处冲突——模块地图用 main 最新的 interaction/semantics 行 + 本任务的 text_input 新行与 text_input_wiring 行，§10 保留 main 的元素树/runtime/尚未交付/状态层条目并改「尚未交付」措辞，§11 插入 `TextInputState`/`TextInput` 条目并在私有清单插 `text_input_wiring`，文本输入章由 §17 改 **§19** 并同步引用，main 的 §17 runtime 与 §18 interaction 保留）。另补回第一次解决时丢失的 `api_surface` 布局守卫测试（以 main `40b80c6` 为准）与本任务原提交的两个文本输入守卫测试（按本轮语义方法更新断言）。
+3. **语义补齐**（rebase 后，独立提交）：`TextInput` 加 `attrs: SemanticAttrs` 与四个 builder（`semantic_id`/`labelled_by`/`described_by`/`error_message(impl Into<SemanticId>)`）；`TextInputNode` 加 `attrs` 与 `semantic_attrs()`；`From<TextInput<M>>` 搬运 `attrs`；`interaction::semantic_attrs_of` 加 `TextInputNode` 分支（+import、文档一行）；`text_input.rs` 新增单元测试 `semantic_attributes_of_text_input_merge_with_element_attachments`（默认值、四 builder、`described_by` 去重累积、外层 `Element` 附着覆盖/追加/作用域、禁用属性不影响附着）；`tests/text_wiring_primitive.rs` 新增语义调用形状测试（`&str`/`String`/`SemanticId` 与 `Element` 叠加）；`tests/ui/pass_text_input_public_api.rs` 加四个语义 builder；`api_surface` 的 `text_input_builder_exposes_only_semantic_controls` 期望集合加四个方法名；README §1/§3/§10/§11/§20 与本记录把「待 SemanticId」改为已交付。
 
-- `lib.rs`：保留 `mod svg;` 与 `mod text_input_wiring;`（以及 main 的 `pub mod layout;`/`accessible_name`/`AccessibleName` 导出与 `pub use text_input::{TextInput, TextInputState};` 并存）；
-- `compile_fail.rs`：保留 main 新增的 `fail_layout_raw_gap`/`fail_layout_raw_width`/`fail_accessible_name_private`/`pass_layout_public_api`，加 `fail_text_input_raw_style`/`pass_text_input_public_api`；
-- `api_surface.rs`：`STYLE_SURFACE_FILES` 合并为 4 项（`box_model.rs`/`layout.rs`/`typography.rs`/`text_input.rs`）；样式白名单合并 main 的布局词表（`Element`/`M`/`MainAxis`/`CrossAxis`/`GridTrack`/`SizeClass`/`SplitDirection`/`SplitState`/`SplitRatio`/`AccessibleName`/`f32`）与文本输入词表（`TextInput`/`TextInputState`/`TextInputModel`/`EditCommand`/`EditOutcome`/`Composition`/`Selection`/`Duration`/`SemanticId`/`Range`，去掉重复的 `M`）；`expected_uses` 加 `pub use text_input::{TextInput, TextInputState};`（与 main 的 layout/accessible_name 行并存）；布局/可访问名称守卫与文本输入构造器守卫/接线私有守卫两侧全保留；解决时清掉一份重复的 `STYLE_SURFACE_FILES` 定义；
-- `README.md`：5 处冲突——「还没做」取 main 最新版并把「文本编辑内核的接线…」换成「文本输入的系统接线（共享句柄 `TextInputState`/`TextInput` 原语与键/IME/指针/几何/语义纯接线已交付；GPUI 键盘/IME/剪贴板事件、光标/选区/preedit 绘制、运行时命令分发与真实中文输入法验收待做）」；§10 保留 main 的 API 守卫（补 `text_input_wiring_stays_crate_private` 说明）、文本输入内核（改写标题/尾句）、滚动/语义/元素/尚未交付，并插入新的文本输入接线模型条目；私有清单在 main 版插入 `text_input_wiring` 段；命令速查合并 api_surface/compile_fail 注释并保留新增 `--test text_wiring_state --test text_wiring_primitive` 行；§16 冲突（main 的布局原语 §16 vs 本任务的文本输入章）：布局保留 §16、文本输入改为 **§17**，并把文中/交付清单/§10 的三处 `§16` 文本输入引用改为 `§17`；
-- rebase 后 HEAD `c2ecf08`（单条线性提交，父 `75f5fe2`）；本记录与 README 引用同步（本记录用 §17）。
+4. **第三次 rebase 到 `7b21a0d`**（`m4-overlays-model` 浮层模型/公开原语与 docs/plan）：仅 `README.md` 两处冲突（§10：main 的 overlays 新条目 + API 守卫 + 文本输入内核/接线模型条目 + scroll/语义/元素/runtime/尚未交付；§18 interaction「余项」之后接本任务文本输入节），保留 main 的 overlays/runtime/interaction 内容与我们的文本输入条目；其余文件自动合并。
 
-自测（rebase 后，worktree 根目录；按 lead 2026-12-27 的节奏调整，开发优先、全量 workspace 四项检查由 lead 成批合并后统一跑）：
+5. **第四次 rebase 到 `1a17dd6`**（`m4-scroll-primitive`：`ScrollArea`/`ScrollNode` 与 `scroll_wiring` 运行协议，README 新增 scroll §19）：冲突 `README.md`（4 处：§1 交付 bullet 取 main 内核/新 scroll + 本任务接线模型；§3 模块地图取本任务 text_input/text_input_wiring 新行 + main 新 scroll 行；§10 取 main 新 scroll 条目与其余 main 条目 + 本任务内核改写与接线模型，「尚未交付」把「文本编辑内核的接线」改为文本输入系统接线现状；§19/§20 两节并存，本任务文本输入章改为 **§20** 并同步引用）、`tests/api_surface.rs`（`pub use scroll::ScrollArea` 与 `pub use text_input::{TextInput, TextInputState}` 两行并存）、`tests/compile_fail.rs`（`pass_scroll_area_public_api` 与文本输入 fail/pass 并存）；第二提交 replay 时 `README.md` 再两处冲突（main 内核/scroll bullet + 语义补齐后的接线模型 bullet 取代旧版）。当时最终历史：`fc94952`（功能提交）+ `abea331`（语义补齐），父 `1a17dd6`。
+
+6. **第五次 rebase 到 `c7f2c23`**（`m4-testing-extension`：`ViewSession`/`ViewGeometry`/`ViewCapture`/`InputStep` 与 testing 文档）：仅 `README.md` 冲突（§11 API 清单：main 新的 testing 条目与我们的 `TextInputState` 条目并存；第二提交 replay 时同一位置——取语义补齐后的 `TextInputState` 条目 + main 新 testing 条目）；`lib.rs`/`api_surface.rs`/`compile_fail.rs` 自动合并。当时最终历史：`074bea5`（功能提交）+ `6272719`（语义补齐），父 `c7f2c23`。
+
+7. **第六次 rebase 到 `00e7ed4`**（`m4-uia`：语义树运行时 `semantics_runtime` 与 AccessKit/UIA 桥 `adapter/a11y`，README 新增 UIA §20）：冲突 `README.md`（「还没做」取 main 新段落并把「文本编辑内核的接线」改为文本输入系统接线现状；UIA §20 与本任务文本输入节并存，本任务章改为 **§21** 并同步引用（含内核条目「见下一条与 §21」与摘要 bullet）；第二提交 replay 时接线模型 bullet 用语义补齐版（§21）取代旧版，内核/接线条目取语义版）；其余文件自动合并。最终历史：`8b0c87f`（功能提交）+ `ed345fe`（语义补齐，HEAD，含本记录更新），父 `00e7ed4`。
+
+最终分支：`task/m4-text-wiring-model`，父 `00e7ed4`，两条线性提交（`8b0c87f` 功能 + `ed345fe` 语义补齐 HEAD（含本记录更新））；`git diff main --stat` 只包含本任务文件（见提交报告）。审查通过后 `git merge --no-ff task/m4-text-wiring-model -m "merge: task/m4-text-wiring-model 文本输入接线模型（TextInputState/TextInput 与键/IME/指针/几何/语义）"`，清理 worktree、保留分支、不 push。
+
+自测（rebase 与语义补齐后，worktree 根目录；按 lead 2026-12-27 节奏调整，全量 workspace 四项检查由 lead 成批合并后统一跑）：
 
 - `cargo fmt --all -- --check`：通过；
 - `cargo clippy -p gelv-ui --all-targets --all-features --locked -- -D warnings`：通过；
-- `cargo test -p gelv-ui --lib --locked`：182 项通过（含 `text_input_wiring` 21 项、内核 38 项与 main 既有测试）；
-- `cargo test -p gelv-ui --test api_surface --locked`：11 项通过（含 `text_input_builder_exposes_only_semantic_controls`、`text_input_wiring_stays_crate_private` 与布局/可访问名称守卫）；
-- `cargo test -p gelv-ui --test text_wiring_state --test text_wiring_primitive --locked`：4 + 5 项通过；
-- `cargo test -p gelv-ui --test compile_fail --locked`：通过（1 项测试，含新增 fail/pass 样例，约 56s；既有 `.stderr` 未被改写）。
+- `cargo test -p gelv-ui --lib --locked`：**262 项通过**（含 `text_input_wiring` 21 项、内核 38 项、新增语义属性 1 项与 main 既有测试（含 overlays/runtime/interaction/scroll/testing/uia 等））；
+- `cargo test -p gelv-ui --test api_surface --locked`：**18 项通过**（含 `text_input_builder_exposes_only_semantic_controls`、`text_input_wiring_stays_crate_private`、布局/可访问名称、interaction、overlays 与 scroll 守卫）；
+- `cargo test -p gelv-ui --test text_wiring_state --test text_wiring_primitive --locked`：**4 + 6 项通过**；
+- `cargo test -p gelv-ui --test compile_fail --locked`：**通过**（1 项测试，含新增 fail 样例、带语义 builder 的 pass 样例与 main 的 overlays/runtime/interaction/layout/scroll/testing/uia 用例，约 267s；既有 `.stderr` 未改写，新增 fail 样例 `.stderr` 已生成并审阅）。
 
-未在本任务重复跑：`cargo test --workspace --locked`、`cargo deny check`（无依赖改动；`Cargo.toml`/`Cargo.lock` 未改；按新节奏由 lead 统一跑）。任务期间 main 已继续前进到 `399502a`（合并视图宿主运行时 `ViewHost`/`MessageSender` 与真实输入归一化），本分支未包含该合并；lead 审查放行后先 `git rebase main` 到当时最新 main（再处理一次 README/lib.rs/api_surface/compile_fail 的并行冲突）再 `git merge --no-ff`。
+未在本任务重复跑：`cargo test --workspace --locked`、`cargo deny check`（无依赖改动；`Cargo.toml`/`Cargo.lock` 未改；按新节奏由 lead 统一跑）。
 
-`SemanticId` 现状：main `399502a` 仍无 `SemanticId`；`m4-interaction` 分支 `0aba76b` 已实现（`semantics.rs:152`）等待合入。待其合入 main 后本分支 rebase 并补 `TextInput` 的 `semantic_id`/`labelled_by`/`described_by`/`error_message` 四个方法与 `TextInputNode` 语义属性（含测试与守卫期望集合），在此之前这四项是**未交付**状态（见 §7）。
+## 7. 遗留
+
+1. `text_input_wiring` 与 `text_input.rs` 的 crate 内接口暂无生产调用方（`#[allow(dead_code)]`）；GPUI 键盘/IME/剪贴板事件接入、光标/选区/preedit 绘制、`ViewHost` 运行时命令分发、TextArea 内部滚动/行数配置与真实中文输入法人工验收属于 `m4-text-wiring`/运行时/适配层。
+2. 当前 `semantics` 模型没有文本选区字段：`TextInputSemantics::selection` 是平台桥接点，待语义层扩展或在 UIA 桥中单独处理。
+3. `TextInputNode` 的语义属性已写入 `SemanticAttrs` 且 `semantic_attrs_of` 可读取；运行时把 id/关系/值/状态/动作写入语义树由运行时任务完成；M5 `TextField`/`TextArea` 的字段框架组合（label/description/error 关系、清除按钮、`on_change` 无载荷读 `state.text()`）由组件层完成。
+4. `interaction.rs` 的 `semantic_attrs_of` 分支是本任务对 interaction 的唯一改动（只读合并链底层）；若后续 interaction 任务重构该函数，应保留 `TextInputNode` 分支。

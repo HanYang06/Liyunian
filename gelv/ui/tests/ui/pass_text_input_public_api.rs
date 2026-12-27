@@ -25,6 +25,10 @@ fn main() {
         .on_submit(Msg::Submitted)
         .on_focus(Msg::Focused)
         .on_blur(Msg::Blurred)
+        .semantic_id("recipient")
+        .labelled_by("recipient-label")
+        .described_by("recipient-hint")
+        .error_message("recipient-error")
         .into();
     assert!(element.validate().is_ok());
     assert!(!to.is_multiline());
