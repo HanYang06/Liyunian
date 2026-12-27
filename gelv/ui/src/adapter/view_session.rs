@@ -514,7 +514,7 @@ fn capture_on_ui<S: Clone + Send + 'static, M: Clone + Send + 'static>(
                 .map_err(|error| UiError::new(format!("读取视图会话画面失败: {error:#}")))?;
             let system_scale = window.scale_factor();
             let viewport_logical = logical_size(window.viewport_size());
-            let (root_box, root_text, laid_from_core) = {
+            let (root_box, root_text, root_image, laid_from_core) = {
                 let core_rc = core_slot
                     .borrow()
                     .as_ref()
@@ -522,17 +522,27 @@ fn capture_on_ui<S: Clone + Send + 'static, M: Clone + Send + 'static>(
                     .ok_or_else(|| UiError::new("运行时核心尚未建立"))?;
                 let borrowed = core_rc.borrow();
                 let current = borrowed.current();
+                let root_image = current.is_some_and(|element| element.as_image().is_some());
                 (
                     current.and_then(|element| element.as_box().cloned()),
                     current.and_then(|element| element.as_text().cloned()),
+                    root_image,
                     // 交互/布局原语根（Pressable/FocusScope/布局原语）的当前帧布局树由运行时持有；
-                    // 本文件的测试扩展只读回它，不再自行 lowering。
-                    borrowed.frame_laid_clone(),
+                    // 本文件的测试扩展只读回它，不再自行 lowering。Image 根不参与布局帧（运行时已
+                    // 清掉上一帧场景），读回为空。
+                    if root_image {
+                        None
+                    } else {
+                        borrowed.frame_laid_clone()
+                    },
                 )
             };
-            if root_box.is_none() && root_text.is_none() && laid_from_core.is_none() {
+            if root_box.is_none() && root_text.is_none() && laid_from_core.is_none() && !root_image
+            {
                 return Err(UiError::new("运行时没有当前挂载元素"));
             }
+            // 图像根（独立节点）：允许截图；几何节点暂为空（Image 的 ViewNodeKind/几何属于测试扩展
+            // 后续条目，Box/Text/布局根路径不变）。
             let render = RenderContext::new(theme, ui_scale, system_scale, viewport_logical);
             let mut nodes = Vec::new();
             if let Some(scene) = root_box {

@@ -923,6 +923,30 @@ impl ImageDecodeGate {
     }
 }
 
+/// 测试支持：为之后创建的运行时图像阶段安装解码闸门（进程级，仅 `test-support`）。
+///
+/// ViewHost 等真实窗口运行时的图像阶段由适配层内部创建；测试在创建窗口/会话前调用本函数并
+/// 传入一个 `ImageDecodeGate`，即可确定性地捕获 Loading 占位、验证 UI 不阻塞与卸载取消；
+/// `None` 清除。显式经 `ImageRuntime::with_test_gate` 安装的闸门与此独立。
+#[cfg(feature = "test-support")]
+static RUNTIME_IMAGE_GATE: Mutex<Option<ImageDecodeGate>> = Mutex::new(None);
+
+/// 测试支持：设置/清除运行时图像阶段的进程级解码闸门（仅 `test-support`）。
+///
+/// # Panics
+///
+/// 不 panic；闸门锁中毒时按内部状态继续。
+#[cfg(feature = "test-support")]
+pub fn set_runtime_image_decode_gate(gate: Option<ImageDecodeGate>) {
+    *lock(&RUNTIME_IMAGE_GATE) = gate;
+}
+
+/// crate 内：读取运行时图像阶段的测试用解码闸门。
+#[cfg(feature = "test-support")]
+pub(crate) fn runtime_image_decode_gate() -> Option<ImageDecodeGate> {
+    lock(&RUNTIME_IMAGE_GATE).clone()
+}
+
 #[cfg(feature = "test-support")]
 type GateSlot = Option<ImageDecodeGate>;
 #[cfg(not(feature = "test-support"))]
@@ -1023,6 +1047,8 @@ struct WorkerShared {
     sender: Sender<CompletedJob>,
     config: ImageRuntimeConfig,
     gate: GateSlot,
+    /// 解码完成唤醒回调（运行时的窗口适配层安装；后台任务把完成结果送入通道后调用）。
+    wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 struct CacheEntry {
@@ -1137,6 +1163,7 @@ impl ImageRuntime {
             sender,
             config,
             gate,
+            wake: Mutex::new(None),
         });
         let mut workers = Vec::with_capacity(config.max_concurrent_decodes);
         for index in 0..config.max_concurrent_decodes {
@@ -1178,6 +1205,14 @@ impl ImageRuntime {
     #[must_use]
     pub const fn config(&self) -> ImageRuntimeConfig {
         self.config
+    }
+
+    /// 安装解码完成唤醒回调（窗口适配层用）：后台任务把完成结果送入通道后调用。
+    ///
+    /// 回调在 worker 线程执行，必须是非阻塞的唤醒（如通知消息邮箱请求一帧），且不会改变
+    /// `poll` 的语义；未安装时完成结果只等待下一次 `poll`。
+    pub(crate) fn set_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+        *lock(&self.shared.wake) = Some(wake);
     }
 
     /// 挂载一个 Image：创建句柄并立即从缓存/失败记录/进行中的同键请求决定初始状态。
@@ -1793,6 +1828,11 @@ fn worker_loop(shared: &WorkerShared) {
         if shared.sender.send(completion).is_err() {
             return;
         }
+        // 完成结果已入通道：唤醒窗口适配层请求一帧去 poll（未安装唤醒回调时无操作）。
+        let wake = lock(&shared.wake).clone();
+        if let Some(wake) = wake {
+            wake();
+        }
     }
 }
 
@@ -2109,6 +2149,31 @@ impl<M: Clone + 'static> Element<M> {
     pub(crate) fn as_image(&self) -> Option<&ImageNode<M>> {
         self.node().as_any().downcast_ref::<ImageNode<M>>()
     }
+}
+
+/// 测试支持：构造一个 Image 根元素（ViewHost/ViewSession 真实窗口图像测试入口，仅 `test-support`）。
+///
+/// 正式公开的 `Image` 组件（M5 批 1）将提供契约 Builder 并重导出；本函数只是测试用的最小构造器：
+/// 显式宽高、Cover、无圆角、装饰性、可选 on_load/on_error 消息。
+#[cfg(feature = "test-support")]
+pub fn test_image_element<M: Clone + 'static>(
+    source: ImageSource,
+    width: f64,
+    height: f64,
+    on_load: Option<M>,
+    on_error: Option<M>,
+) -> Element<M> {
+    let mut node = ImageNode::<M>::new(source)
+        .width(width)
+        .height(height)
+        .decorative();
+    if let Some(message) = on_load {
+        node = node.on_load(message);
+    }
+    if let Some(message) = on_error {
+        node = node.on_error(message);
+    }
+    Element::from(node)
 }
 
 /// 一个已挂载 Image 的运行时接线：句柄、当前来源/选项、回调槽位与最近一次状态快照。
