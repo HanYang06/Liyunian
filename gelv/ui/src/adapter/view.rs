@@ -524,12 +524,6 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
                 catalog = self.catalog.clone();
             }
         }
-        // 语义树：布局/焦点/状态确定后重建缓存；语义作者错误与其它挂载期诊断一样结束宿主并返回。
-        if failure.is_none()
-            && let Err(error) = self.core.borrow_mut().refresh_semantics()
-        {
-            failure = Some(error);
-        }
         if let Some(error) = failure {
             self.fail(error, cx);
             return root;
@@ -593,7 +587,6 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
             window.scale_factor(),
             logical_size(window.viewport_size()),
         );
-        let semantics = self.core.borrow().semantics_snapshot().cloned();
         let mut text_elements: Vec<AnyElement> = Vec::new();
         let mut image_elements: Vec<AnyElement> = Vec::new();
         let mut scroll_bar_elements: Vec<AnyElement> = Vec::new();
@@ -797,6 +790,14 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
                 }
             }
         }
+        // 语义树：在浮层宿主同步/公告消费之后重建（本帧浮层可见性、宿主矩形与 live 公告都已是最终值）；
+        // 语义作者错误与其它挂载期诊断一样结束宿主并返回。
+        let refreshed = self.core.borrow_mut().refresh_semantics();
+        if let Err(error) = refreshed {
+            self.fail(error, cx);
+            return root;
+        }
+        let semantics = self.core.borrow().semantics_snapshot().cloned();
         // 无障碍根：GPUI 根容器承担语义树根 Window（角色 + 名称），合成节点由 `a11y_synthetic_children`
         // 在 GPUI 构建 a11y 树时推入；语义快照每帧从运行时缓存取（仅语义变化才重建）。
         if let Some(snapshot) = semantics.as_ref() {

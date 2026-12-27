@@ -59,7 +59,8 @@ use crate::overlays::{
 use crate::overlays_wiring::{
     OverlayKind, OverlayWiring, ToastAnnouncement, ToastHit, collect_overlay_anchors,
     collect_overlay_declarations, nested_overlay_keys, overlay_content, overlay_content_keys,
-    overlay_placeholder_box, overlay_scope_id, wrap_overlay_anchor,
+    overlay_placeholder_box, overlay_scope_id, toast_action_rect, toast_close_rect, toast_item_key,
+    wrap_overlay_anchor,
 };
 use crate::runtime_scroll::{
     ScrollAreaFrame, ScrollBarLayer, ScrollMount, ScrollRuntime, sanitize_viewport,
@@ -69,7 +70,9 @@ use crate::runtime_semantics::{self, BuiltSemantics, SemanticFrame};
 use crate::scroll::{ScrollBarPressOutcome, ScrollState};
 use crate::scroll_wiring::{ScrollBarOverlaySpec, geometry_for_state, scroll_line_step_dp};
 use crate::semantics::{ActionOutcome, ActionRequest, NodeId, Role, Snapshot, ToggleState};
-use crate::semantics_runtime::{SemanticCommand, SemanticCommandSink};
+use crate::semantics_runtime::{
+    SemanticAnnouncement, SemanticCommand, SemanticCommandSink, SemanticToastButton,
+};
 use crate::state as state_layer;
 use crate::state::{FocusSource, InteractionEvent, StateLayer, StateSurface};
 use crate::text_input::TextInputNode;
@@ -1116,6 +1119,25 @@ fn parse_toast_focus_id(focus_id: &FocusId) -> Option<(ToastId, bool)> {
     None
 }
 
+/// 解析语义树里的 Toast 按钮节点 id（`window/toast-action-{id}` / `window/toast-close-{id}`）；
+/// 返回 (Toast 身份, 是否动作按钮)。
+fn parse_toast_semantic_node(node: &NodeId) -> Option<(ToastId, bool)> {
+    let text = node.as_str();
+    if let Some(rest) = text.strip_prefix("window/toast-action-") {
+        return rest
+            .parse::<u64>()
+            .ok()
+            .map(|value| (ToastId::new(value), true));
+    }
+    if let Some(rest) = text.strip_prefix("window/toast-close-") {
+        return rest
+            .parse::<u64>()
+            .ok()
+            .map(|value| (ToastId::new(value), false));
+    }
+    None
+}
+
 /// 浮层/Toast 的语义可见性与输入资格快照（供语义树/无障碍桥构建隐藏与 inert 状态）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct OverlayVisibility {
@@ -1300,6 +1322,19 @@ fn semantic_visible_rect(raw: Rect, clip: Option<Rect>, viewport: Size) -> Optio
     let viewport_rect = Rect::new(0.0, 0.0, viewport.width, viewport.height);
     let visible = clip_rect(clipped, Some(viewport_rect));
     (visible.size.width > 0.0 && visible.size.height > 0.0).then_some(visible)
+}
+
+/// 按元素身份路径（`/3/0`…）取元素树节点（根为 `/`）；路径无效返回 None。
+fn element_at_path<'a, M: Clone + 'static>(
+    root: &'a Element<M>,
+    path: &str,
+) -> Option<&'a Element<M>> {
+    let mut element = root;
+    for segment in path.split('/').filter(|segment| !segment.is_empty()) {
+        let index: usize = segment.parse().ok()?;
+        element = element.node().children().get(index)?;
+    }
+    Some(element)
 }
 
 /// 指针在分割轴上的绝对内联坐标（水平取 x、垂直取 y）。
@@ -2054,28 +2089,6 @@ fn locate_element<'a, M: Clone + 'static>(
     if let Some(wrapper) = any.downcast_ref::<SemanticWrapperNode<M>>() {
         return locate_element(wrapper.inner(), rest, prefix, key_prefix, targets);
     }
-    // 浮层触发者：lowering 把 Popup/Tooltip 的触发者放在同一 Box 槽位并追加 `Content` 步（见
-    // RuntimeHook::lower_overlay_trigger）；定位/激活触发者按键时按同一访问步下降到触发者元素。
-    if let Some(popup) = any.downcast_ref::<PopupNode<M>>() {
-        let (step, tail) = rest.split_first()?;
-        if !matches!(step, LowerStep::Content) {
-            return None;
-        }
-        prefix.push(LowerStep::Content);
-        let found = locate_element(popup.trigger(), tail, prefix, targets);
-        prefix.pop();
-        return found;
-    }
-    if let Some(tooltip) = any.downcast_ref::<TooltipNode<M>>() {
-        let (step, tail) = rest.split_first()?;
-        if !matches!(step, LowerStep::Content) {
-            return None;
-        }
-        prefix.push(LowerStep::Content);
-        let found = locate_element(tooltip.trigger(), tail, prefix, targets);
-        prefix.pop();
-        return found;
-    }
     let (step, tail) = rest.split_first()?;
     if let LowerStep::Child(index) = step {
         let child = node.children().get(*index)?;
@@ -2174,6 +2187,8 @@ pub(crate) struct RuntimeCore<S: 'static, M: Clone + 'static> {
     toast_focus_targets: Vec<FocusId>,
     /// 尚未被语义树/live region 取走的 Toast 公告暂存（只在模型 Announce 事件时追加，不重复播报）。
     overlay_announcements: Vec<ToastAnnouncement>,
+    /// 最近一次被语义树消费的公告（live region 节点来源；新公告到达时整体替换，避免每次重建丢失）。
+    semantic_announcements: Vec<ToastAnnouncement>,
 }
 
 /// 收集当前帧的元素几何索引（按元素身份路径先序；只含已挂载/选中节点）。
@@ -2388,6 +2403,7 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
             overlay_trigger_focus: BTreeMap::new(),
             toast_focus_targets: Vec::new(),
             overlay_announcements: Vec::new(),
+            semantic_announcements: Vec::new(),
         }
     }
 
@@ -2565,6 +2581,10 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
 
     /// 追加 Toast 公告（适配层每帧把接线 tick 产生的公告转入运行时暂存）。
     pub(crate) fn push_overlay_announcements(&mut self, items: Vec<ToastAnnouncement>) {
+        if !items.is_empty() {
+            // 公告进入语义树 live region：下一次 refresh_semantics 必须重建（即使布局/焦点未变）。
+            self.semantics_dirty = true;
+        }
         self.overlay_announcements.extend(items);
     }
 
@@ -2696,8 +2716,16 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     ///
     /// 语义树构建/校验失败时返回 `UiError`；调用方（`ViewRoot`）应结束宿主并返回该错误。
     pub(crate) fn refresh_semantics(&mut self) -> Result<(), UiError> {
-        if !self.semantics_dirty && self.semantics.is_some() {
+        if !self.semantics_dirty
+            && self.semantics.is_some()
+            && self.overlay_announcements.is_empty()
+        {
             return Ok(());
+        }
+        // 消费本帧公告队列：作为当前 live region 公告保留到下一次新公告到达（快照/live 节点稳定）。
+        let pending_announcements = self.take_overlay_announcements();
+        if !pending_announcements.is_empty() {
+            self.semantic_announcements = pending_announcements;
         }
         let Some(current) = self.current.as_ref() else {
             self.semantics = None;
@@ -2721,40 +2749,174 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
         self.semantics.as_ref().map(BuiltSemantics::snapshot)
     }
 
+    /// 当前元素树里的浮层内容声明映射（声明键 → 元素身份路径/内容 origin；Modal 内容子项下标 0、Popup 为 1）。
+    fn overlay_origins(&self) -> Vec<runtime_semantics::OverlayOrigin> {
+        let Some(current) = self.current.as_ref() else {
+            return Vec::new();
+        };
+        overlay_content_keys(current)
+            .into_iter()
+            .map(|key| {
+                let key_text = key.as_str().to_owned();
+                let rest = key_text
+                    .strip_prefix("root")
+                    .unwrap_or(&key_text)
+                    .to_owned();
+                let element_path = if rest.is_empty() {
+                    "/".to_owned()
+                } else {
+                    rest
+                };
+                let is_modal = element_at_path(current, &element_path)
+                    .is_some_and(|element| element.node().kind() == "modal");
+                runtime_semantics::OverlayOrigin::new(key_text, is_modal)
+            })
+            .collect()
+    }
+
+    /// 语义 origin → 运行时记录键（基础树 origin 原样；浮层内容 origin 映射到 `overlay:<key>/…`）。
+    fn runtime_key_for_origin(&self, origin: &str) -> Option<String> {
+        let keys = self.overlay_origins();
+        runtime_semantics::runtime_key_for_semantic_origin(&keys, origin)
+    }
+
+    /// 浮层内容内的目标当前是否允许接收输入/辅助技术动作（`OverlayHost::can_receive_input`）。
+    fn overlay_can_receive(&self, key: &OverlayKey) -> bool {
+        self.overlays
+            .host()
+            .info(key)
+            .is_some_and(|info| info.can_receive_input)
+    }
+
+    /// 浮层内容记录的窗口语义几何：记录键映射到元素身份路径；用宿主浮层矩形（+ 表面内边距）与内容 laid 树
+    /// 合成窗口 dp 矩形（按内容有效裁剪与视口裁掉）；保持基础树与浮层内容路径不混。
+    fn overlay_record_semantic_geometry(
+        &self,
+        overlay_keys: &[runtime_semantics::OverlayOrigin],
+        visible: &impl Fn(&OverlayKey) -> bool,
+        record: &SemanticRecord,
+    ) -> Option<(String, Rect)> {
+        let origin = runtime_semantics::semantic_origin_for_runtime_key(overlay_keys, &record.key)?;
+        let entry = overlay_keys
+            .iter()
+            .filter(|entry| {
+                origin == entry.content_origin
+                    || origin.starts_with(&format!("{}/", entry.content_origin))
+            })
+            .max_by_key(|entry| entry.content_origin.len())?;
+        let key = OverlayKey::new(entry.key.clone());
+        if !visible(&key) {
+            return None;
+        }
+        let scene = self.scene.as_ref()?;
+        let overlay_scene = scene.overlay_contents.get(&key)?;
+        let host_rect = self.overlays.host().info(&key)?.position.rect;
+        let padding = self.theme.snapshot().get(tokens::SPACE_4).dp();
+        let laid_path = if let Some(laid_path) = &record.laid_path {
+            laid_path.clone()
+        } else {
+            let rel = origin
+                .strip_prefix(&entry.content_origin)
+                .unwrap_or("")
+                .trim_start_matches('/');
+            let box_path = if matches!(record.kind, SemanticRecordKind::Text { .. }) {
+                runtime_semantics::origin_box_path(&format!("/{rel}"))
+            } else {
+                record.box_path.clone()
+            };
+            translate_path_in(&box_path, &self.mount.adaptives, Some(&key))?
+        };
+        let node = laid_node_at(&overlay_scene.laid, &laid_path)?;
+        let raw = if matches!(record.kind, SemanticRecordKind::Text { .. }) {
+            node.geometry.content_box
+        } else {
+            node.geometry.border_box
+        };
+        let local =
+            semantic_visible_rect(raw, node.geometry.effective_clip, overlay_scene.inner_size)?;
+        let rect = Rect::new(
+            local.origin.x + host_rect.origin.x + padding,
+            local.origin.y + host_rect.origin.y + padding,
+            local.size.width,
+            local.size.height,
+        );
+        Some((origin, rect))
+    }
+
     /// 从运行时的挂载/布局/焦点状态抽取语义构建输入（元素身份路径为键）。
+    #[allow(clippy::too_many_lines)] // 目标/作用域/浮层可见性/记录几何/Adaptive/公告与 Toast 按钮按固定顺序展开便于核对。
     fn semantic_frame(&self) -> SemanticFrame {
         let mut frame = SemanticFrame {
             ui_scale: self.ui_scale,
             ..SemanticFrame::default()
+        };
+        let overlay_keys = self.overlay_origins();
+        let visibility: BTreeMap<OverlayKey, OverlayVisibility> = self
+            .overlay_visibility()
+            .into_iter()
+            .map(|visibility| (visibility.key.clone(), visibility))
+            .collect();
+        let visible = |key: &OverlayKey| {
+            visibility
+                .get(key)
+                .is_some_and(|entry| entry.semantic_visible)
         };
         frame.focus_snapshot = self.focus.snapshot();
         for entry in self.mount.targets.values() {
             if !entry.active {
                 continue;
             }
-            match entry.kind {
-                TargetKind::Pressable => {
-                    // 焦点目标只映射 Pressable：分隔条的 Separator 在闭集动作表里没有 Focus 动作，
-                    // 映射它会触发焦点语义错误；它仍由模态可达性规则排除在可访问树之外。
-                    frame
-                        .focus_origins
-                        .insert(entry.focus_id.clone(), entry.key.clone());
-                    frame
-                        .pressable_states
-                        .insert(entry.key.clone(), *entry.layer.state());
-                }
-                TargetKind::SplitDivider => {}
-            }
+            let TargetKind::Pressable = entry.kind else {
+                continue;
+            };
+            // 焦点目标只映射 Pressable：分隔条的 Separator 在闭集动作表里没有 Focus 动作；
+            // 浮层内容目标键 `overlay:<key>/…` 映射回元素身份路径（语义 origin）。
+            let Some(origin) =
+                runtime_semantics::semantic_origin_for_runtime_key(&overlay_keys, &entry.key)
+            else {
+                continue;
+            };
+            frame
+                .focus_origins
+                .insert(entry.focus_id.clone(), origin.clone());
+            frame.pressable_states.insert(origin, *entry.layer.state());
         }
         for scope in self.mount.scopes.values() {
-            if scope.active {
-                frame
-                    .scope_origins
-                    .insert(scope.id.clone(), scope.key.clone());
+            if !scope.active {
+                continue;
+            }
+            if let Some(origin) =
+                runtime_semantics::semantic_origin_for_runtime_key(&overlay_keys, &scope.key)
+            {
+                frame.scope_origins.insert(scope.id.clone(), origin);
             }
         }
+        // 浮层宿主焦点作用域 → 语义节点：Modal 的 trap 作用域映射到 Dialog 节点（Modal 元素身份路径），
+        // 使 `resolve_focus_state` 的 modal 输入指向 Dialog；Popup 的非模态作用域不参与 modal 映射。
+        for entry in &overlay_keys {
+            if !entry.is_modal {
+                continue;
+            }
+            let key = OverlayKey::new(entry.key.clone());
+            if !visible(&key) {
+                continue;
+            }
+            if let Some(info) = self.overlays.host().info(&key) {
+                frame
+                    .scope_origins
+                    .insert(info.focus_scope.clone(), entry.element_path.clone());
+            }
+        }
+        // 记录几何：基础树记录直接取 rect；浮层内容记录由宿主浮层矩形 + 内容 laid 树合成窗口 dp 矩形。
         for record in &self.mount.semantic_records {
-            if let Some(rect) = record.rect {
+            if record.key.starts_with("overlay:") {
+                let Some((origin, rect)) =
+                    self.overlay_record_semantic_geometry(&overlay_keys, &visible, record)
+                else {
+                    continue;
+                };
+                frame.node_rects.insert(origin, rect);
+            } else if let Some(rect) = record.rect {
                 frame.node_rects.insert(record.key.clone(), rect);
             }
         }
@@ -2780,21 +2942,121 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
                 frame.node_rects.insert("/".to_owned(), viewport);
             }
         }
-        // 未选 Adaptive 方案：按其元素身份子路径 `origin/{position}` 隐藏整棵语义子树。
-        for adaptive in &self.mount.adaptives {
-            // 浮层内容树里的 Adaptive 路径相对内容树：不参与基础语义树的隐藏（语义接点后续扩展）。
-            if adaptive.tree.is_some() {
+        // 浮层可见性：非语义可见的浮层内容不进语义树（Modal 整节点隐藏；Popup 只隐藏内容子树，触发者保留）；
+        // Modal 打开且可见时 Dialog 节点 bounds 取宿主浮层表面矩形。
+        for entry in &overlay_keys {
+            let key = OverlayKey::new(entry.key.clone());
+            if !visible(&key) {
+                let hidden = if entry.is_modal {
+                    entry.element_path.clone()
+                } else {
+                    entry.content_origin.clone()
+                };
+                frame.hidden_origins.insert(hidden);
                 continue;
             }
+            if entry.is_modal
+                && let Some(info) = self.overlays.host().info(&key)
+                && let Some(rect) =
+                    semantic_visible_rect(info.position.rect, None, self.viewport_dp)
+            {
+                frame.node_rects.insert(entry.element_path.clone(), rect);
+            }
+        }
+        // 未选 Adaptive 方案：按其元素身份子路径 `origin/{position}` 隐藏整棵语义子树（基础树与浮层内容树
+        // 各自映射到元素身份路径）。
+        for adaptive in &self.mount.adaptives {
             let present = adaptive.present.iter().filter(|present| **present).count();
-            for position in 0..present {
-                if Some(position) != adaptive.selected_position {
-                    let origin = if adaptive.origin == "/" {
-                        format!("/{position}")
-                    } else {
-                        format!("{}/{position}", adaptive.origin)
+            let base_prefix = match &adaptive.tree {
+                None => String::new(),
+                Some(key) => {
+                    let Some(entry) = overlay_keys.iter().find(|entry| entry.key == key.as_str())
+                    else {
+                        continue;
                     };
-                    frame.hidden_origins.insert(origin);
+                    entry.content_origin.clone()
+                }
+            };
+            for position in 0..present {
+                if Some(position) == adaptive.selected_position {
+                    continue;
+                }
+                let prefix = if adaptive.origin == "/" {
+                    base_prefix.clone()
+                } else if base_prefix.is_empty() {
+                    adaptive.origin.clone()
+                } else {
+                    format!("{base_prefix}{}", adaptive.origin)
+                };
+                let origin = if prefix.is_empty() || prefix == "/" {
+                    format!("/{position}")
+                } else {
+                    format!("{prefix}/{position}")
+                };
+                frame.hidden_origins.insert(origin);
+            }
+        }
+        // live region 公告（Toast 等）：最近一次消费的公告进入语义树 live Text 节点。
+        frame.announcements = self
+            .semantic_announcements
+            .iter()
+            .map(|announcement| SemanticAnnouncement {
+                id: announcement.id.value(),
+                text: announcement.message.clone(),
+                live: announcement.live,
+            })
+            .collect();
+        // Toast 可交互按钮（可见且可交互、宿主允许接收输入）：动作按钮在前、关闭按钮在后，与焦点顺序一致。
+        if let Some(model) = self.overlays.toast_model() {
+            for id in model.visible_ids() {
+                let Some(info) = self.overlays.toast_info(id) else {
+                    continue;
+                };
+                if !info.interactive {
+                    continue;
+                }
+                if !self.overlay_can_receive(&toast_item_key(id)) {
+                    continue;
+                }
+                if let Some(label) = info.action_label.as_ref() {
+                    frame.toast_buttons.push(SemanticToastButton {
+                        id: id.value(),
+                        action: true,
+                        name: label.clone(),
+                    });
+                    if let Some(item_rect) = self
+                        .overlays
+                        .host()
+                        .info(&toast_item_key(id))
+                        .map(|info| info.position.rect)
+                        && let Some(rect) = toast_action_rect(item_rect, &info)
+                        && let Some(rect) = semantic_visible_rect(rect, None, self.viewport_dp)
+                    {
+                        frame.extra_bounds.insert(
+                            NodeId::new(format!("window/toast-action-{}", id.value())),
+                            rect,
+                        );
+                    }
+                }
+                if info.dismissible {
+                    frame.toast_buttons.push(SemanticToastButton {
+                        id: id.value(),
+                        action: false,
+                        name: "关闭通知".to_owned(),
+                    });
+                    if let Some(item_rect) = self
+                        .overlays
+                        .host()
+                        .info(&toast_item_key(id))
+                        .map(|info| info.position.rect)
+                        && let Some(rect) = toast_close_rect(item_rect, &info)
+                        && let Some(rect) = semantic_visible_rect(rect, None, self.viewport_dp)
+                    {
+                        frame.extra_bounds.insert(
+                            NodeId::new(format!("window/toast-close-{}", id.value())),
+                            rect,
+                        );
+                    }
                 }
             }
         }
@@ -5758,21 +6020,48 @@ impl<S: 'static, M: Clone + 'static> SemanticCommandSink for RuntimeCommandSink<
     fn dispatch(&mut self, command: SemanticCommand) -> ActionOutcome {
         match command {
             SemanticCommand::Activate { node } => {
+                // Toast 动作/关闭按钮（语义树合成 Button 节点）：走与焦点/指针相同的 Toast 模型入口。
+                if let Some((id, action)) = parse_toast_semantic_node(&node) {
+                    if !self.core.overlay_can_receive(&toast_item_key(id)) {
+                        return ActionOutcome::Rejected;
+                    }
+                    let messages = if action {
+                        self.core.overlays.activate_toast_action(id, self.now)
+                    } else {
+                        self.core.overlays.dismiss_toast(id, self.now)
+                    };
+                    if messages.is_empty() {
+                        return ActionOutcome::Rejected;
+                    }
+                    for message in messages {
+                        self.core.sender.send(message);
+                    }
+                    let _ = self.core.reconcile_layers();
+                    self.changed = true;
+                    return ActionOutcome::Handled;
+                }
                 let Some(origin) = self.node_origins.get(&node).cloned() else {
                     return ActionOutcome::Rejected;
                 };
-                // 语义节点只来自有角色的 Pressable（或分隔条）；目标键即元素身份路径。
-                let is_pressable = self
-                    .core
-                    .mount
-                    .targets
-                    .get(&origin)
-                    .is_some_and(|entry| entry.active && entry.kind == TargetKind::Pressable);
-                if !is_pressable {
+                // 语义节点只来自有角色的 Pressable（或分隔条）；浮层内容 origin 需映射回运行时目标键
+                // `overlay:<key>/…`（基础树 origin 即目标键）。
+                let Some(runtime_key) = self.core.runtime_key_for_origin(&origin) else {
+                    return ActionOutcome::Rejected;
+                };
+                let Some(entry) = self.core.mount.targets.get(&runtime_key) else {
+                    return ActionOutcome::Rejected;
+                };
+                if !entry.active || entry.kind != TargetKind::Pressable {
+                    return ActionOutcome::Rejected;
+                }
+                // overlay_visibility 资格：被遮挡/不可接收输入的浮层内容目标拒绝语义动作。
+                if let Some(tree) = entry.tree.clone()
+                    && !self.core.overlay_can_receive(&tree)
+                {
                     return ActionOutcome::Rejected;
                 }
                 // 与指针释放/键盘激活同一入口：PressableNode::activate → 消息入队（disabled/loading 拒绝）。
-                if self.core.activate_target_key(&origin) {
+                if self.core.activate_target_key(&runtime_key) {
                     self.changed = true;
                     ActionOutcome::Handled
                 } else {
@@ -5780,7 +6069,31 @@ impl<S: 'static, M: Clone + 'static> SemanticCommandSink for RuntimeCommandSink<
                 }
             }
             SemanticCommand::Focus { node } => {
+                // Toast 动作/关闭按钮：焦点目标是 Toast 模型的 FocusTarget（键盘/辅助技术同一 FocusModel）。
+                if let Some((id, action)) = parse_toast_semantic_node(&node) {
+                    if !self.core.overlay_can_receive(&toast_item_key(id)) {
+                        return ActionOutcome::Rejected;
+                    }
+                    let focus_id = if action {
+                        toast_action_focus_id(id)
+                    } else {
+                        toast_close_focus_id(id)
+                    };
+                    return match self.core.focus.focus(&focus_id, FocusCause::AssistiveTech) {
+                        Ok(change) => {
+                            if change.is_some() {
+                                let _ = self.core.reconcile_layers();
+                                self.changed = true;
+                            }
+                            ActionOutcome::Handled
+                        }
+                        Err(_) => ActionOutcome::Rejected,
+                    };
+                }
                 let Some(origin) = self.node_origins.get(&node).cloned() else {
+                    return ActionOutcome::Rejected;
+                };
+                let Some(runtime_key) = self.core.runtime_key_for_origin(&origin) else {
                     return ActionOutcome::Rejected;
                 };
                 let Some(focus_id) = self
@@ -5789,12 +6102,25 @@ impl<S: 'static, M: Clone + 'static> SemanticCommandSink for RuntimeCommandSink<
                     .targets
                     .values()
                     .find(|entry| {
-                        entry.active && entry.kind == TargetKind::Pressable && entry.key == origin
+                        entry.active
+                            && entry.kind == TargetKind::Pressable
+                            && entry.key == runtime_key
                     })
                     .map(|entry| entry.focus_id.clone())
                 else {
                     return ActionOutcome::Rejected;
                 };
+                if let Some(entry) = self
+                    .core
+                    .mount
+                    .targets
+                    .values()
+                    .find(|entry| entry.active && entry.key == runtime_key)
+                    && let Some(tree) = entry.tree.clone()
+                    && !self.core.overlay_can_receive(&tree)
+                {
+                    return ActionOutcome::Rejected;
+                }
                 match self.core.focus.focus(&focus_id, FocusCause::AssistiveTech) {
                     Ok(change) => {
                         if change.is_some() {

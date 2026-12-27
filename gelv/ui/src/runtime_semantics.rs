@@ -28,8 +28,8 @@ use crate::metrics::UiScale;
 use crate::semantics::PixelBounds;
 use crate::semantics::{NodeId, Snapshot};
 use crate::semantics_runtime::{
-    BoundsTable, SemanticBuildInput, SemanticFocusState, SemanticNodeExtras, SemanticsRuntime,
-    build_semantics, resolve_focus_state,
+    BoundsTable, SemanticAnnouncement, SemanticBuildInput, SemanticFocusState, SemanticNodeExtras,
+    SemanticToastButton, SemanticsRuntime, build_semantics, resolve_focus_state,
 };
 use crate::state as state_layer;
 
@@ -57,6 +57,12 @@ pub(crate) struct SemanticFrame {
     pub(crate) extras: BTreeMap<String, SemanticNodeExtras>,
     /// 根 Window 的矩形（dp，视口）；`None` 表示不写根 bounds。
     pub(crate) root_rect: Option<Rect>,
+    /// 实时公告（Toast 等 live region 文本；语义树按稳定 id 生成 live Text 节点）。
+    pub(crate) announcements: Vec<SemanticAnnouncement>,
+    /// Toast 可交互按钮（动作/关闭；语义树生成 `Role::Button` 节点，动作经运行时 Toast 模型派发）。
+    pub(crate) toast_buttons: Vec<SemanticToastButton>,
+    /// 合成语义节点的直接 bounds（dp 窗口坐标；如 Toast 动作/关闭按钮——它们不在元素身份 origins 表里）。
+    pub(crate) extra_bounds: BTreeMap<NodeId, Rect>,
 }
 
 impl Default for SemanticFrame {
@@ -78,6 +84,9 @@ impl Default for SemanticFrame {
             node_rects: BTreeMap::new(),
             extras: BTreeMap::new(),
             root_rect: None,
+            announcements: Vec::new(),
+            toast_buttons: Vec::new(),
+            extra_bounds: BTreeMap::new(),
         }
     }
 }
@@ -165,6 +174,12 @@ pub(crate) fn build_frame<M: Clone + 'static>(
             PixelBounds::from_dp(rect, frame.ui_scale),
         );
     }
+    // 合成节点（Toast 动作/关闭按钮）的直接 bounds。
+    for (node, rect) in &frame.extra_bounds {
+        if rect.size.width > 0.0 && rect.size.height > 0.0 {
+            bounds.insert(node.clone(), PixelBounds::from_dp(*rect, frame.ui_scale));
+        }
+    }
     // 节点级额外语义（value/help/collection/range/level）。
     let mut extras = BTreeMap::new();
     for (origin, extra) in &frame.extras {
@@ -181,6 +196,8 @@ pub(crate) fn build_frame<M: Clone + 'static>(
         extras,
         hidden: BTreeSet::new(),
         hidden_origins: frame.hidden_origins.clone(),
+        announcements: frame.announcements.clone(),
+        toast_buttons: frame.toast_buttons.clone(),
     };
     let runtime = build_semantics(root, &input)?;
     let snapshot = runtime.snapshot();
@@ -206,6 +223,104 @@ pub(crate) fn origin_box_path(origin: &str) -> Vec<usize> {
         .collect()
 }
 
+/// 一条浮层内容声明在语义 origin 与运行时记录键之间的映射信息。
+///
+/// - 运行时记录键（`overlay:<key>/<相对元素路径>`）以内容根为 `/`（如 `overlay:root/3/0`）；
+/// - 语义 origin（元素身份路径）以整棵元素树为根，内容根位于声明节点的内容子项下标（Modal = 0、Popup = 1，
+///   如 `/3/0/0`）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OverlayOrigin {
+    /// 浮层声明键文本（`root`、`root/3`、`root/3/0/0`…）。
+    pub(crate) key: String,
+    /// 声明节点在元素树里的身份路径（`/`、`/3`…）；Modal 的 Dialog 语义节点位于该 origin。
+    pub(crate) element_path: String,
+    /// 内容根在元素树里的身份路径（`element_path + "/" + content_index`；`/0` 或 `/2/1`…）。
+    pub(crate) content_origin: String,
+    /// 是否 Modal（`content_index = 0`）；否则 Popup（`content_index = 1`）。
+    pub(crate) is_modal: bool,
+}
+
+impl OverlayOrigin {
+    /// 用浮层声明键与是否 Modal 构造映射信息。
+    pub(crate) fn new(key: impl Into<String>, is_modal: bool) -> Self {
+        let key = key.into();
+        let rest = key.strip_prefix("root").unwrap_or(&key).to_owned();
+        let element_path = if rest.is_empty() {
+            "/".to_owned()
+        } else {
+            rest
+        };
+        // Modal 内容在浮层节点 children()[0]，Popup 内容在 children()[1]。
+        let content_index = usize::from(!is_modal);
+        let content_origin = if element_path == "/" {
+            format!("/{content_index}")
+        } else {
+            format!("{element_path}/{content_index}")
+        };
+        Self {
+            key,
+            element_path,
+            content_origin,
+            is_modal,
+        }
+    }
+
+    /// 运行时记录键（`overlay:<key>/<相对元素路径>`）→ 元素身份路径（语义 origin）；不属本浮层返回 None。
+    pub(crate) fn origin_for_runtime_key(&self, key: &str) -> Option<String> {
+        let prefix = format!("overlay:{}/", self.key);
+        if key == prefix {
+            return Some(self.content_origin.clone());
+        }
+        let rest = key.strip_prefix(&prefix)?;
+        if rest.is_empty() {
+            Some(self.content_origin.clone())
+        } else {
+            Some(format!("{}/{rest}", self.content_origin))
+        }
+    }
+
+    /// 语义 origin → 运行时记录键；不属本浮层内容返回 None。
+    pub(crate) fn runtime_key_for_origin(&self, origin: &str) -> Option<String> {
+        if origin == self.content_origin {
+            return Some(format!("overlay:{}/", self.key));
+        }
+        let rest = origin.strip_prefix(&self.content_origin)?;
+        if !rest.starts_with('/') {
+            return None;
+        }
+        Some(format!("overlay:{}{rest}", self.key))
+    }
+}
+
+/// 运行时记录键 → 语义 origin（基础树键原样返回；浮层内容键取最长匹配的声明键；未知 overlay 键返回 None）。
+pub(crate) fn semantic_origin_for_runtime_key(keys: &[OverlayOrigin], key: &str) -> Option<String> {
+    if !key.starts_with("overlay:") {
+        return Some(key.to_owned());
+    }
+    keys.iter()
+        .filter(|entry| key.starts_with(&format!("overlay:{}/", entry.key)))
+        .max_by_key(|entry| entry.key.len())
+        .and_then(|entry| entry.origin_for_runtime_key(key))
+}
+
+/// 语义 origin → 运行时记录键（基础树原样返回；浮层内容 origin 取最长匹配的内容前缀；未知 overlay origin 返回 None）。
+pub(crate) fn runtime_key_for_semantic_origin(
+    keys: &[OverlayOrigin],
+    origin: &str,
+) -> Option<String> {
+    if origin.starts_with("overlay:") {
+        return None;
+    }
+    keys.iter()
+        .filter(|entry| {
+            origin == entry.content_origin
+                || origin.starts_with(&format!("{}/", entry.content_origin))
+        })
+        .max_by_key(|entry| entry.content_origin.len())
+        .and_then(|entry| entry.runtime_key_for_origin(origin))
+        .or_else(|| Some(origin.to_owned()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,5 +332,63 @@ mod tests {
         assert_eq!(origin_box_path("/c/2"), vec![2]);
         assert_eq!(origin_box_path("/1/c/0"), vec![1, 0]);
         assert_eq!(origin_box_path("/1#divider"), vec![1]);
+    }
+
+    #[test]
+    fn overlay_origin_maps_runtime_keys_and_semantic_origins_with_nested_longest_match() {
+        let keys = vec![
+            OverlayOrigin::new("root/3", false),     // Popup：内容下标 1
+            OverlayOrigin::new("root/5", true),      // Modal：内容下标 0
+            OverlayOrigin::new("root/5/0/0", false), // Modal 内容里的嵌套 Popup
+        ];
+        assert_eq!(keys[0].element_path, "/3");
+        assert_eq!(keys[0].content_origin, "/3/1");
+        assert_eq!(keys[1].content_origin, "/5/0");
+        assert_eq!(keys[2].content_origin, "/5/0/0/1");
+        assert_eq!(
+            semantic_origin_for_runtime_key(&keys, "overlay:root/3/").as_deref(),
+            Some("/3/1"),
+            "内容根记录键以 `/` 结尾"
+        );
+        assert_eq!(
+            semantic_origin_for_runtime_key(&keys, "overlay:root/3/0/c/1").as_deref(),
+            Some("/3/1/0/c/1")
+        );
+        assert_eq!(
+            semantic_origin_for_runtime_key(&keys, "overlay:root/5/").as_deref(),
+            Some("/5/0")
+        );
+        assert_eq!(
+            semantic_origin_for_runtime_key(&keys, "overlay:root/5/0/0/").as_deref(),
+            Some("/5/0/0/1"),
+            "嵌套浮层内容键取最长声明键匹配（否则会落到父内容路径）"
+        );
+        assert_eq!(
+            semantic_origin_for_runtime_key(&keys, "/2/0").as_deref(),
+            Some("/2/0"),
+            "基础树键原样返回"
+        );
+        assert_eq!(
+            semantic_origin_for_runtime_key(&keys, "overlay:root/9/0"),
+            None,
+            "未知浮层键不映射"
+        );
+        assert_eq!(
+            runtime_key_for_semantic_origin(&keys, "/3/1/0").as_deref(),
+            Some("overlay:root/3/0")
+        );
+        assert_eq!(
+            runtime_key_for_semantic_origin(&keys, "/5/0/0/1/2").as_deref(),
+            Some("overlay:root/5/0/0/2")
+        );
+        assert_eq!(
+            runtime_key_for_semantic_origin(&keys, "/2/0").as_deref(),
+            Some("/2/0"),
+            "基础树 origin 原样返回"
+        );
+        assert_eq!(
+            runtime_key_for_semantic_origin(&keys, "overlay:root/3/0"),
+            None
+        );
     }
 }

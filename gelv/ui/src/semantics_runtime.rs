@@ -63,8 +63,9 @@ use crate::error::UiError;
 use crate::focus::{FocusId, FocusSnapshot, ScopeId};
 use crate::interaction::{FocusScopeNode, PressableNode, SemanticAttrs, semantic_attrs_of};
 use crate::semantics::{
-    Action, ActionHandler, ActionOutcome, ActionRequest, ActionValue, Collection, Node, NodeId,
-    PixelBounds, RangeValue, Role, SemanticError, SemanticTree, Snapshot, States, TreeBuilder,
+    Action, ActionHandler, ActionOutcome, ActionRequest, ActionValue, Collection, Live, Node,
+    NodeId, PixelBounds, RangeValue, Role, SemanticError, SemanticTree, Snapshot, States,
+    TreeBuilder,
 };
 use crate::state as state_layer;
 use crate::typography::TextRole;
@@ -181,6 +182,35 @@ pub(crate) struct SemanticBuildInput {
     /// 命中自身及其所有后代（`/` 与 `#divider` 段按路径边界匹配）。运行时用它隐藏未选 `Adaptive` 方案等
     /// 尚未分配 `NodeId` 的子树；与 `hidden` 同时生效。
     pub(crate) hidden_origins: BTreeSet<String>,
+    /// 实时公告（Toast 等 live region 文本）：每条作为 Window 根下的 `Role::Text` 节点进入语义树
+    /// （名称=公告文本、`states.live`=语气；稳定 id `window/live-announcement-{id}`）。由运行时按浮层公告队列消费，
+    /// 空/仅空白或 `Live::Off` 的公告跳过。
+    pub(crate) announcements: Vec<SemanticAnnouncement>,
+    /// Toast 可交互按钮（动作/关闭）：可见且可交互 Toast 的按钮进入语义树为 `Role::Button`（名称=动作标签/
+    /// 「关闭通知」，动作 `Invoke`/`Focus`）；稳定 id `window/toast-action-{id}` / `window/toast-close-{id}`。
+    pub(crate) toast_buttons: Vec<SemanticToastButton>,
+}
+
+/// 一条 Toast 可交互按钮的语义输入（动作或关闭；由运行时按可见 Toast 模型生成）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SemanticToastButton {
+    /// Toast 身份（`ToastId` 数值；用于稳定节点 id 与动作派发）。
+    pub(crate) id: u64,
+    /// true = 动作按钮（`on_action` 消息）；false = 关闭按钮（`on_dismiss`/移除消息）。
+    pub(crate) action: bool,
+    /// 可访问名称（动作标签或「关闭通知」）。
+    pub(crate) name: String,
+}
+
+/// 一条待播报的 live region 公告（Toast 公告/状态消息的统一语义输入）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SemanticAnnouncement {
+    /// 稳定序号（ToastId 数值；其它来源可由调用方分配确定性 id，用于稳定节点 id）。
+    pub(crate) id: u64,
+    /// 播报文本（空/仅空白跳过）。
+    pub(crate) text: String,
+    /// 播报语气（`Polite`/`Assertive`；`Off` 不进入语义树）。
+    pub(crate) live: Live,
 }
 
 /// 语义命令：与指针/键盘相同的挂载节点命令路径（运行时实现 `SemanticCommandSink` 消费）。
@@ -438,6 +468,8 @@ struct Walker<'a, M: Clone + 'static> {
     origins: BTreeMap<String, NodeId>,
     /// 反向映射：语义节点 id → 元素身份路径。
     node_origins: BTreeMap<NodeId, String>,
+    /// 下一个语义节点要附着的描述（Tooltip 文本 → 触发者 description；由触发者子树的首个语义节点消费）。
+    pending_description: Option<String>,
     _marker: std::marker::PhantomData<M>,
 }
 
@@ -459,6 +491,17 @@ impl<M: Clone + 'static> Walker<'_, M> {
             .hidden_origins
             .iter()
             .any(|root| origin_within(path, root))
+    }
+
+    /// 取出（并清除）Tooltip 待附着描述，与节点已有描述合并（已有描述在前，以 `；` 分隔）。
+    fn take_description(&mut self, existing: Option<String>) -> Option<String> {
+        let Some(tooltip) = self.pending_description.take() else {
+            return existing;
+        };
+        match existing.filter(|text| !text.trim().is_empty()) {
+            Some(description) => Some(format!("{description}；{tooltip}")),
+            None => Some(tooltip),
+        }
     }
 
     /// 分配全局语义 `NodeId`：显式 `semantic_id` 或按角色自动段；重复 id 是可读诊断。
@@ -606,6 +649,9 @@ impl<M: Clone + 'static> Walker<'_, M> {
             "split" => self.emit_split(element, &attrs, parent, scope, path),
             "image" => self.emit_image(element, &attrs, parent, scope, path),
             "icon-glyph" => self.emit_icon(element, &attrs, parent, scope, path),
+            "popup" => self.emit_popup(element, &attrs, parent, scope, path),
+            "tooltip" => self.emit_tooltip(element, &attrs, parent, scope, path),
+            "modal" => self.emit_modal(element, &attrs, parent, scope, path),
             _ => {
                 if has_semantic_marks(&attrs) {
                     self.emit_group(element, &attrs, parent, scope, path, false)
@@ -638,6 +684,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
         }
         let states = states_with_live(attrs, States::default());
         self.check_error_state(&id, attrs, &states)?;
+        let description = self.take_description(None);
         let child_scope = if attrs.scope {
             id.as_str().to_owned()
         } else {
@@ -648,7 +695,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             role: Role::Group,
             parent: Some(parent.clone()),
             name: None,
-            description: None,
+            description,
             value: None,
             states,
             actions: Vec::new(),
@@ -690,12 +737,13 @@ impl<M: Clone + 'static> Walker<'_, M> {
         }
         let states = states_with_live(attrs, States::default());
         self.check_error_state(&id, attrs, &states)?;
+        let description = self.take_description(None);
         self.push(RawSemanticNode {
             id,
             role,
             parent: Some(parent.clone()),
             name: Some(content.to_owned()),
-            description: None,
+            description,
             value: None,
             states,
             actions: Vec::new(),
@@ -732,7 +780,8 @@ impl<M: Clone + 'static> Walker<'_, M> {
         }
         let resting = state_layer::InteractionState::new();
         let transient = self.input.pressable_states.get(&id).unwrap_or(&resting);
-        let semantics = node.semantics(transient);
+        let mut semantics = node.semantics(transient);
+        semantics.description = self.take_description(semantics.description);
         let states = states_with_live(attrs, semantics.states);
         self.check_states(&id, role, &states)?;
         self.check_actions(&id, role, &semantics.actions)?;
@@ -764,7 +813,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
         let Some(node) = element.node().as_any().downcast_ref::<FocusScopeNode<M>>() else {
             return Err(UiError::new("语义构建内部错误：focus_scope 节点无法读取"));
         };
-        let semantics = node.semantics();
+        let mut semantics = node.semantics();
         let Some(role) = semantics.role else {
             if has_semantic_marks(attrs) {
                 return self.emit_group(element, attrs, parent, scope, path, true);
@@ -774,6 +823,7 @@ impl<M: Clone + 'static> Walker<'_, M> {
             }
             return Ok(());
         };
+        semantics.description = self.take_description(semantics.description);
         let id = self.alloc_id(attrs, scope, role)?;
         self.record_origin(path, &id);
         if self.input.hidden.contains(&id) {
@@ -938,12 +988,13 @@ impl<M: Clone + 'static> Walker<'_, M> {
         }
         let states = states_with_live(attrs, States::default());
         self.check_error_state(&id, attrs, &states)?;
+        let description = self.take_description(None);
         self.push(RawSemanticNode {
             id,
             role: Role::Image,
             parent: Some(parent.clone()),
             name: Some(name.as_str().to_owned()),
-            description: None,
+            description,
             value: None,
             states,
             actions: Vec::new(),
@@ -982,12 +1033,13 @@ impl<M: Clone + 'static> Walker<'_, M> {
         }
         let states = states_with_live(attrs, States::default());
         self.check_error_state(&id, attrs, &states)?;
+        let description = self.take_description(None);
         self.push(RawSemanticNode {
             id,
             role: Role::Image,
             parent: Some(parent.clone()),
             name: Some(alt),
-            description: None,
+            description,
             value: None,
             states,
             actions: Vec::new(),
@@ -996,6 +1048,178 @@ impl<M: Clone + 'static> Walker<'_, M> {
         });
         Ok(())
     }
+
+    /// 浮层节点的语义包装容器：带语义标记时在浮层元素身份上合成 `Group`（承载 id/作用域/关系/live）。
+    /// 返回 `Hidden` 表示该组被 `hidden` 按 NodeId 隐藏（整个子树跳过）。
+    fn overlay_parent(
+        &mut self,
+        attrs: &SemanticAttrs,
+        parent: &NodeId,
+        scope: &str,
+        path: &str,
+    ) -> Result<OverlayParent, UiError> {
+        if !has_semantic_marks(attrs) {
+            return Ok(OverlayParent::Plain);
+        }
+        let id = self.alloc_id(attrs, scope, Role::Group)?;
+        self.record_origin(path, &id);
+        if self.input.hidden.contains(&id) {
+            return Ok(OverlayParent::Hidden);
+        }
+        let states = states_with_live(attrs, States::default());
+        self.check_error_state(&id, attrs, &states)?;
+        let description = self.take_description(None);
+        let child_scope = if attrs.scope {
+            id.as_str().to_owned()
+        } else {
+            scope.to_owned()
+        };
+        self.push(RawSemanticNode {
+            id: id.clone(),
+            role: Role::Group,
+            parent: Some(parent.clone()),
+            name: None,
+            description,
+            value: None,
+            states,
+            actions: Vec::new(),
+            attrs: attrs.clone(),
+            scope: scope.to_owned(),
+        });
+        Ok(OverlayParent::Group(id, child_scope))
+    }
+
+    /// `Popup`：触发者子树占浮层节点同一 Box 槽位（运行时身份段 `/c`，语义 origin 同编码），内容子树按
+    /// 元素树子项下标 1（`/1`）遍历并由运行时按 `overlay_visibility` 隐藏/显示（关闭时不进语义树）。
+    fn emit_popup(
+        &mut self,
+        element: &Element<M>,
+        attrs: &SemanticAttrs,
+        parent: &NodeId,
+        scope: &str,
+        path: &str,
+    ) -> Result<(), UiError> {
+        let Some(node) = element
+            .node()
+            .as_any()
+            .downcast_ref::<crate::overlays::PopupNode<M>>()
+        else {
+            return Err(UiError::new("语义构建内部错误：popup 节点无法读取"));
+        };
+        let (node_parent, child_scope) = match self.overlay_parent(attrs, parent, scope, path)? {
+            OverlayParent::Hidden => return Ok(()),
+            OverlayParent::Plain => (parent.clone(), scope.to_owned()),
+            OverlayParent::Group(id, child_scope) => (id, child_scope),
+        };
+        self.walk(
+            node.trigger(),
+            &node_parent,
+            &child_scope,
+            &content_origin(path),
+        )?;
+        if let Some(content) = node.content() {
+            self.walk(content, &node_parent, &child_scope, &child_origin(path, 1))?;
+        }
+        Ok(())
+    }
+
+    /// `Tooltip`：不产生可聚焦的 Tooltip 语义节点，也不进入焦点顺序；提示文本作为触发者（`/c` 槽位）
+    /// 首个语义节点的 `description` 附着（触发者已有描述时以 `；` 合并）。
+    fn emit_tooltip(
+        &mut self,
+        element: &Element<M>,
+        attrs: &SemanticAttrs,
+        parent: &NodeId,
+        scope: &str,
+        path: &str,
+    ) -> Result<(), UiError> {
+        let Some(node) = element
+            .node()
+            .as_any()
+            .downcast_ref::<crate::overlays::TooltipNode<M>>()
+        else {
+            return Err(UiError::new("语义构建内部错误：tooltip 节点无法读取"));
+        };
+        let (node_parent, child_scope) = match self.overlay_parent(attrs, parent, scope, path)? {
+            OverlayParent::Hidden => return Ok(()),
+            OverlayParent::Plain => (parent.clone(), scope.to_owned()),
+            OverlayParent::Group(id, child_scope) => (id, child_scope),
+        };
+        // 保存外层待附着描述，Tooltip 文本只属于它的触发者子树（未消费也不泄漏到后续兄弟节点）。
+        let text = node.text.trim();
+        let saved = self.pending_description.take();
+        if !text.is_empty() {
+            self.pending_description = Some(text.to_owned());
+        }
+        let result = self.walk(
+            node.trigger(),
+            &node_parent,
+            &child_scope,
+            &content_origin(path),
+        );
+        self.pending_description = saved;
+        result
+    }
+
+    /// `Modal`：暴露顶层 `Role::Dialog` 语义节点（名称=可见标题、描述=可选 description、`states.modal=true`、
+    /// 动作 `Dismiss`——经运行时 `OverlayWiring::dismiss_scope` 与键盘 Esc 同一路径关闭）；内容子树在
+    /// Dialog 作用域下按子项 0（`/0`）遍历，由 `overlay_visibility` 决定隐藏/显示。
+    fn emit_modal(
+        &mut self,
+        element: &Element<M>,
+        attrs: &SemanticAttrs,
+        parent: &NodeId,
+        scope: &str,
+        path: &str,
+    ) -> Result<(), UiError> {
+        let Some(node) = element
+            .node()
+            .as_any()
+            .downcast_ref::<crate::overlays::ModalNode<M>>()
+        else {
+            return Err(UiError::new("语义构建内部错误：modal 节点无法读取"));
+        };
+        let id = self.alloc_id(attrs, scope, Role::Dialog)?;
+        self.record_origin(path, &id);
+        if self.input.hidden.contains(&id) {
+            return Ok(());
+        }
+        let mut states = states_with_live(attrs, States::default());
+        states.modal = true;
+        let description = self.take_description(node.description.clone());
+        let actions = vec![Action::Dismiss];
+        self.check_states(&id, Role::Dialog, &states)?;
+        self.check_actions(&id, Role::Dialog, &actions)?;
+        self.check_error_state(&id, attrs, &states)?;
+        let child_scope = if attrs.scope {
+            id.as_str().to_owned()
+        } else {
+            scope.to_owned()
+        };
+        self.push(RawSemanticNode {
+            id: id.clone(),
+            role: Role::Dialog,
+            parent: Some(parent.clone()),
+            name: Some(node.title.clone()),
+            description,
+            value: None,
+            states,
+            actions,
+            attrs: attrs.clone(),
+            scope: scope.to_owned(),
+        });
+        self.walk(node.content(), &id, &child_scope, &child_origin(path, 0))
+    }
+}
+
+/// 浮层节点的语义包装容器结果（见 `overlay_parent`）。
+enum OverlayParent {
+    /// 无语义标记：按对外的父/作用域直接遍历子项。
+    Plain,
+    /// 语义组被 `hidden` 按 NodeId 隐藏：整棵子树跳过。
+    Hidden,
+    /// 已合成语义 `Group`：后续子项的父节点与作用域。
+    Group(NodeId, String),
 }
 
 /// 运行时入口：从元素树与构建输入生成语义树 + 动作派发索引。
@@ -1025,6 +1249,7 @@ pub(crate) fn build_semantics<M: Clone + 'static>(
         auto: BTreeMap::new(),
         origins: BTreeMap::new(),
         node_origins: BTreeMap::new(),
+        pending_description: None,
         _marker: std::marker::PhantomData,
     };
     walker.used.insert(root_id.clone());
@@ -1049,6 +1274,71 @@ pub(crate) fn build_semantics<M: Clone + 'static>(
         scope: ROOT_ID.to_owned(),
     });
     walker.walk(root, &root_id, ROOT_ID, "/")?;
+    // 实时公告（Toast 等 live region）：Window 根下的 Text 节点，名称=公告文本、states.live=语气；
+    // 稳定 id `window/live-announcement-{id}`（与作者显式 id 冲突时追加序号避免重复）。
+    for announcement in &input.announcements {
+        let text = announcement.text.trim();
+        if text.is_empty() || announcement.live == Live::Off {
+            continue;
+        }
+        let mut id = NodeId::new(format!("{ROOT_ID}/live-announcement-{}", announcement.id));
+        let mut suffix = 1_u32;
+        while walker.used.contains(&id) {
+            id = NodeId::new(format!(
+                "{ROOT_ID}/live-announcement-{}-{suffix}",
+                announcement.id
+            ));
+            suffix += 1;
+        }
+        walker.used.insert(id.clone());
+        let states = States {
+            live: announcement.live,
+            ..States::default()
+        };
+        walker.push(RawSemanticNode {
+            id,
+            role: Role::Text,
+            parent: Some(root_id.clone()),
+            name: Some(text.to_owned()),
+            description: None,
+            value: None,
+            states,
+            actions: Vec::new(),
+            attrs: SemanticAttrs::default(),
+            scope: ROOT_ID.to_owned(),
+        });
+    }
+    // Toast 可交互按钮（动作/关闭）：Window 根下的 Button 节点（名称=标签；动作 Invoke/Focus）。
+    for button in &input.toast_buttons {
+        let name = button.name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let segment = if button.action {
+            "toast-action"
+        } else {
+            "toast-close"
+        };
+        let mut id = NodeId::new(format!("{ROOT_ID}/{segment}-{}", button.id));
+        let mut suffix = 1_u32;
+        while walker.used.contains(&id) {
+            id = NodeId::new(format!("{ROOT_ID}/{segment}-{}-{suffix}", button.id));
+            suffix += 1;
+        }
+        walker.used.insert(id.clone());
+        walker.push(RawSemanticNode {
+            id,
+            role: Role::Button,
+            parent: Some(root_id.clone()),
+            name: Some(name.to_owned()),
+            description: None,
+            value: None,
+            states: States::default(),
+            actions: vec![Action::Invoke, Action::Focus],
+            attrs: SemanticAttrs::default(),
+            scope: ROOT_ID.to_owned(),
+        });
+    }
     let raw = std::mem::take(&mut walker.raw);
 
     // 1) 关系解析与诊断（目标存在、非自指、类型规则）。
@@ -2428,5 +2718,167 @@ mod tests {
             runtime.node_for_origin("/1").map(NodeId::as_str),
             Some("window/right")
         );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // 同一浮层语义场景内覆盖 Menu/Dialog/Tooltip live/Toast 按钮与隐藏。
+    fn overlay_semantics_modal_dialog_menu_tooltip_description_announcements_and_toast_buttons() {
+        use crate::overlays::{Modal, Popup, Tooltip};
+        let popup_trigger: Element<Msg> = pressable().role(Role::Button).name("打开菜单").into();
+        let menu_item: Element<Msg> = pressable().role(Role::MenuItem).name("菜单项").into();
+        let menu: Element<Msg> = FocusScope::new(VStack::new().child(menu_item))
+            .role(Role::Menu)
+            .name("操作菜单")
+            .semantic_id("menu")
+            .into();
+        let popup: Element<Msg> = Popup::<Msg>::new(popup_trigger)
+            .open(true)
+            .content(menu)
+            .into();
+        let modal_button: Element<Msg> = pressable().role(Role::Button).name("确认").into();
+        let modal: Element<Msg> =
+            Modal::<Msg>::new("删除文件？", VStack::new().child(modal_button))
+                .description("不可恢复")
+                .open(true)
+                .into();
+        let tooltip_trigger: Element<Msg> = pressable().role(Role::Button).name("帮助").into();
+        let tooltip: Element<Msg> = Tooltip::<Msg>::new(tooltip_trigger, "显示帮助").into();
+        let root: Element<Msg> = VStack::new()
+            .child(popup)
+            .child(modal)
+            .child(tooltip)
+            .into();
+        let mut input = SemanticBuildInput::default();
+        input.root_name = Some("窗口".to_owned());
+        input.announcements = vec![
+            SemanticAnnouncement {
+                id: 7,
+                text: "已保存".to_owned(),
+                live: Live::Polite,
+            },
+            SemanticAnnouncement {
+                id: 8,
+                text: "删除失败".to_owned(),
+                live: Live::Assertive,
+            },
+            SemanticAnnouncement {
+                id: 9,
+                text: "   ".to_owned(),
+                live: Live::Polite,
+            },
+            SemanticAnnouncement {
+                id: 10,
+                text: "静默".to_owned(),
+                live: Live::Off,
+            },
+        ];
+        input.toast_buttons = vec![
+            SemanticToastButton {
+                id: 3,
+                action: true,
+                name: "撤销".to_owned(),
+            },
+            SemanticToastButton {
+                id: 3,
+                action: false,
+                name: "关闭通知".to_owned(),
+            },
+        ];
+        let runtime = build(&root, &input).expect("浮层语义树");
+        let snapshot = runtime.snapshot();
+        // 触发者 origin 用运行时 `/c` 槽位；Popup 内容按元素树子项 `/1`；Modal 内容 `/0`；Tooltip 触发者 `/c`。
+        assert_eq!(
+            runtime.node_for_origin("/0/c").map(NodeId::as_str),
+            Some("window/button-1"),
+            "Popup 触发者 origin 使用 /c 槽位"
+        );
+        assert_eq!(
+            runtime.node_for_origin("/0/1").map(NodeId::as_str),
+            Some("window/menu")
+        );
+        assert_eq!(
+            runtime.node_for_origin("/0/1/c/0").map(NodeId::as_str),
+            Some("window/menu-item-1")
+        );
+        assert_eq!(
+            runtime.node_for_origin("/1").map(NodeId::as_str),
+            Some("window/dialog-1")
+        );
+        assert_eq!(
+            runtime.node_for_origin("/1/0/0").map(NodeId::as_str),
+            Some("window/button-2")
+        );
+        assert_eq!(
+            runtime.node_for_origin("/2/c").map(NodeId::as_str),
+            Some("window/button-3"),
+            "Tooltip 触发者 origin 使用 /c 槽位"
+        );
+        let menu = snapshot.node("window/menu").expect("菜单节点");
+        assert_eq!(menu.role, Role::Menu);
+        assert_eq!(menu.name.as_deref(), Some("操作菜单"));
+        assert_eq!(menu.actions, vec![Action::Focus, Action::Dismiss]);
+        let item = snapshot.node("window/menu-item-1").expect("菜单项");
+        assert_eq!(item.role, Role::MenuItem);
+        assert_eq!(item.name.as_deref(), Some("菜单项"));
+        assert_eq!(item.actions, vec![Action::Invoke, Action::Focus]);
+        let dialog = snapshot.node("window/dialog-1").expect("Dialog 节点");
+        assert_eq!(dialog.role, Role::Dialog);
+        assert_eq!(dialog.name.as_deref(), Some("删除文件？"));
+        assert_eq!(dialog.description.as_deref(), Some("不可恢复"));
+        assert!(dialog.states.modal);
+        assert_eq!(dialog.actions, vec![Action::Dismiss]);
+        assert_eq!(
+            snapshot.modal().map(NodeId::as_str),
+            Some("window/dialog-1")
+        );
+        let help = snapshot.node("window/button-3").expect("Tooltip 触发者");
+        assert_eq!(help.name.as_deref(), Some("帮助"));
+        assert_eq!(help.description.as_deref(), Some("显示帮助"));
+        assert!(
+            !snapshot
+                .nodes()
+                .iter()
+                .any(|node| node.name.as_deref() == Some("显示帮助")),
+            "Tooltip 文本只作 description，不建节点/不进焦点顺序"
+        );
+        let polite = snapshot
+            .node("window/live-announcement-7")
+            .expect("Polite 公告");
+        assert_eq!(polite.role, Role::Text);
+        assert_eq!(polite.name.as_deref(), Some("已保存"));
+        assert_eq!(polite.states.live, Live::Polite);
+        let assertive = snapshot
+            .node("window/live-announcement-8")
+            .expect("Assertive 公告");
+        assert_eq!(assertive.states.live, Live::Assertive);
+        assert!(snapshot.node("window/live-announcement-9").is_none());
+        assert!(snapshot.node("window/live-announcement-10").is_none());
+        let undo = snapshot
+            .node("window/toast-action-3")
+            .expect("Toast 动作按钮");
+        assert_eq!(undo.role, Role::Button);
+        assert_eq!(undo.name.as_deref(), Some("撤销"));
+        assert_eq!(undo.actions, vec![Action::Invoke, Action::Focus]);
+        let close = snapshot
+            .node("window/toast-close-3")
+            .expect("Toast 关闭按钮");
+        assert_eq!(close.name.as_deref(), Some("关闭通知"));
+        // hidden_origins 隐藏 Modal 整棵子树（Dialog 与内容都不进入语义树），Popup 触发者仍保留。
+        let mut hidden = SemanticBuildInput {
+            root_name: Some("窗口".to_owned()),
+            ..SemanticBuildInput::default()
+        };
+        hidden.hidden_origins.insert("/1".to_owned());
+        let runtime = build(&root, &hidden).expect("隐藏 Modal 子树");
+        assert!(runtime.snapshot().node("window/dialog-1").is_none());
+        assert!(
+            !runtime
+                .snapshot()
+                .nodes()
+                .iter()
+                .any(|node| node.name.as_deref() == Some("确认")),
+            "隐藏 Modal 后内容按钮不进入语义树"
+        );
+        assert!(runtime.snapshot().node("window/button-1").is_some());
     }
 }
