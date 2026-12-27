@@ -35,6 +35,7 @@ use crate::typography::FontCatalog;
 use super::app::{logical_size, render_text_scene, window_options};
 use super::fonts::{self, register_packaged_fonts};
 use super::paint;
+use super::text::{RecordedShaper, ShapeTrace, TextShaper};
 
 /// 运行时窗口标题（与静态场景的「格律」区分，便于测试与手工观察）。
 const VIEW_WINDOW_TITLE: &str = "格律 — 页面";
@@ -239,19 +240,24 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
             self.fail(error, cx);
             return root;
         }
-        // 2) 取当前根元素（Box 或 Text；不可挂载类别已在重建时拒绝）。
-        let box_root: Option<crate::box_model::Box> = self
-            .core
-            .borrow()
-            .current()
-            .and_then(|element| element.as_box().cloned());
-        let text_root: Option<crate::typography::Text> = self
-            .core
-            .borrow()
-            .current()
-            .and_then(|element| element.as_text().cloned());
-        // 文本根需要字体目录：在借主题之前惰性准备（避免可变借用与渲染上下文冲突）。
-        let catalog = if text_root.is_some() {
+        // 2) 取当前根元素：Text 根单独走文本项路径；其余（Box 或布局原语节点）降成 Box 布局树。
+        let (text_root, texts): (Option<crate::typography::Text>, Vec<crate::typography::Text>) = {
+            let core = self.core.borrow();
+            match core.current() {
+                Some(element) => {
+                    if let Some(text) = element.as_text() {
+                        (Some(text.clone()), Vec::new())
+                    } else {
+                        let mut out = Vec::new();
+                        collect_text_leaves(element, &mut out);
+                        (None, out)
+                    }
+                }
+                None => (None, Vec::new()),
+            }
+        };
+        // 文本叶需要字体目录与塑形快照：在借主题之前准备（避免可变借用与渲染上下文冲突）。
+        let catalog = if text_root.is_some() || !texts.is_empty() {
             match self.ensure_catalog() {
                 Ok(catalog) => Some(catalog),
                 Err(error) => {
@@ -262,14 +268,56 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
         } else {
             None
         };
+        let factory: Option<crate::layout::TextLeafFactory> = if text_root.is_none() && !texts.is_empty() {
+            let catalog = catalog.as_ref().expect("字体目录刚刚准备");
+            match self.build_text_factory(window, &texts, catalog) {
+                Ok(factory) => Some(factory),
+                Err(error) => {
+                    self.fail(error, cx);
+                    return root;
+                }
+            }
+        } else {
+            None
+        };
+        // 非 Text 根：布局原语经 `lower_element` 降成 Box 布局树（Adaptive 选中方案在 ChildLayout 内按
+        // 容器可用内联宽度决定；交互节点等未知类别由 lower_element 返回可读错误）。
+        let lowered: Option<Result<crate::box_model::Box, UiError>> = if text_root.is_none() {
+            let core = self.core.borrow();
+            core.current()
+                .map(|element| crate::layout::lower_element(element, factory.as_ref()))
+        } else {
+            None
+        };
         let render = self.render_context(window);
         let mut text_elements: Vec<AnyElement> = Vec::new();
         let mut failure: Option<UiError> = None;
-        if let Some(scene) = box_root {
-            let laid = render.layout(&scene);
-            root = root.child(paint::paint_scene(&laid, &render));
-        } else if let Some(text) = text_root {
-            // 文本根：作为一个文本项从窗口原点按可用宽度排版（Box 子项文本由后续布局/交互节点接入）。
+        match lowered {
+            Some(Ok(scene)) => {
+                let laid = render.layout(&scene);
+                root = root.child(paint::paint_scene(&laid, &render));
+                // Text 叶的 Box 内容由 TextMeasure 测量；绘制在这里按 lowering 顺序把 Text 映射回 laid 盒的
+                // content_box 并作为 TextScene 项画在 Box 场景之上（Box 的 clip 由 TextSceneItem.clip 继承有效裁剪）。
+                if let Some(catalog) = catalog.as_ref()
+                    && !texts.is_empty()
+                {
+                    let mut items = Vec::new();
+                    let mut next = 0usize;
+                    collect_text_items(&scene, &laid, &texts, &mut next, &mut items);
+                    if !items.is_empty() {
+                        let scene = TextScene { items };
+                        match render_text_scene(window, &render, &self.theme, catalog, &scene) {
+                            Ok((elements, _reports)) => text_elements = elements,
+                            Err(error) => failure = Some(error),
+                        }
+                    }
+                }
+            }
+            Some(Err(error)) => failure = Some(error),
+            None => {}
+        }
+        if failure.is_none() && let Some(text) = text_root {
+            // 文本根：作为一个文本项从窗口原点按可用宽度排版（Box 子项文本由布局节点降为 Text 叶）。
             let item = TextSceneItem {
                 text,
                 origin: Point::new(0.0, 0.0),
@@ -309,6 +357,45 @@ impl<S: 'static, M: Clone + 'static> Render for ViewRoot<S, M> {
     }
 }
 
+/// 按 lowering 顺序把 `Text` 叶映射回 `LaidOutBox` 的 content_box，生成文本项（clip 取该盒的有效裁剪）。
+fn collect_text_items(
+    box_tree: &crate::box_model::Box,
+    laid: &crate::box_model::LaidOutBox,
+    texts: &[crate::typography::Text],
+    next: &mut usize,
+    out: &mut Vec<TextSceneItem>,
+) {
+    if box_tree.content.is_some() {
+        if let Some(text) = texts.get(*next) {
+            *next += 1;
+            let content = laid.geometry.content_box;
+            out.push(TextSceneItem {
+                text: text.clone(),
+                origin: content.origin,
+                max_width: Some(content.size.width),
+                clip: laid.geometry.effective_clip,
+            });
+        }
+    }
+    for (child_box, child_laid) in box_tree.children.iter().zip(laid.children.iter()) {
+        collect_text_items(child_box, child_laid, texts, next, out);
+    }
+}
+
+/// 收集元素树里所有 `Text` 叶（`children()` 递归；Adaptive 的全部方案都会遍历，未选方案多记几个快照无副作用）。
+fn collect_text_leaves<M: Clone + 'static>(
+    element: &crate::element::Element<M>,
+    out: &mut Vec<crate::typography::Text>,
+) {
+    if let Some(text) = element.as_text() {
+        out.push(text.clone());
+        return;
+    }
+    for child in element.node().children() {
+        collect_text_leaves(child, out);
+    }
+}
+
 impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
     /// 惰性构建排版字体目录（纯解析 `assets/fonts/`，首次文本根时一次）。
     fn ensure_catalog(&mut self) -> Result<Arc<FontCatalog>, UiError> {
@@ -322,6 +409,34 @@ impl<S: 'static, M: Clone + 'static> ViewRoot<S, M> {
             .as_ref()
             .map(Arc::clone)
             .expect("字体目录刚刚构建"))
+    }
+
+    /// 为布局树里的 `Text` 叶构建 `TextLeafFactory`：先用 recording `TextShaper` 对每个文本做一次
+    /// 自然排版记录全部簇/空串/省略号度量，再以 `RecordedShaper` 纯值快照驱动 `TextMeasure`。
+    /// 主题/缩放/字体变化时每帧重建（快照只覆盖记录到的请求；未命中在排版时返回 `InvalidShape` 错误）。
+    fn build_text_factory(
+        &mut self,
+        window: &Window,
+        texts: &[crate::typography::Text],
+        catalog: &Arc<FontCatalog>,
+    ) -> Result<crate::layout::TextLeafFactory, UiError> {
+        let app_scale = f64::from(self.ui_scale.app_scale(window.scale_factor()));
+        let trace: Rc<RefCell<Vec<ShapeTrace>>> = Rc::new(RefCell::new(Vec::new()));
+        {
+            let mut shaper = TextShaper::from_window_recording(window, app_scale, Rc::clone(&trace));
+            for text in texts {
+                if let Err(error) = text.layout(&mut shaper, catalog, &self.theme, None) {
+                    return Err(UiError::new(format!("文本叶预排版失败: {error}")));
+                }
+            }
+        }
+        let recorded: Arc<dyn crate::typography::MeasureShaper> =
+            Arc::new(RecordedShaper::from_trace(&trace.borrow()));
+        Ok(crate::layout::typography_text_factory(
+            Arc::clone(catalog),
+            self.theme.clone(),
+            recorded,
+        ))
     }
 }
 
