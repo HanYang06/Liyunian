@@ -191,7 +191,7 @@ strut 是空串的塑形度量，取角色文字栈中第一个打包家族（�
 
 `layout_text` 拒绝非法约束与非法度量：`max_width` 非有限或为负时返回 `TypographyError::InvalidConstraint`；Shaper 返回的 `width`、`height`、`baseline` 中任一非有限，或 `width`/`height` 为负时返回 `TypographyError::InvalidShape`，`reason` 记录三项数值。
 
-字体选择产生 `TypographyDiagnostic`：`WeightSubstituted { family, requested, used }` 与 `MissingGlyph { cluster, fallback_family }`，诊断按各自键去重并保持首次出现顺序，随 `TextLayout.diagnostics` 与 `TextRunPlan.diagnostics` 返回。诊断是确定性值，排版核心本身不输出到控制台；调试构建展示一次、发布构建静默由适配层负责。
+字体选择产生 `TypographyDiagnostic`：`WeightSubstituted { family, requested, used }` 与 `MissingGlyph { cluster, fallback_family }`，诊断按各自键去重并保持首次出现顺序，随 `TextLayout.diagnostics` 与 `TextRunPlan.diagnostics` 返回。诊断是确定性值，排版核心本身不输出到控制台；当前适配层也不打印诊断，只在布局结果中返回（调试构建展示一次的设计尚未接入，见 [docs/todo.md](../../todo.md) 的已知缺口）。
 
 ## 5. Text 原语
 
@@ -251,7 +251,7 @@ strut 是空串的塑形度量，取角色文字栈中第一个打包家族（�
 - 主字体未就绪时不开始显示首屏文字；字体目录或打包字体加载失败是错误，不静默换成不可控的系统默认字体。
 - 运行时测量与绘制使用同一换行上界与同一 f64 应用缩放口径，自然宽单行文本不会在绘制重排时把末字折到下一行。
 
-## 8. 交接
+## 8. 相关文档
 
 - 输入与编辑：[text-input.md](text-input.md)
 - 长度、缩放与命中区：[theme-metrics.md](theme-metrics.md)

@@ -64,7 +64,7 @@ M3 选定了 UI 底座 GPUI 0.3.0（Windows D3D11 后端）。M4 在它上面立
 
 - **总览**：根 README 与 docs 索引给出项目地图、现状与入口。README 是总览，不是教程，也不是 API 手册；第一次使用格律的人从教程开始。
 - **设计文档**：`docs/design/liyunian-gelv/` 是格律系列设计文档（25 份设计文档与入口 README 共 26 份），按总纲（ui-foundation、foundation-scope、component-api）、数据与度量（tokens、theme-metrics）、几何与文本（box-model、layout-responsive、typography、text-input）、视觉（color-surfaces、elevation）、交互（focus-keyboard、accessibility、overlays、scrolling、motion）、组件规格（icon-set、image-assets、field-framework、radio-group、listbox、toast）与组件和工程（component-runtime、kernel-components、engineering-foundation）编排。它们是设计约束的来源：实现证明某条约束不成立时，先改设计文档，再改代码与测试。设计文档以叙事陈述当前设计，变更过程留在过程记录中。
-- **教程**：`docs/guides/` 面向使用格律的人，从快速入门与 API 导览开始，覆盖进阶用法、参数、样例阅读、参考与排障；教程从 [教程索引](docs/guides/README.md) 开始。README 只链接教程，不复述其中的步骤。
+- **教程**：`docs/guides/` 面向使用格律的人，从快速入门与格律 API 导览开始，覆盖进阶用法、参数、样例阅读、参考与排障；教程从 [教程索引](docs/guides/README.md) 开始。README 只链接教程，不复述其中的步骤。
 - **过程记录**：`docs/notes/` 按日期保存选型、设计决定、调查、变更与验收记录，说明事情如何发生、当时有哪些取舍与证据；索引在 [过程记录索引](docs/notes/README.md)。
 - **路线图与待办**：`docs/roadmap.md` 说明开发顺序、每个里程碑的完成标准与推进方式；`docs/todo.md` 列出眼前要做的事。开发顺序和当前动作以这两份为准。
 

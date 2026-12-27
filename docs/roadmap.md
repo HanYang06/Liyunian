@@ -8,7 +8,7 @@
 
 - 格律的基座已经完整落地：`gelv/token`（Token 运行时）、`gelv/theme`（主题语义层，106 角色、语义/对比度检查与清单导出）、`gelv/ui`（私有 GPUI 0.3.0 适配层、基座原语、运行时与测试扩展）、`gelv/components`（26 个内核组件）、`gelv/gallery`（陈列室、四主题×四缩放基线）与 `gelv/samples`（五个集成样例）都在仓库中并通过统一闸门。
 - 工程基础设施已经就位：构建锁与合并锁、进程治理、日志聚合、`scripts/dev/gelv-gate.ps1` 四项闸门、`scripts/dev/check-docs.ps1` 文档交叉守卫、真实窗口静默测试、截图/几何/语义/抬升/文本基线与冻结的 release 性能预算（`gelv/ui/perf/baseline.json`）。
-- 文档体系已经统一：根 README 以叙事介绍项目；`docs/design/liyunian-gelv/` 的 25 份设计文档（另有入口 README）按当前实现与落定契约改写为叙事/陈述体；`docs/guides/` 提供从快速入门到高阶用法与排障的人性化教程；`docs/notes/` 保留按日期的过程记录；各入口 README 与索引已打通。
+- 文档体系已经统一：根 README 以叙事介绍项目；`docs/design/liyunian-gelv/` 的 25 份设计文档（另有入口 README）按当前实现与落定契约改写为叙事/陈述体；`docs/guides/` 提供从快速入门到进阶用法与排障的人性化教程；`docs/notes/` 保留按日期的过程记录；各入口 README 与索引已打通。
 - 两个里程碑闸门已经记在 tag 上：`gate/m4-m5-m6`（快照 `cff2bbf`，四项全绿，1162 passed / 0 failed / 1 ignored 人工门禁）与 `gate/p99-base`（快照 `ac30594`，fmt/clippy/deny 通过，测试唯一失败为 `runtime_image_frames` 真实窗口时序抖动、单测复跑通过，记录见 `docs/notes/2026-12-28-gate-p99.md`）。
 - 开发工具的基础包 `gelv-devtools/p99` 已经建立（当前只有最小可执行入口）；下一阶段围绕 devtools、热重载与业务种子页展开。
 - 人工勘验（真实 UIA/Narrator、微软拼音 IME、跨机/跨显示器基线、硬件延迟）延后到业务上线后直接拿业务试，清单仍保留在 `docs/notes/2026-12-27-a11y-gate.md` 与 `docs/todo.md`。
@@ -17,7 +17,7 @@
 
 ### 1. 文档治理（本轮完成）
 
-根 README 叙事化并加徽章；25 份设计文档（另有入口 README）逐项对照实现并改为叙事/陈述体；`docs/guides/` 建成七篇教程（快速入门、开发 API 导览、参数详解、基础参考、实例代码参考、高阶用法、排障与常见问题）；文档总索引、设计/教程入口与过程记录索引统一；文档守卫扩展到教程索引、notes 索引与入口链接；`AGENTS.md`、本路线图与 `docs/todo.md` 同步现状。具体过程见 `docs/notes/` 的 2026-12-28 记录。
+根 README 叙事化并加徽章；25 份设计文档（另有入口 README）逐项对照实现并改为叙事/陈述体；`docs/guides/` 建成七篇教程（快速入门、格律 API 导览、参数详解、格律参考、读懂样例、进阶用法、排障与常见问题）；文档总索引、设计/教程入口与过程记录索引统一；文档守卫扩展到教程索引、notes 索引与入口链接；`AGENTS.md`、本路线图与 `docs/todo.md` 同步现状。具体过程见 `docs/notes/` 的 2026-12-28 记录。
 
 ### 2. 开发工具 devtools（下一步）
 

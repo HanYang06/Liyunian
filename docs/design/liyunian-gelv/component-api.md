@@ -149,7 +149,7 @@ UI 结构靠组合，不靠继承：没有组件类层次，也没有万能 prop
 | `Tabs` / `TabItem` | `Tabs 至少需要一个标签`、`TabItem 标签不能为空（可访问名称来源）`、`Tabs 标签 key 重复`、`Tabs 选中 key 不在标签集合`、`Tabs 选中标签缺少面板` |
 | `Toast` | `Toast 消息不能为空`、`Toast 动作标签不能为空（可访问名称来源）`；`Toast::validate()` 单独返回这两个诊断，因为 `Toast` 不是元素节点 |
 
-重复值诊断使用条目序号（从 1 起）而不用值的 `Debug` 摘要，因为值类型只受 `Clone + PartialEq` 约束，没有可展示的文本形态。`Tabs` 的 key 同样只受 `Clone + Eq` 约束：`Tabs` 检查 key 集合的重复与选中归属，但错误面没有针对空 key 的诊断。
+重复值诊断使用条目序号（从 1 起）而不用值的 `Debug` 摘要，因为值类型只受 `Clone + PartialEq` 约束，没有可展示的文本形态。`Tabs` 的 key 同样只受 `Clone + Eq` 约束：`Tabs` 检查 key 集合的重复与选中归属；空 key 诊断尚未实现（`K` 的约束不足以静态判定空值），已登记在 [docs/todo.md](../../todo.md) 的已知缺口。
 
 布局、滚动与虚拟列表的诊断同样经 `Element::validate()`：`VStack 不支持基线对齐（只有 HStack 支持）`、`Grid 缺少列轨道`、`Adaptive 缺少 Compact 方案`/`Adaptive 缺少 Medium 方案`/`Adaptive 缺少 Expanded 方案`、`SplitPane 缺少第一窗格`、`SplitPane 缺少第二窗格`、`SplitPane 溢出：min_first + min_second > 可用宽度`、`ScrollArea 缺少内容`、`VirtualList 缺少 item 构建器`、`VirtualList 缺少 VirtualListState`、`VirtualList key 重复：index i 与 index j`。`Text::max_lines(0)` 保留为 `Text` 上的非法值，`Element::validate()` 报「Text 的 max_lines 必须 ≥ 1」；直接排版路径把 0 按 1 行夹取。运行时还会报告只在挂载时才知道的错误，例如同一 `TextInputState` 的重复绑定与图像盒子无法确定。
 
@@ -171,7 +171,7 @@ UI 结构靠组合，不靠继承：没有组件类层次，也没有万能 prop
 - `gelv_ui/tests/compile_fail.rs` 用 trybuild 固定 30 个 compile-fail（底座类型与私有模块、裸颜色/尺寸/边距/圆角/填充/抬升/边框、私有节点、非 `Clone` 消息、旧 `TextWrap` 名等）与 11 个 pass 调用形状；`gelv/components/tests/compile_fail.rs` 固定 7 个 compile-fail（各批裸样式与 `IconButton` 缺名称）与 6 个 pass 调用形状。
 - `gelv/components/tests/component_api_samples.rs` 含 19 个测试：各批构造形状、错误表断言与五段样例。`scripts/dev/check-docs.ps1` 另核对 106 个必需 token key 在设计文档中以完整 key 出现、79 个 `gelv_ui` 根导出名与 80 个 `gelv_components` 根导出名以反引号标识符出现、26 个内核组件在 [kernel-components.md](kernel-components.md) 有对应 `###` 小节，以及设计文档、入口、教程与过程记录中的全部本地相对链接、设计/教程/过程记录三个索引的覆盖和根 `README.md`/`docs/README.md` 的入口链接。
 
-这些边界的直接后果是：`Frame` 只能经 `gelv_ui` 使用；`Tabs` 没有空 key 诊断；`VirtualList<K, M>` 的构造形状由 CPU 样例覆盖，没有单独的 trybuild pass 文件。`Image` 的错误占位由适配层在固定盒子内绘制（空间允许时带「无法加载图片」短文案），`ImageSource` 只有 `Clone`、没有 `Hash`；这些边界写在对应子系统文档中。
+这些边界的直接后果是：`Frame` 只能经 `gelv_ui` 使用（从 `gelv_components` 根重导出尚未实现）；`Tabs` 没有空 key 诊断；`VirtualList<K, M>` 的构造形状由 CPU 样例覆盖，缺少单独的 trybuild pass 样例；这三项都已登记在 [docs/todo.md](../../todo.md) 的已知缺口。`Image` 的错误占位由适配层在固定盒子内绘制（空间允许时带「无法加载图片」短文案），`ImageSource` 只有 `Clone`、没有 `Hash`；这些边界写在对应子系统文档中。
 
 ## 9. 典型调用样例
 
@@ -193,4 +193,4 @@ UI 结构靠组合，不靠继承：没有组件类层次，也没有万能 prop
 
 名字优先用平实、完整的词把意思说清楚，不依赖深奥、学术化或窄领域专有名词，也不让一个词压缩表达多个概念。常见编程缩写可用（`id`、`ui`、`css`、`url`），其余写全：`leading_icon` 不写 `lead_icon`，`dismiss_on_outside_press` 不写 `outside`，`focus_visible` 不写 `fv`。读一个结构体或函数的名字，不需要查词典就知道它做什么。
 
-大小写形态服从可读性：大驼峰（PascalCase）与小驼峰（camelCase）对类型都可用，长名字用驼峰往往更清爽；Rust 惯用风格（类型大驼峰、函数 snake_case）是默认。为可读性偏离 lint 的大小写规则时，局部加 `#[allow(non_snake_case)]`/`#[allow(non_camel_case_types)]` 并写一句注释说明，同一模块内保持一致。这条命名规则适用于公开与内部标识符、任务与记录命名以及 token key。冻结的 v0 公开名字按兼容性规则处理：需要改名时先记录提案，在里程碑 gate 统一决定，不在组件代码里静默加别名。
+大小写形态服从可读性：大驼峰（PascalCase）与小驼峰（camelCase）对类型都可用，长名字用驼峰往往更清爽；Rust 惯用风格（类型大驼峰、函数 snake_case）是默认。为可读性偏离 lint 的大小写规则时，局部加 `#[allow(non_snake_case)]`/`#[allow(non_camel_case_types)]` 并写一句注释说明，同一模块内保持一致。这条命名规则适用于公开与内部标识符、任务与记录命名以及 token key。冻结的 v0 公开名字按兼容性规则处理：需要改名时先记录提案，在公开名字兼容性规则下统一决定，不在组件代码里静默加别名。

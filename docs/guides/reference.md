@@ -226,14 +226,13 @@ let background = theme.snapshot().get(tokens::BG_SURFACE);
 - 虚拟列表在当前实现窗口内发现重复 key：`VirtualList key 重复：index i 与 index j`（不做全量扫描，重复项同时进入实现窗口才会被发现）；
 - `Image` 无法确定布局盒子：`Image 无法确定布局盒子：请给 width/height 或提供带固有尺寸的来源`；
 - `SplitPane` 的最小尺寸之和超过可用宽度：`SplitPane 溢出：min_first + min_second > 可用宽度`；
-- 无障碍关系指向不存在或自指的节点，或 `error_message` 指向的节点没有 `invalid=true`；
-- 浮层内容里出现不支持的 `VirtualList`。
+- 无障碍关系指向不存在或自指的节点，或 `error_message` 指向的节点没有 `invalid=true`。
 
 主题和 token 的准备不使用 `UiError`，而是各自的结构化错误：`gelv_token::TokenError`（带 key、期望类型与 `field_path()`）、`AdapterError`、`TokenValueError`、`Stage`，以及 `gelv_theme::ThemeError` 的七类变体。结构化信息足够定位到哪个源、哪个 key、哪个字段，而 `UiError` 适合给宿主与组件一个可读的最终说明。
 
 ### 定位一条错误
 
-最快的办法是拿消息原文在 `gelv/ui/src` 或 `gelv/components/src` 里搜索，消息通常定义成 `pub(crate) const ...` 常量；接着看 [`gelv/components/tests/component_api_samples.rs`](../../gelv/components/tests/component_api_samples.rs) 的错误表测试，那里把每类作者错误和预期消息放在一起。规则来源是 [kernel-components.md](../design/liyunian-gelv/kernel-components.md) 每个组件的「诊断」行与 [component-runtime.md](../design/liyunian-gelv/component-runtime.md) 的「校验与诊断」「诊断、错误与验收」两节；如果一条消息来自主题准备，直接看 `gelv/theme/README.md` 与 `gelv-token` 的错误类型。
+最快的办法是拿消息原文在 `gelv/ui/src` 或 `gelv/components/src` 里搜索，消息通常定义成 `pub(crate) const ...` 常量；接着看 [`gelv/components/tests/component_api_samples.rs`](../../gelv/components/tests/component_api_samples.rs) 的错误表测试，那里把每类作者错误和预期消息放在一起。规则来源是 [kernel-components.md](../design/liyunian-gelv/kernel-components.md) 每个组件的「诊断」行与 [component-runtime.md](../design/liyunian-gelv/component-runtime.md) 的「校验与诊断」「诊断、错误与守卫」两节；如果一条消息来自主题准备，直接看 `gelv/theme/README.md` 与 `gelv-token` 的错误类型。
 
 ## 把页面跑起来：最短入口
 

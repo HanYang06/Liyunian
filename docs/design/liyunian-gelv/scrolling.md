@@ -178,7 +178,7 @@ AccessKit 桥把 `Role::ScrollView` 映射为 `AkRole::ScrollView`；对 `Scroll
 
 公开面与文档守卫：`gelv/ui/tests/api_surface.rs` 固定 `ScrollArea` 构造器白名单（只允许 `new`/`axis`/`scrollbar`/`width`/`height`/`on_scroll`/`child`）、根重导出快照，并断言 `ScrollNode` 与 `scroll_wiring` 保持 crate 私有；`gelv/ui/tests/compile_fail.rs` 含 `pass_scroll_area_public_api.rs`、`fail_scroll_area_raw_size.rs` 与 `fail_scroll_area_non_clone_message.rs`；`scripts/dev/check-docs.ps1` 交叉核对设计文档中的 106 个 token key、`gelv_ui`/`gelv_components` 根导出、26 个内核组件标题，以及设计文档、入口、教程与过程记录中的本地链接、三个索引的覆盖和入口链接。
 
-## 10. 交接
+## 10. 相关文档
 
 - 布局约束与 Fill 在滚动中的限制：[layout-responsive.md](layout-responsive.md)
 - 裁剪与 Box：[box-model.md](box-model.md)

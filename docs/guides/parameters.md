@@ -115,7 +115,7 @@ fn prepare_theme(profile: ThemeProfile) -> Theme {
 | `UiScale::from_app_scale(system_dpi, app_scale)` | `(f32, f32) -> Result<...>` | 系统 DPI × 应用缩放 | 两个因子都必须有限为正；例如 1.25 × 1.5 = 1.875 |
 | `UiScale::recompute(self, previous_system_dpi, new_system_dpi, app_scale_override)` | `(f32, f32, Option<f32>) -> Result<...>` | 从当前有效缩放反推应用缩放再重算 | `None` 表示窗口移到另一台显示器时保留原应用缩放；`Some(scale)` 表示宿主切换了缩放档位 |
 
-读回时用 `.effective()` 得有效倍数，用 `.app_scale(system_dpi)` 得应用缩放。`UiScale` 是不可变值：重算失败不会改动原值。适配层在窗口 DPI 变化后用 `UiScale::recompute(previous_system_dpi, new_system_dpi, None)` 算出新值并整窗重建布局，不做“只缩一部分组件”。有效缩放的数学与取整责任见 [theme-metrics.md](../design/liyunian-gelv/theme-metrics.md) 第 4 节，实现注释在 [metrics.rs](../../gelv/ui/src/metrics.rs)。
+读回时用 `.effective()` 得有效倍数，用 `.app_scale(system_dpi)` 得应用缩放。`UiScale` 是不可变值：重算失败不会改动原值。适配层在创建宿主时用窗口系统 DPI 与应用缩放合成有效缩放；`recompute` 是提供数值重算的纯函数，跨显示器 DPI 变化后用 `recompute(previous_system_dpi, new_system_dpi, None)` 算出新值并整窗重建布局（不做“只缩一部分组件”）是设计条款，尚未接到窗口事件（见[待办](../todo.md)的已知缺口）。有效缩放的数学与取整责任见 [theme-metrics.md](../design/liyunian-gelv/theme-metrics.md) 第 4 节，实现注释在 [metrics.rs](../../gelv/ui/src/metrics.rs)。
 
 ### 缩放参数放在宿主哪里
 
@@ -370,7 +370,7 @@ let summary = Text::body(summary_text)
 | `selected` | `ListRow`、`Tabs`、`Select`（通过当前值）、`RadioGroup`（通过当前值） | `false` / 无选中 | `ListRow` 可交互行的选中由运行时状态层叠画 `color.state.selected`，非交互静态行直接以该 token 作背景；`Tabs` 用 `selected` key 决定唯一选中标签与挂载的面板；`Select`/`RadioGroup` 按当前值是否相等决定选中项 | 选中是父层业务状态，不要期待组件自己记住；列表里只有一个选中项时由父层统一更新 |
 | `invalid` | `Checkbox`、`Switch`（直接参数）；`TextField`、`TextArea`、`Select` 由 `error` 推导 | `false` / 无错误 | `invalid` 只改变边框/语义，不改变尺寸、内边距、标签字号或字重。字段的 `error` 去空白后非空且未禁用即 invalid；错误消息取代说明，错误图标与 `Text::caption` danger 文案进入消息区并作为 live 播报；禁用时错误被抑制 | 校验失败时用字段的 `error` 传入可读文案，而不是只把边框变红；`Checkbox`/`Switch` 无内嵌消息区时用 `invalid` 配合外部说明 |
 | `read_only` | `TextField`、`TextArea`、`Select` | `false` | 可聚焦、可选择、可复制，不改文本、不发 `on_change`；字段仍可显示错误；`Select` 保持可聚焦但触发控件不请求打开、列表强制不展开、不改变值 | 内容需要被阅读和复制、但不该被修改时用 `read_only`；完全不想让用户到达该控件才用 `disabled` |
-| `required` | `TextField`、`TextArea`、`Select`、`RadioGroup` | `false` | 标签后显示一个 4dp 的图形标记（不进入可访问名称），`TextField`/`TextArea`/`Select` 同时把 `required` 写入语义状态；`RadioGroup` 的 `required` 只影响标签后的标记 | 表单必填项用它，并在字段的错误消息里说明校验失败原因；不要用 `*` 文本自己画标记 |
+| `required` | `TextField`、`TextArea`、`Select`、`RadioGroup` | `false` | 标签后显示一个 4dp 的图形标记（不进入可访问名称），`TextField`/`TextArea`/`Select`/`RadioGroup` 都把 `required` 写入语义状态；`RadioGroup` 写入的是组的 `FocusScope` 节点（`Role::RadioGroup`），选项节点不带该项 | 表单必填项用它，并在字段的错误消息里说明校验失败原因；不要用 `*` 文本自己画标记 |
 
 字段的固定结构是 label → `space.2` → 控件 → `space.2` → 消息区。消息区始终预留一行 `type.caption` 的高度，空时用空格文本占位，所以出现或消失错误不会让下方布局跳动。这些约定见 [field-framework.md](../design/liyunian-gelv/field-framework.md)。
 
@@ -401,7 +401,7 @@ let summary = Text::body(summary_text)
 | `Popover` | `open` 默认 `false`；`placement` 缺省 Bottom/Start；`dismiss_on_outside_press` 默认 `true`；`focus_content` 默认 `false` | `content` 必填；非模态、无遮罩、无焦点陷阱；关闭协议同 Dialog：设了 `on_dismiss` 只发带原因的 `on_dismiss`，否则发 `on_open_change(false)`；打开消息由页面触发者负责 |
 | `Menu` | `open` 默认 `false`；`placement` 缺省 Bottom/Start；`items` 至少一个动作项 | 触发器由页面提供并负责切换 `open`；面板是纵向 roving 菜单，Enter/Space 激活一次 `on_select(key)`；重复 key、空标签、空 key 是静态错误；关闭协议同 Popover |
 | `Tooltip` | 无 `open` 状态与回调；文本必填且不能为空 | hover 进入后延迟 `TOOLTIP_SHOW_DELAY`（400ms）显示，键盘焦点触发立即显示；离开、失焦、Esc 或锚点丢失立即隐藏；不抢焦点、不可交互；文本只作为触发者的补充描述，不替代名称 |
-| `Toast` / `ToastTone` | 构造器 `info`/`success`/`warning`/`danger`；`action(label, message)` 单槽位；`dismissible` 默认 `false` | `ToastTone` 决定状态图标与播报等级：info/success/warning 为 polite，danger 为 assertive；动作激活先发动作消息再按 ActionTriggered 结束；后设的动作覆盖先设的；空消息/空动作标签用 `Toast::validate()` 检查 |
+| `Toast` / `ToastTone` | 构造器 `info`/`success`/`warning`/`danger`；`action(label, message)` 单槽位；`dismissible` 默认 `false` | `ToastTone` 决定播报等级：info/success/warning 为 polite，danger 为 assertive；设计上 tone 也决定状态图标，但当前实现只绘制消息、动作与关闭按钮，状态图标尚未绘制（见[待办](../todo.md)的已知缺口）；动作激活先发动作消息再按 ActionTriggered 结束；后设的动作覆盖先设的；空消息/空动作标签用 `Toast::validate()` 检查 |
 | `ToastHost` | 用父层持有的 `ToastHostState<M>` 创建；`on_remove(Fn(ToastId, ToastEndReason) -> M)` 可选 | 队列、堆叠、计时与 live region 由宿主和运行时负责；无动作 Toast 默认停留 4s、带动作 8s，退场时长取主题 `motion.duration.fast`（默认 90ms，减少动态效果下立即结束）；关闭按钮不延长时长；`ToastHostState::push` 按到达顺序入队 |
 | `Spinner` | 名称必填；`size` 默认 `Md`；`tone` 默认 `StatusTone::Accent` | 圆环直径取 `size.icon.*`；不确定进度以 `Role::Progress`、busy 状态暴露；减少动态效果下弧段停在静态起点，不请求动画帧 |
 | `Progress` | 名称必填；`value` 默认 0；`indeterminate` 默认 `false`；`size` 默认 `Md`；`tone` 默认 `Accent`；`label` 可选 | `value` 归一化到 0..=1（NaN 归 0、越界夹取）；轨道厚度 Sm/Md/Lg 取 `space.1/2/3` = 2/4/8dp；`indeterminate(true)` 忽略 value；可见 `label` 同时成为可访问名称（覆盖 `new` 传入的名称） |
@@ -491,7 +491,7 @@ fn update(state: &mut Settings, message: Msg, _sender: &gelv_ui::MessageSender<M
 | --- | --- | --- | --- |
 | 主题 | `ViewHost::new(theme, ...)` | 无默认，必须给 `Theme` | 一个宿主运行期间主题不变；切换主题就是换一份已预热的主题快照并重新创建宿主 |
 | 应用缩放 | `.with_app_scale(f32)` | `1.0` | 开窗时与窗口系统 DPI 相乘得有效 `UiScale`；非法值在 `run()` 时报错，不 panic |
-| 减少动态效果 | `.with_reduced_motion(ReducedMotion)` | `ReducedMotion::Full` | 显式覆盖；系统或应用偏好由应用外壳解析后传入。测试与确定性环境应总是显式给出 |
+| 减少动态效果 | `.with_reduced_motion(ReducedMotion)` | `ReducedMotion::Full` | 显式覆盖；读取系统「减少动态效果」设置尚未接入适配层（见[待办](../todo.md)的已知缺口），系统或应用偏好由应用外壳解析后传入。测试与确定性环境应总是显式给出 |
 | 时钟 | `.with_clock(Arc<dyn Clock + Send + Sync>)` | `SystemClock` | 只驱动过渡运行时与 Toast、Tooltip 等计时，不读系统墙钟做动画判定 |
 | 窗口 | 无公开尺寸参数 | 初始逻辑视口 1280×800 | 一个 `ViewHost` 打开一个可调整大小的真实窗口；窗口尺寸变化触发整窗重排与 `Adaptive` 重新选择，状态与共享句柄保留。窗口关闭后 `run()` 返回 `Ok(())`，之后 `MessageSender::send` 是无操作 |
 | 静态场景入口 | `Host::new(theme, Box)` | `.with_app_scale(1.0)` | 只画 `Box` 场景，不带消息；页面请用 `ViewHost` |

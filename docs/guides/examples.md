@@ -65,7 +65,7 @@ let result = ViewHost::new(theme, state, view, update)
 
 `theme` 是在创建宿主之前准备好的 `Theme` 快照。主题文件先经 `Theme::prepare(&bundle, profile)` 解析、展开引用、检查语义与对比度，得到不可变的已预热快照；页面里只能拿到 `tokens::BG_CANVAS`、`tokens::SPACE_4` 这样的类型化句柄，具体数值由快照解析。`ViewHost::new` 接收的就是这份快照，运行期间不变。换主题不是给运行中的宿主换一份调色板，而是用新主题重新创建宿主，也就是重开窗口。陈列室的 `theme_loader::load_theme` 就是先 `prepare_theme(profile)`（内部调用 `ThemeBundle::prepare`），再用 `Theme::from_prepared` 转变为 `Theme`。主题作为整体快照、校验失败就不激活的原因，见 [主题与度量](../design/liyunian-gelv/theme-metrics.md) 与 [Token 运行时](../design/liyunian-gelv/tokens.md)。
 
-`with_app_scale(f32)` 给的是应用缩放。窗口实际使用的有效 `UiScale` 是系统 DPI 乘应用缩放；系统 DPI 变化时适配层重新计算并整窗重建布局，应用缩放作为宿主创建参数传入。`with_reduced_motion` 显式覆盖“减少动态效果”设置；不调用时宿主读取系统设置。`ViewHost` 默认使用系统时钟，需要确定性时可以注入单调时钟。窗口、主题、UiScale、浮层宿主与 Toast 队列都属于一个宿主实例，没有跨宿主的全局可变状态。具体入口与帧调度规则在 [组件运行时与页面元素树](../design/liyunian-gelv/component-runtime.md) 的“视图宿主与帧调度”一节。
+`with_app_scale(f32)` 给的是应用缩放。窗口实际使用的有效 `UiScale` 是系统 DPI 乘应用缩放；应用缩放作为宿主创建参数传入，系统 DPI 在窗口创建时取一次，跨显示器 DPI 变化后的 `UiScale::recompute` 重算与整窗重建还没有接到窗口事件（见[待办](../todo.md)的已知缺口）。`with_reduced_motion` 显式覆盖“减少动态效果”设置，默认是 `ReducedMotion::Full`；读取系统设置的路径也还没有接入适配层。`ViewHost` 默认使用系统时钟，需要确定性时可以注入单调时钟。窗口、主题、UiScale、浮层宿主与 Toast 队列都属于一个宿主实例，没有跨宿主的全局可变状态。具体入口与帧调度规则在 [组件运行时与页面元素树](../design/liyunian-gelv/component-runtime.md) 的“视图宿主与帧调度”一节。
 
 ## 陈列室：把所有组件摆在眼前
 
@@ -1134,7 +1134,7 @@ Element::from(Text::caption(state.status.clone()).tone(TextTone::Secondary))
 | 删除后只把 `deleted` 置真、归档只弹 Toast | 真实数据层的删除/归档/撤销命令、失败回滚、服务端确认、权限与审计 | 样例的薄演示不执行真实操作；Toast 的动作应是可重放的领域命令，撤销要能恢复真实记录，失败时不能静默丢数据 |
 | 每封邮件用索引作为虚拟列表 key、`done` 是当前选中邮件的单个标记 | 用数据记录的持久 id 作 key；选择、展开、编辑、完成状态按记录保存；列表变化后按 key 重新定位 | 样例数据不可变，所以索引稳定；真实列表插入、删除、重排后索引会变，按索引保存选中与焦点会错位。虚拟列表的稳定 key 是选择、焦点与滚动锚定的基础 |
 | `ToastHostState` 放线程本地，页面状态只留可发送字段 | 在 `ViewHost` 页面里由页面持有自己的 `ToastHostState`（每个窗口一份）；后台任务只回投消息，不直接持有 UI 句柄 | `ToastHostState` 内部是 `Rc`，不是 `Send`；样例用线程本地是为了让页面状态同时满足 `ViewSession` 的 `Send` 约束，不是要求产品全局只有一个 Toast 队列 |
-| 主题与有效缩放由会话或入口准备，页面只读 token 与 `UiScale` 结果 | 应用外壳在创建宿主前决定 profile（含跟随系统外观）、应用缩放与系统 DPI 来源；切换主题或应用缩放时重建宿主/窗口；系统 DPI 变化交给运行时重算 | 主题是宿主创建时注入的不可变快照，换主题不是给运行中的宿主换调色板；页面不应保存裸颜色或自己算缩放 |
+| 主题与有效缩放由会话或入口准备，页面只读 token 与 `UiScale` 结果 | 应用外壳在创建宿主前决定 profile（含跟随系统外观）、应用缩放与系统 DPI 来源；切换主题或应用缩放时重建宿主/窗口；跨显示器 DPI 变化后的重算与整窗重建需要应用外壳与适配层补上（当前适配层只在创建时取系统 DPI，见[待办](../todo.md)的已知缺口） | 主题是宿主创建时注入的不可变快照，换主题不是给运行中的宿主换调色板；页面不应保存裸颜色或自己算缩放 |
 | 视图里直接用 `Text::title`、`Badge` 等，不手动写无障碍树 | 给图片写真实 alt 或显式装饰性、给图标按钮写名称、给输入写标签与说明、给错误和状态用 live region；检查必要颜色对比 | 语义树由组件与运行时从属性构建；缺少名称、描述、错误关系或实时公告，视觉正常但读屏与键盘用户无法完成任务。真实 UIA、Narrator 与中文输入法仍需人工核对 |
 | `SplitState`、`ScrollState`、`TextInputState`、`VirtualListState` 由父层持有 | 继续由页面或持久化层持有这些句柄；业务状态用值/键保存，不用句柄代替领域数据；保存与恢复比例、偏移、选区 | 句柄保存的是交互状态（缓冲区、偏移、比例、实现窗口），跨重建保留靠同一份句柄；它们不是业务记录的替代品，也不是可序列化的业务数据 |
 | 屏幕尺寸变化由 `Adaptive` 选择三套完整方案 | 为自己的页面写完整的 Compact/Medium/Expanded 方案；断点看容器可用宽度；共享句柄；为窄、中、宽都写真实窗口测试或 CPU 校验 | 响应式变化应是完整布局的替换，不是零散 if；细节方案属于页面，基座只提供 `Adaptive`、断点与 `SplitPane` |
@@ -1147,7 +1147,7 @@ Element::from(Text::caption(state.status.clone()).tone(TextTone::Secondary))
 
 **存储与数据的归属。** 样例的列表数据由索引算出，删除与归档只改标记；真实页面的记录有服务端或本地仓库给出的 id、版本与关系。虚拟列表的 key 应当是记录的持久 id；选择、活动项、展开、编辑中的草稿按 key 保存；列表重排或插入后，正在阅读的位置与正在编辑的输入不能丢。远程内容通常伴随加载、失败、空、加载更多与重试状态，这些状态要在页面状态里明确，并映射成页面上的空态、错误提示或禁用动作。成功 Toast、危险 Toast、撤销动作都是常见的反馈，但撤销必须由真实数据层支持，不能在记录已从服务端删除后再假装修复。
 
-**主题与外壳。** 陈列室与样例用宿主创建参数决定主题与有效缩放；真实应用的外壳要在创建宿主前选择 profile（包括“跟随系统外观”）、应用缩放与系统 DPI 来源。宿主运行期间主题快照不变；切换主题或应用缩放意味着用新参数重新创建宿主。系统 DPI 在窗口移动或显示设置变化时由适配层重算并整窗重建布局，状态与句柄保留，页面不用监听显示设置。页面里只使用 token 句柄与组件语义变体，不写裸颜色、裸尺寸、裸阴影；对比度与主题准备失败的校验在宿主创建前就发生，不会出现半套主题的界面。Token、主题快照与度量规则见 [Token 运行时](../design/liyunian-gelv/tokens.md) 与 [主题与度量](../design/liyunian-gelv/theme-metrics.md)。
+**主题与外壳。** 陈列室与样例用宿主创建参数决定主题与有效缩放；真实应用的外壳要在创建宿主前选择 profile（包括“跟随系统外观”）、应用缩放与系统 DPI 来源。宿主运行期间主题快照不变；切换主题或应用缩放意味着用新参数重新创建宿主。系统 DPI 在创建宿主时取窗口当前值；窗口移动或显示设置变化后的 `UiScale::recompute` 重算与整窗重建布局是设计上的目标，目前适配层还没有接到窗口事件（见[待办](../todo.md)的已知缺口），页面不用监听显示设置。整窗重建后状态与句柄保留。页面里只使用 token 句柄与组件语义变体，不写裸颜色、裸尺寸、裸阴影；对比度与主题准备失败的校验在宿主创建前就发生，不会出现半套主题的界面。Token、主题快照与度量规则见 [Token 运行时](../design/liyunian-gelv/tokens.md) 与 [主题与度量](../design/liyunian-gelv/theme-metrics.md)。
 
 **无障碍不是最后补的标签。** 样例的语义断言不是额外装饰：`ListRow` 的名称、`Button` 的标签、`TextField` 的 `required`/`invalid`/`error_message`/`described_by`、`Tabs` 的 `TabList`/`Tab` 选中态、`SplitPane` 的 `Separator` 名称、`VirtualList` 的 `Collection` 总数与项索引、Toast 的 live 公告与按钮、Dialog 的模态状态与初始焦点，全部进入语义树。真实页面如果自己组合组件，要沿用它：图片要有真实 alt 或禁用语义，图标按钮要有可访问名称，错误消息与描述要挂到字段，状态变化用 live region 而不是只改颜色。语义快照测试能防止这些关系回退，真实 UIA/Narrator 与中文输入法的人工核对仍要排进交付；约定见 [无障碍契约](../design/liyunian-gelv/accessibility.md)。
 

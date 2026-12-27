@@ -284,7 +284,7 @@ Enter 插入换行；设置了 `on_submit` 时主修饰键（Windows 为 Ctrl）
 - 文本、光标、选区与组字下划线的颜色只取语义 token（`color.text.*`、`color.selection.*`、`color.danger.default`），输入控件与页面不传裸颜色。
 - 输入、选区与组字在测量、绘制、指针映射与 IME 锚定中使用同一份显示文本排版几何与同一内容宽度上界。
 
-## 11. 交接
+## 11. 相关文档
 
 - 排版、字体与测量：[typography.md](typography.md)
 - 控件 API 与字段框架：[component-api.md](component-api.md) · [field-framework.md](field-framework.md)

@@ -195,7 +195,7 @@ Tooltip 不建独立可聚焦节点，文本并入触发者子树首个语义节
 
 公开面与文档由守卫固定：`gelv/ui/tests/api_surface.rs` 固定 `overlays` 的公开项清单、根重导出与私有节点边界；`gelv/ui/tests/compile_fail.rs` 含公开调用形状的 pass 样例 `pass_overlays_public_api.rs` 与私有节点导入失败的 fail 样例 `fail_overlays_private_node.rs`；`scripts/dev/check-docs.ps1` 交叉核对设计文档中的 106 个 token key、`gelv_ui`/`gelv_components` 根导出、26 个内核组件标题，以及设计文档、入口、教程与过程记录中的本地链接、三个索引的覆盖和入口链接。
 
-## 12. 交接
+## 12. 相关文档
 
 - 焦点规则：[focus-keyboard.md](focus-keyboard.md)
 - 外观抬升：[elevation.md](elevation.md)
