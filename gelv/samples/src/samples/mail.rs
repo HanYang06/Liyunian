@@ -1,18 +1,18 @@
 //! M6 集成样例：邮箱式多栏布局 + 虚拟列表（`samples::mail`）。
 //!
 //! 三栏薄页面（只组合 `gelv_components` / `gelv_ui` 公开 API，不引入业务存储/网络/邮件协议）：
-//! - 左栏：文件夹导航（收件箱 60 / 已发送 12 / 归档 24），`ListRow` 带选中态与 `on_press`；
-//! - 中栏：`VirtualList<u32, MailMsg>` 虚拟邮件列表（固定行高 `space.10` = 96dp、`overscan(4)`、
-//!   行 = `ListRow`（标题/发件人+摘要/时间/未读 Badge/选中态/on_press）；稳定 key = 索引，切换文件夹
+//! - 左栏：文件夹导航（收件箱 10,000 / 已发送 12 / 归档 24），`ListRow` 带选中态与 `on_press`；
+//! - 中栏：`VirtualList<u32, MailMsg>` 10k 虚拟邮件列表（固定行高 `space.10` = 96dp、`overscan(4)`、
+//!   行 = `ListRow`（标题/发件人+摘要/时间/未读 Badge/选中态/`on_press`）；稳定 key = 索引，切换文件夹
 //!   重置选中；`selected_key` 让选中/活动项成为固定实现项；`VirtualListState` 在页面状态里跨重建保留；
 //! - 右栏：阅读栏（主题、发件人、时间、正文；未选时提示），工具栏「回复」`Button` 与「更多操作」`Menu`
-//!   （标为未读 / 归档 / 分隔条 / 删除；`focus_content(true)` 的 Menu 面板是嵌套 roving FocusScope，
+//!   （标为未读 / 归档 / 分隔条 / 删除；`focus_content(true)` 的 Menu 面板是嵌套 roving `FocusScope`，
 //!   打开后焦点进入首个启用项、方向键移动、Enter 选择、Esc/外部点击关闭并归还触发器）；
 //! - `ToastHost`：回复/标记/归档/删除的反馈（删除为危险语气且可关闭）；Toast 按钮由运行时登记为窗口
 //!   焦点目标；`ToastHostState` 非 `Send`，与组件测试一致放线程本地（`toast_host()`/`reset_toasts()`）；
 //! - 所有状态变化写入 `MailState.log` 供 CPU/真实窗口验收；`update` 是纯状态机（不执行异步/存储）。
 //!
-//! 键盘与滚动路径：`VirtualList` 是单个 Tab 停靠点的 roving 列表（方向键/Home/End/PageUp/PageDown 移动
+//! 键盘与滚动路径：`VirtualList` 是单个 Tab 停靠点的 roving 列表（方向键/Home/End/`PageUp`/`PageDown` 移动
 //! 活动项并最小滚入，Enter/Space 激活行自身 `on_press`）；行选中/未读标记/阅读栏联动；滚轮经
 //! `ScrollArea` 运行时滚动并回收/重建实现项（`VirtualListState::scroll_state()` 可读回偏移）。
 
@@ -26,7 +26,6 @@ use gelv_components::{
     ToastEndReason, ToastHost, ToastHostState, ToastId, VStack, VirtualItemHeight, VirtualList,
     VirtualListState, tokens,
 };
-use gelv_ui::MessageSender;
 use gelv_ui::geometry::Point;
 
 thread_local! {
@@ -51,10 +50,17 @@ pub fn reset_toasts() {
     });
 }
 
+/// 收件箱邮件数量：10,000 项虚拟列表规模（只实现可见窗口 ± overscan）。
+const INBOX_MAIL_COUNT: usize = 10_000;
+/// 已发送邮件数量。
+const SENT_MAIL_COUNT: usize = 12;
+/// 归档邮件数量。
+const ARCHIVE_MAIL_COUNT: usize = 24;
+
 /// 邮箱文件夹（样例闭集；各文件夹有固定数量的确定性邮件）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum MailFolder {
-    /// 收件箱（60 封）。
+    /// 收件箱（10,000 封）。
     #[default]
     Inbox,
     /// 已发送（12 封）。
@@ -63,18 +69,18 @@ pub enum MailFolder {
     Archive,
 }
 
-/// 各文件夹的邮件数量（收件箱 60 / 已发送 12 / 归档 24）。
+/// 各文件夹的邮件数量（收件箱 10,000 / 已发送 12 / 归档 24）。
 #[must_use]
 pub fn mail_count(folder: MailFolder) -> usize {
     match folder {
-        MailFolder::Inbox => 60,
-        MailFolder::Sent => 12,
-        MailFolder::Archive => 24,
+        MailFolder::Inbox => INBOX_MAIL_COUNT,
+        MailFolder::Sent => SENT_MAIL_COUNT,
+        MailFolder::Archive => ARCHIVE_MAIL_COUNT,
     }
 }
 
 impl MailFolder {
-    /// 文件夹可见名称（也是侧栏 ListRow 的可访问名称）。
+    /// 文件夹可见名称（也是侧栏 `ListRow` 的可访问名称）。
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -84,19 +90,21 @@ impl MailFolder {
         }
     }
 
-    /// 稳定前缀编号（邮件未读键 = 文件夹编号 × 1000 + 索引）。
-    const fn base(self) -> u32 {
+    /// 稳定前缀编号（邮件未读键 = 文件夹基址 + 索引）。
+    ///
+    /// 基址按 10,000 间隔分配，保证收件箱索引 0..9,999 不会与已发送/归档的键碰撞。
+    const fn base(self) -> usize {
         match self {
             MailFolder::Inbox => 0,
-            MailFolder::Sent => 1000,
-            MailFolder::Archive => 2000,
+            MailFolder::Sent => 10_000,
+            MailFolder::Archive => 20_000,
         }
     }
 
     /// 该文件夹的邮件稳定未读键。
     #[must_use]
     pub fn mail_key(self, index: usize) -> u32 {
-        self.base() + index as u32
+        u32::try_from(self.base() + index).unwrap_or(u32::MAX)
     }
 }
 
@@ -140,9 +148,9 @@ const SUBJECTS: [&str; 8] = [
 /// 生成指定文件夹/索引的确定性邮件（主题在文件夹内唯一：主题 + 序号）。
 #[must_use]
 pub fn mail_record(folder: MailFolder, index: usize) -> MailRecord {
-    let serial = folder.base() as usize + index + 1;
+    let serial = folder.base() + index + 1;
     let sender = SENDERS[serial % SENDERS.len()];
-    let subject = format!("{} · {}", SUBJECTS[serial % SUBJECTS.len()], serial + folder.base() as usize);
+    let subject = format!("{} · {}", SUBJECTS[serial % SUBJECTS.len()], serial);
     let hour = 8 + serial % 10;
     let minute = (serial * 7) % 60;
     MailRecord {
@@ -150,9 +158,7 @@ pub fn mail_record(folder: MailFolder, index: usize) -> MailRecord {
         subject: subject.clone(),
         preview: format!("请查收「{subject}」的相关材料，如有疑问请在本周内回复。"),
         time: format!("{hour:02}:{minute:02}"),
-        body: format!(
-            "你好：\n\n关于「{subject}」，请查收附件材料并在本周内反馈。\n\n—— {sender}"
-        ),
+        body: format!("你好：\n\n关于「{subject}」，请查收附件材料并在本周内反馈。\n\n—— {sender}"),
     }
 }
 
@@ -183,7 +189,7 @@ impl MailAction {
 pub enum MailMsg {
     /// 切换文件夹（重置选中与列表活动项/滚动位置到顶部）。
     Folder(MailFolder),
-    /// 选中邮件（行 on_press：点击/Enter/Space）；标记已读并更新阅读栏。
+    /// 选中邮件（行 `on_press`：点击/Enter/Space）；标记已读并更新阅读栏。
     Select(usize),
     /// 点击「回复」。
     Reply,
@@ -206,7 +212,7 @@ pub struct MailState {
     pub selected: Option<usize>,
     /// 未读邮件键集合（`MailFolder::mail_key`；初始全部未读）。
     pub unread: BTreeSet<u32>,
-    /// 虚拟列表状态（滚动偏移/实现窗口/活动键/selected_key；跨重建保留）。
+    /// 虚拟列表状态（滚动偏移/实现窗口/活动键/`selected_key`；跨重建保留）。
     pub list: VirtualListState<u32>,
     /// 「更多操作」Menu 是否打开（父层持有）。
     pub menu_open: bool,
@@ -266,16 +272,18 @@ fn reason_label(reason: DismissReason) -> &'static str {
 }
 
 /// 页面更新：只改样例状态、经 Toast 宿主投递反馈并记录日志；不执行异步/存储/网络。
-pub fn update(state: &mut MailState, message: MailMsg, _sender: &MessageSender<MailMsg>) {
+///
+/// # Panics
+///
+/// 样例内建 Toast 文案固定且非空；若文案被改成空串，`Toast::validate().expect(...)` 会 panic（开发者错误）。
+#[allow(clippy::needless_pass_by_value)] // 与 `ViewHost` 的 update 回调以值传入消息保持一致，便于测试/页面直接调用。
+pub fn update(state: &mut MailState, message: MailMsg) {
     match message {
         MailMsg::Folder(folder) => {
             state.folder = folder;
             state.selected = None;
             state.list.set_selected_key(None);
-            state
-                .list
-                .scroll_state()
-                .scroll_to(Point::new(0.0, 0.0));
+            state.list.scroll_state().scroll_to(Point::new(0.0, 0.0));
             state.log.push(format!("folder:{}", folder.label()));
         }
         MailMsg::Select(index) => {
@@ -285,7 +293,9 @@ pub fn update(state: &mut MailState, message: MailMsg, _sender: &MessageSender<M
             state.selected = Some(index);
             let key = state.folder.mail_key(index);
             state.unread.remove(&key);
-            state.list.set_selected_key(Some(index as u32));
+            state
+                .list
+                .set_selected_key(Some(u32::try_from(index).unwrap_or(u32::MAX)));
             state.log.push(format!("select:{index}"));
         }
         MailMsg::Reply => {
@@ -315,9 +325,7 @@ pub fn update(state: &mut MailState, message: MailMsg, _sender: &MessageSender<M
                 return;
             };
             let key = state.folder.mail_key(index);
-            state
-                .log
-                .push(format!("menu:{}:{index}", action.label()));
+            state.log.push(format!("menu:{}:{index}", action.label()));
             match action {
                 MailAction::MarkUnread => {
                     state.unread.insert(key);
@@ -345,18 +353,15 @@ pub fn update(state: &mut MailState, message: MailMsg, _sender: &MessageSender<M
     }
 }
 
-/// 侧栏文件夹行（ListRow；选中态与未读数）。
-fn folder_row<M: Clone + 'static>(
-    folder: MailFolder,
-    selected: bool,
-    unread: usize,
-) -> ListRow<M> {
+/// 侧栏文件夹行（`ListRow`；选中态与未读数）。
+fn folder_row<M: Clone + 'static>(folder: MailFolder, selected: bool, unread: usize) -> ListRow<M> {
     ListRow::new(folder.label())
         .description(format!("未读 {unread}"))
         .selected(selected)
 }
 
-/// 样例视图：三栏（文件夹导航 / 虚拟邮件列表 / 阅读栏）+ ToastHost。
+/// 样例视图：三栏（文件夹导航 / 虚拟邮件列表 / 阅读栏）+ `ToastHost`。
+#[allow(clippy::too_many_lines)] // 三栏薄页面的完整组合（侧栏/虚拟列表/阅读栏/浮层/ToastHost）在一个视图函数内平铺。
 pub fn view(state: &MailState) -> Element<MailMsg> {
     let sidebar = Surface::raised()
         .width(SizeRule::fixed(tokens::SPACE_10))
@@ -396,27 +401,29 @@ pub fn view(state: &MailState) -> Element<MailMsg> {
     let selected = state.selected;
     let unread = state.unread.clone();
     let list_state = state.list.clone();
-    let list = VirtualList::<u32, MailMsg>::new(mail_count(folder), move |index| index as u32)
-        .item(move |index| {
-            let record = mail_record(folder, index);
-            let is_unread = unread.contains(&folder.mail_key(index));
-            let mut row = ListRow::new(record.subject)
-                .description(format!("{} · {}", record.sender, record.preview))
-                .meta(record.time)
-                .selected(selected == Some(index))
-                .fixed_height(tokens::SPACE_10)
-                .on_press(MailMsg::Select(index));
-            if is_unread {
-                row = row.trailing(Element::<MailMsg>::from(Badge::accent("未读")));
-            }
-            row.into()
-        })
-        .state(list_state)
-        .selected_key(selected.map(|index| index as u32))
-        .item_height(VirtualItemHeight::Estimated(tokens::SPACE_10))
-        .overscan(4)
-        .width(SizeRule::fill(FillWeight::ONE))
-        .height(SizeRule::fill(FillWeight::ONE));
+    let list = VirtualList::<u32, MailMsg>::new(mail_count(folder), move |index| {
+        u32::try_from(index).unwrap_or(u32::MAX)
+    })
+    .item(move |index| {
+        let record = mail_record(folder, index);
+        let is_unread = unread.contains(&folder.mail_key(index));
+        let mut row = ListRow::new(record.subject)
+            .description(format!("{} · {}", record.sender, record.preview))
+            .meta(record.time)
+            .selected(selected == Some(index))
+            .fixed_height(tokens::SPACE_10)
+            .on_press(MailMsg::Select(index));
+        if is_unread {
+            row = row.trailing(Badge::accent("未读"));
+        }
+        row.into()
+    })
+    .state(list_state)
+    .selected_key(selected.map(|index| u32::try_from(index).unwrap_or(u32::MAX)))
+    .item_height(VirtualItemHeight::Estimated(tokens::SPACE_10))
+    .overscan(4)
+    .width(SizeRule::fill(FillWeight::ONE))
+    .height(SizeRule::fill(FillWeight::ONE));
 
     let list_pane = Surface::raised()
         .width(SizeRule::fill(FillWeight::TWO))
@@ -506,37 +513,62 @@ pub fn view(state: &MailState) -> Element<MailMsg> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gelv_ui::MessageSender;
 
-    fn sender() -> MessageSender<MailMsg> {
-        MessageSender::new()
-    }
-
-    /// CPU 状态机：初始集合、文件夹切换重置、选择标已读/越界忽略、回复与菜单动作日志、未读重标、
-    /// 关闭协议、以及各状态视图静态校验（不启动 GPUI）。
+    /// CPU 状态机：10k 收件箱初始集合与未读键唯一、末项选择/越界忽略、文件夹切换重置、选择标已读、
+    /// 回复与菜单动作日志、未读重标、关闭协议、各状态视图静态校验（不启动 GPUI）与 `ToastRemoved` 日志。
+    #[allow(clippy::too_many_lines)] // CPU 状态机覆盖全部消息分支，保持单测可读顺序。
     #[test]
     fn mail_state_machine_folders_selection_actions_and_views_validate() {
         reset_toasts();
         let mut state = MailState::new();
         assert_eq!(state.folder, MailFolder::Inbox);
         assert_eq!(state.selected, None);
-        assert_eq!(state.unread_count(MailFolder::Inbox), 60);
+        assert_eq!(mail_count(MailFolder::Inbox), 10_000);
+        assert_eq!(mail_count(MailFolder::Sent), 12);
+        assert_eq!(mail_count(MailFolder::Archive), 24);
+        assert_eq!(state.unread_count(MailFolder::Inbox), 10_000);
         assert_eq!(state.unread_count(MailFolder::Sent), 12);
         assert_eq!(state.unread_count(MailFolder::Archive), 24);
-        assert!(state.log.is_empty());
-        assert_eq!(mail_count(MailFolder::Inbox), 60);
+        assert!(state.log.is_empty(), "初始不应有日志：{:?}", state.log);
+        // 10k 收件箱下未读键必须跨文件夹唯一：收件箱索引 1,000 曾与旧已发送基址碰撞。
+        assert_eq!(state.unread.len(), 10_000 + 12 + 24, "未读键总数");
+        assert_ne!(
+            MailFolder::Inbox.mail_key(1_000),
+            MailFolder::Sent.mail_key(0),
+            "收件箱第 1,000 封与已发送第 0 封未读键不碰撞"
+        );
+        assert_ne!(
+            MailFolder::Inbox.mail_key(2_000),
+            MailFolder::Archive.mail_key(0),
+            "收件箱第 2,000 封与归档第 0 封未读键不碰撞"
+        );
         // 主题在文件夹内唯一（虚拟列表稳定身份/语义名称）。
-        let subjects: BTreeSet<String> = (0..60)
+        let subjects: BTreeSet<String> = (0..mail_count(MailFolder::Inbox))
             .map(|index| mail_record(MailFolder::Inbox, index).subject)
             .collect();
-        assert_eq!(subjects.len(), 60, "收件箱主题互不重复");
+        assert_eq!(subjects.len(), 10_000, "收件箱 10,000 封主题互不重复");
         assert!(view(&state).validate().is_ok(), "初始视图静态校验");
         assert!(state.selected_mail().is_none());
 
-        let mut tx = sender();
+        // 收件箱末项：选中索引 9,999 标已读并同步 selected_key；越界索引 10,000 忽略。
+        update(&mut state, MailMsg::Select(9_999));
+        assert_eq!(state.selected, Some(9_999));
+        assert_eq!(state.unread_count(MailFolder::Inbox), 9_999);
+        assert_eq!(state.list.selected_key(), Some(9_999));
+        assert_eq!(
+            state.selected_mail().map(|record| record.subject),
+            Some(mail_record(MailFolder::Inbox, 9_999).subject)
+        );
+        assert_eq!(state.log.last().map(String::as_str), Some("select:9999"));
+        assert!(view(&state).validate().is_ok(), "选中末项视图静态校验");
+        let log_len = state.log.len();
+        update(&mut state, MailMsg::Select(10_000));
+        assert_eq!(state.selected, Some(9_999), "越界选择不改状态");
+        assert_eq!(state.log.len(), log_len, "越界选择不记日志");
+
         // 文件夹切换：重置选中/活动键/滚动到顶部并记录日志。
         state.list.scroll_state().scroll_to(Point::new(0.0, 30.0));
-        update(&mut state, MailMsg::Folder(MailFolder::Archive), &mut tx);
+        update(&mut state, MailMsg::Folder(MailFolder::Archive));
         assert_eq!(state.folder, MailFolder::Archive);
         assert_eq!(state.selected, None);
         assert_eq!(state.list.selected_key(), None);
@@ -544,8 +576,8 @@ mod tests {
         assert_eq!(state.log.last().map(String::as_str), Some("folder:归档"));
         assert!(view(&state).validate().is_ok());
 
-        // 选择：标记已读、selected_key 同步、阅读栏记录；越界选择忽略。
-        update(&mut state, MailMsg::Select(0), &mut tx);
+        // 选择：标记已读、selected_key 同步、阅读栏记录；越界选择忽略（归档 24 封）。
+        update(&mut state, MailMsg::Select(0));
         assert_eq!(state.selected, Some(0));
         assert_eq!(state.unread_count(MailFolder::Archive), 23);
         assert_eq!(state.list.selected_key(), Some(0));
@@ -555,61 +587,50 @@ mod tests {
             Some(mail_record(MailFolder::Archive, 0).subject)
         );
         let log_len = state.log.len();
-        update(&mut state, MailMsg::Select(999), &mut tx);
+        update(&mut state, MailMsg::Select(999));
         assert_eq!(state.selected, Some(0), "越界选择不改状态");
         assert_eq!(state.log.len(), log_len, "越界选择不记日志");
         assert!(view(&state).validate().is_ok());
 
         // 回复：仅选中时记录并投递 Toast；视图仍合法。
-        update(&mut state, MailMsg::Reply, &mut tx);
+        update(&mut state, MailMsg::Reply);
         assert_eq!(state.log.last().map(String::as_str), Some("reply"));
         assert!(view(&state).validate().is_ok());
 
         // 菜单：打开 → 标为未读（重新入未读集合）→ 关闭协议 Escape → 打开 → 归档/删除日志。
-        update(&mut state, MailMsg::MenuOpen(true), &mut tx);
+        update(&mut state, MailMsg::MenuOpen(true));
         assert!(state.menu_open);
         assert_eq!(state.log.last().map(String::as_str), Some("menu:open"));
         assert!(view(&state).validate().is_ok(), "菜单打开态视图合法");
-        update(
-            &mut state,
-            MailMsg::MenuSelected(MailAction::MarkUnread),
-            &mut tx,
-        );
+        update(&mut state, MailMsg::MenuSelected(MailAction::MarkUnread));
         assert!(!state.menu_open, "选择后父层关闭菜单");
         assert_eq!(state.unread_count(MailFolder::Archive), 24, "标为未读");
         assert_eq!(
             state.log.last().map(String::as_str),
             Some("menu:mark-unread:0")
         );
-        update(&mut state, MailMsg::MenuOpen(true), &mut tx);
-        update(
-            &mut state,
-            MailMsg::MenuDismiss(DismissReason::Escape),
-            &mut tx,
-        );
+        update(&mut state, MailMsg::MenuOpen(true));
+        update(&mut state, MailMsg::MenuDismiss(DismissReason::Escape));
         assert!(!state.menu_open);
         assert_eq!(
             state.log.last().map(String::as_str),
             Some("menu:dismiss:escape")
         );
-        update(&mut state, MailMsg::MenuSelected(MailAction::Archive), &mut tx);
-        assert_eq!(
-            state.log.last().map(String::as_str),
-            Some("menu:archive:0")
-        );
-        update(&mut state, MailMsg::MenuSelected(MailAction::Delete), &mut tx);
+        update(&mut state, MailMsg::MenuSelected(MailAction::Archive));
+        assert_eq!(state.log.last().map(String::as_str), Some("menu:archive:0"));
+        update(&mut state, MailMsg::MenuSelected(MailAction::Delete));
         assert_eq!(state.log.last().map(String::as_str), Some("menu:delete:0"));
 
         // 未选中时菜单动作忽略（无选中项）。
-        update(&mut state, MailMsg::Folder(MailFolder::Inbox), &mut tx);
+        update(&mut state, MailMsg::Folder(MailFolder::Inbox));
         let log_len = state.log.len();
-        update(&mut state, MailMsg::MenuSelected(MailAction::Delete), &mut tx);
+        update(&mut state, MailMsg::MenuSelected(MailAction::Delete));
         assert_eq!(state.log.len(), log_len, "未选中时动作忽略");
-        update(&mut state, MailMsg::Reply, &mut tx);
+        update(&mut state, MailMsg::Reply);
         assert_eq!(state.log.len(), log_len, "未选中时回复忽略");
         // 各文件夹视图静态校验（含已发送/收件箱）。
         for folder in [MailFolder::Inbox, MailFolder::Sent, MailFolder::Archive] {
-            update(&mut state, MailMsg::Folder(folder), &mut tx);
+            update(&mut state, MailMsg::Folder(folder));
             assert!(view(&state).validate().is_ok(), "{folder:?} 视图校验");
         }
         // ToastRemoved 日志格式。
@@ -617,7 +638,6 @@ mod tests {
         update(
             &mut state,
             MailMsg::ToastRemoved(id, ToastEndReason::Dismissed),
-            &mut tx,
         );
         assert!(
             state

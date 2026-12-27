@@ -1,7 +1,8 @@
-//! 邮箱式多栏 + 虚拟列表示例真实窗口测试（`samples::mail`）：三栏布局语义与集合（List 容器总数 60、
-//! 仅实现可见窗口内的 ListItem）、指针选中与未读标记、滚轮滚动（实现窗口回收/重建、选中项保持固定实现）、
-//! 键盘 roving（方向键移动活动项 + Enter 打开活动行）、阅读栏联动、「更多操作」Menu 浮层（键盘打开→方向键
-//! 跳过分隔条→Enter 归档→Toast→焦点归还触发器→再开→Esc 关闭）、文件夹切换（归档 24 封）与多栏几何。
+//! 邮箱式多栏 + 10k 虚拟列表示例真实窗口测试（`samples::mail`）：三栏布局语义与集合（List 容器总数
+//! 10,000、仅实现可见窗口内的 ListItem）、指针选中与未读标记、滚轮滚动（实现窗口回收/重建、选中项保持实现）、
+//! 键盘 roving（方向键移动活动项 + Enter 打开活动行；End/Home 在 10k 项上跳到末项/首项并只实现边界窗口）、
+//! 阅读栏联动、「更多操作」Menu 浮层（键盘打开→方向键落到「归档」→Enter 归档→Toast→焦点归还触发器→
+//! 再开→Esc 关闭）、文件夹切换（归档 24 封）与多栏几何。
 //! 一个测试二进制只启动一次 GPUI 应用。
 
 #![allow(
@@ -25,8 +26,8 @@ use gelv_theme::{ThemeBundle, ThemeProfile};
 use gelv_token::{CssAdapter, KvAdapter};
 use gelv_ui::motion::ReducedMotion;
 use gelv_ui::semantics::{NodeSnapshot, PixelBounds, Role, Snapshot};
-use gelv_ui::testing::{self, InputScript, ViewCapture, ViewSession};
-use gelv_ui::{ManualClock, Theme, UiScale};
+use gelv_ui::testing::{InputScript, ViewCapture, ViewSession};
+use gelv_ui::{ManualClock, MessageSender, Theme, UiScale};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -71,7 +72,8 @@ fn by_name<'a>(snapshot: &'a Snapshot, role: Role, name: &str) -> &'a NodeSnapsh
 }
 
 fn bounds_of(node: &NodeSnapshot) -> PixelBounds {
-    node.bounds.unwrap_or_else(|| panic!("节点 {:?} 没有 bounds", node.name))
+    node.bounds
+        .unwrap_or_else(|| panic!("节点 {:?} 没有 bounds", node.name))
 }
 
 fn center(bounds: PixelBounds) -> (f64, f64) {
@@ -118,13 +120,15 @@ fn mail_sample_three_columns_virtual_list_scroll_selection_keyboard_and_menu_ove
         Arc::new(ManualClock::new()),
         MailState::new(),
         mail::view,
-        mail::update,
+        |state: &mut MailState, message: mail::MailMsg, _sender: &MessageSender<mail::MailMsg>| {
+            mail::update(state, message);
+        },
     )
     .expect("样例窗口应能打开");
     let initial = session.capture().expect("初始捕获");
     assert!(initial.geometry.overlays().is_empty(), "初始无浮层");
     let initial_snapshot = snapshot_of(&mut session);
-    // 三栏语义：侧栏三个文件夹 ListItem、虚拟列表 List 容器（总数 60）、阅读栏占位提示。
+    // 三栏语义：侧栏三个文件夹 ListItem、虚拟列表 List 容器（总数 10,000）、阅读栏占位提示。
     for folder in ["收件箱", "已发送", "归档"] {
         let _ = by_name(&initial_snapshot, Role::ListItem, folder);
     }
@@ -135,12 +139,30 @@ fn mail_sample_three_columns_virtual_list_scroll_selection_keyboard_and_menu_ove
         .expect("虚拟列表 List 容器");
     assert_eq!(
         list_node.collection,
-        Some(gelv_ui::semantics::Collection::container(60)),
-        "List 容器集合总数为逻辑项数 60"
+        Some(gelv_ui::semantics::Collection::container(10_000)),
+        "List 容器集合总数为逻辑项数 10,000"
+    );
+    assert_eq!(session.state().list.item_count(), 10_000, "10k 逻辑项");
+    let initial_realized = session.state().list.realized();
+    assert_eq!(initial_realized.range().start, 0, "首帧从顶部开始实现");
+    assert!(
+        initial_realized.range().end < 60,
+        "10k 列表首帧只实现可见窗口 ± overscan：{:?}",
+        initial_realized.range()
+    );
+    assert!(
+        initial_realized.fixed().is_empty(),
+        "初始无活动/固定项：{:?}",
+        initial_realized.fixed()
     );
     let items = list_items(&initial_snapshot);
+    assert_eq!(
+        items.len(),
+        3 + initial_realized.range().len(),
+        "语义 ListItem = 侧栏 3 个文件夹 + 实现窗口（仅实现可见项；总数 10,000）"
+    );
     assert!(
-        items.len() >= 4 && items.len() < 60,
+        items.len() < 60,
         "虚拟列表只实现可见窗口（ListItem 数量 {}）",
         items.len()
     );
@@ -179,12 +201,19 @@ fn mail_sample_three_columns_virtual_list_scroll_selection_keyboard_and_menu_ove
     let (rx, ry) = center(row1_bounds);
     run(&mut session, &InputScript::new().click(rx, ry));
     assert_eq!(session.state().selected, Some(1), "点击第 1 封选中");
-    assert_eq!(session.state().unread_count(MailFolder::Inbox), 59, "选中即已读");
+    assert_eq!(
+        session.state().unread_count(MailFolder::Inbox),
+        9_999,
+        "选中即已读（10,000 → 9,999）"
+    );
     assert_eq!(session.state().list.selected_key(), Some(1));
-    assert_eq!(session.state().log.last().map(String::as_str), Some("select:1"));
+    assert_eq!(
+        session.state().log.last().map(String::as_str),
+        Some("select:1")
+    );
     let selected_snapshot = snapshot_of(&mut session);
     let row1 = by_name(&selected_snapshot, Role::ListItem, &row1_name);
-    assert_eq!(row1.selected, Some(true), "选中行语义 selected=true");
+    assert_eq!(row1.states.selected, Some(true), "选中行语义 selected=true");
     assert!(
         selected_snapshot.nodes().iter().any(|node| {
             node.role == Role::Text
@@ -201,7 +230,7 @@ fn mail_sample_three_columns_virtual_list_scroll_selection_keyboard_and_menu_ove
     run(&mut session, &InputScript::new().key("enter"));
     assert_eq!(session.state().selected, Some(2), "↓ 后 Enter 打开第 2 封");
     assert!(session.state().log.contains(&"select:2".to_owned()));
-    assert_eq!(session.state().unread_count(MailFolder::Inbox), 58);
+    assert_eq!(session.state().unread_count(MailFolder::Inbox), 9_998);
 
     // ===== 3) 滚轮滚动列表：共享滚动偏移变化；选中项保持固定实现（selected_key） =====
     let list_scroll_before = session.state().list.scroll_state().offset().y;
@@ -212,11 +241,17 @@ fn mail_sample_three_columns_virtual_list_scroll_selection_keyboard_and_menu_ove
         list_scroll_after > list_scroll_before + 100.0,
         "虚拟列表滚轮滚动：before={list_scroll_before} after={list_scroll_after}"
     );
+    let scrolled_realized = session.state().list.realized();
+    assert!(
+        scrolled_realized.range().len() < 60,
+        "滚动后仍只实现可见窗口 ± overscan：{:?}",
+        scrolled_realized.range()
+    );
     let scrolled_snapshot = snapshot_of(&mut session);
     let realized_after = list_items(&scrolled_snapshot);
     assert!(
         realized_after.len() < 60,
-        "滚动后仍只实现可见窗口（{}）",
+        "滚动后语义 ListItem 仍只含实现窗口 + 侧栏（{}）",
         realized_after.len()
     );
     let selected_row = by_name(
@@ -224,16 +259,124 @@ fn mail_sample_three_columns_virtual_list_scroll_selection_keyboard_and_menu_ove
         Role::ListItem,
         &mail::mail_record(MailFolder::Inbox, 2).subject,
     );
-    assert_eq!(selected_row.selected, Some(true), "滚动后选中行仍语义 selected");
+    assert_eq!(
+        selected_row.states.selected,
+        Some(true),
+        "滚动后选中行仍语义 selected"
+    );
     assert_eq!(session.state().selected, Some(2), "滚动不改选中");
 
-    // ===== 4) 滚回顶部后 Tab 到工具栏：Tab 顺序 = 文件夹三行 → 列表 → 回复 → 更多操作；键盘开 Menu =====
+    // ===== 3b) 10k 键盘 roving：End 跳到第 10,000 封（索引 9,999）只实现末尾窗口；Enter 打开；
+    //          Home 回顶；↓↓ Enter 回到第 2 封（为后续菜单动作保留选中项）。 =====
+    run(&mut session, &InputScript::new().key("end"));
+    let _ = session.capture().expect("End 后捕获");
+    assert_eq!(
+        session.state().list.active_key(),
+        Some(9_999),
+        "End 移动活动项到末项 9,999"
+    );
+    let end_realized = session.state().list.realized();
+    assert_eq!(
+        end_realized.range().end,
+        10_000,
+        "End 后实现窗口贴底：{:?}",
+        end_realized.range()
+    );
+    assert!(
+        end_realized.range().start > 9_000,
+        "End 只实现末尾附近窗口：{:?}",
+        end_realized.range()
+    );
+    assert!(
+        end_realized.range().len() < 60,
+        "End 后仍只实现可见窗口 ± overscan：{:?}",
+        end_realized.range()
+    );
+    let end_snapshot = snapshot_of(&mut session);
+    let last_name = mail::mail_record(MailFolder::Inbox, 9_999).subject;
+    let last_row = by_name(&end_snapshot, Role::ListItem, &last_name);
+    assert_eq!(
+        last_row.collection,
+        Some(gelv_ui::semantics::Collection::item(10_000, 9_999)),
+        "末项语义集合索引为逻辑索引 9,999"
+    );
+    assert_eq!(
+        list_items(&end_snapshot).len(),
+        3 + end_realized.range().len() + end_realized.fixed().len(),
+        "只实现窗口 + 固定项进入语义树"
+    );
+    run(&mut session, &InputScript::new().key("enter"));
+    let last_snapshot = snapshot_of(&mut session);
+    assert_eq!(session.state().selected, Some(9_999), "Enter 打开末项");
+    assert_eq!(
+        session.state().unread_count(MailFolder::Inbox),
+        9_997,
+        "末项打开后标已读"
+    );
+    assert_eq!(session.state().list.selected_key(), Some(9_999));
+    assert!(
+        session.state().log.contains(&"select:9999".to_owned()),
+        "末项打开日志：{:?}",
+        session.state().log
+    );
+    assert!(
+        last_snapshot.nodes().iter().any(|node| {
+            node.role == Role::Text
+                && node
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| name.contains(&last_name))
+        }),
+        "阅读栏显示第 10,000 封主题"
+    );
+    run(&mut session, &InputScript::new().key("home"));
+    let _ = session.capture().expect("Home 后捕获");
+    assert_eq!(
+        session.state().list.active_key(),
+        Some(0),
+        "Home 回活动项 0"
+    );
+    let home_realized = session.state().list.realized();
+    assert_eq!(
+        home_realized.range().start,
+        0,
+        "Home 后实现窗口回顶：{:?}",
+        home_realized.range()
+    );
+    assert!(
+        session.state().list.offset().y.abs() < 0.001,
+        "Home 后滚动偏移回顶：{:?}",
+        session.state().list.offset()
+    );
+    run(&mut session, &InputScript::new().key("enter"));
+    assert_eq!(session.state().selected, Some(0), "Home 后 Enter 打开首项");
+    assert_eq!(
+        session.state().unread_count(MailFolder::Inbox),
+        9_996,
+        "首项打开后标已读"
+    );
+    assert!(session.state().log.contains(&"select:0".to_owned()));
+    run(&mut session, &InputScript::new().key("down"));
+    run(&mut session, &InputScript::new().key("down"));
+    run(&mut session, &InputScript::new().key("enter"));
+    assert_eq!(session.state().selected, Some(2), "↓↓ Enter 回到第 2 封");
+    assert_eq!(
+        session.state().unread_count(MailFolder::Inbox),
+        9_996,
+        "第 2 封此前已读，未读数不变"
+    );
+    let _ = session.capture().expect("回到第 2 封捕获");
+
+    // ===== 4) 回顶后 Tab 到工具栏：Tab 顺序 = 文件夹三行 → 列表 → 回复 → 更多操作；键盘开 Menu =====
     run(&mut session, &InputScript::new().scroll(lx, ly, -300.0));
     // 回到顶部后由列表行开始依次 Tab：列表当前焦点在活动行，Tab → 回复 → 更多操作。
     run(&mut session, &InputScript::new().key("tab"));
     run(&mut session, &InputScript::new().key("tab"));
     run(&mut session, &InputScript::new().key("enter"));
-    assert!(session.state().menu_open, "Enter 激活「更多操作」触发器打开 Menu");
+    assert!(
+        session.state().menu_open,
+        "Enter 激活「更多操作」触发器打开 Menu"
+    );
     assert!(
         session.state().log.contains(&"menu:open".to_owned()),
         "菜单打开日志：{:?}",
@@ -271,7 +414,10 @@ fn mail_sample_three_columns_virtual_list_scroll_selection_keyboard_and_menu_ove
     );
     // 焦点归还「更多操作」触发器：Enter 再开 → Esc 关闭（焦点在 Menu 作用域内 → DismissOverlay(Escape)）。
     run(&mut session, &InputScript::new().key("enter"));
-    assert!(session.state().menu_open, "焦点归还触发器，Enter 重新打开 Menu");
+    assert!(
+        session.state().menu_open,
+        "焦点归还触发器，Enter 重新打开 Menu"
+    );
     run(&mut session, &InputScript::new().key("escape"));
     assert!(!session.state().menu_open, "Esc 关闭 Menu");
     assert!(
