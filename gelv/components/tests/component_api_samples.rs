@@ -1359,6 +1359,7 @@ fn batch3b_virtual_list_samples_and_error_table() {
 // 而不是裸整数；其余调用形状与契约一致。每段只构造视图并调用 `Element::validate()`，不开窗口。
 // ---------------------------------------------------------------------------
 
+#[allow(dead_code)] // 样例页面状态/消息仅用于展示调用形状，不参与运行时读取
 mod sample_mail_list {
     use std::sync::Arc;
 
@@ -1451,6 +1452,7 @@ mod sample_mail_list {
     }
 }
 
+#[allow(dead_code)] // 样例页面状态/消息仅用于展示调用形状，不参与运行时读取
 mod sample_compose_form {
     use gelv_components::box_model::FillWeight;
     use gelv_components::{
@@ -1554,6 +1556,7 @@ mod sample_compose_form {
     }
 }
 
+#[allow(dead_code)] // 样例页面状态/消息仅用于展示调用形状，不参与运行时读取
 mod sample_delete_dialog {
     use gelv_components::{
         Button, Dialog, DialogSize, DismissReason, Element, HStack, Text, tokens,
@@ -1613,6 +1616,7 @@ mod sample_delete_dialog {
     }
 }
 
+#[allow(dead_code)] // 样例页面状态/消息仅用于展示调用形状，不参与运行时读取
 mod sample_workbench {
     use std::sync::Arc;
 
@@ -1844,6 +1848,7 @@ mod sample_workbench {
     }
 }
 
+#[allow(dead_code)] // 样例页面状态/消息仅用于展示调用形状，不参与运行时读取
 mod sample_settings {
     use gelv_components::box_model::FillWeight;
     use gelv_components::{
