@@ -106,6 +106,7 @@ mod scroll_wiring;
 mod semantics_runtime;
 mod state;
 mod svg;
+mod text_input_runtime;
 mod text_input_wiring;
 
 pub mod box_model;
