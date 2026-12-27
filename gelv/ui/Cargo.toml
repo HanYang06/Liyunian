@@ -5,8 +5,17 @@ edition = "2024"
 rust-version = "1.99"
 publish = false
 
-[lints]
-workspace = true
+# 其余 lint 与根工作区保持一致；`unsafe_code` 从 workspace 的 forbid 改为本 crate 级 deny，
+# 仅静默测试窗口的 Windows 离屏摆放辅助函数（`adapter/app.rs::place_silent_window`）处局部 allow
+# 一次 Win32 `SetWindowPos`/`ShowWindow` 调用（GPUI 0.3.0 未暴露移动窗口的安全 API）。
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unreachable_pub = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
 
 [features]
 default = []
@@ -20,6 +29,8 @@ gelv-theme = { path = "../theme" }
 # 底座版本精确锁定；Windows 后端由 gpui_platform 选择 windows + d3d11 渲染器。
 gpui = { version = "=0.3.0" }
 gpui_platform = { version = "=0.3.0" }
+# 静默测试窗口：从 GPUI Window 取原生句柄做离屏定位（版本与 gpui 的传递依赖 0.6.2 一致，无新包）。
+raw-window-handle = "0.6"
 serde_json = "1.0.157"
 # gpui 的 open_window 返回 anyhow::Result；适配层内部按同一个错误类型传递，不进入公开 API。
 anyhow = "1"

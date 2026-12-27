@@ -180,6 +180,7 @@ pub(crate) fn run_render_session(cases: Vec<RenderCaseRaw>) -> Result<RenderSess
             }
             let options = window_options(cx, "格律 — 测试窗口");
             let opening = cx.open_window(options, move |window, cx| {
+                super::app::place_silent_window(window);
                 cx.new(|cx| UiRoot::new(None, window, cx))
             });
             let outcome_task = Rc::clone(&outcome);
@@ -311,6 +312,7 @@ pub(crate) fn run_text_leaf_session(
             }
             let options = window_options(cx, "格律 — 文本叶测量");
             let opening = cx.open_window(options, move |window, cx| {
+                super::app::place_silent_window(window);
                 cx.new(|cx| UiRoot::new(None, window, cx))
             });
             let outcome_task = Rc::clone(&outcome);
@@ -445,6 +447,7 @@ pub(crate) fn run_input_session(
             let theme_for_window = theme.clone();
             let options = window_options(cx, "格律 — 输入探针");
             let opening = cx.open_window(options, move |window, cx| {
+                super::app::place_silent_window(window);
                 cx.new(|cx| {
                     UiRoot::new_with_probe(
                         Some(RootState {
@@ -851,6 +854,7 @@ pub(crate) fn run_view_script<S: 'static, M: Clone + Send + 'static>(
             let runtime_error_in_open = Rc::clone(&runtime_error);
             let options = window_options(cx, "格律 — 运行时测试窗口");
             let opening = cx.open_window(options, move |window, cx| {
+                super::app::place_silent_window(window);
                 let clock_dyn: Arc<dyn Clock + Send + Sync> = clock_in_open;
                 let core = Rc::new(RefCell::new(RuntimeCore::new(parts)));
                 *core_in_open.borrow_mut() = Some(Rc::clone(&core));
@@ -1077,6 +1081,7 @@ pub(crate) fn run_hold_session(
             }
             let options = window_options(cx, "格律 — 性能驻留");
             let opening = cx.open_window(options, move |window, cx| {
+                super::app::place_silent_window(window);
                 cx.new(|cx| {
                     UiRoot::new(
                         Some(RootState {

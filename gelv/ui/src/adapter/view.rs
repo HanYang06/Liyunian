@@ -1529,6 +1529,7 @@ pub(crate) fn run_view_window<S: 'static, M: Clone + 'static>(
             let outcome_for_open = Rc::clone(&outcome);
             let options = window_options(cx, VIEW_WINDOW_TITLE);
             let opening = cx.open_window(options, move |window, cx| {
+                super::app::place_silent_window(window);
                 let ui_scale =
                     crate::metrics::UiScale::from_app_scale(window.scale_factor(), app_scale)
                         .unwrap_or(crate::metrics::UiScale::ONE);

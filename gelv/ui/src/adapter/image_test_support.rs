@@ -115,6 +115,7 @@ pub(crate) fn run_image_script(steps: Vec<ImageRunStep>) -> Result<ImageRenderSe
             }
             let options = window_options(cx, "格律 — 图像测试窗口");
             let opening = cx.open_window(options, move |window, cx| {
+                super::app::place_silent_window(window);
                 cx.new(|cx| UiRoot::new(None, window, cx))
             });
             let outcome_task = Rc::clone(&outcome);
