@@ -26,3 +26,5 @@
 - `dependabot.yml`：每周更新 GitHub Actions、Cargo 与 uv 依赖，按组打开 PR 并带上 `dependencies` 与对应领域标签。
 
 新增或修改标签时，先改 `labels.yml` 再改对应规则；工作流本身的权限只申请需要的范围，所以新增机器人时照这个边界写。分支保护暂不配置。
+
+`pr-labeler.yml` 与 `welcome.yml` 使用 `pull_request_target`；公开仓库从 2026-12-02 起默认的 Actions 事件策略会拦截这个事件，所以在仓库设置里创建了一条作用域为这两个工作流的 Actions policy（允许 `issues` 与 `pull_request_target`）。换仓库或迁移设置时要重新创建这条 policy，否则这两个工作流会以 `startup_failure` 结束。
