@@ -30,6 +30,24 @@ uv run sort-note docs/notes
 
 文件名必须以 `YYYY-MM-DD` 开头，日期后面是 `-`、`.` 或文件名结束（例如 `2026-12-28-docs-governance.md`）。脚本用 `^(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})(?:-|\.|$)` 匹配文件名开头，再用 `date(...)` 校验是否为真实存在的日期，`2026-02-30` 这类日期会被跳过。
 
+### gelv-review：代码治理度量
+
+`scripts/tools/gelv_review/` 是一组只读仓库、不修改源码的 Python 工具，用同一个命令行入口度量仓库的规模与结构，结果写到 `artifacts/gelv-review/`（已被 git 忽略）。工具分四个阶段：
+
+- `history`：按每个可达提交统计其树中全部 `.rs` 与 `.md` 文件的行数，产出 `history/metrics.csv`（每提交一行）、`history/summary.json` 与带 SVG 曲线的 `history/index.html`。行数按换行符计：空文件 0 行，没有结尾换行的最后一行也算一行；合并提交同样计入。指标包括每个提交的文件数、总行数、每文件平均行数、中位数、p90、最大文件，以及超过 500/1000/2000/5000 行的文件数。
+- `graph`：扫描当前工作树中受 git 跟踪的 `.rs` 文件，解析模块、条目与 `use` 导入，再结合导入别名与短名解析引用，产出 `graph/graph.json`（files、items、edges 节点边数据）与可交互的 `graph/index.html`。
+- `dead-code`：同一套扫描里没有任何来自其他条目的引用边、且不属于测试、trait 实现方法或导出符号的条目列为候选，连同显式 `#[allow(dead_code)]` 标记写入 `dead-code/report.json` 与 `dead-code/index.html`。这是启发式候选清单，宏生成或外部 crate 使用的条目需要人工确认。
+- `clones`：把 token 归一化后用滚动哈希找长度至少 `--min-tokens`（默认 50）的连续重复块，报告跨文件与文件内克隆，写入 `clones/report.json` 与 `clones/index.html`。
+
+```powershell
+uv run gelv-review all
+uv run gelv-review history --ref main
+uv run gelv-review graph --out artifacts/gelv-review
+uv run gelv-review clones --min-tokens 80
+```
+
+`--repo` 指定仓库根目录（默认本仓库），`--out` 指定输出目录（默认 `artifacts/gelv-review`），`--ref` 只影响 `history`。工具只用标准库，不联网、不改源码；每个阶段只写自己的子目录，`all` 还会写顶层 `index.html` 与 `index_summary.json` 把四个阶段的摘要汇总到一页。
+
 ## 文档站
 
 文档站由 MkDocs Material 从 `docs/` 构建，配置在仓库根目录的 `mkdocs.yml`；指向 `docs/` 之外的相对链接（Rust 源码、脚本、图片、实验证据等）由 `scripts/tools/mkdocs_hooks.py` 在构建时改成 GitHub 链接，源 Markdown 不改。文档依赖放在 `pyproject.toml` 的 `docs` 组：
