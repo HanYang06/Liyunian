@@ -5,7 +5,7 @@
 //! 以及 Box/Text 根的最小语义树。
 //!
 //! AccessKit 合成节点映射与动作还原由 `adapter::a11y` 的 CPU 单元测试覆盖；真实 UIA 读回与 Narrator
-//! 人工门禁仍为人工验收（步骤见 README §20 与 docs/notes/2026-12-27-runtime-uia.md）。
+//! 人工门禁仍为人工验收（步骤见 README §20 与 docs/notes/2026-12-27/2026-12-27-runtime-uia.md）。
 
 #![allow(
     clippy::cast_possible_truncation,

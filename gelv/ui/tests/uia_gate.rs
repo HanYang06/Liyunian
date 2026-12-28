@@ -9,7 +9,7 @@
 //! GPUI 0.3.0 只在 `window.is_a11y_active()`（UIA 客户端连接）时构建 AccessKit 树，且窗口需再刷新一帧才会把
 //! 合成节点送进平台树；本测试在脚本运行期间持续 `send(Msg::Tick)` + `capture()` 驱动帧。合成节点不能成为
 //! GPUI 焦点，`TreeUpdate.focus` 只跟随根 div，因此 UIA 焦点读回与格律 `Snapshot.focus` 的差异记录在
-//! `docs/notes/2026-12-27-a11y-gate.md`；Narrator 人工门禁仍需人工执行同一清单。
+//! `docs/notes/2026-12-27/2026-12-27-a11y-gate.md`；Narrator 人工门禁仍需人工执行同一清单。
 
 #![allow(
     clippy::cast_possible_truncation,

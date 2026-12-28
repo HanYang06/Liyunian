@@ -152,7 +152,7 @@ GPUI 提供窗口生命周期、GPU 绘制、DirectWrite 字形塑形、Win32 �
 - **截图与测试**：GPUI 在 Windows 上没有无头渲染器，也没有 `VisualTestAppContext`；截图由真实窗口的 `Window::render_to_image` 读回，测试构建启用 `test-support` 特性，使用离屏静默工具窗口（不在任务栏与 Alt-Tab 中出现，`GELV_VISIBLE_WINDOWS=1` 时可见）和固定的 Windows 配置；同一机器、同一配置下的截图是逐字节基准，跨机器或跨 GPU/驱动时在固定 runner 上复现或重建基准。`test-support` 的 `testing` 模块提供 `ViewSession`、`ViewCapture`、`ViewGeometry`、`InputScript` 与 `ManualClock`。详见 [engineering-foundation.md](engineering-foundation.md) §3。
 - **文本编辑历史**：GPUI 不提供撤销/重做；文本编辑内核按 [text-input.md](text-input.md) 自建 grapheme 边界、事务、历史分组、IME 提交边界与重做清空规则，适配层只承担 GPUI 的输入处理器接线。
 
-适配层是唯一允许出现 GPUI 类型的位置：`adapter` 与 `contract` 是 `gelv_ui` 的私有模块，`gelv-ui` 的 `unsafe_code = deny`，只有测试支持下的离屏窗口摆放与释放系统鼠标捕获各有一处局部 `#[allow(unsafe_code)]` 的 Win32 调用。底座选择与擂台实测的证据是过程记录，见[选型记录](../../notes/2026-12-26-base-selection.md)；底座各项短板在主题、盒模型、排版、无障碍与工程文档中都有对应的落点。
+适配层是唯一允许出现 GPUI 类型的位置：`adapter` 与 `contract` 是 `gelv_ui` 的私有模块，`gelv-ui` 的 `unsafe_code = deny`，只有测试支持下的离屏窗口摆放与释放系统鼠标捕获各有一处局部 `#[allow(unsafe_code)]` 的 Win32 调用。底座选择与擂台实测的证据是过程记录，见[选型记录](../../notes/2026-12-26/2026-12-26-base-selection.md)；底座各项短板在主题、盒模型、排版、无障碍与工程文档中都有对应的落点。
 
 ## 6. 工程结构
 
@@ -178,8 +178,8 @@ GPUI 提供窗口生命周期、GPU 绘制、DirectWrite 字形塑形、Win32 �
 
 邮件正文是带历史包袱的 HTML/CSS，比普通控件更硬。Windows 上 GPUI 0.3.0 的 D3D11 渲染器忽略原生视图，平台后端没有原生视图挂载，GPUI 本身也不渲染 HTML，原生嵌入不成立。
 
-v0 明确接受早期降级：邮件阅读器用格律自己的文本排版呈现纯文本与受限内容（段落、引用块、代码块、长 URL 折行；远端图片按 [image-assets.md](image-assets.md) 的边界由上层决定是否加载），不承诺渲染任意 HTML/CSS。富 HTML 的交互式渲染是上层独立的高风险子系统，放在业务期：可选路线是 WebView2 子窗口叠加（自管几何、DPI、层级、焦点与滚动，并处理它盖在 GPU 内容之上的浮层关系），或把 HTML 离屏渲染成位图/受限内容再显示（选区、链接、图片、无障碍与缩放重排都要另建）。这些路线不属于 v0 基座能力，也不作为进入组件层的前置条件；证据见[选型记录](../../notes/2026-12-26-base-selection.md) §5.8。
+v0 明确接受早期降级：邮件阅读器用格律自己的文本排版呈现纯文本与受限内容（段落、引用块、代码块、长 URL 折行；远端图片按 [image-assets.md](image-assets.md) 的边界由上层决定是否加载），不承诺渲染任意 HTML/CSS。富 HTML 的交互式渲染是上层独立的高风险子系统，放在业务期：可选路线是 WebView2 子窗口叠加（自管几何、DPI、层级、焦点与滚动，并处理它盖在 GPU 内容之上的浮层关系），或把 HTML 离屏渲染成位图/受限内容再显示（选区、链接、图片、无障碍与缩放重排都要另建）。这些路线不属于 v0 基座能力，也不作为进入组件层的前置条件；证据见[选型记录](../../notes/2026-12-26/2026-12-26-base-selection.md) §5.8。
 
 ## 8. 参考
 
-数值表与组件设计由系列中的专门文档承载，入口见 [README.md](README.md)；底座选择与擂台证据、文档核对与缺口清单、组件 API 与运行时契约的核对记录都保存在 `docs/notes` 的过程记录中，对应的记录有 [选型记录](../../notes/2026-12-26-base-selection.md)、[组件 API 契约记录](../../notes/2026-12-26-component-api-contract.md)、[运行时契约记录](../../notes/2026-12-27-element-runtime-contract.md)、[API 核对记录](../../notes/2026-12-27-api-audit.md) 与 [文档守卫核对记录](../../notes/2026-12-27-docs-guard.md)。
+数值表与组件设计由系列中的专门文档承载，入口见 [README.md](README.md)；底座选择与擂台证据、文档核对与缺口清单、组件 API 与运行时契约的核对记录都保存在 `docs/notes` 的过程记录中，对应的记录有 [选型记录](../../notes/2026-12-26/2026-12-26-base-selection.md)、[组件 API 契约记录](../../notes/2026-12-26/2026-12-26-component-api-contract.md)、[运行时契约记录](../../notes/2026-12-27/2026-12-27-element-runtime-contract.md)、[API 核对记录](../../notes/2026-12-27/2026-12-27-api-audit.md) 与 [文档守卫核对记录](../../notes/2026-12-27/2026-12-27-docs-guard.md)。

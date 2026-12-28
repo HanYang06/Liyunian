@@ -4,7 +4,7 @@
 //! 不接触 GPUI 塑形/绘制，不包含任何底座类型；字体目录在启动阶段由 assets/fonts/ 构建一次，
 //! 排版与测量只读 [FontCatalog]、[Theme] 与 [Shaper]。适配层（gpui-scout 的文本切片）负责把
 //! GPUI 的塑形与绘制接在 [Shaper] 与 [TextLayout] 上，见 README §12 与过程记录
-//! docs/notes/2026-12-26-typography-core.md。
+//! docs/notes/2026-12-26/2026-12-26-typography-core.md。
 //!
 //! 关键规则（与 typography.md §2.2 一致）：
 //! - 用户感知字符按扩展 grapheme cluster 切分；emoji 呈现序列（Emoji_Presentation=Yes、带 U+FE0F、

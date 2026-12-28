@@ -24,12 +24,12 @@
 
 ### 热重载（单独任务，工程量偏大）
 
-- [ ] 重叠式双进程延迟热载 + `gelv-dev watch` supervisor + 资源/主题热载；见 `docs/notes/2026-12-27-hot-reload-design.md`。
+- [ ] 重叠式双进程延迟热载 + `gelv-dev watch` supervisor + 资源/主题热载；见 `docs/notes/2026-12-27/2026-12-27-hot-reload-design.md`。
 
 ### 业务与人工勘验
 
 - [ ] 业务种子页：把 `samples::mail` 升格为真实邮件页（存储/网络/邮件协议留在产品层）。
-- [ ] 人工勘验（延后，等业务上线后直接拿业务试）：真实 UIA/Narrator、微软拼音 IME、跨机/跨显示器基线、硬件延迟；清单见 `docs/notes/2026-12-27-a11y-gate.md`。
+- [ ] 人工勘验（延后，等业务上线后直接拿业务试）：真实 UIA/Narrator、微软拼音 IME、跨机/跨显示器基线、硬件延迟；清单见 `docs/notes/2026-12-27/2026-12-27-a11y-gate.md`。
 
 ### 杂项
 

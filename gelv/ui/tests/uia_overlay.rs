@@ -4,7 +4,7 @@
 //!
 //! 依赖运行时浮层内容子树（overlays-content）与语义挂接：`ViewCapture.semantics` 为按本帧浮层可见性、
 //! 宿主矩形与内容 laid 树合成的确定性快照；真实 UIA 读回/Narrator 人工门禁仍为人工验收（见 README §20 与
-//! docs/notes/2026-12-27-uia-overlay.md）。
+//! docs/notes/2026-12-27/2026-12-27-uia-overlay.md）。
 
 #![allow(
     clippy::cast_possible_truncation,

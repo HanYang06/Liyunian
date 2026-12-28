@@ -13,7 +13,7 @@
 //! 空间混合会得到什么”，断言实测值贴近 sRGB 结果而不是线性结果。
 //!
 //! 探针点取每个 48dp 实心方块的中心，避开圆角、边框与抗锯齿边；允许每通道 ±1 的 8 位量化/HSL
-//! 往返舍入误差。路径出处与结论见 `docs/notes/2026-12-26-metrics-color.md`。
+//! 往返舍入误差。路径出处与结论见 `docs/notes/2026-12-26/2026-12-26-metrics-color.md`。
 
 use gelv_theme::ThemeProfile;
 use gelv_token::{Color, Token};

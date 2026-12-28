@@ -1,4 +1,4 @@
-//! 虚拟列表组件壳（`VirtualList<K, M>`；`docs/notes/2026-12-26-component-api-contract.md` §5.3）。
+//! 虚拟列表组件壳（`VirtualList<K, M>`；`docs/notes/2026-12-26/2026-12-26-component-api-contract.md` §5.3）。
 //!
 //! 页面可见的 `VirtualList<K, M>` 构造器（`new`/`item`/`state`/`item_height`/`selected_key`/`overscan`/`width`/`height`，`Into<Element<M>>`）、
 //! 静态校验（缺 item/state 的精确诊断）、运行时惰性实现/回收、列表 roving 焦点与集合语义都由 `gelv_ui` 的

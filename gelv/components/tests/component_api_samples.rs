@@ -1354,8 +1354,8 @@ fn batch3b_virtual_list_samples_and_error_table() {
 
 // ---------------------------------------------------------------------------
 // 契约 `6 五段样例的可编译落地（2026-12-27 API 审计）：按当前实际公开 API 原样编译。
-// 与契约记录的文字差异（已写入 docs/notes/2026-12-26-component-api-contract.md `12 与
-// docs/notes/2026-12-27-api-audit.md）：`SizeRule::fill` 的参数是 `FillWeight`（`FillWeight::ONE`）
+// 与契约记录的文字差异（已写入 docs/notes/2026-12-26/2026-12-26-component-api-contract.md `12 与
+// docs/notes/2026-12-27/2026-12-27-api-audit.md）：`SizeRule::fill` 的参数是 `FillWeight`（`FillWeight::ONE`）
 // 而不是裸整数；其余调用形状与契约一致。每段只构造视图并调用 `Element::validate()`，不开窗口。
 // ---------------------------------------------------------------------------
 

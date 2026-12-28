@@ -34,7 +34,7 @@
 //! # 平台差异
 //!
 //! 角色取 accessibility.md `2 清单与 GPUI 0.3.0 → AccessKit 0.24 → UIA 可用角色的交集，映射差异
-//! 记录在 [`Role`] 的逐项说明与 `docs/notes/2026-12-26-semantics-model.md` 里。要点：`Dialog` 在
+//! 记录在 [`Role`] 的逐项说明与 `docs/notes/2026-12-26/2026-12-26-semantics-model.md` 里。要点：`Dialog` 在
 //! UIA 中表现为顶层 `Window`；GPUI 不会自动把绘制文本放进 UIA，所以标题/正文/说明/状态消息必须
 //! 显式建为 `Text`/`Heading` 节点；`Switch` 的 UIA 控制类型是 `Button`（靠 Toggle 模式表达）；
 //! `RadioButton` 的选中由 checked 经 toggled 暴露；`Text` 对应 AccessKit `Label` / UIA `Text`。
@@ -227,7 +227,7 @@ impl From<&Self> for SemanticId {
 ///
 /// 角色按行为而不是外观选择；装饰性内容不建节点。每个变体的说明同时给出 AccessKit 角色与
 /// UIA 控制类型（由 accesskit_windows 0.34.0 的映射核对），差异见
-/// `docs/notes/2026-12-26-semantics-model.md`。新增角色必须同时更新这里、README、守卫清单与桥接表。
+/// `docs/notes/2026-12-26/2026-12-26-semantics-model.md`。新增角色必须同时更新这里、README、守卫清单与桥接表。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Role {
     /// 顶层窗口（AccessKit Window；UIA Window）。语义树通常以它作为唯一根。

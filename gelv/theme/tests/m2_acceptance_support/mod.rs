@@ -43,9 +43,9 @@ pub fn design_doc(name: &str) -> String {
     )
 }
 
-/// 读取 `docs/notes/<name>`。
-pub fn notes_doc(name: &str) -> String {
-    read_file(repo_root().join("docs").join("notes").join(name))
+/// 读取 `docs/notes/<path>`；笔记按日期归档在子目录里，`<path>` 形如 `YYYY-MM-DD/YYYY-MM-DD-slug.md`。
+pub fn notes_doc(relative_path: &str) -> String {
+    read_file(repo_root().join("docs").join("notes").join(relative_path))
 }
 
 /// 内置 CSS 适配器。
@@ -604,7 +604,7 @@ pub fn typography_roles_from_doc() -> Vec<(String, f64, f64, u16, bool)> {
 /// 历史字体选型记录 `2026-12-26-font-selection.md` §9 保留原结论，不再作为当前链的核对依据；
 /// 资产切换记录 §5 取代它，并写明取代关系。
 pub fn documented_font_stacks() -> BTreeMap<String, Vec<String>> {
-    let note = notes_doc("2026-12-26-emoji-asset-switch.md");
+    let note = notes_doc("2026-12-26/2026-12-26-emoji-asset-switch.md");
     let block = fenced_block(&note, "## 5. 三条最终字体链（落盘值）", "```css");
     let mut stacks = BTreeMap::new();
     for line in block.lines() {

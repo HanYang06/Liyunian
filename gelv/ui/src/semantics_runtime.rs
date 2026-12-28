@@ -1,7 +1,7 @@
 //! 无障碍语义树的运行时构建与动作派发（crate 私有、平台无关）。
 //!
 //! 设计依据：component-runtime.md §6.5（语义树与 UIA）、§6.6（语义 id、作用域与关系）、
-//! accessibility.md 与 [2026-12-27-uia.md](../../../docs/notes/2026-12-27-uia.md)。本模块只做三件事：
+//! accessibility.md 与 [2026-12-27-uia.md](../../../docs/notes/2026-12-27/2026-12-27-uia.md)。本模块只做三件事：
 //! 1) 从已挂载 `Element<M>` 树按逻辑阅读顺序构建 `semantics::Node` 并经 `TreeBuilder` 校验为 `SemanticTree`；
 //! 2) 把 `semantics::ActionHandler` 派发成与指针/键盘相同的命令（`SemanticCommand` + `SemanticCommandSink`）；
 //! 3) 产出确定性 `Snapshot`，供 `adapter::a11y` 映射到 AccessKit 节点与测试断言。

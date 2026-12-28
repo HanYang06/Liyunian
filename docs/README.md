@@ -2,6 +2,8 @@
 
 理与念的文档按读者要回答的问题分成几条线：根 README 是项目总览，教程教怎样使用格律，设计文档陈述当前设计并给出约束，过程记录保存决策与证据，路线图与待办说明先后顺序和眼前动作。这几类文档互相链接，各自只写自己那一类事实。
 
+在线文档站：<https://hanyang06.github.io/Liyunian/>，由 GitHub Pages 从本目录构建；本页同时是文档站的首页。
+
 ## 文档分工
 
 | 文档 | 回答什么 | 入口 |
@@ -32,11 +34,11 @@
 
 ### 查历史决策
 
-过程记录按日期归档在[过程记录索引](notes/README.md)，覆盖 UI 底座选型、组件 API 契约、元素树与运行时契约、文档同步、验收与交接等条目。典型入口：[M3 底座选型报告](notes/2026-12-26-base-selection.md)、[组件 API 契约](notes/2026-12-26-component-api-contract.md)、[元素树与组件运行时契约](notes/2026-12-27-element-runtime-contract.md)、[集成分支协作规则](notes/2026-12-27-integration-workflow.md)。开发顺序看[路线图](roadmap.md)，眼前事项看[待办](todo.md)。
+过程记录按日期归档在[过程记录索引](notes/README.md)，覆盖 UI 底座选型、组件 API 契约、元素树与运行时契约、文档同步、验收与交接等条目。典型入口：[M3 底座选型报告](notes/2026-12-26/2026-12-26-base-selection.md)、[组件 API 契约](notes/2026-12-26/2026-12-26-component-api-contract.md)、[元素树与组件运行时契约](notes/2026-12-27/2026-12-27-element-runtime-contract.md)、[集成分支协作规则](notes/2026-12-27/2026-12-27-integration-workflow.md)。开发顺序看[路线图](roadmap.md)，眼前事项看[待办](todo.md)。
 
 ### 参与维护
 
-- 仓库工作规则在 [AGENTS.md](../AGENTS.md)；里程碑顺序以及任务如何分派、合入见[路线图](roadmap.md)的“怎么推进”，当前做法记录在[集成分支协作规则](notes/2026-12-27-integration-workflow.md)与[闸门验证运行手册](notes/2026-12-27-gate-runbook.md)。
+- 仓库工作规则在 [AGENTS.md](../AGENTS.md)；里程碑顺序以及任务如何分派、合入见[路线图](roadmap.md)的“怎么推进”，当前做法记录在[集成分支协作规则](notes/2026-12-27/2026-12-27-integration-workflow.md)与[闸门验证运行手册](notes/2026-12-27/2026-12-27-gate-runbook.md)。
 - 构建锁、合并锁、进程治理、日志、四项闸门与文档守卫的命令和退出码在 [scripts/dev/README.md](../scripts/dev/README.md)；测试层、截图/几何/语义基线、API 封口、性能预算与文档交叉守卫的设计见[工程基座](design/liyunian-gelv/engineering-foundation.md)。
 - 改动组件、接口或文档后，同步设计文档并运行 `scripts/dev/check-docs.ps1` 文档守卫；当前要做的维护项见[待办](todo.md)。
 

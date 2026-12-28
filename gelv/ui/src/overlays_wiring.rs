@@ -1,7 +1,7 @@
 //! 浮层接线纯逻辑：把挂载元素树里的 Popup/Modal/Tooltip/ToastHost 节点接到窗口级浮层模型。
 //!
 //! 设计依据：component-runtime.md `6.4/`6.2、overlays.md（含冻结的 `13 公开原语 API）、
-//! docs/notes/2026-12-27-overlays-model.md `5 接点。本模块是 crate 私有纯逻辑（不引用 GPUI、不布局不绘制）：
+//! docs/notes/2026-12-27/2026-12-27-overlays-model.md `5 接点。本模块是 crate 私有纯逻辑（不引用 GPUI、不布局不绘制）：
 //! 适配层/运行时每帧把当前元素树的浮层声明（由 [`collect_overlay_declarations`] 收集）、触发者锚点矩形与
 //! 视口尺寸交给 [`OverlayWiring`]，由它维护窗口级 [`OverlayHost`]、焦点作用域（经 [`FocusModel`]）、
 //! [`crate::overlays::ToastHostModel`] 与 Tooltip 显示状态，并把关闭意图换成唯一消息（节点回调：

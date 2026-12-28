@@ -1,7 +1,7 @@
 //! 页面元素树 `Element<M>`：不透明、拥有型的视图描述值与私有节点协议。
 //!
 //! 设计依据：[component-runtime.md](../../../docs/design/liyunian-gelv/component-runtime.md) `2、`7
-//! 与 [2026-12-27-element-runtime-contract.md](../../../docs/notes/2026-12-27-element-runtime-contract.md)
+//! 与 [2026-12-27-element-runtime-contract.md](../../../docs/notes/2026-12-27/2026-12-27-element-runtime-contract.md)
 //! （lead 裁定 `6.1）。本切片只提供元素树基础：`Element<M>` 的公开形状（`validate`、`diagnostic`）、
 //! `From<Box>`、`From<Text>`、私有节点协议与 `UiError::new` 公开构造。布局原语、交互原语、文本输入
 //! 接线、`ViewHost` 运行时与语义附着由后续任务在同一个私有节点协议上追加，不改变 `Element` 的公开形状。

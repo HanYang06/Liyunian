@@ -14,7 +14,7 @@
 # 每项完整输出复制为 <OutDir>/<step>.log，并写 <OutDir>/summary.md（快照 commit、结果表、失败目标/测试名提取、耗时）。
 # 默认 OutDir：<日志根>/gate-<shortsha>-<yyyyMMdd-HHmmss>（日志根默认 D:/Project/Liyunian-logs，GELV_LOG_DIR 可覆盖）。
 # 退出码：0 四项全过；1 有失败项（含超时 124）；75 构建锁等待超时（该步未执行，后续步骤未运行）；
-#         64 参数/仓库/快照错误；-Help 与 -DryRun 返回 0。运行手册见 docs/notes/2026-12-27-gate-runbook.md。
+#         64 参数/仓库/快照错误；-Help 与 -DryRun 返回 0。运行手册见 docs/notes/2026-12-27/2026-12-27-gate-runbook.md。
 [CmdletBinding()]
 param(
     [string]$RepoRoot = '',
@@ -59,7 +59,7 @@ function Show-GelvGateUsage {
     Write-Host ''
     Write-Host 'Outputs: <OutDir>/fmt.log clippy.log test.log deny.log summary.md'
     Write-Host 'Exit codes: 0 all four passed; 1 a step failed; 75 build lock wait timed out; 64 bad arguments.'
-    Write-Host 'Runbook: docs/notes/2026-12-27-gate-runbook.md'
+    Write-Host 'Runbook: docs/notes/2026-12-27/2026-12-27-gate-runbook.md'
 }
 
 # 从一份完整日志中提取失败线索：FAILED / test result: FAILED / error[ / error: / fmt Diff / panicked at。
@@ -365,7 +365,7 @@ foreach ($r in $stepResults) {
 if (-not $anyFailureLines) { [void]$md.Add('(none: no failure lines extracted)'); [void]$md.Add('') }
 [void]$md.Add('## Known flaky candidates (re-run singly 1-2 times before calling a failure)');
 [void]$md.Add('');
-[void]$md.Add('runtime_window, runtime_window_text, runtime_interaction, view_geometry_interaction, input_script, component_behavior*, overlays_wiring* (real-window frame/pixel timing); see `docs/notes/2026-12-27-gate-runbook.md`.');
+[void]$md.Add('runtime_window, runtime_window_text, runtime_interaction, view_geometry_interaction, input_script, component_behavior*, overlays_wiring* (real-window frame/pixel timing); see `docs/notes/2026-12-27/2026-12-27-gate-runbook.md`.');
 [void]$md.Add('');
 [void]$md.Add('## Logs');
 [void]$md.Add('');

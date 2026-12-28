@@ -3,7 +3,7 @@
 //! 设计依据：[overlays.md](../../../docs/design/liyunian-gelv/overlays.md)（`3 层级、`4 定位、`5 模态、
 //! `6 生命周期与关闭、`7 焦点与键盘约定）、[toast.md](../../../docs/design/liyunian-gelv/toast.md)（队列、
 //! 堆叠、模态暂缓、计时、live 播报）、[component-runtime.md](../../../docs/design/liyunian-gelv/component-runtime.md)
-//! `3.4/`6.4/`6.7、[2026-12-26-component-api-contract.md](../../../docs/notes/2026-12-26-component-api-contract.md)
+//! `3.4/`6.4/`6.7、[2026-12-26-component-api-contract.md](../../../docs/notes/2026-12-26/2026-12-26-component-api-contract.md)
 //! `4 共享类型与 `5.5 组件调用形状。本模块只做平台无关的模型与公开原语：不做 GPUI 绘制/事件、不做运行时
 //! 挂载/宿主提升/输入路由（由浮层接线任务与运行时任务消费本模块的纯状态机）。
 //!

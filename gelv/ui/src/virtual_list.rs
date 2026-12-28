@@ -1,4 +1,4 @@
-//! 虚拟列表组件壳 `VirtualList<K, M>` 与运行时惰性实现/回收内核（`docs/notes/2026-12-26-component-api-contract.md` §5.3、
+//! 虚拟列表组件壳 `VirtualList<K, M>` 与运行时惰性实现/回收内核（`docs/notes/2026-12-26/2026-12-26-component-api-contract.md` §5.3、
 //! `docs/design/liyunian-gelv/scrolling.md` §6）。
 //!
 //! # 公开面

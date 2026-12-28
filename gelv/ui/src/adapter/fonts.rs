@@ -5,7 +5,7 @@
 //!
 //! 这里不维护硬编码文件名清单：递归扫描 `assets/fonts/` 下全部 `.ttf` 并按相对路径排序，
 //! 字体资产切换（例如 2026-12-26 把 emoji 彩色来源从 Noto Color Emoji 换成 Twemoji Mozilla，
-//! 见 docs/notes/2026-12-26-emoji-asset-switch.md）只需改资产与主题族名，适配层自动跟随；
+//! 见 docs/notes/2026-12-26/2026-12-26-emoji-asset-switch.md）只需改资产与主题族名，适配层自动跟随；
 //! 子目录里的许可证/说明文件（md、txt、py 等）不会被当作字体。扫不到任何字体或读取失败都报错，
 //! 不静默换成系统字体。
 

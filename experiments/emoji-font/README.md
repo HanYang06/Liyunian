@@ -1,6 +1,6 @@
 # GPUI 0.3.0 COLR 彩色 emoji 实测实验工作区
 
-本目录是 M4 字体前置任务（task-22，Timeline tree=tree-d6410adbbe657be9，tasks=m4-typography）的一次性实验工作区，只回答一个问题：**GPUI 0.3.0 在 Windows 下能否用 COLR 彩色 emoji 字体画出彩色字形**。它不是生产代码，也不加入仓库根 workspace；实验结论与完整过程记录见 [docs/notes/2026-12-26-emoji-colr-probe.md](../../docs/notes/2026-12-26-emoji-colr-probe.md)。
+本目录是 M4 字体前置任务（task-22，Timeline tree=tree-d6410adbbe657be9，tasks=m4-typography）的一次性实验工作区，只回答一个问题：**GPUI 0.3.0 在 Windows 下能否用 COLR 彩色 emoji 字体画出彩色字形**。它不是生产代码，也不加入仓库根 workspace；实验结论与完整过程记录见 [docs/notes/2026-12-26/2026-12-26-emoji-colr-probe.md](../../docs/notes/2026-12-26/2026-12-26-emoji-colr-probe.md)。
 
 ## 隔离方式
 

@@ -4,7 +4,7 @@
 它自带 `[workspace]`，独立于仓库根 workspace，不加入根 `Cargo.toml`，也不修改根 `Cargo.lock`。
 工作区里的全部内容只服务于预检与 M3 擂台，不是产品代码。
 
-结论与逐项说明见 [docs/notes/2026-12-26-iced-precheck.md](../../docs/notes/2026-12-26-iced-precheck.md)（能力预检）与 [docs/notes/2026-12-26-iced-arena.md](../../docs/notes/2026-12-26-iced-arena.md)（M3 擂台）。
+结论与逐项说明见 [docs/notes/2026-12-26/2026-12-26-iced-precheck.md](../../docs/notes/2026-12-26/2026-12-26-iced-precheck.md)（能力预检）与 [docs/notes/2026-12-26/2026-12-26-iced-arena.md](../../docs/notes/2026-12-26/2026-12-26-iced-arena.md)（M3 擂台）。
 
 ## 目录
 

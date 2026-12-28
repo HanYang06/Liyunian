@@ -1,7 +1,7 @@
 //! 布局原语：HStack、VStack、Grid、Spacer、Adaptive 与 SplitPane。
 //!
 //! 设计依据：[layout-responsive.md](../../../docs/design/liyunian-gelv/layout-responsive.md)、
-//! [component-api 契约](../../../docs/notes/2026-12-26-component-api-contract.md) §3.8/§3.9/§4/§5.4/§5.6 与
+//! [component-api 契约](../../../docs/notes/2026-12-26/2026-12-26-component-api-contract.md) §3.8/§3.9/§4/§5.4/§5.6 与
 //! [component-runtime.md](../../../docs/design/liyunian-gelv/component-runtime.md) §2/§6。
 //!
 //! # 公开面

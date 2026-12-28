@@ -10,7 +10,7 @@
 | 删除确认模态流 | `samples::confirm` | 焦点陷阱、归还与危险操作 | `tests/confirm.rs` |
 | 大文本与中文编辑 | `samples::editor` | IME、排版与缩放 | `tests/editor.rs`、`tests/editor_zoom.rs` |
 
-真实窗口测试用 `ViewSession`（`test-support`）：每个测试二进制启动一次 GPUI 应用，窗口默认离屏、不抢焦点、不出现在任务栏与 Alt+Tab 中；多个真实窗口测试按目标分开运行。统一验收对照见 [docs/notes/2026-12-27-m6-accept.md](../../docs/notes/2026-12-27-m6-accept.md)。
+真实窗口测试用 `ViewSession`（`test-support`）：每个测试二进制启动一次 GPUI 应用，窗口默认离屏、不抢焦点、不出现在任务栏与 Alt+Tab 中；多个真实窗口测试按目标分开运行。统一验收对照见 [docs/notes/2026-12-27/2026-12-27-m6-accept.md](../../docs/notes/2026-12-27/2026-12-27-m6-accept.md)。
 
 ## samples::form（设置/表单页）
 
@@ -18,7 +18,7 @@
 - 校验：显示名称去空白后必填且 ≤32 字符（`显示名称不能为空`/`显示名称最多 32 个字符`）；备注 ≤120 字符（`备注最多 120 字符`）；摘要频率必选（`请选择摘要频率`）；首错由「保存」产生，之后字段变化即时重校验；错误非空即 invalid 并取代说明。
 - 保存：校验失败时字段错误 + 危险 Toast；通过后记录保存前快照、进入加载（全部字段 disabled、保存按钮 loading、重复 Save 忽略）、名称去首尾空白；`Saved` → 计数并弹成功 Toast（动作「撤销」+ 关闭）；`SaveFailed` → 结束加载并弹危险 Toast；「撤销」恢复保存前快照（含未去空白名称、digest/plan/开关）；「恢复默认」清空值/错误/加载并保留保存次数。
 - 实现：`src/samples/form.rs`；测试 `tests/form.rs`（CPU 状态机 + 真实窗口 `ViewSession` 1 项：键盘输入/校验/加载/Enter 提交/成功与失败 Toast/撤销动作/关闭按钮/重置）。
-- 范围说明：`tests/form.rs` 通过页面消息 `Msg::DigestChanged` 模拟已选定摘要频率；Select 展开列表的指针/键盘选择由 `gelv-components` 的 `component_behavior_select` 与 `component_behavior_select_virtual` 覆盖，样例测试不重复。实现与测试决定见 [docs/notes/2026-12-27-samples-form.md](../../docs/notes/2026-12-27-samples-form.md)。
+- 范围说明：`tests/form.rs` 通过页面消息 `Msg::DigestChanged` 模拟已选定摘要频率；Select 展开列表的指针/键盘选择由 `gelv-components` 的 `component_behavior_select` 与 `component_behavior_select_virtual` 覆盖，样例测试不重复。实现与测试决定见 [docs/notes/2026-12-27/2026-12-27-samples-form.md](../../docs/notes/2026-12-27/2026-12-27-samples-form.md)。
 
 ## samples::editor（大文本与中文编辑）
 
@@ -28,7 +28,7 @@
 
 **行为与验证。** `src/samples/editor.rs` 3 项纯 CPU 单测：初始状态一致且在上限内、校验（空/仅空白必填、超上限含实际字数、长文样例在限内）、行数计数（末尾换行/空行）。真实窗口 `tests/editor.rs`（1 项，约 59s）：初始语义快照（`TextField`/`TextArea` 角色、`name(label)` 名称、`labelled_by`/`described_by` 关系、required/read_only/disabled/invalid/live、值同步）；TextAreaHeight 像素高度（正文 6 行叶 132dp/外框 142dp、只读 12 行、禁用 3 行，实际主题 `type.body` 行高 22dp + 上下 padding/border 10dp）；标签点击聚焦；键入 ASCII、单字符中文与多字符中文 IME 提交（`dispatch_keystroke` 多字符经 `EntityInputHandler::replace_text_in_range` → `ImeEvent::Commit` → `apply_ime` 路径，一次 `on_change`）；系统剪贴板全选复制粘贴与 Ctrl+Z 撤销；Enter 换行、Ctrl+Enter 提交；只读预览可聚焦但不改文本/不发 `on_change`；禁用草稿不编辑不产生消息；清空→提交报必填（错误关系/invalid/live、错误取代说明、字段高度不跳动）→键入即时清除；超上限错误（含实际字数）；载入长文（预览同步、正文夹到 14 行、外层滚动 max>0、滚轮滚动）；Tab 焦点顺序（Pressable 先，文本输入按 lowering 顺序）到页面底部「备注」输入触发外层滚动链焦点滚入（offset>0，bounds 可见）。`tests/editor_zoom.rs`（1 项，约 28s，`UiScale::new(1.5)`）：150% 下窗口逻辑视口 1280×800 → dp 视口 1280×system/1.5、根 ScrollArea 填满 dp 视口；dp 盒高不随缩放改变；语义物理 bounds = dp×1.5（正文 6 行 198px、长文 14 行）、编辑/多字符 IME 提交/错误校验/载入长文/滚轮/焦点滚入在 150% 下成立，编辑改变捕获画面。
 
-**限制：** 真实微软拼音的组字 preedit、候选窗口定位、退格删拼音、Esc 取消与失焦人工门禁未做（自动化覆盖 `apply_ime` 的 Commit 路径与 UI 文本输入接线；`apply_ime` 的 Start/Update/Cancel/Blur 由 `gelv/ui` 的 CPU 单测与 `text_wiring_window` 覆盖）；`TextArea` 超过最大行数由输入内部的纵向滚动承载（外框高度保持上限，样例测试只断言高度夹取与外层页面滚动，内部滚动由 `gelv-components` 的 `component_motion_feedback` 覆盖）；只读预览超过 12 行同理由输入内部滚动承载。实现与测试决定见 [docs/notes/2026-12-27-sample-editor.md](../../docs/notes/2026-12-27-sample-editor.md)。
+**限制：** 真实微软拼音的组字 preedit、候选窗口定位、退格删拼音、Esc 取消与失焦人工门禁未做（自动化覆盖 `apply_ime` 的 Commit 路径与 UI 文本输入接线；`apply_ime` 的 Start/Update/Cancel/Blur 由 `gelv/ui` 的 CPU 单测与 `text_wiring_window` 覆盖）；`TextArea` 超过最大行数由输入内部的纵向滚动承载（外框高度保持上限，样例测试只断言高度夹取与外层页面滚动，内部滚动由 `gelv-components` 的 `component_motion_feedback` 覆盖）；只读预览超过 12 行同理由输入内部滚动承载。实现与测试决定见 [docs/notes/2026-12-27/2026-12-27-sample-editor.md](../../docs/notes/2026-12-27/2026-12-27-sample-editor.md)。
 
 ## samples::workspace（工作区三栏与面板）
 
@@ -46,7 +46,7 @@
   - 四主题覆盖：真实窗口为 Light@1.0（Expanded）、Dark@2.0（Medium）、Light@3.0（Compact）；四主题 × 四缩放（100–200%）的视图/自适应/三面板静态 `validate` 在 `tests/workspace.rs` 纯 CPU 完成（主题准备 + `validate()`）；未做 16 个真实窗口会话的四主题像素矩阵，主题对比度/角色解析已有 `gelv/ui`/`gelv/theme` 既有测试。
   - 语义角色约定：`ListRow` 有 `on_press` 为 `ListItem`（名称=标题、selected），静态行标题为 `Text`；`Tabs` 为 `TabList`/`Tab`；分隔条为 `Separator`（名称来自 `divider_name`）；`Button`/`IconButton` 为 `Button`；`Badge` 文案与 `Text::title` 均为 `Text` 角色（`Text::heading` 才是 `Heading`）。组件语义角色调整时需同步更新样例测试。
   - 样例不引入浮层、虚拟列表或远程内容（分别由 confirm / mail / editor 样例覆盖）；`IconName` 只取闭集 14 个中的 Search/Info/Check/Warning/Success/Plus（无星标/日历专用图标，面板图标为近似语义）。
-  - 真实窗口测试会启动 GPUI 应用（各二进制数秒到数十秒），按单次、顺序运行；并发负载下可能受时序影响（与既有真实窗口测试同性质）。实现记录见 [docs/notes/2026-12-27-m6-sample-workspace.md](../../docs/notes/2026-12-27-m6-sample-workspace.md)。
+  - 真实窗口测试会启动 GPUI 应用（各二进制数秒到数十秒），按单次、顺序运行；并发负载下可能受时序影响（与既有真实窗口测试同性质）。实现记录见 [docs/notes/2026-12-27/2026-12-27-m6-sample-workspace.md](../../docs/notes/2026-12-27/2026-12-27-m6-sample-workspace.md)。
 
 ## samples::confirm（删除确认模态流）
 
@@ -57,7 +57,7 @@
 - **键盘-only 验收：** `tests/confirm.rs`（真实窗口，单测 `confirm_modal_flow_keyboard_only_focus_trap_restore_and_undo`）：Tab→详情 Enter 开 Popover→Esc 关（`on_dismiss(Escape)`、焦点归还触发器）→Enter 再开→外部点击关（`OutsidePress`）→Enter 再开→Esc 关→Tab→操作 Enter 开 Menu→↓↓ 跳过禁用「导出」落到「归档」→Enter 归档弹 Toast→Tab→删除… Enter 开 Dialog→初始焦点「取消」Enter 取消（安全，未删除）→Enter 重开（证明焦点归还打开它的触发器）→Tab/Shift+Tab 在陷阱内循环→遮罩点击不关闭且无消息→Tab 到「删除」Enter 确认→记录已删除 + 危险 Toast→Tab 到 Toast「撤销」Enter 恢复→断言 Toast 栈（归档 Toast 保留、删除 Toast 按 ActionTriggered 移除、恢复 Toast 出现）与最终只剩 Toast 条目。
 - **CPU 状态机测试：** `src/samples/confirm.rs` 的 `confirm_state_machine_and_views_validate_cpu`（不启动 GPUI：初始状态、Popover/Menu/Dialog 开关与关闭协议日志、取消/确认/撤销/ToastRemoved 日志、各状态视图静态校验）。
 - **焦点模型配套约定：** 样例 Menu 面板是 Popup 内容根下的 `FocusScope`（roving）；`FocusModel::open_scope` 接受「目标所属作用域是被打开作用域本身或其后代」的初始焦点目标，因此 `focus_content(true)` 的初始焦点在嵌套非模态作用域（Menu/Popover 内容）时也能落入内容，关闭时归还触发器。既有焦点纯模型单测见 `cargo test -p gelv-ui --lib focus`。
-- **运行：** `cargo test -p gelv-samples --test confirm -j 4 -- --test-threads=1`（真实窗口；单测约 34s）。实现记录见 [docs/notes/2026-12-27-sample-confirm.md](../../docs/notes/2026-12-27-sample-confirm.md)。
+- **运行：** `cargo test -p gelv-samples --test confirm -j 4 -- --test-threads=1`（真实窗口；单测约 34s）。实现记录见 [docs/notes/2026-12-27/2026-12-27-sample-confirm.md](../../docs/notes/2026-12-27/2026-12-27-sample-confirm.md)。
 
 ## samples::mail（邮箱式多栏 + 10k 虚拟列表）
 
@@ -67,4 +67,4 @@
 - **状态/消息（可发送 Clone 状态，`ToastHostState` 放线程本地）：** `MailFolder::{Inbox,Sent,Archive}`、`mail_count`（10,000 / 12 / 24）、`mail_record(folder, index) -> MailRecord`（确定性生成，同文件夹主题唯一；未读键基址按 0 / 10,000 / 20,000 分配，10k 收件箱索引不会与已发送/归档碰撞）、`MailAction::{MarkUnread,Archive,Delete}`、`MailMsg::{Folder,Select,Reply,MenuOpen,MenuDismiss,MenuSelected,ToastRemoved}`、`MailState { folder, selected, unread: BTreeSet<u32>, list: VirtualListState<u32>, menu_open, log }`、`MailState::new()/default()/unread_count(folder)/selected_mail()`、`view(&MailState)`、`update(&mut MailState, MailMsg)`、`toast_host()`/`reset_toasts()`。`update` 纯状态机：切文件夹重置选中/活动键/滚动到顶部；选择邮件标记已读（越界忽略）；回复/菜单动作（标为未读重新入未读集合、归档成功 Toast、删除危险 Toast 可关闭）与关闭协议日志（`folder:*`/`select:*`/`reply`/`menu:open`/`menu:dismiss:*`/`menu:<action>:<index>`/`toast:removed:<id>:<reason>`）。
 - **CPU 测试：** `src/samples/mail.rs` 的 `#[cfg(test)] mod tests`：`mail_state_machine_folders_selection_actions_and_views_validate`（10k 收件箱初始未读 10,000、未读键跨文件夹唯一、10,000 个主题互不重复、末项 `Select(9_999)` 标已读与 `selected_key` 同步、越界 `Select(10_000)` 忽略、文件夹切换重置、归档选择/回复/菜单动作/关闭协议、未选中忽略、三文件夹视图静态校验、ToastRemoved 日志）。
 - **真实窗口测试：** `tests/mail.rs` 单测 `mail_sample_three_columns_virtual_list_scroll_selection_keyboard_and_menu_overlay`（Light + UiScale::ONE + ReducedMotion::Reduced + ManualClock；单次会话）：初始三栏语义（侧栏三个 `ListItem`、`List` 容器 `Collection::container(10_000)`、`item_count() == 10_000`、首帧只实现可见窗口 ± overscan 且语义 `ListItem` 恰为侧栏 3 个 + 实现窗口、阅读栏提示）、三栏几何（列表列在侧栏右、标题在侧栏内）；点击第 1 封 → 选中/已读（未读 9,999）/`selected_key`/阅读栏主题/`selected=true`；键盘 ↓ 移动活动项到第 2 行 → Enter 打开（选中 2、未读 9,998）；滚轮 300dp → `list.scroll_state().offset().y` 前进、仅实现可见窗口（实现区间长度 < 60）、选中行仍固定实现；键盘 End → 活动项 9,999、实现窗口贴底 `.end == 10_000` 且起点 > 9,000、末项 `ListItem` 语义集合 = `Collection::item(10_000, 9_999)` → Enter 打开末项（选中 9,999、未读 9,997、阅读栏主题）→ Home 回顶（活动项 0、偏移 0、实现窗口从 0 起）→ Enter 打开首项（未读 9,996）→ ↓↓ Enter 回到第 2 封；Tab 到「更多操作」Enter 开 Menu（`ViewGeometry::overlays` 出现宿主条目）→ ↓ 落「归档」Enter（`menu:archive:2`、Toast `toast-item:1`、焦点归还触发器）→ Enter 再开 → Esc 关（`menu:dismiss:escape`）；点击侧栏「归档」切换（`Collection::container(24)`、选中清空、`folder:归档`）→ 点击归档第 0 封（选中 0、未读 23、阅读栏主题、Toast 仍在栈）。
-- **限制：** 样例是薄演示（确定性生成邮件、不发真实网络/存储；归档/删除只记日志并弹 Toast，不实际从列表移除；10k 规模只用于收件箱，已发送 12 / 归档 24 保留小文件夹便于切换验证；真实窗口测试覆盖收件箱（点击/键盘/End/Home/滚轮/菜单）与归档切换，未单独覆盖 Sent 的真实窗口切换与四主题×缩放矩阵（workspace/editor 覆盖））。实现记录见 [docs/notes/2026-12-27-sample-mail.md](../../docs/notes/2026-12-27-sample-mail.md)。
+- **限制：** 样例是薄演示（确定性生成邮件、不发真实网络/存储；归档/删除只记日志并弹 Toast，不实际从列表移除；10k 规模只用于收件箱，已发送 12 / 归档 24 保留小文件夹便于切换验证；真实窗口测试覆盖收件箱（点击/键盘/End/Home/滚轮/菜单）与归档切换，未单独覆盖 Sent 的真实窗口切换与四主题×缩放矩阵（workspace/editor 覆盖））。实现记录见 [docs/notes/2026-12-27/2026-12-27-sample-mail.md](../../docs/notes/2026-12-27/2026-12-27-sample-mail.md)。

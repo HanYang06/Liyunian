@@ -1,7 +1,7 @@
 #requires -Version 7.0
 # 重跑 gelv/ui 的 release 性能基线（3 遍取 min/avg/max，写 gelv/ui/perf/baseline.json，含冻结预算与历史）
 # 或按已冻结预算做回归检查（-Check：不写文件，超预算/退化超阈值/硬约束失败时退出非零）。
-# 场景与口径见脚本内 Invoke-Suite / Get-FlatMetrics、docs/notes/2026-12-27-perf-budget.md 与 gelv/ui/README.md 性能段。
+# 场景与口径见脚本内 Invoke-Suite / Get-FlatMetrics、docs/notes/2026-12-27/2026-12-27-perf-budget.md 与 gelv/ui/README.md 性能段。
 # 用法：pwsh -NoProfile -File gelv/ui/scripts/perf-baseline.ps1 [-SkipBuild] [-Check] [-Passes 3] [-HoldSeconds 8] [-ModeTimeoutSec 120]
 # 窗口始终离屏静默（不抢焦点、无任务栏）；每个 perf_baseline 子进程都有超时，脚本结束/失败/超时都会终止
 # 本 worktree 的 perf_baseline 进程树，绝不留后台进程或可见窗口。

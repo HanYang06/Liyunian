@@ -1,6 +1,6 @@
 # 格律字体资产
 
-本目录保存格律随应用分发的字体文件、各自的许可证与署名文件，以及生成静态字重的复核脚本。当前三条 `font.*` 字体链、emoji 彩色来源与取舍记录在 [emoji 资产切换记录](../../docs/notes/2026-12-26-emoji-asset-switch.md) 与 [GPUI COLR emoji 实测记录](../../docs/notes/2026-12-26-emoji-colr-probe.md)；历史 [字体选型记录](../../docs/notes/2026-12-26-font-selection.md) 保留原结论，其中 Noto Color Emoji 条目已由 asset 切换记录取代。这里是资产清单与来源事实。
+本目录保存格律随应用分发的字体文件、各自的许可证与署名文件，以及生成静态字重的复核脚本。当前三条 `font.*` 字体链、emoji 彩色来源与取舍记录在 [emoji 资产切换记录](../../docs/notes/2026-12-26/2026-12-26-emoji-asset-switch.md) 与 [GPUI COLR emoji 实测记录](../../docs/notes/2026-12-26/2026-12-26-emoji-colr-probe.md)；历史 [字体选型记录](../../docs/notes/2026-12-26/2026-12-26-font-selection.md) 保留原结论，其中 Noto Color Emoji 条目已由 asset 切换记录取代。这里是资产清单与来源事实。
 
 六个字体族为 SIL Open Font License 1.1（OFL-1.1）；Twemoji Mozilla 为字体构建代码 Apache-2.0 + Twemoji 图形 CC-BY 4.0，必须署名并随附许可文本。所有字体的 `OS/2.fsType` 均为 0（无嵌入限制）。发行应用时须随附本目录的许可证、署名与版权文本，且不得单独出售字体文件本身。
 
@@ -93,6 +93,6 @@ python assets/fonts/build-statics.py <sources-dir>
 
 ## 许可证与署名约束
 
-- Inter、Noto Sans SC、JetBrains Mono、Noto Sans Math、Noto Sans Symbols 2、Noto Emoji 均为 OFL-1.1：随应用分发时保留各自的许可证与版权声明即可；不得单独出售字体；修改字体后仍须以 OFL 分发且不得使用保留字体名。Noto Sans SC 的 OFL 声明保留名 `Source`，与本仓库字族名 `Noto Sans SC` 不冲突；其余 OFL 字体未声明保留字体名。逐条依据见 [字体选型记录](../../docs/notes/2026-12-26-font-selection.md) §7。
+- Inter、Noto Sans SC、JetBrains Mono、Noto Sans Math、Noto Sans Symbols 2、Noto Emoji 均为 OFL-1.1：随应用分发时保留各自的许可证与版权声明即可；不得单独出售字体；修改字体后仍须以 OFL 分发且不得使用保留字体名。Noto Sans SC 的 OFL 声明保留名 `Source`，与本仓库字族名 `Noto Sans SC` 不冲突；其余 OFL 字体未声明保留字体名。逐条依据见 [字体选型记录](../../docs/notes/2026-12-26/2026-12-26-font-selection.md) §7。
 - **Twemoji Mozilla**：字体构建代码 Apache-2.0（Copyright 2016-2018 Mozilla Foundation），Twemoji 图形 CC-BY 4.0。发布应用时必须在“关于 → 许可”或等价可查看位置随附 `twemoji-mozilla/LICENSE.md`、`Apache-2.0.txt`、`CC-BY-4.0.txt` 与署名（见 `twemoji-mozilla/ATTRIBUTION.md`）：署名须给出 Twemoji 与 CC-BY 4.0 的归属及许可链接、注明字体文件未修改，且不得暗示 Twitter/X 或 Mozilla 对产品背书。不得在字体之上附加限制他人行使许可权利的法律条款或技术措施。
 - 字体文件原样分发，不修改（改字体需按各许可重新核对保留名/署名）。

@@ -15,7 +15,7 @@
 //!   `a11y_synthetic_children` 调用 [`push_synthetic_children`]，并在每帧/重建后调用 [`register_action_listeners`] 把
 //!   UIA 动作接回 `semantics_runtime::SemanticsRuntime::dispatch_action` + `SemanticCommandSink`。本任务不改 `adapter/view.rs`。
 //! - 真实窗口 UIA 冒烟与 Narrator 人工门禁**未完成**：需要读屏/UIA 客户端激活 a11y 树才能观察；替代验证是下面的纯 CPU
-//!   映射单元测试（角色/状态/动作/关系/集合/数值/focus/TreeUpdate 结构与确定性）。手动步骤见 `docs/notes/2026-12-27-uia.md`。
+//!   映射单元测试（角色/状态/动作/关系/集合/数值/focus/TreeUpdate 结构与确定性）。手动步骤见 `docs/notes/2026-12-27/2026-12-27-uia.md`。
 //!
 //! # 映射约定
 //!

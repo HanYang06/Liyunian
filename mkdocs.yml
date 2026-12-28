@@ -1,0 +1,118 @@
+site_name: 理与念 · 格律文档
+site_description: 理与念与格律（Gelü）的文档：教程、设计文档、过程记录、路线图与待办。
+site_url: https://hanyang06.github.io/Liyunian/
+repo_url: https://github.com/HanYang06/Liyunian
+repo_name: HanYang06/Liyunian
+edit_uri: edit/main/docs/
+docs_dir: docs
+site_dir: site
+strict: false
+
+theme:
+  name: material
+  language: zh
+  font: false
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.tracking
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+    - content.action.view
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: 切换到深色模式
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: 切换到浅色模式
+
+nav:
+  - 首页: README.md
+  - 教程:
+      - 教程索引: guides/README.md
+      - 快速入门: guides/quick-start.md
+      - 格律 API 导览: guides/api-tour.md
+      - 参数详解: guides/parameters.md
+      - 格律参考: guides/reference.md
+      - 读懂样例: guides/examples.md
+      - 进阶用法: guides/advanced-usage.md
+      - 排障与常见问题: guides/troubleshooting.md
+  - 设计文档:
+      - 设计索引: design/liyunian-gelv/README.md
+      - 总纲:
+          - UI 基座规格: design/liyunian-gelv/ui-foundation.md
+          - 基座边界与优先级: design/liyunian-gelv/foundation-scope.md
+          - 组件调用形式: design/liyunian-gelv/component-api.md
+      - 数据与度量:
+          - Token 运行时: design/liyunian-gelv/tokens.md
+          - 主题与度量: design/liyunian-gelv/theme-metrics.md
+      - 几何与文本:
+          - Box 模型: design/liyunian-gelv/box-model.md
+          - 布局与响应式: design/liyunian-gelv/layout-responsive.md
+          - 排版: design/liyunian-gelv/typography.md
+          - 文本输入与编辑: design/liyunian-gelv/text-input.md
+      - 视觉:
+          - 颜色、表面与状态层: design/liyunian-gelv/color-surfaces.md
+          - 阴影与抬升: design/liyunian-gelv/elevation.md
+      - 交互:
+          - 焦点、键盘与交互: design/liyunian-gelv/focus-keyboard.md
+          - 无障碍契约: design/liyunian-gelv/accessibility.md
+          - 浮层、锚定与层级: design/liyunian-gelv/overlays.md
+          - 滚动与虚拟化: design/liyunian-gelv/scrolling.md
+          - 动效: design/liyunian-gelv/motion.md
+      - 组件规格:
+          - 图标集: design/liyunian-gelv/icon-set.md
+          - 图像与资源策略: design/liyunian-gelv/image-assets.md
+          - 字段框架: design/liyunian-gelv/field-framework.md
+          - 单选组: design/liyunian-gelv/radio-group.md
+          - 列表选择: design/liyunian-gelv/listbox.md
+          - Toast 宿主与队列: design/liyunian-gelv/toast.md
+      - 组件与工程:
+          - 组件运行时与页面元素树: design/liyunian-gelv/component-runtime.md
+          - 内核组件: design/liyunian-gelv/kernel-components.md
+          - 工程基座: design/liyunian-gelv/engineering-foundation.md
+  - 过程记录:
+      - 过程记录索引: notes/README.md
+  - 开发路线:
+      - 路线图: roadmap.md
+      - 当前待办: todo.md
+
+# notes 下的单篇记录从索引进入，不逐篇塞进侧栏；仍会构建并进入搜索。
+not_in_nav: |
+  notes/**
+
+plugins:
+  - search:
+      lang: zh
+
+hooks:
+  - scripts/tools/mkdocs_hooks.py
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.tabbed:
+      alternate_style: true
+
+extra:
+  repo_branch: main

@@ -1,7 +1,7 @@
 //! 视图宿主与运行时核心：`ViewHost<S, M>`、`MessageSender<M>`、消息批处理、帧步进与身份/事件接口。
 //!
 //! 设计依据：[component-runtime.md](../../../docs/design/liyunian-gelv/component-runtime.md) §4/§5/§6
-//! 与 [2026-12-27-element-runtime-contract.md](../../../docs/notes/2026-12-27-element-runtime-contract.md)。
+//! 与 [2026-12-27-element-runtime-contract.md](../../../docs/notes/2026-12-27/2026-12-27-element-runtime-contract.md)。
 //! 本模块是平台无关的公开入口：GPUI 只出现在 `adapter` 私有层（`adapter::view`），本模块不引用 GPUI。
 //!
 //! # 结构与状态

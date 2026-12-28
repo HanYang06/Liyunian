@@ -1,7 +1,7 @@
 # iced arena 证据目录
 
 这是 M3 擂台 iced 侧的运行产物，由 `experiments/iced/scripts/arena-run.ps1` 生成；说明与结论见
-[docs/notes/2026-12-26-iced-arena.md](../../../../docs/notes/2026-12-26-iced-arena.md)。
+[docs/notes/2026-12-26/2026-12-26-iced-arena.md](../../../../docs/notes/2026-12-26/2026-12-26-iced-arena.md)。
 数值是 debug 构建下的一次性测量，不是性能预算。
 
 ## 布局

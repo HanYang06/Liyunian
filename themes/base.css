@@ -178,7 +178,7 @@
 
     /*
      * 字体角色（typography.md §2.1–§2.2）：三个有序 FontStack，列表顺序就是逐字形回退顺序。
-     * 三条链的当前落盘值以 docs/notes/2026-12-26-emoji-asset-switch.md §5 为准；它取代历史
+     * 三条链的当前落盘值以 docs/notes/2026-12-26/2026-12-26-emoji-asset-switch.md §5 为准；它取代历史
      * 字体选型记录 §9 中已被 GPUI 0.3.0 实测淘汰的 Noto Color Emoji 条目（历史记录保留原结论）。
      * 链前段是随应用打包的字体（含 Twemoji Mozilla 与 Noto Emoji），系统字体
      * （Segoe UI Symbol / Segoe UI Emoji / Microsoft YaHei UI / SimSun-ExtB / Consolas）
@@ -190,8 +190,8 @@
      * font.emoji 的彩色源是 Twemoji Mozilla 0.7.0（COLRv0，GPUI 0.3.0 能实际绘制）；Twemoji
      * 不覆盖的键帽与较新 emoji 由排版层按 FontStack 显式回退到 Noto Emoji 单色（GPUI 的 DirectWrite
      * 回退只查系统集合，不会自动使用打包回退字体）；emoji 运行固定 400 字重，避免 DirectWrite 对
-     * 单字面字体模拟加粗。实测与取舍见 docs/notes/2026-12-26-emoji-colr-probe.md 与
-     * docs/notes/2026-12-26-emoji-asset-switch.md。
+     * 单字面字体模拟加粗。实测与取舍见 docs/notes/2026-12-26/2026-12-26-emoji-colr-probe.md 与
+     * docs/notes/2026-12-26/2026-12-26-emoji-asset-switch.md。
      */
     --font-ui: ["Inter", "Noto Sans SC", "Noto Sans Math", "Noto Sans Symbols 2", "Noto Emoji", "Segoe UI Symbol", "Segoe UI Emoji", "Microsoft YaHei UI", "SimSun-ExtB", "sans-serif"];
     --font-mono: ["JetBrains Mono", "Noto Sans SC", "Noto Sans Math", "Noto Sans Symbols 2", "Noto Emoji", "Consolas", "Segoe UI Symbol", "Segoe UI Emoji", "Microsoft YaHei UI", "SimSun-ExtB", "monospace"];

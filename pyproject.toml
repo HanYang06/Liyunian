@@ -1,0 +1,32 @@
+[project]
+name = "liyunian"
+version = "0.1.0"
+description = "Python script runtime, Use with this rust project"
+readme = "scripts/README.md"
+authors = [
+    { name = "HanYang06", email = "206431259+HanYang06@users.noreply.github.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "pytest>=9.2.0",
+    "rich>=15.0.0",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+]
+
+[project.scripts]
+sort-note = "tools.sort_note:main"
+
+[build-system]
+requires = ["uv_build>=0.12.22,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = "scripts"
+module-name = "tools"
+
+[dependency-groups]
+docs = [
+    "jieba>=0.42.1",
+    "mkdocs-material>=9.8.3",
+]

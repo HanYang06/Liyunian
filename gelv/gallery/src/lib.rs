@@ -23,7 +23,7 @@
 //! 矩阵 cell（概览页的截图/几何/语义快照）；`tests/sections_light_100.rs` 覆盖全部分节；
 //! `tests/keyboard_light_100.rs` 覆盖真实窗口键盘/指针脚本；`tests/contrast.rs` 与
 //! `tests/gallery_structure.rs` 为纯 CPU 检查。基线与用例说明见 `gelv/gallery/README.md` 与
-//! `docs/notes/2026-12-27-gallery.md`。
+//! `docs/notes/2026-12-27/2026-12-27-gallery.md`。
 
 #![warn(missing_docs)]
 #![allow(

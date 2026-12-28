@@ -11,7 +11,7 @@ Windows-first 的开发基础设施脚本，Windows PowerShell 5.1 与 PowerShel
 | `gelv-cargo.ps1` | `cargo` 包装：cargo 参数原样透传（避免 `-p` 等被 PowerShell 参数绑定吞掉），消费 `-Gelv*` 开关后走与 `-Run` 相同的受治理运行。 |
 | `gelv-logs.ps1` | 日志查询与轮转：`-List`、`-Latest`、`-Tail N`、`-Lane`、`-Task`、`-RunId`、`-Path`、`-Grep`、`-Failures`、`-Clean`。 |
 | `check-docs.ps1` | 文档交叉守卫（只读、不构建）：设计文档与 token key（精确边界）/ 根导出名 / 公开模块名 / 内核组件、全仓有效 Markdown 的本地链接（含引用式定义与引用核对）、设计 / 教程 / 过程记录索引与入口链接核对；退出码 0 通过、1 失败。 |
-| `gelv-gate.ps1` | 闸门四项验证脚本：在 `-RepoRoot` 指定的快照工作树依次跑 fmt / clippy / test（`--no-fail-fast`）/ deny，每项经 `gelv-dev.ps1 -Run` 取构建锁并复制完整日志到 `-OutDir`，写 `summary.md`（快照、结果表、失败提取、耗时）；退出码 0 全过 / 1 有失败 / 75 锁等待超时 / 64 参数错误。运行手册见 `docs/notes/2026-12-27-gate-runbook.md`。 |
+| `gelv-gate.ps1` | 闸门四项验证脚本：在 `-RepoRoot` 指定的快照工作树依次跑 fmt / clippy / test（`--no-fail-fast`）/ deny，每项经 `gelv-dev.ps1 -Run` 取构建锁并复制完整日志到 `-OutDir`，写 `summary.md`（快照、结果表、失败提取、耗时）；退出码 0 全过 / 1 有失败 / 75 锁等待超时 / 64 参数错误。运行手册见 `docs/notes/2026-12-27/2026-12-27-gate-runbook.md`。 |
 
 所有脚本都可在任意工作目录下调用（建议用仓库/工作树根的相对路径 `scripts/dev/...`，或直接写绝对路径）。
 
@@ -194,7 +194,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/gelv-logs.ps1 -C
 - `-Lock` 的持有者 PID 取调用方父进程的父进程：若从极短的临时 shell 启动且父进程随即退出，锁会因 PID 消失被判陈旧；
   这种情况请在同一个脚本里用 `Enter-GelvMergeLock`/`Exit-GelvMergeLock`，或给 `-OwnerPid` 传一个存活进程 PID。
 - 脚本不做构建缓存管理、不自动合并、不替换 Cargo 命令；日志不自动清理，需要时手动执行 `gelv-logs.ps1 -Clean`。
-- 测试窗口静默（`gelv/ui` 的 `test-support` 默认）不在本目录文档展开：见 `docs/notes/2026-12-27-dev-infra.md`。
+- 测试窗口静默（`gelv/ui` 的 `test-support` 默认）不在本目录文档展开：见 `docs/notes/2026-12-27/2026-12-27-dev-infra.md`。
 
 ## 7. 自测（2026-12-27 实测）
 
@@ -240,7 +240,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev/check-docs.ps1
 
 ## 9. `gelv-gate.ps1`（闸门四项验证）
 
-把“冻结快照 → 四项标准检查 → 失败提取 → 摘要”固化为一条命令，配合运行手册 `docs/notes/2026-12-27-gate-runbook.md` 使用。Windows PowerShell 5.1 与 PowerShell 7 兼容，任意工作目录可调用。
+把“冻结快照 → 四项标准检查 → 失败提取 → 摘要”固化为一条命令，配合运行手册 `docs/notes/2026-12-27/2026-12-27-gate-runbook.md` 使用。Windows PowerShell 5.1 与 PowerShell 7 兼容，任意工作目录可调用。
 
 ```powershell
 # 在 verify/batch-N 快照工作树内（脚本随工作树版本走）

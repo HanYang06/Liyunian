@@ -1,6 +1,6 @@
 # GPUI 0.3.0 能力预检实验工作区
 
-本目录是 M3 底座选型之前的**一次性预检工作区**：只验证 GPUI 0.3.0 在 Windows 上的能力边界并留下证据，不是生产代码，也不会变成产品架构。能力预检结论见 [docs/notes/2026-12-26-gpui-precheck.md](../../docs/notes/2026-12-26-gpui-precheck.md)；M3 擂台（同一目录下的 `arena` 可执行，用真实 token 核与真实主题搭出模拟页面）见 [docs/notes/2026-12-26-gpui-arena.md](../../docs/notes/2026-12-26-gpui-arena.md)。
+本目录是 M3 底座选型之前的**一次性预检工作区**：只验证 GPUI 0.3.0 在 Windows 上的能力边界并留下证据，不是生产代码，也不会变成产品架构。能力预检结论见 [docs/notes/2026-12-26/2026-12-26-gpui-precheck.md](../../docs/notes/2026-12-26/2026-12-26-gpui-precheck.md)；M3 擂台（同一目录下的 `arena` 可执行，用真实 token 核与真实主题搭出模拟页面）见 [docs/notes/2026-12-26/2026-12-26-gpui-arena.md](../../docs/notes/2026-12-26/2026-12-26-gpui-arena.md)。
 
 ## 隔离方式
 
@@ -139,7 +139,7 @@ cargo run -q --bin arena --offline -- --mode diff --a <a.png> --b <b.png> --out 
 - `evidence/analysis/source-audit.md`：GPUI 0.3.0 / gpui_platform_windows / gpui_renderer_d3d11 源码位置引证。
 - `evidence/arena/`：M3 擂台证据，见上文“擂台（arena）”。
 - `evidence/screenshots/shadow.png` 与 `shadow-c2-crop.png`：圆角裁剪子内容漏色的直接证据；`shadow-c3` 在整张图右下区域展示子内容自绘圆角的规避方案。
-- 报告：[../../docs/notes/2026-12-26-gpui-precheck.md](../../docs/notes/2026-12-26-gpui-precheck.md)。
+- 报告：[../../docs/notes/2026-12-26/2026-12-26-gpui-precheck.md](../../docs/notes/2026-12-26/2026-12-26-gpui-precheck.md)。
 
 ## 已知限制
 

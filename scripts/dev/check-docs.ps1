@@ -20,7 +20,7 @@
      are checked and explicit references ([text][label] or [label][]) must use a defined label
      (case-insensitive, whitespace collapsed).
   5. The design README must link every design document, docs/guides/README.md must link every
-     guide, and docs/notes/README.md must link every note.
+     guide, and docs/notes/README.md must link every note (notes live under date subdirectories).
   6. Root README.md must link the docs map, the design/guides/notes entry READMEs, roadmap and
      todo; docs/README.md must link the design/guides/notes entry READMEs, roadmap and todo.
   Exit code 0 = pass, 1 = at least one problem. Output is ASCII English for console safety.
@@ -399,7 +399,8 @@ if (Test-Path -LiteralPath $guidesDir -PathType Container) {
 }
 $noteFiles = @()
 if (Test-Path -LiteralPath $notesDir -PathType Container) {
-    $noteFiles = @(Get-ChildItem -LiteralPath $notesDir -Filter '*.md' | Sort-Object Name)
+    # Notes are archived under date subdirectories (docs/notes/YYYY-MM-DD/), so scan recursively.
+    $noteFiles = @(Get-ChildItem -LiteralPath $notesDir -Filter '*.md' -Recurse | Sort-Object Name)
 } else {
     Add-Problem ('documentation directory not found: {0}' -f (Get-RepoRelativePath $notesDir))
 }

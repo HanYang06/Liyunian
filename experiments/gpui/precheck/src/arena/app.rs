@@ -193,7 +193,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
 
 /// 仓库打包字体清单（assets/fonts/）：Inter / Noto Sans SC / JetBrains Mono 三档字重，
 /// Noto Sans Math、Noto Sans Symbols 2、Noto Color Emoji（CBDT）与 Noto Emoji 单色回退。
-/// 与 docs/notes/2026-12-26-font-selection.md 的资产清单一致。
+/// 与 docs/notes/2026-12-26/2026-12-26-font-selection.md 的资产清单一致。
 const ARENA_FONT_FILES: [&str; 13] = [
     "inter/Inter-Regular.ttf",
     "inter/Inter-Medium.ttf",

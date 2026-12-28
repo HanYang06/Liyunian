@@ -168,7 +168,7 @@ AccessKit 桥把 `Role::ScrollView` 映射为 `AkRole::ScrollView`；对 `Scroll
 
 滚动区域焦点目标 `scroll:<handle>`（标签「滚动区域」，`scrollable(true)`，默认参与 Tab 顺序）在基础树中位于 `Pressable` 目标与文本输入目标之后；浮层内容内同一目标带浮层作用域并进入 Modal 陷阱的 Tab 循环。滚动条不是唯一可操作性来源：键盘滚动、滚动条拖动、滚轮与程序化滚动驱动同一 `ScrollState`。焦点跟随逻辑项：活动项滚出视口仍保留逻辑焦点与焦点目标，重新实现时恢复；焦点环由窗口级焦点层绘制，不被滚动区或圆角裁剪吞掉；获得焦点的项以最小必要量滚入视野，已可见时不产生滚动。
 
-真实平台的 UIA/AccessKit 读回与 Narrator、中文输入法的核验属于 [accessibility.md](accessibility.md) 的人工范围，过程记录见 [2026-12-27-a11y-gate.md](../../notes/2026-12-27-a11y-gate.md)；自动语义快照、AccessKit 映射与滚动范围由 `semantics_runtime`、`adapter/a11y` 单测、`runtime.rs` 的滚动语义测试与 `uia_overlay.rs` 覆盖。
+真实平台的 UIA/AccessKit 读回与 Narrator、中文输入法的核验属于 [accessibility.md](accessibility.md) 的人工范围，过程记录见 [2026-12-27-a11y-gate.md](../../notes/2026-12-27/2026-12-27-a11y-gate.md)；自动语义快照、AccessKit 映射与滚动范围由 `semantics_runtime`、`adapter/a11y` 单测、`runtime.rs` 的滚动语义测试与 `uia_overlay.rs` 覆盖。
 
 ## 9. 测试与守卫
 

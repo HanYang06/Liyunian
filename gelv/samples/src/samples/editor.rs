@@ -13,7 +13,7 @@
 //! `gelv_components` / `gelv_ui` 的公开 API：不新增节点、不碰 GPUI 类型、不引入存储/网络/真实邮件协议。
 //! 真实窗口行为（键入、选区、粘贴、Enter/主修饰键+Enter、IME `apply_ime` 提交路径、滚动与焦点滚入、
 //! 只读/禁用、错误校验与 150% 缩放）见 `tests/editor.rs` 与 `tests/editor_zoom.rs`；真实微软拼音的
-//! 组字/候选窗口/取消/失焦人工门禁仍未做（见 `gelv/ui/README` §17 与 `docs/notes/2026-12-27-sample-editor.md`）。
+//! 组字/候选窗口/取消/失焦人工门禁仍未做（见 `gelv/ui/README` §17 与 `docs/notes/2026-12-27/2026-12-27-sample-editor.md`）。
 
 use gelv_components::box_model::FillWeight;
 use gelv_components::{

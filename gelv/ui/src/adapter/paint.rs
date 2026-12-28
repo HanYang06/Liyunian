@@ -17,7 +17,7 @@
 //!   而是交给 GPUI 的 D3D11 路径：渲染目标 `B8G8R8A8_UNORM`（非 `_SRGB`），混合状态
 //!   `SRC_ALPHA` / `INV_SRC_ALPHA` / `ADD`，着色器输出 sRGB 编码值，因此混合结果就是
 //!   color-surfaces §2 约定的 sRGB 编码值 source-over，不需要线性空间转换；真实窗口
-//!   像素探针见 `tests/color_blending.rs`，路径出处见 `docs/notes/2026-12-26-metrics-color.md`。
+//!   像素探针见 `tests/color_blending.rs`，路径出处见 `docs/notes/2026-12-26/2026-12-26-metrics-color.md`。
 
 use crate::box_model::LaidOutBox;
 use crate::color::Srgb;

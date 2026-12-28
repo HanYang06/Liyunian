@@ -2,7 +2,7 @@
 //!
 //! 本模块是 [component-runtime.md](../../../docs/design/liyunian-gelv/component-runtime.md) §3.1（`Pressable<M>`）、
 //! §3.2（`FocusScope<M>` 与 roving）、§6.6（语义 id、作用域与关系）与
-//! [2026-12-27-element-runtime-contract.md](../../../docs/notes/2026-12-27-element-runtime-contract.md) §5 `m4-interaction`
+//! [2026-12-27-element-runtime-contract.md](../../../docs/notes/2026-12-27/2026-12-27-element-runtime-contract.md) §5 `m4-interaction`
 //! 行的平台无关实现：只描述交互、语义附着与视觉状态闭包，不接触 GPUI/窗口/绘制，不调用页面 `view`/`update`，
 //! 也不接真实指针/键盘事件（由 `m4-host-runtime` 接线）。
 //!

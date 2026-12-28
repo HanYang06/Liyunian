@@ -5,7 +5,7 @@
 //! Enter 换行与 Ctrl+Enter 提交、只读预览（可聚焦/选择/复制不改文本）、禁用草稿（不聚焦不编辑不产生事件）、
 //! 错误校验（空正文必填、超上限、错误关系/invalid/live、错误出现与修正后字段高度稳定）、清空/载入长文、
 //! 外层 ScrollArea 滚轮滚动与焦点滚入（标题 → Tab 经过按钮到屏外只读预览时最小必要下滚）。
-//! 真实微软拼音的组字/候选窗口/取消/失焦人工门禁未做，见 `gelv/ui/README` §17 与 `docs/notes/2026-12-27-sample-editor.md`。
+//! 真实微软拼音的组字/候选窗口/取消/失焦人工门禁未做，见 `gelv/ui/README` §17 与 `docs/notes/2026-12-27/2026-12-27-sample-editor.md`。
 
 #![allow(
     clippy::assert_is_empty,

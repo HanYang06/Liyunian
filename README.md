@@ -6,6 +6,10 @@
 ![Windows 优先](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%20%E4%BC%98%E5%85%88-0078D4)
 ![UI 基座 GPUI 0.3.0](https://img.shields.io/badge/UI%20%E5%9F%BA%E5%BA%A7-GPUI%200.3.0-6E56CF)
 [![文档入口](https://img.shields.io/badge/docs-%E6%96%87%E6%A1%A3%E5%85%A5%E5%8F%A3-blue)](docs/README.md)
+[![文档站](https://img.shields.io/badge/%E6%96%87%E6%A1%A3%E7%AB%99-GitHub%20Pages-2ea44f)](https://hanyang06.github.io/Liyunian/)
+[![CI](https://github.com/HanYang06/Liyunian/actions/workflows/ci.yml/badge.svg)](https://github.com/HanYang06/Liyunian/actions/workflows/ci.yml)
+[![Docs](https://github.com/HanYang06/Liyunian/actions/workflows/docs.yml/badge.svg)](https://github.com/HanYang06/Liyunian/actions/workflows/docs.yml)
+![Python Scripting](https://img.shields.io/badge/Python-Script%20Support-green)
 
 ## 理与念与格律
 

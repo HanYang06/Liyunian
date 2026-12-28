@@ -44,7 +44,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/uia/uia_readback.ps1
 - 真实 UIA 读回需桌面会话与 UIA 客户端激活 a11y；无客户端的普通测试环境读不到节点。
 - 主树 TextInput 语义节点与语义 `SetValue` 派发已接入；门禁测试在 UIA 树出现 Edit 节点时断言 SetValue `ok`
   且状态写回 `TextInputState`，读回不到 Edit 节点时把 `text_input_semantics=pending` 记入摘要。真实 UIA/Narrator
-  读回尚未人工验收，模板与期望结果见 `docs/notes/2026-12-27-a11y-gate.md`。
+  读回尚未人工验收，模板与期望结果见 `docs/notes/2026-12-27/2026-12-27-a11y-gate.md`。
 
-完整门禁清单、期望结果与验收记录/中文 IME 模板见 `docs/notes/2026-12-27-a11y-gate.md`；自动冒烟测试为
+完整门禁清单、期望结果与验收记录/中文 IME 模板见 `docs/notes/2026-12-27/2026-12-27-a11y-gate.md`；自动冒烟测试为
 `gelv/ui/tests/uia_gate.rs`（`#[ignore]`，运行命令见该记录 §2）。

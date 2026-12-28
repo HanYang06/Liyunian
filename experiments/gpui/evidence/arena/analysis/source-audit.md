@@ -35,4 +35,4 @@
 
 ## 5. 不在本轮重新引证的已知结论
 
-- 圆角裁剪下子内容漏色、Windows D3D11 渲染器忽略 `NativeViews`（邮件正文原生嵌入不成立）、多层阴影 / 浮层 / 列表 / DPI 的预检结论仍以 `evidence/analysis/source-audit.md` 与 `docs/notes/2026-12-26-gpui-precheck.md` 为准。擂台按这些结论搭页面：圆角容器内子内容自担圆角/遮罩；邮件正文用 GPUI 原生文本渲染，不嵌原生 WebView；模态与 Toast 用 `deferred` + `anchored` 自建图层。
+- 圆角裁剪下子内容漏色、Windows D3D11 渲染器忽略 `NativeViews`（邮件正文原生嵌入不成立）、多层阴影 / 浮层 / 列表 / DPI 的预检结论仍以 `evidence/analysis/source-audit.md` 与 `docs/notes/2026-12-26/2026-12-26-gpui-precheck.md` 为准。擂台按这些结论搭页面：圆角容器内子内容自担圆角/遮罩；邮件正文用 GPUI 原生文本渲染，不嵌原生 WebView；模态与 Toast 用 `deferred` + `anchored` 自建图层。
