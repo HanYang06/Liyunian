@@ -1,4 +1,4 @@
-"""gelv-review 命令行入口：串联历史行数曲线、关系图谱、死代码与重复代码检查。"""
+"""liyunian-review 命令行入口：串联历史行数曲线、关系图谱、死代码与重复代码检查。"""
 
 from __future__ import annotations
 
@@ -12,9 +12,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-# 默认以仓库根为准，不依赖当前工作目录；本文件位于 scripts/tools/gelv_review/。
+from tools.liyunian_review.scip_support import DEFAULT_RUST_ANALYZER
+
+# 默认以仓库根为准，不依赖当前工作目录；本文件位于 scripts/tools/liyunian_review/。
 DEFAULT_REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_OUTPUT_DIR = Path("artifacts") / "gelv-review"
+DEFAULT_OUTPUT_DIR = Path("artifacts") / "liyunian-review"
 STAGE_ORDER = ("history", "graph", "dead-code", "clones")
 STAGE_LABELS = {
     "history": "提交级行数曲线",
@@ -123,7 +125,7 @@ def render_index_html(
         _card(
             "关系图谱文件 / 条目 / 边",
             f"{_format_number(_first_number(graph, ('file_count', 'files')))} / {_format_number(_first_number(graph, ('item_count', 'items')))} / {_format_number(_first_number(graph, ('edge_count', 'edges')))}",
-            "import 与 reference 启发式解析",
+            "rust-analyzer SCIP + tree-sitter-rust",
         )
     )
     cards.append(
@@ -183,9 +185,9 @@ def render_index_html(
         "<!DOCTYPE html>",
         '<html lang="zh-CN"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
-        "<title>格律仓库代码治理报告</title>",
+        "<title>理与念项目代码治理报告</title>",
         "<style>" + style + "</style></head><body>",
-        "<h1>格律仓库代码治理报告</h1>",
+        "<h1>理与念项目代码治理报告</h1>",
         '<div class="subtitle">统计引用：'
         + html.escape(ref)
         + " · 生成时间："
@@ -193,8 +195,7 @@ def render_index_html(
         + "</div>",
         '<div class="cards">' + "".join(cards) + "</div>",
         '<div class="stages">' + "".join(links) + "</div>",
-        '<div class="footer">行数曲线统计每个提交树中的全部 .rs 与 .md 文件；关系图谱、死代码与重复代码扫描当前工作树中受 git 跟踪的 .rs 文件。'
-        "死代码为基于引用边的启发式候选，需人工确认；重复代码基于归一化 token 的连续匹配。</div>",
+        '<div class="footer">行数曲线统计每个提交树中的全部 .rs 与 .md 文件；关系图谱基于 rust-analyzer SCIP 语义索引与 tree-sitter-rust 语法树，死代码为基于 SCIP 引用边的启发式候选，需人工确认；重复代码由 jscpd 做 token 级克隆检测。</div>',
         "</body></html>",
     ]
     return "\n".join(body)
@@ -202,28 +203,42 @@ def render_index_html(
 
 def _run_history(repo_root: Path, output_dir: Path, ref: str) -> dict[str, Any]:
     """执行历史行数曲线阶段。"""
-    from tools.gelv_review.history_metrics import run_history
+    from tools.liyunian_review.history_metrics import run_history
 
     return run_history(repo_root, output_dir, ref)
 
 
-def _run_graph(repo_root: Path, output_dir: Path) -> dict[str, Any]:
+def _run_graph(
+    repo_root: Path,
+    output_dir: Path,
+    rust_analyzer: str,
+    rebuild_index: bool,
+) -> dict[str, Any]:
     """执行关系图谱阶段。"""
-    from tools.gelv_review.rust_graph import run_graph
+    from tools.liyunian_review.rust_graph import run_graph
 
-    return run_graph(repo_root, output_dir)
+    return run_graph(
+        repo_root, output_dir, rust_analyzer=rust_analyzer, rebuild_index=rebuild_index
+    )
 
 
-def _run_dead_code(repo_root: Path, output_dir: Path) -> dict[str, Any]:
+def _run_dead_code(
+    repo_root: Path,
+    output_dir: Path,
+    rust_analyzer: str,
+    rebuild_index: bool,
+) -> dict[str, Any]:
     """执行死代码检查阶段。"""
-    from tools.gelv_review.dead_code import run_dead_code
+    from tools.liyunian_review.dead_code import run_dead_code
 
-    return run_dead_code(repo_root, output_dir)
+    return run_dead_code(
+        repo_root, output_dir, rust_analyzer=rust_analyzer, rebuild_index=rebuild_index
+    )
 
 
 def _run_clones(repo_root: Path, output_dir: Path, min_tokens: int) -> dict[str, Any]:
     """执行重复代码检查阶段。"""
-    from tools.gelv_review.clone_scan import run_clone_scan
+    from tools.liyunian_review.clone_scan import run_clone_scan
 
     return run_clone_scan(repo_root, output_dir, min_tokens=min_tokens)
 
@@ -234,12 +249,14 @@ def run_stage(
     output_dir: Path,
     ref: str,
     min_tokens: int,
+    rust_analyzer: str = DEFAULT_RUST_ANALYZER,
+    rebuild_index: bool = False,
 ) -> dict[str, Any]:
     """按阶段名分派到对应模块。"""
     runners: dict[str, Callable[[], dict[str, Any]]] = {
         "history": lambda: _run_history(repo_root, output_dir, ref),
-        "graph": lambda: _run_graph(repo_root, output_dir),
-        "dead-code": lambda: _run_dead_code(repo_root, output_dir),
+        "graph": lambda: _run_graph(repo_root, output_dir, rust_analyzer, rebuild_index),
+        "dead-code": lambda: _run_dead_code(repo_root, output_dir, rust_analyzer, rebuild_index),
         "clones": lambda: _run_clones(repo_root, output_dir, min_tokens),
     }
     return runners[stage]()
@@ -275,8 +292,8 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(
-        prog="gelv-review",
-        description="格律仓库代码治理度量：历史行数曲线、Rust 关系图谱、死代码与重复代码检查。",
+        prog="liyunian-review",
+        description="理与念项目代码治理度量：历史行数曲线、Rust 关系图谱、死代码与重复代码检查。",
     )
     parser.add_argument(
         "stage",
@@ -285,11 +302,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--repo", type=Path, default=DEFAULT_REPOSITORY_ROOT, help="仓库根目录")
     parser.add_argument(
-        "--out", type=Path, default=None, help="输出目录，默认 <repo>/artifacts/gelv-review"
+        "--out", type=Path, default=None, help="输出目录，默认 <repo>/artifacts/liyunian-review"
     )
     parser.add_argument("--ref", default="HEAD", help="历史行数统计的 git 引用，默认 HEAD")
     parser.add_argument(
         "--min-tokens", type=int, default=50, help="重复代码检测的最少 token 数，默认 50"
+    )
+    parser.add_argument(
+        "--rust-analyzer",
+        default=DEFAULT_RUST_ANALYZER,
+        help="rust-analyzer 可执行文件，默认从 PATH 查找",
+    )
+    parser.add_argument(
+        "--rebuild-index",
+        action="store_true",
+        help="强制重新生成 SCIP 索引（默认按源码修改时间复用缓存）",
     )
     args = parser.parse_args(argv)
     repo_root = args.repo.resolve()
@@ -302,7 +329,18 @@ def main(argv: list[str] | None = None) -> int:
     errors: dict[str, str] = {}
     for stage in stages:
         try:
-            summary = run_stage(stage, repo_root, output_dir, args.ref, args.min_tokens)
+            stage_rebuild = args.rebuild_index and not (
+                args.stage == "all" and stage == "dead-code"
+            )
+            summary = run_stage(
+                stage,
+                repo_root,
+                output_dir,
+                args.ref,
+                args.min_tokens,
+                rust_analyzer=args.rust_analyzer,
+                rebuild_index=stage_rebuild,
+            )
         except Exception as error:  # 单个阶段失败不应吞掉其他阶段的报告
             errors[stage] = f"{type(error).__name__}: {error}"
             print(f"[{STAGE_LABELS[stage]}] 失败：{errors[stage]}", file=sys.stderr)

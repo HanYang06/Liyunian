@@ -1,9 +1,10 @@
 """死代码启发式候选报告。
 
-基于 rust_graph.build_repository_graph 的同一套扫描结果，按 reference 边找出
-没有被其他条目引用的条目，并单独列出显式 #[allow(dead_code)] 标记。它只给出
-需要人工确认的候选，不是自动删除依据；启发式说明与已知局限会同时写入
-report.json 与自包含的中文 HTML 报告。
+引用关系来自 rust-analyzer SCIP 语义索引的 reference 边（visibility、attributes、
+test 上下文由 tree-sitter-rust 语法树补全）。没有来自其他条目的引用、且不属于
+测试/入口/trait 实现成员的条目列为候选，并单独列出显式 #[allow(dead_code)]
+标记。它只给出需要人工确认的候选，不是自动删除依据；启发式说明与已知局限会
+同时写入 report.json 与自包含的中文 HTML 报告。
 
 公开函数：
     collect_dead_code_candidates(graph): 从图字典得到 (candidates, markers, excluded)。
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from .rust_graph import CANDIDATE_KINDS, build_repository_graph
+from .scip_support import DEFAULT_RUST_ANALYZER
 
 SCHEMA_VERSION = 1
 
@@ -48,24 +50,24 @@ EXTERNAL_VISIBILITY_ATTRIBUTES = frozenset(
 # 报告里使用的启发式判定说明（中文），同时写进 JSON 与页面。
 HEURISTIC_NOTES = [
     "候选只考虑 fn/struct/enum/trait/type/const/static/union/macro/method 这些条目类别；mod 条目只是命名空间，不参与候选。",
-    "没有任何来自其他条目的 reference 边（item 到 item，方向为使用者 -> 被引用者；来自自身的 reference 不计）。import/reexport/contains/module/impl 边不算引用。",
-    "条目位于 #[cfg(test)] 模块内、带 #[test] 属性（含 tokio::test 这类路径），或属于 test/bench/example target 的文件，视为测试代码并排除。",
+    "引用关系来自 rust-analyzer SCIP 的引用出现：来自其他条目的引用边（item 到 item）与文件级引用边（文件到条目）都算已引用；同一符号的 definition 出现与来自自身的引用不计。contains 边不算引用。",
+    "条目位于 #[cfg(test)] 模块内、带 #[test] 属性（含 tokio::test 这类路径），或属于 test/bench/example 路径的文件，视为测试代码并排除。",
     "名为 main 的条目、trait impl 的成员（方法/关联常量/关联类型）被启发式排除：trait 实现可能通过动态分发被调用。",
-    "带 no_mangle、export_name、used、link_name、macro_export、proc_macro*、global_allocator、panic_handler、lang 等外部可见属性的条目被排除。",
+    "带 no_mangle、export_name、used、link_name、macro_export、proc_macro*、global_allocator、panic_handler、lang 等外部可见属性的条目被排除（属性来自 tree-sitter-rust 语法树）。",
     "pub 条目仍然列入候选，但 visibility 标注为 pub：从内部工具视角，外部 crate 可能使用它们。",
-    "带 #[allow(dead_code)] 的条目仍然按同一规则检查，但会在 allow_dead_code_markers 中单独列出。",
+    "带 #[allow(dead_code)] 或 #[expect(dead_code)] 的条目仍然按同一规则检查，但会在 allow_dead_code_markers 中单独列出。",
+    "宏生成或语法树未匹配到、visibility 为 unknown 的条目不进入候选，避免把无法确认来源的生成符号误报为死代码。",
 ]
 
 # 报告中列出的已知局限（中文）。
 LIMITATIONS = [
-    "宏不展开：derive、属性宏、include! 和函数宏生成的代码/引用不可见；宏体本身不参与引用扫描。",
-    "cfg 条件除 #[cfg(test)]/#[test] 外不按平台或 feature 求值，所有分支的条目都会进入图。",
-    "引用解析是启发式的：只做路径/别名/短名解析，同名歧义时跳过；方法调用优先用 self 的 impl 类型，否则只在唯一方法名时匹配。这会漏掉部分真实引用，也可能产生少量错误引用。",
-    "测试条目对生产条目的引用仍然算 reference 边，因此只在测试中使用的函数/类型不会被列为候选（偏保守）。",
-    "通过反射式字符串、serde 名称、构建脚本、动态库导出或外部 crate 使用的 pub 条目无法判断，公开条目仍需人工确认。",
-    "trait 声明方法、默认方法以及 trait impl 成员有独立的启发式处理：trait impl 成员被排除，trait 声明方法按普通方法检查。",
-    "共享文件被多个模块以 #[path] 引入时只解析一次，item id 使用规范模块路径；通过非规范别名访问的引用可能漏解析。",
-    "外部可见属性只检查条目级属性；#[cfg_attr(..., no_mangle)]、模块/文件级 #![allow(dead_code)] 不会被识别。",
+    "SCIP 覆盖 rust-analyzer 解析到的符号与引用；宏生成的条目没有对应的 tree-sitter 语法节点时 visibility 为 unknown，不进入候选。宏体里字符串/反射式名称不产生引用。",
+    "cfg 条件按 rust-analyzer 的默认工作区配置解析（含 test 目标）；非测试 feature/平台分支的行为取决于索引生成时的配置。",
+    "trait impl 成员被排除以防动态分发误报；trait 声明方法、默认方法按普通方法检查；trait 对象与宏派生代码可能仍带来少量候选噪声。",
+    "测试条目对生产条目的引用仍然算引用，因此只在测试中使用的函数/类型不会被列为候选（偏保守）。",
+    "通过 serde 名称、构建脚本、动态库导出或外部 crate 使用的 pub 条目无法判断，公开条目仍需人工确认。",
+    "结果基于当前工作树生成的 SCIP 索引；未跟踪的 .rs 文件、被 gitignore 的文件不参与。索引比源码旧时按缓存规则重建，可用 --rebuild-index 强制重建。",
+    "外部可见属性只检查条目级属性；#[cfg_attr(..., no_mangle)]、模块/文件级 #![allow(dead_code)] 不会挂到条目上。",
 ]
 
 
@@ -87,13 +89,14 @@ def _attribute_base_name(attribute_text: str) -> str:
 
 
 def _attribute_is_allow_dead_code(attribute_text: str) -> bool:
-    """判断一条属性是否为显式 allow(dead_code)（可同时 allow 多个 lint）。"""
+    """判断一条属性是否为显式 allow(dead_code) 或 expect(dead_code)（可同时列多个 lint）。"""
     text = attribute_text.strip()
-    if not text.startswith("allow(") or not text.endswith(")"):
-        return False
-    inner = text[len("allow(") : -1]
-    for entry in inner.split(","):
-        if entry.strip() == "dead_code":
+    for attribute_name in ("allow", "expect"):
+        prefix = attribute_name + "("
+        if not text.startswith(prefix) or not text.endswith(")"):
+            continue
+        inner = text[len(prefix) : -1]
+        if any(entry.strip() == "dead_code" for entry in inner.split(",")):
             return True
     return False
 
@@ -115,6 +118,7 @@ def _empty_excluded_counts() -> dict[str, int]:
     """排除原因计数的初始字典。"""
     return {
         "not_candidate_kind": 0,
+        "unknown_visibility": 0,
         "test": 0,
         "main": 0,
         "trait_impl_member": 0,
@@ -160,6 +164,9 @@ def collect_dead_code_candidates(
             )
         if item["kind"] not in CANDIDATE_KINDS:
             excluded["not_candidate_kind"] += 1
+            continue
+        if item.get("visibility") == "unknown":
+            excluded["unknown_visibility"] += 1
             continue
         if item.get("is_test"):
             excluded["test"] += 1
@@ -220,10 +227,10 @@ def build_dead_code_report(graph: dict[str, Any]) -> dict[str, Any]:
     }
     return {
         "schema_version": SCHEMA_VERSION,
-        "tool": "gelv-review/dead-code",
+        "tool": "liyunian-review/dead-code",
         "summary": summary,
         "parameters": {
-            "scan_scope": "git ls-files -- '*.rs'（当前工作树）",
+            "scan_scope": "git ls-files -- '*.rs'（当前工作树）；引用来自 rust-analyzer SCIP 索引",
             "candidate_kinds": sorted(CANDIDATE_KINDS),
             "sort": "lines 降序，然后 file、line 升序",
             "excluded_attributes": sorted(EXTERNAL_VISIBILITY_ATTRIBUTES),
@@ -500,15 +507,15 @@ def render_dead_code_html_page(report: dict[str, Any]) -> str:
         "<!DOCTYPE html>\n"
         '<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        "<title>死代码候选报告 · Gelv Review</title>\n"
+        "<title>死代码候选报告 · 理与念</title>\n"
         f"<style>{_DEAD_CODE_STYLE}</style>\n</head>\n<body>\n"
         '<header class="page-header"><div><h1>死代码候选报告</h1>'
-        '<p class="subtitle">基于 reference 边的启发式检查 · 仅作为人工确认清单</p></div>'
+        '<p class="subtitle">基于 rust-analyzer SCIP 引用边与 tree-sitter 语法信息的启发式检查 · 仅作为人工确认清单</p></div>'
         '<nav><a class="nav-link" href="../graph/index.html">返回关系图谱</a></nav></header>\n'
         "<main>\n"
         '<div class="warning"><strong>启发式候选，需人工确认。</strong> '
-        "本页根据标识符引用关系筛出疑似无人引用的条目，不是自动删除依据。"
-        "宏展开、cfg 分支、动态分发、外部 crate 使用等都无法完全判断；"
+        "本页根据 rust-analyzer SCIP 的引用关系筛出疑似无人引用的条目，不是自动删除依据。"
+        "宏生成的来源不可确认、cfg 分支、动态分发、外部 crate 使用等都无法完全判断；"
         "请先阅读下方说明与局限，再逐条确认（尤其是 visibility 为 pub 的条目）。</div>\n"
         '<section class="metric-grid">' + "".join(metric_cards) + "</section>\n"
         '<div class="card"><h2>候选过滤与排序</h2>'
@@ -538,9 +545,20 @@ def render_dead_code_html_page(report: dict[str, Any]) -> str:
     )
 
 
-def run_dead_code(repo_root: Path, output_dir: Path) -> dict[str, Any]:
+def run_dead_code(
+    repo_root: Path,
+    output_dir: Path,
+    *,
+    rust_analyzer: str = DEFAULT_RUST_ANALYZER,
+    rebuild_index: bool = False,
+) -> dict[str, Any]:
     """扫描仓库并写出 dead-code/report.json 与 dead-code/index.html，返回汇总与产物相对路径。"""
-    graph = build_repository_graph(Path(repo_root))
+    graph = build_repository_graph(
+        Path(repo_root),
+        output_dir=Path(output_dir),
+        rust_analyzer=rust_analyzer,
+        rebuild_index=rebuild_index,
+    )
     report = build_dead_code_report(graph)
     destination = Path(output_dir) / "dead-code"
     destination.mkdir(parents=True, exist_ok=True)

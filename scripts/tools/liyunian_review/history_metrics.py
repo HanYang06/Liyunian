@@ -929,7 +929,7 @@ def _render_history_report(
         recent_table_html,
         day_table_html,
         largest_table_html,
-        '<footer class="page-footer">由 scripts/tools/gelv_review/history_metrics.py 生成 · '
+        '<footer class="page-footer">由 scripts/tools/liyunian_review/history_metrics.py 生成 · '
         '<a href="metrics.csv">metrics.csv</a> · '
         '<a href="summary.json">summary.json</a></footer>',
         "</div>",

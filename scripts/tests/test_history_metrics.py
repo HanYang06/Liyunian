@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 from typing import cast
 
-from tools.gelv_review.history_metrics import (
+from tools.liyunian_review.history_metrics import (
     CommitMetrics,
     HistoryMetricsError,
     collect_commit_metrics,
@@ -561,7 +561,7 @@ class RunHistoryTest(TemporaryGitRepositoryTestCase):
             commit_messages.append(self.commit(message, authored_at=authored_at))
 
         rows = collect_commit_metrics(self.repository)
-        output_directory = self.repository / "artifacts" / "gelv-review"
+        output_directory = self.repository / "artifacts" / "liyunian-review"
         summary = run_history(self.repository, output_directory, "HEAD")
         history_directory = output_directory / "history"
         metrics_path = history_directory / "metrics.csv"
