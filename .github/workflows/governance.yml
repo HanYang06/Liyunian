@@ -1,0 +1,61 @@
+name: Governance
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/**"
+      - "docs/**"
+      - "**/*.md"
+      - "mkdocs.yml"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".python-version"
+      - ".github/workflows/governance.yml"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "scripts/**"
+      - "docs/**"
+      - "**/*.md"
+      - "mkdocs.yml"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".python-version"
+      - ".github/workflows/governance.yml"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: governance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts-and-docs:
+    name: Scripts and documentation guard
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.12.22"
+          enable-cache: true
+      - name: Sync Python environment
+        run: uv sync --locked
+      - name: Python unit tests
+        run: uv run python -m unittest discover -s scripts/tests -v
+      - name: Ruff check
+        run: uv run ruff check scripts
+      - name: Ruff format check
+        run: uv run ruff format --check scripts
+      - name: Type check
+        run: uv run ty check scripts
+      - name: Documentation guard
+        shell: pwsh
+        run: ./scripts/dev/check-docs.ps1

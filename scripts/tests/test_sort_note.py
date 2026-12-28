@@ -10,7 +10,6 @@ from datetime import date
 from pathlib import Path
 
 from rich.console import Console
-
 from tools.sort_note import (
     group_note_paths_by_date,
     main,
@@ -226,15 +225,11 @@ class OrganizeNotesTests(unittest.TestCase):
                 "first",
             )
             self.assertEqual(
-                (notes / "2026-12-26" / "2026-12-26-second.md").read_text(
-                    encoding="utf-8"
-                ),
+                (notes / "2026-12-26" / "2026-12-26-second.md").read_text(encoding="utf-8"),
                 "second",
             )
             self.assertEqual(
-                (notes / "2026-12-27" / "2026-12-27-second.md").read_text(
-                    encoding="utf-8"
-                ),
+                (notes / "2026-12-27" / "2026-12-27-second.md").read_text(encoding="utf-8"),
                 "second",
             )
             self.assertEqual((notes / "README.md").read_text(encoding="utf-8"), "index")
@@ -364,13 +359,9 @@ class OrganizeNotesTests(unittest.TestCase):
             )
             self.assertEqual(exit_code, 0)
             self.assertEqual(read_text(notes / "2026-12-26-first.md"), "new")
-            self.assertEqual(
-                read_text(notes / "2026-12-26" / "2026-12-26-first.md"), "old"
-            )
+            self.assertEqual(read_text(notes / "2026-12-26" / "2026-12-26-first.md"), "old")
             self.assertFalse((notes / "2026-12-26-second.md").exists())
-            self.assertEqual(
-                read_text(notes / "2026-12-26" / "2026-12-26-second.md"), "second"
-            )
+            self.assertEqual(read_text(notes / "2026-12-26" / "2026-12-26-second.md"), "second")
             self.assertIn("跳过已存在的目标", stderr.getvalue())
             self.assertIn("已移动 1 篇，创建 0 个目录", stdout.getvalue())
 

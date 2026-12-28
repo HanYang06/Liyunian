@@ -1,0 +1,23 @@
+name: Label issues
+
+on:
+  issues:
+    types: [opened, edited]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  label:
+    name: Apply keyword labels
+    runs-on: ubuntu-latest
+    steps:
+      - name: Label issue by title and body keywords
+        uses: github/issue-labeler@v3.5
+        with:
+          configuration-path: .github/issue-labeler.yml
+          enable-versioned-regex: 0
+          include-title: 1
+          include-body: 1
+          sync-labels: 0

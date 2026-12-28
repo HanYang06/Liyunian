@@ -1,3 +1,7 @@
 target/
 __pycache__/
 site/
+artifacts/
+dist/
+.ruff_cache/
+.pytest_cache/

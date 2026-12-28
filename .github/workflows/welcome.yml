@@ -1,0 +1,25 @@
+name: Welcome
+
+on:
+  issues:
+    types: [opened]
+  pull_request_target:
+    types: [opened]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  welcome:
+    name: Greet first-time contributors
+    runs-on: ubuntu-latest
+    steps:
+      - name: Welcome first issue and pull request
+        uses: actions/first-interaction@v3.1.0
+        with:
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          issue_message: |
+            感谢你提交第一个 issue！请尽量写清复现步骤、期望行为与实际行为，相关文档见 https://hanyang06.github.io/Liyunian/ 。
+          pr_message: |
+            感谢你提交第一个 PR！CI 会自动运行检查、测试与构建，详情见 Actions 页面；文档站见 https://hanyang06.github.io/Liyunian/ 。

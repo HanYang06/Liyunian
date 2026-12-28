@@ -1,0 +1,12 @@
+bug:
+  - "/(bug|error|crash|panic|failure|broken|错误|报错|崩溃|失败|异常)/i"
+documentation:
+  - "/(docs?|documentation|readme|typo|文档|说明|教程|错别字)/i"
+enhancement:
+  - "/(feature|enhancement|improvement|suggestion|proposal|功能|建议|改进|希望|新增|支持)/i"
+question:
+  - "/(question|how to|how do|why|help|怎么|如何|为什么|求助|请问)/i"
+scripts:
+  - "/(script|scripts|python|sort-note|mkdocs|脚本|工具)/i"
+rust:
+  - "/(rust|cargo|gelv|格律|编译|clippy)/i"

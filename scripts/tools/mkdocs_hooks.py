@@ -70,9 +70,7 @@ def build_repository_url(
     if target_path.is_dir():
         url = f"{base_url}/tree/{branch}/{quoted_path}"
     elif is_image or target_path.suffix.lower() in IMAGE_SUFFIXES:
-        url = (
-            f"https://raw.githubusercontent.com/{owner}/{repository}/{branch}/{quoted_path}"
-        )
+        url = f"https://raw.githubusercontent.com/{owner}/{repository}/{branch}/{quoted_path}"
     else:
         url = f"{base_url}/blob/{branch}/{quoted_path}"
     if fragment_separator:

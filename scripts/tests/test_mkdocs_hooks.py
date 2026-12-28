@@ -64,7 +64,7 @@ class RewriteRepositoryLinksTests(unittest.TestCase):
                 "[source](../src/lib.rs#L10)",
                 "![pic](../assets/pic.png)",
                 "[exp](../experiments)",
-                "[titled](../README.md \"标题\")",
+                '[titled](../README.md "标题")',
                 "[angled](<../README.md>)",
             ]
         )
@@ -74,7 +74,7 @@ class RewriteRepositoryLinksTests(unittest.TestCase):
                 "[source](https://github.com/Owner/Repo/blob/main/src/lib.rs#L10)",
                 "![pic](https://raw.githubusercontent.com/Owner/Repo/main/assets/pic.png)",
                 "[exp](https://github.com/Owner/Repo/tree/main/experiments)",
-                "[titled](https://github.com/Owner/Repo/blob/main/README.md \"标题\")",
+                '[titled](https://github.com/Owner/Repo/blob/main/README.md "标题")',
                 "[angled](<https://github.com/Owner/Repo/blob/main/README.md>)",
             ]
         )

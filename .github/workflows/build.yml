@@ -1,0 +1,123 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "gelv/**"
+      - "gelv-devtools/**"
+      - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - "assets/**"
+      - "themes/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".python-version"
+      - "scripts/tools/**"
+      - "scripts/README.md"
+      - ".github/workflows/build.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "gelv/**"
+      - "gelv-devtools/**"
+      - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - "assets/**"
+      - "themes/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".python-version"
+      - "scripts/tools/**"
+      - "scripts/README.md"
+      - ".github/workflows/build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      python: ${{ steps.filter.outputs.python }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Compute changed path flags
+        id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          changed="changed-files.txt"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            if ! git diff --name-only "origin/${{ github.base_ref }}...HEAD" > "$changed" 2>/dev/null; then
+              git ls-files > "$changed"
+            fi
+          elif [ "${{ github.event_name }}" = "push" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" > "$changed"
+          else
+            git ls-files > "$changed"
+          fi
+          emit() {
+            if grep -Eq "$2" "$changed"; then
+              echo "$1=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "$1=false" >> "$GITHUB_OUTPUT"
+            fi
+          }
+          emit rust '^(gelv/|gelv-devtools/|src/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|\.cargo/|assets/|themes/)'
+          emit python '^(pyproject\.toml$|uv\.lock$|\.python-version$|scripts/tools/|scripts/README\.md$)'
+
+  rust-build:
+    name: Build Rust workspace
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.101.0"
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+      - name: Build workspace
+        run: cargo build --workspace --locked
+
+  python-package:
+    name: Build Python package
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.12.22"
+          enable-cache: true
+      - name: Build wheel and sdist
+        run: uv build
+      - name: Upload Python artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-dist
+          path: dist/
+          if-no-files-found: error

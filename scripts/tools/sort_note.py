@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import re
 import sys
@@ -17,9 +18,7 @@ from rich.markup import escape
 
 # 笔记文件名以 YYYY-MM-DD 开头，日期后面只能是 -、. 或文件名结束；
 # 这样 2026-12-281-xxx.md 这类多出一位数字的文件名不会被误判。
-LEADING_DATE_PATTERN = re.compile(
-    r"^(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})(?:-|\.|$)"
-)
+LEADING_DATE_PATTERN = re.compile(r"^(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})(?:-|\.|$)")
 
 # 行内 Markdown 链接（含图片）的 (...) 部分；引用式链接的地址在定义行里。
 INLINE_LINK_PATTERN = re.compile(r"\]\(([^)\r\n]+)\)")
@@ -74,10 +73,7 @@ def group_note_paths_by_date(note_paths: Iterable[Path]) -> dict[date, list[Path
         if day is None:
             continue
         groups[day].append(path)
-    return {
-        day: sorted(groups[day], key=lambda path: path.name)
-        for day in sorted(groups)
-    }
+    return {day: sorted(groups[day], key=lambda path: path.name) for day in sorted(groups)}
 
 
 def absolute_path_key(path: Path) -> str:
@@ -329,7 +325,7 @@ def read_text_file(path: Path) -> str | None:
     try:
         with path.open("r", encoding="utf-8", newline="") as stream:
             return stream.read()
-    except (OSError, UnicodeDecodeError):
+    except OSError, UnicodeDecodeError:
         return None
 
 
@@ -344,9 +340,7 @@ def plan_link_rewrites(
     moves: list[tuple[Path, Path]],
 ) -> list[FileRewrite]:
     """计算移动后所有需要改写的 Markdown 链接与文本路径，不写盘。"""
-    moved_targets = {
-        absolute_path_key(source): destination for source, destination in moves
-    }
+    moved_targets = {absolute_path_key(source): destination for source, destination in moves}
     moved_files = {absolute_path_key(source): destination for source, destination in moves}
     replacements: dict[str, str] = {}
     for source, destination in moves:
@@ -370,9 +364,7 @@ def plan_link_rewrites(
         )
         new_text, mention_count = path_mentions.rewrite(new_text)
         if new_text != old_text:
-            rewrites.append(
-                FileRewrite(old_path, new_path, new_text, link_count, mention_count)
-            )
+            rewrites.append(FileRewrite(old_path, new_path, new_text, link_count, mention_count))
 
     for text_file in iter_repository_files(repository_root, PATH_MENTION_FILE_SUFFIXES):
         path = Path(os.path.abspath(str(text_file)))
@@ -492,9 +484,7 @@ def organize_notes(
         )
     if unmatched_names:
         error_console.print(
-            "[yellow]跳过没有时间戳开头的文件："
-            + escape("，".join(unmatched_names))
-            + "[/yellow]"
+            "[yellow]跳过没有时间戳开头的文件：" + escape("，".join(unmatched_names)) + "[/yellow]"
         )
     return 0
 
@@ -504,7 +494,7 @@ def main(argv: list[str] | None = None) -> int:
     # Windows 下 stdout 被重定向时 Python 默认用 GBK 编码，PowerShell 管道会解成乱码；
     # 统一按 UTF-8 输出中文，交互式控制台本身仍走 Windows 控制台 Unicode 接口。
     for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
+        if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8")
 
     parser = argparse.ArgumentParser(
@@ -532,9 +522,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     directory = (
-        args.directory
-        if args.directory is not None
-        else args.repository_root / "docs" / "notes"
+        args.directory if args.directory is not None else args.repository_root / "docs" / "notes"
     )
     return organize_notes(
         directory,

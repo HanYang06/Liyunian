@@ -1,0 +1,33 @@
+name: Stale
+
+on:
+  schedule:
+    - cron: "30 1 * * 1"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  stale:
+    name: Mark and close stale items
+    runs-on: ubuntu-latest
+    steps:
+      - name: Process stale issues and pull requests
+        uses: actions/stale@v11
+        with:
+          days-before-issue-stale: 90
+          days-before-pr-stale: 60
+          days-before-issue-close: 30
+          days-before-pr-close: 30
+          stale-issue-label: stale
+          stale-pr-label: stale
+          exempt-issue-labels: pinned,good first issue
+          exempt-pr-labels: pinned
+          stale-issue-message: "这个 issue 已 90 天没有新活动，30 天后会自动关闭。如果仍然需要保留，请留言或加上 pinned 标签。"
+          stale-pr-message: "这个 PR 已 60 天没有新活动，30 天后会自动关闭。如果仍在进行中，请更新或加上 pinned 标签。"
+          close-issue-message: "由于长期没有活动，这个 issue 已自动关闭。"
+          close-pr-message: "由于长期没有活动，这个 PR 已自动关闭。"
+          remove-stale-when-updated: true
+          operations-per-run: 100
