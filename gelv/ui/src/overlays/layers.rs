@@ -7,6 +7,7 @@ use crate::geometry::Rect;
 use crate::theme::Theme;
 use crate::tokens;
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 浮层的语义层级（映射到主题的 `layer.*` token；数值只决定相对顺序，不是业务优先级）。

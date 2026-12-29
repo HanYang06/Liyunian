@@ -1,3 +1,4 @@
+#[allow(clippy::wildcard_imports)]
     use super::*;
 
     /// 多行输入只规范化换行；单行输入把换行与制表符转成空格。

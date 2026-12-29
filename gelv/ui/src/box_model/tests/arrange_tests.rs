@@ -1,5 +1,6 @@
 //! 排布单测：offset/out_of_flow 定位、流内 margin 与子项排列钩子。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 #[test]

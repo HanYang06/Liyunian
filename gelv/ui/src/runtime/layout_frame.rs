@@ -1,5 +1,6 @@
 //! 布局帧求值与 Pressable/Split 的 lowering 路径访问。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {

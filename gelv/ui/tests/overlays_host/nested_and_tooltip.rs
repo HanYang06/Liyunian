@@ -1,5 +1,6 @@
 //! `overlays_host` 的 `nested_and_tooltip` 测试组（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 #[test]

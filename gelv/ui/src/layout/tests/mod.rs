@@ -7,6 +7,7 @@ use gelv_theme::{ThemeBundle, ThemeProfile};
 use gelv_token::{CssAdapter, KvAdapter};
 
 use super::lowering::lower_element;
+#[allow(clippy::wildcard_imports)]
 use super::*;
 use crate::typography::{ShapeRequest, ShapeResult};
 

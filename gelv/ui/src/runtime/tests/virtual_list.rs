@@ -1,5 +1,6 @@
 //! 虚拟列表窗口化、roving、选择语义与滚动区域的单元测试。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 #[test]

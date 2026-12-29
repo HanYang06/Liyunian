@@ -1,5 +1,6 @@
 //! `component_api_samples` 的 `batch3` 部分（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 批 3 标签 key：与页面 `Msg` 分开的组件键枚举。

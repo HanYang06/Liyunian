@@ -1,5 +1,6 @@
 //! HStack/VStack 单测：gap、margin、主轴/交叉轴对齐、Fill 权重分配、基线与溢出。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 #[test]

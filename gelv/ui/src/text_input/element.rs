@@ -1,5 +1,6 @@
 //! text_input 的子模块（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 文本输入原语 `TextInput<M>`：共享句柄 + 文本排版角色/tone + 占位/只读/禁用/无效属性 + 无载荷消息回调。

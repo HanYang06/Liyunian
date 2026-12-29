@@ -4,6 +4,7 @@
         clippy::type_complexity
     )]
 
+#[allow(clippy::wildcard_imports)]
     use super::*;
     use crate::box_model::Box;
     use crate::focus::{

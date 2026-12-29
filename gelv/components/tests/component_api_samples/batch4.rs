@@ -1,5 +1,6 @@
 //! `component_api_samples` 的 `batch4` 部分（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 批 4 消息：浮层关闭协议、菜单选中、Toast 结束与样例按钮。

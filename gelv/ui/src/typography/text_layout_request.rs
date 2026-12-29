@@ -1,5 +1,6 @@
 //! typography 的子模块（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 排版请求：低层布局输入（Text 构建器是它的语义封装）。

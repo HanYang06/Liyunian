@@ -1,5 +1,6 @@
 //! 文本输入绑定、IME、滚动跟随、聚焦揭示与文本形状规格。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {

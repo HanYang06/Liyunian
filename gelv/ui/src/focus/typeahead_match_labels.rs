@@ -1,5 +1,6 @@
 //! focus 的子模块（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 按可见标签列表做 typeahead 查找（与 [`typeahead_match`] 同一算法；虚拟列表只物化启用项标签时复用）。

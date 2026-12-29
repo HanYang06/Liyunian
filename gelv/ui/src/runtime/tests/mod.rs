@@ -7,6 +7,7 @@
 
 use std::any::Any;
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 use crate::box_model::Box as GelvBox;
 use crate::element::ElementNode;

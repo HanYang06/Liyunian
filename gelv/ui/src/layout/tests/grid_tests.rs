@@ -1,5 +1,6 @@
 //! Grid 与 Spacer 单测：列轨道、行列 gap、溢出与填充行为。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 #[test]

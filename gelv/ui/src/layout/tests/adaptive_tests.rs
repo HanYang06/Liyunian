@@ -1,5 +1,6 @@
 //! Adaptive 单测：尺寸类断点、只布局选中方案与命中辅助。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 #[test]

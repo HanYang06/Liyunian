@@ -1,4 +1,5 @@
 //! 图像节点绘制脚本（ImagePaintItem / ImageRunStep / run_image_script / build_image_scene）。
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 use gelv_token::{Length, Token};

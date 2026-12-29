@@ -1,5 +1,6 @@
 //! 浮层内容布局、浮层场景构建与状态层路由。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {

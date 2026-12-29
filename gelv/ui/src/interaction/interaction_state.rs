@@ -1,5 +1,6 @@
 //! interaction 的子模块（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 组件内容闭包与语义推导使用的只读交互状态快照（公共类型；与 crate 私有 `state::InteractionState` 不同层）。

@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 
 use gelv_token::{Number, SourceToken, Stage, TextStyle, Token, TokenStore, is_valid_key};
 
+#[allow(clippy::wildcard_imports)]
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 

@@ -3,6 +3,7 @@
     use std::cell::Cell;
     use std::rc::Rc;
 
+#[allow(clippy::wildcard_imports)]
     use super::*;
     use crate::box_model::Box;
     use crate::focus::{

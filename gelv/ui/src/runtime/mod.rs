@@ -522,32 +522,47 @@ mod state;
 mod text_input;
 mod virtual_list;
 
+#[allow(clippy::wildcard_imports)]
 pub(crate) use core::*;
 #[allow(unused_imports)] // 子模块经 use super::* 使用这些名字，编译器不计入本模块的使用
+#[allow(clippy::wildcard_imports)]
 use focus::*;
 #[allow(unused_imports)] // 子模块经 use super::* 使用这些名字，编译器不计入本模块的使用
+#[allow(clippy::wildcard_imports)]
 use keyboard::*;
 #[allow(unused_imports)] // 子模块经 use super::* 使用这些名字，编译器不计入本模块的使用
+#[allow(clippy::wildcard_imports)]
 use layout_frame::*;
 #[allow(unused_imports)] // 子模块经 use super::* 使用这些名字，编译器不计入本模块的使用
+#[allow(clippy::wildcard_imports)]
 use lowering::*;
+#[allow(clippy::wildcard_imports)]
 pub(crate) use lowering_support::*;
 #[allow(unused_imports)] // 子模块经 use super::* 使用这些名字，编译器不计入本模块的使用
+#[allow(clippy::wildcard_imports)]
 use overlay_layout::*;
 #[allow(unused_imports)] // 子模块经 use super::* 使用这些名字，编译器不计入本模块的使用
+#[allow(clippy::wildcard_imports)]
 use overlays::*;
 #[allow(unused_imports)] // 子模块经 use super::* 使用这些名字，编译器不计入本模块的使用
+#[allow(clippy::wildcard_imports)]
 use pointer::*;
 #[allow(unused_imports)] // 子模块经 use super::* 使用这些名字，编译器不计入本模块的使用
+#[allow(clippy::wildcard_imports)]
 use scene::*;
 #[allow(unused_imports)] // 子模块经 use super::* 使用这些名字，编译器不计入本模块的使用
+#[allow(clippy::wildcard_imports)]
 use semantics::*;
 #[allow(unused_imports)] // 子模块经 use super::* 使用这些名字，编译器不计入本模块的使用
+#[allow(clippy::wildcard_imports)]
 use split::*;
+#[allow(clippy::wildcard_imports)]
 pub(crate) use state::*;
 #[allow(unused_imports)] // 子模块经 use super::* 使用这些名字，编译器不计入本模块的使用
+#[allow(clippy::wildcard_imports)]
 use text_input::*;
 #[allow(unused_imports)] // 子模块经 use super::* 使用这些名字，编译器不计入本模块的使用
+#[allow(clippy::wildcard_imports)]
 use virtual_list::*;
 
 #[cfg(test)]

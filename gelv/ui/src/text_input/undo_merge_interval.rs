@@ -1,5 +1,6 @@
 //! text_input 的子模块（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 合并连续键入的默认时间间隔：停顿达到该间隔时断开撤销组。

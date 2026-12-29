@@ -1,5 +1,6 @@
 //! text_input_wiring 的子模块（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 纯文本剪贴板抽象：接线层只要求纯文本（富文本以后再加并回退到纯文本）。

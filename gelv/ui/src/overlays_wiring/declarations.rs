@@ -1,5 +1,6 @@
 //! 浮层声明收集：把元素树里的 Popup/Modal/Tooltip/ToastHost 节点快照成声明与内容键/锚点查询。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 use std::collections::VecDeque;
 use std::rc::Rc;

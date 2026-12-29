@@ -1,5 +1,6 @@
 //! `component_api_samples` 的 `batch4b` 部分（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 批 4b 摘要频率枚举（Select 的示例值类型；V: Clone + PartialEq + 'static，不需要 Debug）。

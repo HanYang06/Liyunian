@@ -1,5 +1,6 @@
 //! `m15_acceptance_values` 的 `references` 部分（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 #[test]

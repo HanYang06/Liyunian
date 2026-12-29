@@ -25,6 +25,7 @@ use crate::semantics::Live;
 use crate::theme::Theme;
 use crate::time::{Clock, ManualClock};
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 测试消息类型。

@@ -6,6 +6,7 @@
 
 #![allow(clippy::float_cmp, clippy::too_many_lines)]
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 use crate::box_model::{Box as LayoutBox, Constraints, FillWeight, MeasureResult, SizeRule};
 use crate::element::Element;

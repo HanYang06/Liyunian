@@ -734,6 +734,7 @@ mod image_format;
 mod image_leaf_box;
 mod image_runtime;
 pub use image_format::ImageBitmap;
+#[cfg(feature = "test-support")]
 pub use image_format::ImageDecodeGate;
 pub use image_format::ImageEvent;
 pub use image_format::ImageFit;
@@ -749,7 +750,9 @@ pub use image_format::ImageState;
 pub use image_format::PixelSize;
 pub use image_format::fit_image;
 #[allow(unused_imports)]
+#[cfg(feature = "test-support")]
 pub(crate) use image_format::runtime_image_decode_gate;
+#[cfg(feature = "test-support")]
 pub use image_format::set_runtime_image_decode_gate;
 #[allow(unused_imports)]
 pub(crate) use image_leaf_box::ImageMount;
@@ -768,4 +771,5 @@ pub(crate) use image_runtime::ImageNode;
 pub use image_runtime::ImageView;
 #[allow(unused_imports)]
 pub(crate) use image_runtime::image_intrinsic_key;
+#[cfg(feature = "test-support")]
 pub use image_runtime::test_image_element;

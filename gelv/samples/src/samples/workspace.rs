@@ -690,6 +690,7 @@ fn detail_pane(state: &WorkspaceState) -> Element<WorkspaceMsg> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(clippy::wildcard_imports)]
     use super::*;
 
     /// CPU 状态机：面板/邮件选择/完成标记/越界忽略/事件日志/复位与各状态视图静态校验（不启动 GPUI）。

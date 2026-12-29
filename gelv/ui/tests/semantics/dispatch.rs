@@ -1,9 +1,9 @@
 //! `semantics` 的 `dispatch` 测试组（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 测试用自定义处理器：统计收到的请求数。
-
 struct Recorder {
     requests: Vec<ActionRequest>,
 }

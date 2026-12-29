@@ -344,6 +344,7 @@ pub(crate) fn runtime_key_for_semantic_origin(
 
 #[cfg(test)]
 mod tests {
+    #[allow(clippy::wildcard_imports)]
     use super::*;
 
     #[test]

@@ -1,5 +1,6 @@
 //! `component_semantics` 的场景、状态与断言辅助（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 pub(crate) fn theme() -> Theme {

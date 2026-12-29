@@ -5,6 +5,7 @@
     use gelv_theme::{ThemeBundle, ThemeProfile};
     use gelv_token::{CssAdapter, KvAdapter};
 
+#[allow(clippy::wildcard_imports)]
     use super::*;
     use crate::motion::{DurationRole, EasingRole, TransitionStatus, TransitionTokens};
     use crate::time::ManualClock;

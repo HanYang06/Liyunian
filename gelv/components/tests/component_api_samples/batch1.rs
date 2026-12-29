@@ -1,5 +1,6 @@
 //! `component_api_samples` 的 `batch1` 部分（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 fn batch1_view(count: usize, loading: bool, disabled: bool) -> Element<Msg> {

@@ -1,5 +1,6 @@
 //! `component_api_samples` 的 `batch2` 部分（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 // ===== 批 2 输入组件样例（不含 Select）=====

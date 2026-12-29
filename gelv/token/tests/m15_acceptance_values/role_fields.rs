@@ -1,10 +1,10 @@
 //! `m15_acceptance_values` 的 `role_fields` 部分（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// §3.6 / §9.11 / §9.12：活动栈自环的错误消息必须给出完整环链，至少以重复 key 结尾、不止一个 key。
 /// 当前实现只打印被命中的单个 key（如 `reference cycle: shadows`），这是已上报的缺口。
-
 #[test]
 fn cycle_messages_list_a_closed_key_chain() {
     let cases: &[(&str, &str, &str)] = &[

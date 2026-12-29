@@ -1,5 +1,6 @@
 //! 浮层内容、Tooltip 与 Toast 的测量/绘制。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 use std::sync::Arc;

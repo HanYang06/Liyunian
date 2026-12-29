@@ -1,5 +1,6 @@
 //! focus 的子模块（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 键盘事件阶段（按下/释放）；Space 的激活依赖按下挂起、释放触发。

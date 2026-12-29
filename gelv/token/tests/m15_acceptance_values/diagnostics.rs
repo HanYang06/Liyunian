@@ -1,9 +1,9 @@
 //! `m15_acceptance_values` 的 `diagnostics` 部分（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 用基础字体角色拼一份 `text-style` 源。
-
 fn type_body_source(fields: &str) -> String {
     format!(":root {{ --font-ui: [\"Inter\"]; --type-body: text-style({fields}); }}")
 }

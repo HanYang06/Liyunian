@@ -269,6 +269,7 @@ impl<M: Clone + 'static> Into<Element<M>> for ListRow<M> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(clippy::wildcard_imports)]
     use super::*;
 
     #[test]

@@ -4,6 +4,7 @@ use crate::error::UiError;
 use crate::focus::{FocusModel, FocusScope, ScopeId};
 use crate::geometry::{Point, Rect};
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 窗口级浮层宿主：注册、更新、移除、重排与关闭策略的纯状态机（不绘制、不读时钟、不直接调回调）。

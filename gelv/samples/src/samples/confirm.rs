@@ -358,6 +358,7 @@ pub fn view(state: &ConfirmState) -> Element<ConfirmMsg> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(clippy::wildcard_imports)]
     use super::*;
 
     /// CPU 状态机：开关/取消/确认/撤销/关闭协议/Toast 移除日志与各状态视图静态校验（不启动 GPUI）。

@@ -512,6 +512,7 @@ pub fn view(state: &MailState) -> Element<MailMsg> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(clippy::wildcard_imports)]
     use super::*;
 
     /// CPU 状态机：10k 收件箱初始集合与未读键唯一、末项选择/越界忽略、文件夹切换重置、选择标已读、

@@ -1,5 +1,6 @@
 //! 虚拟列表焦点同步、roving/typeahead、键盘与展开提交。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {

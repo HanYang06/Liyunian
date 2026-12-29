@@ -87,7 +87,11 @@ pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
 
+#[allow(clippy::wildcard_imports)]
 pub(crate) use self::geometry::*;
+#[allow(clippy::wildcard_imports)]
 pub(crate) use self::input::*;
+#[allow(clippy::wildcard_imports)]
 pub(crate) use self::measure::*;
+#[allow(clippy::wildcard_imports)]
 pub(crate) use self::notify::*;

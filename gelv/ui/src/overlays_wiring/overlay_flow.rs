@@ -11,6 +11,7 @@ use crate::overlays::{
     TooltipPhase, TooltipState, place_overlay,
 };
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 impl<M: Clone + 'static> OverlayWiring<M> {
     /// 对已测得自然尺寸的内容求最终定位：Popup 按首选位置避让/翻转/平移；Modal 居中于安全区；

@@ -24,8 +24,11 @@ mod content;
 mod layer;
 mod surface;
 
+#[allow(clippy::wildcard_imports)]
 pub(crate) use content::*;
+#[allow(clippy::wildcard_imports)]
 pub(crate) use layer::*;
+#[allow(clippy::wildcard_imports)]
 pub(crate) use surface::*;
 
 use crate::geometry::{Point, Rect};

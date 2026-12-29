@@ -1,5 +1,6 @@
 //! typography 的子模块（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 判断一个用户感知字符（grapheme cluster）是否应按 emoji 呈现整体路由到 font.emoji。

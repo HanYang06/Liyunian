@@ -1,5 +1,6 @@
 //! semantics 的子模块（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 快照 schema 标识：字段名与角色/状态/动作字符串属于 v1 契约；改变语义或增删字段时递增版本。

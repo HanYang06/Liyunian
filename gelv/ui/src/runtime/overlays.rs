@@ -1,5 +1,6 @@
 //! 浮层同步、Toast 图层与焦点、可见性及浮层指针事件。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {

@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 use crate::box_model::Box;
 use crate::element::{Element, ElementNode};

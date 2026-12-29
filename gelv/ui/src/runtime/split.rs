@@ -1,5 +1,6 @@
 //! SplitPane 分隔线命中、拖拽、键盘与状态更新。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {

@@ -1,6 +1,7 @@
 //! 纯逻辑单元测试：Fenwick 高度索引、清洗/夹取 helper、滚动链/键盘单容器规则、滚动条几何与
 //! 拖拽映射、虚拟列表的实现区间与待修正请求。集成测试见 `tests/scroll*.rs`。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 use crate::geometry::Rect;
 use crate::scroll::state::{clamp_point, compute_max, rect_is_finite, sanitize_point};

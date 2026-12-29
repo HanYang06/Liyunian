@@ -1,5 +1,6 @@
 //! 焦点模型同步、聚焦目标揭示、键盘焦点移动与测试用焦点辅助。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {

@@ -4,23 +4,24 @@ use std::rc::Rc;
 
 use crate::element::{Element, ElementNode};
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 节点回调的打开请求消息：`on_open_change(true)`；未设回调返回 None（不改业务状态）。
-fn open_request_message<M>(on_open_change: &Option<Rc<dyn Fn(bool) -> M>>) -> Option<M> {
-    on_open_change.as_ref().map(|map| map(true))
+fn open_request_message<M>(on_open_change: Option<&Rc<dyn Fn(bool) -> M>>) -> Option<M> {
+    on_open_change.map(|map| map(true))
 }
 
 /// 节点回调的关闭请求消息：设了 `on_dismiss` 只发 `on_dismiss(reason)`，否则发 `on_open_change(false)`；都未设返回 None。
 fn dismiss_request_message<M>(
-    on_open_change: &Option<Rc<dyn Fn(bool) -> M>>,
-    on_dismiss: &Option<Rc<dyn Fn(DismissReason) -> M>>,
+    on_open_change: Option<&Rc<dyn Fn(bool) -> M>>,
+    on_dismiss: Option<&Rc<dyn Fn(DismissReason) -> M>>,
     reason: DismissReason,
 ) -> Option<M> {
     if let Some(map) = on_dismiss {
         Some(map(reason))
     } else {
-        on_open_change.as_ref().map(|map| map(false))
+        on_open_change.map(|map| map(false))
     }
 }
 
@@ -179,14 +180,18 @@ impl<M: Clone + 'static> PopupNode<M> {
     #[must_use]
     #[allow(dead_code)] // 单元测试覆盖回调映射；运行时经接线快照映射消息。
     pub(crate) fn open_message(&self) -> Option<M> {
-        open_request_message(&self.on_open_change)
+        open_request_message(self.on_open_change.as_ref())
     }
 
     /// 关闭请求消息：设了 `on_dismiss` 只发 `on_dismiss(reason)`，否则发 `on_open_change(false)`；都未设返回 None。
     #[must_use]
     #[allow(dead_code)] // 单元测试覆盖回调映射优先级；运行时经接线快照映射消息。
     pub(crate) fn dismiss_message(&self, reason: DismissReason) -> Option<M> {
-        dismiss_request_message(&self.on_open_change, &self.on_dismiss, reason)
+        dismiss_request_message(
+            self.on_open_change.as_ref(),
+            self.on_dismiss.as_ref(),
+            reason,
+        )
     }
 }
 
@@ -369,14 +374,18 @@ impl<M: Clone + 'static> ModalNode<M> {
     #[must_use]
     #[allow(dead_code)] // 单元测试覆盖回调映射；运行时经接线快照映射消息。
     pub(crate) fn open_message(&self) -> Option<M> {
-        open_request_message(&self.on_open_change)
+        open_request_message(self.on_open_change.as_ref())
     }
 
     /// 关闭请求消息：设了 `on_dismiss` 只发 `on_dismiss(reason)`，否则发 `on_open_change(false)`；都未设返回 None。
     #[must_use]
     #[allow(dead_code)] // 单元测试覆盖回调映射优先级；运行时经接线快照映射消息。
     pub(crate) fn dismiss_message(&self, reason: DismissReason) -> Option<M> {
-        dismiss_request_message(&self.on_open_change, &self.on_dismiss, reason)
+        dismiss_request_message(
+            self.on_open_change.as_ref(),
+            self.on_dismiss.as_ref(),
+            reason,
+        )
     }
 }
 

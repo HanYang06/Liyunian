@@ -1,5 +1,6 @@
 //! 键盘事件分发与文本组合会话判定。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {

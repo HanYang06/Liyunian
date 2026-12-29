@@ -134,11 +134,17 @@ mod virtual_types;
 #[cfg(test)]
 mod tests;
 
+#[allow(clippy::wildcard_imports)]
 pub use self::area::*;
+#[allow(clippy::wildcard_imports)]
 pub use self::scrollbar::*;
+#[allow(clippy::wildcard_imports)]
 pub use self::state::*;
+#[allow(clippy::wildcard_imports)]
 pub use self::types::*;
+#[allow(clippy::wildcard_imports)]
 pub use self::virtual_state::*;
+#[allow(clippy::wildcard_imports)]
 pub use self::virtual_types::*;
 
 use std::fmt;

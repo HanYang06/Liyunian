@@ -1,5 +1,6 @@
 //! 文本输入挂载、布局、IME、Tab/失焦与语义树的单元测试。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 #[test]

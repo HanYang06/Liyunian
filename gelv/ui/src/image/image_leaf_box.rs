@@ -1,5 +1,6 @@
 //! image 的子模块（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 把 Image 节点降为布局叶 Box（crate 内；runtime 的 `RuntimeHook::lower` 对 Image 元素调用）。

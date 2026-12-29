@@ -1,5 +1,6 @@
 //! 测量单测：根尺寸、嵌套几何、Hug 换行、min/max 夹取与基线。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 #[test]

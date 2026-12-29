@@ -1,5 +1,6 @@
 //! 性能基线场景构造、模型与视图（原 `perf_baseline.rs` 机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 固定随机种子（数据生成只用它，保证 3 次运行与后续复测同数据）。

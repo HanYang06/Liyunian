@@ -1,5 +1,6 @@
 //! focus 的子模块（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 焦点目标的稳定身份（运行时身份 key，不是坐标、数组下标或语义 id）。

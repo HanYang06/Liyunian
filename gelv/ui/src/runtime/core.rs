@@ -1,5 +1,6 @@
 //! 运行时核心的公开会话入口、帧步进、访问器与挂载校验。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 检查根元素是否属于当前已接入挂载的节点类别（`Box`/`Text`/`Image` 根、布局原语、交互原语、

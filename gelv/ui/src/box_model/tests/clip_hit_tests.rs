@@ -1,5 +1,6 @@
 //! 裁剪与命中单测：矩形裁剪交集、命中矩形与跨缩放取整。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 #[test]

@@ -1,5 +1,6 @@
 //! motion 的子模块（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 插值值类型：动效运行器只做线性插值，不解释颜色、布局或状态语义。

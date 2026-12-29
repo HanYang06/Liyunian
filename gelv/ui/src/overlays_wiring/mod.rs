@@ -52,8 +52,11 @@ mod toast_region;
 #[cfg(test)]
 mod tests;
 
+#[allow(clippy::wildcard_imports)]
 pub(crate) use anchors::*;
+#[allow(clippy::wildcard_imports)]
 pub(crate) use declarations::*;
+#[allow(clippy::wildcard_imports)]
 pub(crate) use toast_region::*;
 
 /// Toast 区域的最大宽度（dp；宿主统一策略，超出的消息在最大宽度内完整换行）。

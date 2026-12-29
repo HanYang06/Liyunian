@@ -9,6 +9,7 @@ use crate::overlays::{
     OverlaySide, OverlayState, PositionResult, ToastId, ToastInfo, ToastStatus,
 };
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 impl<M: Clone + 'static> OverlayWiring<M> {
     /// 确保 Toast 区域条目与当前视口同步（每帧调用；有 ToastHost 时登记 `toast` 区域条目，否则移除）。

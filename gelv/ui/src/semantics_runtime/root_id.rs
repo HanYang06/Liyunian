@@ -1,5 +1,6 @@
 //! semantics_runtime 的子模块（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 语义树根节点的保留 id（合成 Window；顶层相对 id 的作用域前缀是 `window`）。

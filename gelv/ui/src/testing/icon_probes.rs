@@ -1,4 +1,5 @@
 //! 图标渲染探针矩阵（IconProbeItem / IconProbeCase / render_icon_probes）。
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 use gelv_token::{Color, Token};

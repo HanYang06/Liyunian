@@ -1,5 +1,6 @@
 //! 图像、图标与语义快照/动作的单元测试。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 图像叶 lowering 的盒子规则（纯 CPU）：Hug/Fixed/Fill 与固有逻辑尺寸/显式规则/缓存元数据；

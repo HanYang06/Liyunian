@@ -14,6 +14,7 @@ use crate::theme::Theme;
 use crate::time::Clock;
 use crate::tokens;
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 impl<M: Clone + 'static> OverlayWiring<M> {
     /// 以主题、注入时钟与减少动态效果创建接线（每窗口一个；Toast 退场时长取主题 `motion.duration.fast`）。

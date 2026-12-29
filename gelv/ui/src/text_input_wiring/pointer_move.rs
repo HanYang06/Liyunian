@@ -1,5 +1,6 @@
 //! text_input_wiring 的子模块（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 指针拖动（内容坐标 dp）：拖动中把选区焦点扩展到最近的 grapheme 边界（保持按下时的 anchor）。

@@ -1,5 +1,6 @@
 //! 元素树 lowering 钩子、求值遍历与节点定位。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// lowering 扩展 hook：把 `SemanticWrapper`/`FocusScope`/`Pressable` 节点降为 Box，并把元素身份路径上的

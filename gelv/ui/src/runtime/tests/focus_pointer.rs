@@ -1,5 +1,6 @@
 //! Pressable 命中/按键、焦点作用域 roving/trap、自适应与 SplitPane 的单元测试。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 #[test]

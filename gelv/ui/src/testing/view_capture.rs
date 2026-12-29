@@ -1,4 +1,5 @@
 //! 视图捕获值对象与失败产物写出（ViewCapture）。
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 use std::path::Path;

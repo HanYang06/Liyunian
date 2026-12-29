@@ -1,5 +1,6 @@
 //! 浮层内容解析、滚动/焦点/陷阱、拖拽与活动动效的单元测试。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 闭合浮层内容不 lowering、打开后才 lowering：声明关闭且不在浮层宿主的 Popup 内容即使含 VirtualList

@@ -1,3 +1,4 @@
+#[allow(clippy::wildcard_imports)]
     use super::*;
 
     /// 断言两个 f64 在容差内相等。

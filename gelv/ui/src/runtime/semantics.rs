@@ -1,5 +1,6 @@
 //! 语义快照构造、语义动作、语义记录与语义命令 sink。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 语义命令 sink：把 `SemanticCommand` 接到运行时已有的挂载目标入口（不另写业务逻辑）。

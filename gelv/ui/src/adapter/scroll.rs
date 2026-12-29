@@ -196,6 +196,7 @@ mod tests {
 
     #![allow(clippy::float_cmp, clippy::too_many_lines)]
 
+    #[allow(clippy::wildcard_imports)]
     use super::*;
     use crate::geometry::Size;
     use crate::metrics::UiScale;

@@ -31,6 +31,9 @@ mod runtime;
 #[cfg(test)]
 mod tests;
 
+#[allow(clippy::wildcard_imports)]
 pub(crate) use self::frame::*;
+#[allow(clippy::wildcard_imports)]
 pub(crate) use self::layout::*;
+#[allow(clippy::wildcard_imports)]
 pub(crate) use self::runtime::*;

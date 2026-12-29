@@ -1,5 +1,6 @@
     use std::fmt::Write as _;
 
+#[allow(clippy::wildcard_imports)]
     use super::*;
 
     /// 最小合法 SVG 文本（8×8 红底矩形）。

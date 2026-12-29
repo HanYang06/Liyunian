@@ -1,4 +1,5 @@
 //! 公开 Text 原语驱动的排版渲染与文本叶测量用例（TypographyCase / TextLeafCase 等）。
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 use crate::UiError;

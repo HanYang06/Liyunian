@@ -22,7 +22,6 @@ use super::image_files::CapturedImage;
 /// 这是 [`run_view_script`] 的真实窗口驱动步骤：[`run_view_script`] 与 `ViewHost::run`
 /// 共用同一 `RuntimeCore`/`ViewRoot`/消息唤醒泵，只把“发消息、真实输入、推进时钟、截图、关闭窗口”
 /// 写成脚本由测试驱动。需要多次脚本/捕获/几何读回的完整会话使用 `ViewSession`。
-
 #[derive(Clone, Debug)]
 pub enum ViewRunStep<M> {
     /// 在 UI 线程经 `MessageSender::send` 投递一条消息。

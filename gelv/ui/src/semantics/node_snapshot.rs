@@ -1,5 +1,6 @@
 //! semantics 的子模块（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl NodeSnapshot {

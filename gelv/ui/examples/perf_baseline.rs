@@ -54,6 +54,7 @@ use gelv_ui::{
 #[path = "perf_baseline/scenes.rs"]
 mod scenes;
 
+#[allow(clippy::wildcard_imports)]
 use scenes::*;
 
 fn main() -> Result<(), std::boxed::Box<dyn std::error::Error>> {

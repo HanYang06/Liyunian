@@ -53,6 +53,7 @@ use gelv_ui::{ManualClock, MessageSender, Theme, UiScale};
 #[path = "component_semantics/support.rs"]
 mod support;
 
+#[allow(clippy::wildcard_imports)]
 use support::*;
 
 #[test]

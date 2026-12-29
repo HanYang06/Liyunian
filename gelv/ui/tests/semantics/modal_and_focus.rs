@@ -1,5 +1,6 @@
 //! `semantics` 的 `modal_and_focus` 测试组（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 #[test]

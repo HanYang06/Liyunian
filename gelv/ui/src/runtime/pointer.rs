@@ -1,5 +1,6 @@
 //! 指针命中、指针事件分发、滚动交互与指针离开/失焦处理。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {

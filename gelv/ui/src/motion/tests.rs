@@ -1,5 +1,6 @@
     #![allow(clippy::float_cmp)]
 
+#[allow(clippy::wildcard_imports)]
     use super::*;
     use crate::time::ManualClock;
 

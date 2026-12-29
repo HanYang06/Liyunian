@@ -1,5 +1,6 @@
 //! lowering 单测：文本叶工厂、逻辑子项顺序、LowerHook 替换/递归与路径通知。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 文本叶的确定性 mock：宽度不超过可用宽度，带内容基线。

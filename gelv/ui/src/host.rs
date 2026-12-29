@@ -65,6 +65,7 @@ mod tests {
     use gelv_theme::{ThemeBundle, ThemeProfile};
     use gelv_token::{CssAdapter, KvAdapter};
 
+    #[allow(clippy::wildcard_imports)]
     use super::*;
 
     fn light_theme() -> Theme {

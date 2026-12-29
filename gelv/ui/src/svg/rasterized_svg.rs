@@ -1,5 +1,6 @@
 //! svg 的子模块（原文件机械拆分，纯移动）。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 栅格化成功的 SVG 结果：位图、输出逻辑尺寸与栅格化使用的请求密度。

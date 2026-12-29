@@ -1,5 +1,6 @@
 //! 浮层表面/遮罩/定位包装等绘制基础件。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 use gpui::{AnyElement, BoxShadow, Div, Rgba, Styled as _, div, prelude::*, px};

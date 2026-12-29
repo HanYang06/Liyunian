@@ -1,5 +1,6 @@
 //! 消息批处理、帧步进、焦点/指针模型与核心状态的单元测试。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 #[test]

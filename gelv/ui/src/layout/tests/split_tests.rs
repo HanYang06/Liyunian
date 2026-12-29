@@ -1,5 +1,6 @@
 //! SplitPane 单测：几何与命中区、溢出诊断、拖动/键盘/复位消息与尺寸锚定。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 测试消息：用于 SplitPane 的 on_resize / on_reset 语义断言。

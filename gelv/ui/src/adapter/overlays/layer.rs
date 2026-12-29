@@ -1,5 +1,6 @@
 //! 整层浮层绘制入口 `paint_overlay_layer`。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 use std::sync::Arc;

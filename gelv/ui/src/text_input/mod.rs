@@ -271,12 +271,12 @@ impl<M: Clone + 'static> From<TextInput<M>> for Element<M> {
     }
 }
 
-mod text_input;
+mod element;
 mod text_input_model;
 mod undo_merge_interval;
-pub use text_input::TextInput;
+pub use element::TextInput;
 #[allow(unused_imports)]
-pub(crate) use text_input::TextInputNode;
+pub(crate) use element::TextInputNode;
 pub use text_input_model::TextInputState;
 pub use undo_merge_interval::Composition;
 pub use undo_merge_interval::DEFAULT_UNDO_LIMIT;

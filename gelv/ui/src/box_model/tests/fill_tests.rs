@@ -1,5 +1,6 @@
 //! Fill 主轴分配单测：夹取后余量重分配与最小溢出。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 #[test]

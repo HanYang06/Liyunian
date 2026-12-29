@@ -1,5 +1,6 @@
 //! lowering 与语义构造共用的路径、命中、裁剪、文本包装等辅助。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 /// 元素身份路径 → 稳定字符串（根为空路径 `/`；子项 `/0`、内容下降 `/c`）。

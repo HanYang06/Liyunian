@@ -1,5 +1,6 @@
 //! 文本输入滚动跟随、多行提交、部分更新与句柄切换的单元测试。
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 
 #[test]

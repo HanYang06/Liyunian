@@ -8,6 +8,7 @@ use crate::geometry::Point;
 use crate::motion::StandardTransition;
 use crate::overlays::{OverlayKey, OverlayState, ToastId, ToastStatus, TooltipPhase};
 
+#[allow(clippy::wildcard_imports)]
 use super::*;
 impl<M: Clone + 'static> OverlayWiring<M> {
     /// 指针点处悬停的 Tooltip 声明键：触发者锚点包含该点、且当前没有模态遮挡（有模态时只允许落在可交互
