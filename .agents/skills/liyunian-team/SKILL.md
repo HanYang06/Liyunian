@@ -1,11 +1,34 @@
 ---
 name: liyunian-team
-description: Running the swarm-style team workflow in the Liyunian (Gelü) repository — the lead's integration branch and dispatch model, writing sizable task queues, spawning and rotating lane agents, lane self-merge, unified verification at gates, and resource/communication norms. Use whenever acting as lead, verifier, or lane/worker agent on this repo, when dispatching or taking a task, when deciding how big a task is or when to rotate an agent, or when verification/testing needs to be batched rather than repeated per task.
+description: Deciding whether Liyunian (Gelü) work justifies a multi-agent team and, only when it does, running the lead and lane workflow for independent deliverables, self-merge, verification, and resource governance. Use when deciding whether to open a team or when already working in an active team. Ordinary single-agent work stays on the normal repository workflow.
 ---
 
 # Liyunian Team
 
-This repository is developed by a lead plus a swarm of interchangeable lane agents. The workflow below was learned the hard way during the 2026-12-27 resume: verification cost and coordination races were eating most of the time until the lead took over one integration branch and turned agents into self-merging queues. Treat this skill as the living record of how to run the team; update it when the mechanics change.
+This skill is about when a team is worth its cost and how to run one once that decision has been made. During the 2026-12-27 resume, verification cost and coordination races were eating most of the time until the lead took over one integration branch and turned agents into self-merging queues. Those mechanics are still useful for work that genuinely benefits from concurrent ownership, but they are not the default way to develop this repository. Treat this skill as the living record of both the decision and the mechanics; update it when either changes.
+
+## Decide whether a team is worth its cost
+
+A team means a lead coordinating one or more additional agents. It is an optional resource for a particular piece of work. Default to one agent: every additional agent reads repository context again, and long or queued sessions keep paying to resend that context. Cached input is still usage. The possible gain in elapsed time or confidence must justify the combined token, time and coordination cost of every agent. When that trade-off is uncertain, stay with one agent. A shorter wall-clock time is not enough when the same result fits comfortably in one session.
+
+Open a team only when all of these conditions hold:
+
+- The request already contains several sizable deliverables that can progress independently, or an independent check is materially needed for a high-risk change. A vague request or a large but sequential module is not enough.
+- Each stream has clear ownership and acceptance criteria. Agents can work without repeatedly editing the same files or waiting for one another's unfinished work.
+- Parallel progress or independent judgement will produce a concrete gain in correctness, risk reduction or elapsed time that is worth the extra spend. Availability of subagents is not a reason to use them.
+- The lead can write self-contained briefs and integrate the results without doing each stream again.
+
+Use the smallest team that covers those streams, give it a bounded first batch, and stop it when that batch is integrated and checked. Do not keep idle agents alive for unspecified future work. If the remaining work becomes sequential, dissolve the extra lanes and let one agent finish it.
+
+Stay with one agent for a focused fix, a small documentation or configuration edit, routine review and testing, or a single coherent module even when that module is large. Also stay with one agent while the problem is still being understood or designed: one agent should first turn exploration into concrete deliverables, then reassess whether parallel ownership would help. Do not open a team merely to find out whether a team is useful.
+
+This test governs the rest of the skill. When it favours one agent, do not apply the lead, lane and verifier assignments, task-queue policy, rotation rule or independent verification flow below. Those instructions apply only inside an active team.
+
+## What a team is for
+
+A team coordinates substantial independent workstreams so different parts can advance under clear ownership, and it can provide independent judgement when the author of a risky change should not be its only checker. It solves a throughput bottleneck across independent work or a specific need for separation between implementation and verification.
+
+A team does not make unclear work clear, turn micro-tasks into worthwhile delegations, improve quality by default, or act as the project's normal organisation. Those are not reasons to open one. The purpose is limited to the benefit described above, and the team should disappear when that benefit no longer exists.
 
 ## Roles
 
