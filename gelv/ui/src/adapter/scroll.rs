@@ -95,7 +95,7 @@ pub(crate) fn bar_rect_px(
 ///
 /// 运行时内容已由 `ScrollViewportLayout` 在主 laid 树里按偏移平移；本辅助保留给几何测试与后续独立内容层使用。
 #[must_use]
-#[allow(dead_code)]
+#[allow(dead_code)] // 仅由本模块单元测试覆盖的偏移换算辅助；运行时内容偏移由 ScrollViewportLayout 在主 laid 树里平移。
 pub(crate) fn content_offset_px(render: &RenderContext<'_>, offset: Point) -> (i32, i32) {
     let x = if offset.x.is_finite() { offset.x } else { 0.0 };
     let y = if offset.y.is_finite() { offset.y } else { 0.0 };
@@ -196,35 +196,14 @@ mod tests {
 
     #![allow(clippy::float_cmp, clippy::too_many_lines)]
 
-    use std::path::Path;
-    use std::sync::Arc;
-
-    use gelv_theme::{ThemeBundle, ThemeProfile};
-    use gelv_token::{CssAdapter, KvAdapter};
-
     use super::*;
     use crate::geometry::Size;
     use crate::metrics::UiScale;
     use crate::runtime_scroll::ScrollBarLayer;
     use crate::scroll::{ScrollAxis, ScrollBarPresence, ScrollState};
+    use crate::scroll_wiring::test_support::{approx, theme};
     use crate::scroll_wiring::{ScrollBarOverlaySpec, geometry_for_state};
     use crate::tokens;
-
-    /// 真实仓库主题（与其它单元测试同一路径，不依赖 test-support 特性）。
-    fn theme() -> Theme {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes");
-        let adapter: Arc<dyn KvAdapter> = Arc::new(CssAdapter);
-        let bundle = ThemeBundle::from_theme_dir(dir, &adapter);
-        Theme::prepare(&bundle, ThemeProfile::Light).expect("仓库真实主题必须能准备")
-    }
-
-    /// 浮点近似断言。
-    fn approx(actual: f64, expected: f64) {
-        assert!(
-            (actual - expected).abs() < 1e-9,
-            "expected {expected}, got {actual}"
-        );
-    }
 
     /// 按有效缩放与系统 DPI 构造渲染上下文（窗口逻辑视口 1280×800）。
     fn render_context(theme: &Theme, effective: f32, system_scale: f32) -> RenderContext<'_> {
