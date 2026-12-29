@@ -252,7 +252,11 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     /// 虚拟列表 typeahead：焦点在带惰性标签来源的列表项内时，字符进入共享缓冲（1 秒窗口、忽略大小写前缀、
     /// 同字符循环、禁用/无标签项跳过、环绕），只移动活动项并最小滚入、请求下一帧落焦点；返回
     /// `Some(是否改变)`（`None` 表示当前焦点不在带标签来源的虚拟列表项内，不拦截）。
-    pub(super) fn handle_virtual_list_typeahead(&mut self, ch: char, now: Duration) -> Option<bool> {
+    pub(super) fn handle_virtual_list_typeahead(
+        &mut self,
+        ch: char,
+        now: Duration,
+    ) -> Option<bool> {
         let focused = self.focus.focused().cloned()?;
         let origin = self
             .mount

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::UiError;
-use crate::adapter::test_support as raw_perf;
+use crate::adapter::view_perf as raw_perf;
 use crate::element::Element;
 use crate::geometry::Size;
 use crate::metrics::UiScale;

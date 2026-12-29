@@ -11,12 +11,15 @@
 //! take_demultiplied() 反预乘，透明区域保持 (0, 0, 0, 0)，颜色由资产自身固定、不随主题改变。
 
 use std::collections::HashMap;
+
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use roxmltree::{Document, Node, ParsingOptions};
 
 use crate::UiError;
+
 use crate::geometry::Size;
+
 use crate::image::{ImageBitmap, ImageRuntimeConfig, PixelSize};
 
 /// SVG 命名空间 URI。
@@ -110,122 +113,27 @@ const FORBIDDEN_VALUE_TOKENS: [&str; 11] = [
 
 /// 单个 SVG 的元素数量上限（含根与 defs 内的定义）。
 const MAX_ELEMENTS: usize = 4096;
+
 /// 元素嵌套深度上限（根为第 1 层）。
 const MAX_DEPTH: usize = 64;
+
 /// 单个属性值的字节长度上限（同时限制单条 d/points 的数据量）。
 const MAX_ATTRIBUTE_BYTES: usize = 256 * 1024;
+
 /// d 与 points 的累计字节上限。
 const MAX_PATH_DATA_BYTES: usize = 1024 * 1024;
+
 /// 引用（href 与 url(#id)）总数上限，防止引用图膨胀。
 const MAX_REFERENCES: usize = 512;
+
 /// use 元素数量上限。
 const MAX_USE_ELEMENTS: usize = 64;
+
 /// 引用链（use 展开、渐变继承与裁剪引用）最大深度。
 const MAX_REFERENCE_DEPTH: usize = 8;
+
 /// use 展开后（含重复展开）的元素实例数上限，防止指数级复用炸弹。
 const MAX_EXPANDED_ELEMENTS: usize = 16_384;
-
-/// 栅格化成功的 SVG 结果：位图、输出逻辑尺寸与栅格化使用的请求密度。
-pub(crate) struct RasterizedSvg {
-    /// 直通 alpha 的 sRGB RGBA8 位图。
-    pub(crate) bitmap: ImageBitmap,
-    /// 输出逻辑尺寸（dp）：清单声明值，未声明时为 SVG 固有尺寸。
-    pub(crate) logical_size: Size,
-    /// 目标像素所按的请求密度（元数据记录用）。
-    pub(crate) density: f32,
-}
-
-/// 按内容判断字节是否像 SVG：跳过 UTF-8 BOM、XML 空白、可选 XML 声明、注释与 DOCTYPE 后，
-/// 根元素以 `<svg` 开头且后接空白、`>` 或 `/`（只认小写 svg）。
-///
-/// 这里只做格式嗅探；白名单校验与拒绝在 [`decode`] 内完成。带 DOCTYPE 的 SVG 仍识别为 SVG，
-/// 由校验阶段以 DTD/ENTITY 被拒绝报错。
-pub(crate) fn looks_like_svg(bytes: &[u8]) -> bool {
-    let mut rest = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
-    loop {
-        rest = trim_xml_whitespace_start(rest);
-        if let Some(after) = strip_ascii_prefix(rest, b"<?xml") {
-            let Some(end) = find_bytes(after, b"?>") else {
-                return false;
-            };
-            rest = &after[end + 2..];
-            continue;
-        }
-        if let Some(after) = rest.strip_prefix(b"<!--") {
-            let Some(end) = find_bytes(after, b"-->") else {
-                return false;
-            };
-            rest = &after[end + 3..];
-            continue;
-        }
-        break;
-    }
-    if let Some(after) = strip_ascii_prefix(rest, b"<!doctype") {
-        let bracket = find_bytes(after, b"[");
-        let close = match (bracket, find_bytes(after, b">")) {
-            (Some(open), Some(gt)) if open < gt => {
-                find_bytes(&after[open..], b"]>").map(|end| open + end + 2)
-            }
-            (_, Some(gt)) => Some(gt + 1),
-            _ => None,
-        };
-        let Some(end) = close else {
-            return false;
-        };
-        rest = trim_xml_whitespace_start(&after[end..]);
-    }
-    let Some(after) = rest.strip_prefix(b"<svg") else {
-        return false;
-    };
-    after
-        .first()
-        .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | b'>' | b'/'))
-}
-
-/// 校验并栅格化一段 SVG 字节。
-///
-/// - `density` 是请求密度：目标像素 = 逻辑尺寸 × 密度（四舍五入、至少 1 像素）；
-/// - `declared_logical` 是清单声明的逻辑尺寸，覆盖 SVG 固有尺寸作为输出逻辑尺寸；
-/// - `max_pixels_box` 是请求的最大目标像素盒，只等比缩小、不放大；
-/// - 编码字节、单边像素与总像素上限沿用 `config`（与光栅解码一致）。
-///
-/// # Errors
-///
-/// 超出源字节上限、不是合法 UTF-8/XML、违反白名单子集、引用缺失/成环/过深、尺寸或像素超限、
-/// 栅格化资源分配失败或 usvg/resvg panic 兜底时返回可读的 [`UiError`]。
-pub(crate) fn decode(
-    bytes: &[u8],
-    density: f32,
-    declared_logical: Option<Size>,
-    max_pixels_box: Option<PixelSize>,
-    config: &ImageRuntimeConfig,
-) -> Result<RasterizedSvg, UiError> {
-    if bytes.len() > config.max_source_bytes() {
-        return Err(UiError::new(format!(
-            "SVG 编码字节数 {} 超过上限 {}",
-            bytes.len(),
-            config.max_source_bytes()
-        )));
-    }
-    let raw = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
-    let text = std::str::from_utf8(raw)
-        .map_err(|error| UiError::new(format!("SVG 不是合法的 UTF-8 文本：{error}")))?;
-    reject_forbidden_markup(text)?;
-    let intrinsic = validate_document(text)?;
-    let (target_width, target_height, logical_size) =
-        compute_target(intrinsic, declared_logical, density, max_pixels_box, config)?;
-    let raster = catch_unwind(AssertUnwindSafe(|| {
-        rasterize(text, intrinsic, target_width, target_height)
-    }))
-    .map_err(|_| UiError::new("SVG 栅格化异常终止，来源被拒绝"))?;
-    let rgba = raster?;
-    let bitmap = ImageBitmap::from_rgba8(target_width, target_height, rgba)?;
-    Ok(RasterizedSvg {
-        bitmap,
-        logical_size,
-        density,
-    })
-}
 
 /// 在 XML 解析前拒绝 DOCTYPE/ENTITY 声明（大小写不敏感，覆盖 UTF-8 BOM 之后的内容）。
 fn reject_forbidden_markup(text: &str) -> Result<(), UiError> {
@@ -260,13 +168,13 @@ fn validate_document(text: &str) -> Result<Size, UiError> {
 
 /// 单个元素上收集到的 id、引用与路径数据量。
 struct ElementScan {
-    id: Option<String>,
-    refs: Vec<PendingRef>,
-    path_bytes: usize,
+    pub(super) id: Option<String>,
+    pub(super) refs: Vec<PendingRef>,
+    pub(super) path_bytes: usize,
 }
 
 impl ElementScan {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             id: None,
             refs: Vec::new(),
@@ -277,8 +185,8 @@ impl ElementScan {
 
 /// 待解析的本地引用：目标 id 与期望的目标类型。
 struct PendingRef {
-    target: String,
-    kind: RefKind,
+    pub(super) target: String,
+    pub(super) kind: RefKind,
 }
 
 /// 引用类型：决定目标元素允许的种类。
@@ -296,25 +204,25 @@ enum RefKind {
 
 /// 已扫描的元素记录（父/子索引、id、引用与 use 目标）。
 struct Element {
-    tag: &'static str,
-    id: Option<String>,
-    parent: Option<usize>,
-    children: Vec<usize>,
-    refs: Vec<PendingRef>,
-    use_target: Option<usize>,
+    pub(super) tag: &'static str,
+    pub(super) id: Option<String>,
+    pub(super) parent: Option<usize>,
+    pub(super) children: Vec<usize>,
+    pub(super) refs: Vec<PendingRef>,
+    pub(super) use_target: Option<usize>,
 }
 
 /// 扫描状态：元素表、id 表与数量/规模计数。
 struct Scan {
-    elements: Vec<Element>,
-    ids: HashMap<String, usize>,
-    path_bytes: usize,
-    references: usize,
-    use_count: usize,
+    pub(super) elements: Vec<Element>,
+    pub(super) ids: HashMap<String, usize>,
+    pub(super) path_bytes: usize,
+    pub(super) references: usize,
+    pub(super) use_count: usize,
 }
 
 impl Scan {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             elements: Vec::new(),
             ids: HashMap::new(),
@@ -325,7 +233,7 @@ impl Scan {
     }
 
     /// 深度优先扫描一个元素（根 depth = 1）：检验标签/命名空间/属性/规模，并递归子节点。
-    fn visit(
+    pub(super) fn visit(
         &mut self,
         node: Node<'_, '_>,
         depth: usize,
@@ -424,14 +332,14 @@ impl Scan {
     }
 
     /// 全部元素扫描完成后的检查：引用目标存在且类型正确、引用图无环且不过深、use 展开成本有界。
-    fn finish(&mut self) -> Result<(), UiError> {
+    pub(super) fn finish(&mut self) -> Result<(), UiError> {
         self.resolve_references()?;
         self.check_reference_graph()?;
         self.check_expansion_cost()
     }
 
     /// 解析所有引用目标并检查目标元素类型；同时记录 use 指向的目标索引。
-    fn resolve_references(&mut self) -> Result<(), UiError> {
+    pub(super) fn resolve_references(&mut self) -> Result<(), UiError> {
         let mut use_targets = vec![None; self.elements.len()];
         for index in 0..self.elements.len() {
             let tag = self.elements[index].tag;
@@ -477,7 +385,7 @@ impl Scan {
     }
 
     /// 构造引用图（带 id 的元素指向其子树内所有引用的目标），检查环与引用链深度。
-    fn check_reference_graph(&self) -> Result<(), UiError> {
+    pub(super) fn check_reference_graph(&self) -> Result<(), UiError> {
         let mut adjacency: Vec<Vec<usize>> = vec![Vec::new(); self.elements.len()];
         for (source_index, element) in self.elements.iter().enumerate() {
             for reference in &element.refs {
@@ -502,7 +410,7 @@ impl Scan {
     }
 
     /// 计算根经 use 展开后的元素实例数（含 defs 本身与重复展开），超过上限即拒绝。
-    fn check_expansion_cost(&self) -> Result<(), UiError> {
+    pub(super) fn check_expansion_cost(&self) -> Result<(), UiError> {
         let mut memo = vec![None; self.elements.len()];
         let cost = expansion_cost(0, &self.elements, &mut memo);
         if cost > MAX_EXPANDED_ELEMENTS {
@@ -1121,212 +1029,10 @@ fn preview(value: &str) -> String {
     out
 }
 
-#[cfg(test)]
-mod tests {
-    use std::fmt::Write as _;
-
-    use super::*;
-
-    /// 最小合法 SVG 文本（8×8 红底矩形）。
-    const MINIMAL: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8' viewBox='0 0 8 8'><rect width='8' height='8' fill='#ff0000'/></svg>";
-
-    /// 用默认配置与密度 1.0 栅格化，返回位图与元数据输入。
-    fn raster(svg: &str) -> Result<RasterizedSvg, UiError> {
-        let config = ImageRuntimeConfig::new();
-        decode(svg.as_bytes(), 1.0, None, None, &config)
-    }
-
-    /// 断言错误消息包含关键词。
-    fn assert_rejects(svg: &str, keyword: &str) {
-        let Err(error) = raster(svg) else {
-            panic!("应拒绝含 {keyword} 的 SVG");
-        };
-        assert!(
-            error.message().contains(keyword),
-            "错误消息应包含 {keyword}，实际：{}",
-            error.message()
-        );
-    }
-
-    #[test]
-    fn detection_skips_bom_declaration_whitespace_and_comments() {
-        assert!(looks_like_svg(
-            b"\xEF\xBB\xBF  <?xml version='1.0' encoding='UTF-8'?>\n<!-- c -->\n<svg width='1' height='1'/>"
-        ));
-        assert!(looks_like_svg(b"<svg/>"));
-        assert!(looks_like_svg(b"<svg >"));
-        assert!(!looks_like_svg(b"<svgfoo/>"));
-        assert!(!looks_like_svg(b"<SVG/>"));
-        assert!(!looks_like_svg(b"<html><svg/></html>"));
-        assert!(!looks_like_svg(b"<!-- unterminated <svg/>"));
-        assert!(!looks_like_svg(b"<?xml version='1.0'"));
-        // 带 DOCTYPE 的 SVG 仍识别为 SVG，交给校验阶段报 DTD 被拒绝。
-        assert!(looks_like_svg(
-            b"<?xml version='1.0'?><!DOCTYPE svg PUBLIC '-//W3C//DTD SVG 1.1//EN' 'http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd'><svg width='1' height='1'/>"
-        ));
-        assert!(!looks_like_svg(b"<!DOCTYPE html><html></html>"));
-    }
-
-    #[test]
-    fn minimal_svg_rasterizes_to_straight_alpha_rgba8() {
-        let result = raster(MINIMAL).expect("最小 SVG 可栅格化");
-        assert_eq!(result.bitmap.pixel_size(), PixelSize::new(8, 8));
-        assert_eq!(result.logical_size, Size::new(8.0, 8.0));
-        assert_eq!(result.bitmap.rgba8(), &[255, 0, 0, 255].repeat(64)[..]);
-    }
-
-    #[test]
-    fn forbidden_elements_and_attributes_are_rejected() {
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><script>alert(1)</script></svg>",
-            "script",
-        );
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8' onload='alert(1)'><rect width='8' height='8'/></svg>",
-            "事件属性",
-        );
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><rect width='8' height='8' style='fill:red'/></svg>",
-            "style 属性",
-        );
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><style>rect{fill:red}</style></svg>",
-            "<style>",
-        );
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><rect width='8' height='8' fill='currentColor'/></svg>",
-            "currentcolor",
-        );
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><rect width='8' height='8' fill='var(--x)'/></svg>",
-            "var(",
-        );
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><foreignObject width='8' height='8'/></svg>",
-            "foreignObject",
-        );
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><filter id='f'><feGaussianBlur stdDeviation='1'/></filter></svg>",
-            "filter",
-        );
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><text x='0' y='8'>hi</text></svg>",
-            "<text>",
-        );
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><rect width='8' height='8' unknown='1'/></svg>",
-            "不允许的属性",
-        );
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><unknown/></svg>",
-            "不允许的元素",
-        );
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><svg width='4' height='4'/></svg>",
-            "嵌套",
-        );
-    }
-
-    #[test]
-    fn doctype_entities_and_processing_instructions_are_rejected() {
-        assert_rejects(
-            "<!DOCTYPE svg [<!ENTITY x 'y'>]><svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'/>",
-            "DOCTYPE",
-        );
-        assert_rejects(
-            "<?xml version='1.0'?><?xml-stylesheet href='http://example.com/a.css'?><svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'/>",
-            "处理指令",
-        );
-    }
-
-    #[test]
-    fn external_and_invalid_references_are_rejected() {
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='8' height='8'><use xlink:href='https://example.com/a.svg#x'/></svg>",
-            "外部",
-        );
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><rect width='8' height='8' fill='url(https://example.com/a.svg#g)'/></svg>",
-            "外部",
-        );
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><rect width='8' height='8' fill='url(#missing)'/></svg>",
-            "不存在",
-        );
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><rect id='shape' width='8' height='8'/><rect width='8' height='8' fill='url(#shape)'/></svg>",
-            "不允许的目标",
-        );
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><defs><linearGradient id='g' href='#g'/></defs><rect width='8' height='8' fill='url(#g)'/></svg>",
-            "环",
-        );
-    }
-
-    #[test]
-    fn use_cycles_and_depth_are_bounded() {
-        // 两组互相 use：环。
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><defs><g id='a'><use href='#b'/></g><g id='b'><use href='#a'/></g></defs><use href='#a'/></svg>",
-            "环",
-        );
-        // 9 层引用链：超过深度上限 8。
-        let mut svg = String::from(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><defs><g id='g9'><rect width='1' height='1'/></g>",
-        );
-        for level in (1..9).rev() {
-            write!(svg, "<g id='g{level}'><use href='#g{}'/></g>", level + 1)
-                .expect("写入测试 SVG");
-        }
-        svg.push_str("</defs><use href='#g1'/></svg>");
-        assert_rejects(&svg, "深度");
-    }
-
-    #[test]
-    fn dimensions_and_limits_are_validated() {
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg'><rect width='8' height='8'/></svg>",
-            "固有尺寸",
-        );
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='100%' height='100%'/>",
-            "width",
-        );
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 0 8'/>",
-            "viewBox",
-        );
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='10000' height='8'/>",
-            "单边上限",
-        );
-        assert_rejects(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><rect width='8' height='8'/></svg><x/>",
-            "XML",
-        );
-        // 像素上限：默认 16,777,216；这里用 1 像素上限配置直接验证拒绝。
-        let config = ImageRuntimeConfig::new().with_decode_limits(8192, 1);
-        let error = decode(MINIMAL.as_bytes(), 1.0, None, None, &config)
-            .err()
-            .expect("应拒绝");
-        assert!(error.message().contains("像素上限"), "{}", error.message());
-    }
-
-    #[test]
-    fn path_data_and_source_byte_limits_are_enforced() {
-        let huge_path = format!(
-            "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><path d='{}'/></svg>",
-            "M0 0 ".repeat(60_000)
-        );
-        assert_rejects(&huge_path, "超过上限");
-        let config = ImageRuntimeConfig::new().with_max_source_bytes(16);
-        let error = decode(MINIMAL.as_bytes(), 1.0, None, None, &config)
-            .err()
-            .expect("应拒绝");
-        assert!(
-            error.message().contains("编码字节数"),
-            "{}",
-            error.message()
-        );
-    }
-}
+mod rasterized_svg;
+#[allow(unused_imports)]
+pub(crate) use rasterized_svg::RasterizedSvg;
+#[allow(unused_imports)]
+pub(crate) use rasterized_svg::decode;
+#[allow(unused_imports)]
+pub(crate) use rasterized_svg::looks_like_svg;

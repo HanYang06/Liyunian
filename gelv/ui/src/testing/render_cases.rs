@@ -1,4 +1,5 @@
 //! Box 场景渲染用例与几何快照（RenderCase / GeometryReport / render_cases）。
+use super::*;
 
 use crate::UiError;
 use crate::adapter::test_support as raw;

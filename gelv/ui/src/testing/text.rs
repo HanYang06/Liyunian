@@ -1,4 +1,5 @@
 //! 显式 run 文本渲染用例与塑形测量报告（TextRenderCase / TextReport / render_text_cases）。
+use super::*;
 
 use gelv_token::{Color, Token};
 
