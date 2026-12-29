@@ -1039,7 +1039,9 @@ fn rasterize(
         style_sheet: None,
         ..resvg::usvg::Options::default()
     };
-    let tree = resvg::usvg::Tree::from_data(text.as_bytes(), &options)
+    // usvg 0.51 起解析需要显式传入资源解析器；白名单已经拒绝外部引用，默认解析器即可。
+    let resolvers = resvg::usvg::Resolvers::default();
+    let tree = resvg::usvg::Tree::from_data(text.as_bytes(), &options, &resolvers)
         .map_err(|error| UiError::new(format!("SVG 解析失败：{error}")))?;
     let tree_size = tree.size();
     if !(tree_size.width() > 0.0 && tree_size.height() > 0.0) {
