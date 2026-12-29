@@ -14,6 +14,14 @@
 - [x] 审计各 crate/脚本/资产 README 与过期源码注释，与当前实现对齐。
 - [x] 更新 `AGENTS.md`、`docs/roadmap.md` 与本待办到当前真相。
 
+## UI 底座拆分与整理（2026-12-30 完成）
+
+- [x] 把 `gelv/ui/src` 的超大模块（runtime、layout、box_model、overlays、focus、state、scroll、semantics、text_input、typography、motion、image、svg、testing 等）机械拆分为目录模块，单文件 ≤ 1200 行，公开路径与行为不变。
+- [x] 拆分 `gelv/ui`、`gelv/components`、`gelv/token` 的 1200 行以上测试/示例文件并迁出内嵌测试模块。
+- [x] `api_surface` 守卫适配目录模块树并拆分超大测试文件；新增 `source_layout` 守卫强制 1200 行上限；同步文档链接与过程记录。
+- [x] 修复 resvg 0.51 与 `svg.rs` 的编译不兼容。
+- [ ] `liyunian-review` 复核：逐项确认死代码候选（公开 API 误报与真实死代码），记录拆分后的 jscpd 重复率并处理剩余高价值重复。
+
 ## 接下来（尚未开工）
 
 ### 开发工具 devtools（下一步）

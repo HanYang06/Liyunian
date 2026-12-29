@@ -496,7 +496,7 @@ fn update(state: &mut Settings, message: Msg, _sender: &gelv_ui::MessageSender<M
 | 窗口 | 无公开尺寸参数 | 初始逻辑视口 1280×800 | 一个 `ViewHost` 打开一个可调整大小的真实窗口；窗口尺寸变化触发整窗重排与 `Adaptive` 重新选择，状态与共享句柄保留。窗口关闭后 `run()` 返回 `Ok(())`，之后 `MessageSender::send` 是无操作 |
 | 静态场景入口 | `Host::new(theme, Box)` | `.with_app_scale(1.0)` | 只画 `Box` 场景，不带消息；页面请用 `ViewHost` |
 
-`ViewHost::run()` 在开窗前检查应用缩放是否合法、初始视图能否通过 `Element::validate()` 与挂载检查；作者错误（空按钮标签、缺面板的 `Tabs`、缺内容的浮层等）不会进入业务错误通道，也不会以空白窗口继续运行。字体加载失败、窗口创建失败等基础设施错误同样返回可读的 `UiError`。主题、缩放、焦点模型、消息队列、过渡运行时与浮层宿主都属于这个宿主实例，没有全局可变主题或全局消息总线；一个进程只启动一次 GPUI 应用，每个宿主实例的状态只属于它自己。设计与实现边界见 [component-runtime.md](../design/liyunian-gelv/component-runtime.md) 第 5 节与 [runtime.rs](../../gelv/ui/src/runtime.rs)。
+`ViewHost::run()` 在开窗前检查应用缩放是否合法、初始视图能否通过 `Element::validate()` 与挂载检查；作者错误（空按钮标签、缺面板的 `Tabs`、缺内容的浮层等）不会进入业务错误通道，也不会以空白窗口继续运行。字体加载失败、窗口创建失败等基础设施错误同样返回可读的 `UiError`。主题、缩放、焦点模型、消息队列、过渡运行时与浮层宿主都属于这个宿主实例，没有全局可变主题或全局消息总线；一个进程只启动一次 GPUI 应用，每个宿主实例的状态只属于它自己。设计与实现边界见 [component-runtime.md](../design/liyunian-gelv/component-runtime.md) 第 5 节与 [runtime.rs](../../gelv/ui/src/runtime/mod.rs)。
 
 ### Clock 与 ReducedMotion
 

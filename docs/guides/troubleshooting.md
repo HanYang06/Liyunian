@@ -471,7 +471,7 @@ fn update(state: &mut State, message: Msg) {
 - 指针点击按钮可以让按钮获得焦点，但只有键盘/辅助技术等来源才显示焦点环；所以点击后看不到环而按 Tab 进来看到环是设计如此，不是焦点丢了。文本输入在指针聚焦时仍保持光标可见。
 - 复合控件是一个焦点作用域：`RadioGroup`、`Tabs`、`Menu`、列表等 Tab 只进入组一次，组内用方向键移动（roving focus）。Tab 跳过整组不是丢焦点；对应的键盘约定在 [焦点、键盘与交互](../design/liyunian-gelv/focus-keyboard.md) §2.2、§3。
 
-焦点身份、作用域嵌套、归还与回退的纯模型在 `gelv/ui/src/focus.rs`；浮层接线在 `gelv/ui/src/overlays_wiring.rs`；真实窗口回归例子见 `gelv/ui/tests/overlays_wiring_content.rs` 与 `gelv/samples/tests/confirm.rs`。
+焦点身份、作用域嵌套、归还与回退的纯模型在 `gelv/ui/src/focus/`；浮层接线在 `gelv/ui/src/overlays_wiring/`；真实窗口回归例子见 `gelv/ui/tests/overlays_wiring_content.rs` 与 `gelv/samples/tests/confirm.rs`。
 
 ## 7. 滚动与虚拟列表：焦点与条目为什么没出现在预期位置
 
@@ -523,7 +523,7 @@ let list: Element<Msg> = VirtualList::new(rows.len(), {
 state.list_state.scroll_to_index(target_index, ScrollAlign::Center);
 ```
 
-（`list_state` 实际应作为父层状态字段持有，上面用局部变量只展示构造关系；`rows` 的 `Arc` 是为了让闭包拥有数据。）组件壳在 `gelv/ui/src/virtual_list.rs`，纯模型与定位状态机在 `gelv/ui/src/scroll.rs`，运行时接线在 `gelv/ui/src/scroll_wiring.rs` 与 `runtime_scroll.rs`；滚动与虚拟列表的回归测试在 `gelv/ui/tests/scroll_list.rs`、`scroll_wiring.rs` 与 `gelv/samples/tests/mail.rs`。
+（`list_state` 实际应作为父层状态字段持有，上面用局部变量只展示构造关系；`rows` 的 `Arc` 是为了让闭包拥有数据。）组件壳在 `gelv/ui/src/virtual_list/`，纯模型与定位状态机在 `gelv/ui/src/scroll/`，运行时接线在 `gelv/ui/src/scroll_wiring/` 与 `runtime_scroll.rs`；滚动与虚拟列表的回归测试在 `gelv/ui/tests/scroll_list.rs`、`scroll_wiring.rs` 与 `gelv/samples/tests/mail.rs`。
 
 ## 8. 真实窗口测试：窗口、时间、基线
 
@@ -655,7 +655,7 @@ gelv-ui = { path = "../ui", features = ["test-support"] }
 - 断言 UI 结果时按语义名称/角色或身份路径找节点；身份路径来自元素树与句柄身份，虚拟列表项带 `/@<id>` 稳定段。语义 id 只用于无障碍关系，不决定焦点身份。
 - 失败时保存图像差异、几何、语义与事件日志；`ViewCapture::write_failure_artifacts` 写 `actual.png` / `diff.png` / `geometry.json` / `semantics.json` / `report.txt`。
 
-接口与帧调度细节见 [组件运行时与页面元素树](../design/liyunian-gelv/component-runtime.md) §5.3 与 [工程基座](../design/liyunian-gelv/engineering-foundation.md) §3–§4；实现入口在 `gelv/ui/src/testing.rs`，窗口/帧等待与静默定位在 `gelv/ui/src/adapter/test_support.rs` 与 `adapter/app.rs`。
+接口与帧调度细节见 [组件运行时与页面元素树](../design/liyunian-gelv/component-runtime.md) §5.3 与 [工程基座](../design/liyunian-gelv/engineering-foundation.md) §3–§4；实现入口在 `gelv/ui/src/testing/`，窗口/帧等待与静默定位在 `gelv/ui/src/adapter/test_support.rs` 与 `adapter/app.rs`。
 
 ## 11. 构建锁、合并锁与日志
 

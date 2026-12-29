@@ -309,7 +309,7 @@ fn center_dp(bounds: PixelBounds, ui_scale: f64) -> (f64, f64) {
 
 ### 一个容易踩的顺序：Tab 先经过可激活目标
 
-真实窗口测试里最容易假定错的是 Tab 顺序。运行时的登记顺序是先登记 `Pressable` 目标（按钮、列表行、Select 触发控件、单选组、开关、复选框、浮层触发器……），再按 lowering 顺序登记文本输入目标。因此表单页从无焦点开始按 Tab，依次是 Select 触发控件、RadioGroup、Switch、Checkbox、恢复默认、保存、显示名称、备注；测试用 Tab 七次到显示名称，再用 Shift+Tab 回到保存。编辑页从标题输入出发按 Tab，则依次到正文、只读预览、页面底部的备注；测试用三次 Tab 到备注并观察焦点滚入。写自己的页面测试时不要只按视觉从上到下数，先看运行时的登记顺序；焦点模型的规则与键盘约定见 [焦点、键盘与交互](../design/liyunian-gelv/focus-keyboard.md)。运行时的目标登记代码在 [runtime.rs](../../gelv/ui/src/runtime.rs) 的 `sync_focus` 附近。
+真实窗口测试里最容易假定错的是 Tab 顺序。运行时的登记顺序是先登记 `Pressable` 目标（按钮、列表行、Select 触发控件、单选组、开关、复选框、浮层触发器……），再按 lowering 顺序登记文本输入目标。因此表单页从无焦点开始按 Tab，依次是 Select 触发控件、RadioGroup、Switch、Checkbox、恢复默认、保存、显示名称、备注；测试用 Tab 七次到显示名称，再用 Shift+Tab 回到保存。编辑页从标题输入出发按 Tab，则依次到正文、只读预览、页面底部的备注；测试用三次 Tab 到备注并观察焦点滚入。写自己的页面测试时不要只按视觉从上到下数，先看运行时的登记顺序；焦点模型的规则与键盘约定见 [焦点、键盘与交互](../design/liyunian-gelv/focus-keyboard.md)。运行时的目标登记代码在 [runtime.rs](../../gelv/ui/src/runtime/mod.rs) 的 `sync_focus` 附近。
 
 ### 五个样例的测试一览
 

@@ -28,7 +28,7 @@ cargo run -p gelv-gallery -- --help
 | 路径 | 职责 |
 | --- | --- |
 | `src/scene.rs` | `SectionId`（11 分节）、`GalleryScale`（100/125/150/200）、`GalleryScene`、`scene_matrix()`（4×4）、`section_scenes()`（Light@100 全部分节）、`GalleryScene::cell_name()`/`section_case_name()` |
-| `src/state.rs` | `AppState`（分节、事件日志、滚动/分隔/表单/浮层演示状态、度量刻度文本）、`Msg`、`apply_message`/`update`、`initial_state`、`token_notes` |
+| `src/state/` | `AppState`（分节、事件日志、滚动/分隔/表单/浮层演示状态、度量刻度文本）、`Msg`、`apply_message`/`update`、`initial_state`、`token_notes` |
 | `src/view.rs` | 根视图：页头 + `Tabs` 分节导航 + `ScrollArea` 面板（`view(&AppState)`） |
 | `src/pages/mod.rs` | 分节分发、页面公共排版辅助与示例图像来源 |
 | `src/pages/foundations.rs` | 概览（矩阵页）、颜色、排版与度量刻度 |

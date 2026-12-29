@@ -343,7 +343,7 @@ Msg::Save => {
 
 运行时不提供命令类型、执行器、超时或重试策略：异步怎么启动、失败怎么重试、成功后怎么通知，都是应用自己的事；UI 只看到消息带来的下一次状态。组件侧的 `loading`、`disabled` 是状态到属性的投影，不是“等待组件做完”。
 
-宿主、消息队列与帧调度的细节见 [component-runtime.md](../design/liyunian-gelv/component-runtime.md) §4–§5；`Host` 与 `ViewHost` 的分工见 [gelv/ui/src/host.rs](../../gelv/ui/src/host.rs) 与 [gelv/ui/src/runtime.rs](../../gelv/ui/src/runtime.rs)。
+宿主、消息队列与帧调度的细节见 [component-runtime.md](../design/liyunian-gelv/component-runtime.md) §4–§5；`Host` 与 `ViewHost` 的分工见 [gelv/ui/src/host.rs](../../gelv/ui/src/host.rs) 与 [gelv/ui/src/runtime/](../../gelv/ui/src/runtime/mod.rs)。
 
 ## 用组件构建界面：构建器语法、状态与焦点
 
@@ -469,7 +469,7 @@ mod tests {
 
 真实窗口会话有两个使用上的边界：一个测试二进制只能创建一个会话（底层的应用循环不能重入），所以把真实窗口用例单独放在一个 `#[test]` 里，纯状态机的测试不要创建会话；`ViewSession` 自己也只接受 `Send` 的状态与闭包，非 `Send` 的页面状态（例如基于 `Rc` 的 Toast 宿主句柄）要么在 UI 线程里用 `thread_local` 持有，要么改用 `ViewHost` 运行。样例 `samples::form` 就采用了前一种做法。
 
-测试设施、确定性约定与验收方式见 [engineering-foundation.md](../design/liyunian-gelv/engineering-foundation.md) 与 [component-runtime.md](../design/liyunian-gelv/component-runtime.md) §5.3；`test-support` 的公开类型在 [gelv/ui/src/testing.rs](../../gelv/ui/src/testing.rs)。
+测试设施、确定性约定与验收方式见 [engineering-foundation.md](../design/liyunian-gelv/engineering-foundation.md) 与 [component-runtime.md](../design/liyunian-gelv/component-runtime.md) §5.3；`test-support` 的公开类型在 [gelv/ui/src/testing/](../../gelv/ui/src/testing/mod.rs)。
 
 ## 为什么这样分层，以及何时用原语、何时用组件
 
