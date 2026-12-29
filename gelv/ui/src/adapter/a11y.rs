@@ -458,6 +458,7 @@ mod tests {
         clippy::too_many_lines
     )]
 
+    #[allow(clippy::wildcard_imports)]
     use super::*;
     use crate::semantics::{
         Collection, Node, PixelBounds, RangeValue, Role, States, ToggleState, TreeBuilder,

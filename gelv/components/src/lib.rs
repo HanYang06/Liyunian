@@ -98,6 +98,7 @@ mod tests {
     use gelv_ui::icons::IconGlyph;
     use gelv_ui::tokens;
 
+    #[allow(clippy::wildcard_imports)]
     use super::*;
 
     fn repository_theme(profile: ThemeProfile) -> gelv_ui::Theme {

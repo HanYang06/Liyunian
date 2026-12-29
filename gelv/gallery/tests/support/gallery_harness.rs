@@ -366,6 +366,7 @@ pub(crate) fn run_sections_case(profile: ThemeProfile, scale: GalleryScale) {
 
 #[cfg(test)]
 mod tests {
+    #[allow(clippy::wildcard_imports)]
     use super::*;
 
     /// CRLF 基线归一化成 LF 后与 LF 文本相等；已经是 LF 的文本保持不变。

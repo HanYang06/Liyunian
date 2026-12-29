@@ -148,10 +148,10 @@ jobs:
       - name: Test p99
         run: cargo test -p p99 --locked
 
-  light-libs:
-    name: Light tests / workspace libs
+  light-ui:
+    name: Light tests / gelv-ui
     needs: changes
-    if: needs.changes.outputs.ui == 'true' || needs.changes.outputs.components == 'true' || needs.changes.outputs.gallery == 'true' || needs.changes.outputs.samples == 'true' || needs.changes.outputs.token == 'true' || needs.changes.outputs.theme == 'true' || needs.changes.outputs.shared == 'true'
+    if: needs.changes.outputs.ui == 'true' || needs.changes.outputs.token == 'true' || needs.changes.outputs.theme == 'true' || needs.changes.outputs.shared == 'true'
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -164,8 +164,65 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: tests
-      - name: Test workspace library units
-        run: cargo test --workspace --lib --locked
+      - name: Test gelv-ui
+        run: cargo test -p gelv-ui --lib --locked
+
+  light-components:
+    name: Light tests / gelv-components
+    needs: changes
+    if: needs.changes.outputs.components == 'true' || needs.changes.outputs.ui == 'true' || needs.changes.outputs.token == 'true' || needs.changes.outputs.theme == 'true' || needs.changes.outputs.shared == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.101.0"
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: tests
+      - name: Test gelv-components
+        run: cargo test -p gelv-components --lib --locked
+
+  light-gallery:
+    name: Light tests / gelv-gallery
+    needs: changes
+    if: needs.changes.outputs.gallery == 'true' || needs.changes.outputs.components == 'true' || needs.changes.outputs.ui == 'true' || needs.changes.outputs.token == 'true' || needs.changes.outputs.theme == 'true' || needs.changes.outputs.shared == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.101.0"
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: tests
+      - name: Test gelv-gallery
+        run: cargo test -p gelv-gallery --lib --locked
+
+  light-samples:
+    name: Light tests / gelv-samples
+    needs: changes
+    if: needs.changes.outputs.samples == 'true' || needs.changes.outputs.components == 'true' || needs.changes.outputs.ui == 'true' || needs.changes.outputs.token == 'true' || needs.changes.outputs.theme == 'true' || needs.changes.outputs.shared == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.101.0"
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: tests
+      - name: Test gelv-samples
+        run: cargo test -p gelv-samples --lib --locked
 
   heavy-ui:
     name: Heavy tests / gelv-ui

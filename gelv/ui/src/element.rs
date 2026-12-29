@@ -256,6 +256,7 @@ impl<M: Clone + 'static> From<Text> for Element<M> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(clippy::wildcard_imports)]
     use super::*;
     use crate::typography::{TextAlign, TextOverflow, TextTone};
 

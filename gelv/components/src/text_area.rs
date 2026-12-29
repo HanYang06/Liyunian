@@ -309,6 +309,7 @@ impl<M: Clone + 'static> Into<Element<M>> for TextArea<M> {
 mod tests {
     use gelv_theme::ThemeProfile;
 
+    #[allow(clippy::wildcard_imports)]
     use super::*;
 
     #[test]

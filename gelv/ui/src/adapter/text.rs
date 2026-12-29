@@ -644,6 +644,7 @@ pub(crate) const EMOJI_RUN_WEIGHT: u16 = 400;
 
 #[cfg(test)]
 mod tests {
+    #[allow(clippy::wildcard_imports)]
     use super::*;
     use crate::contract::{TextLineSpec, TextRunSpec};
     use crate::tokens;

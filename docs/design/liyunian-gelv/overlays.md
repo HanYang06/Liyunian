@@ -205,7 +205,7 @@ Tooltip 不建独立可聚焦节点，文本并入触发者子树首个语义节
 
 ## 13. 公开原语 API
 
-平台无关模型与公开原语位于 `gelv_ui::overlays`；共享闭集类型与四个原语从 crate 根重导出（`DismissReason`、`OverlaySide`、`OverlayAlign`、`OverlayPlacement`、`Popup`、`Modal`、`Tooltip`、`ToastHost`、`ToastHostState`、`ToastSpec`、`ToastTone`、`ToastId`、`ToastEndReason`）。`gelv_components` 只重导出共享类型（`DismissReason`、`OverlayPlacement`、`OverlaySide`、`OverlayAlign`、`ToastEndReason`、`ToastId`、`ToastHostState`、`ToastTone`），`ToastHost`/`Tooltip`/`Popup`/`Modal` 等与组件同名的类型由页面经 `gelv_ui` 使用。模型实现与测试在 `gelv/ui/src/overlays.rs` 与 `gelv/ui/tests/overlays_*.rs`，运行时接线在 `overlays_wiring.rs`、`runtime.rs`、`adapter/overlays.rs` 与 `gelv/ui/tests/overlays_wiring*.rs`。
+平台无关模型与公开原语位于 `gelv_ui::overlays`；共享闭集类型与四个原语从 crate 根重导出（`DismissReason`、`OverlaySide`、`OverlayAlign`、`OverlayPlacement`、`Popup`、`Modal`、`Tooltip`、`ToastHost`、`ToastHostState`、`ToastSpec`、`ToastTone`、`ToastId`、`ToastEndReason`）。`gelv_components` 只重导出共享类型（`DismissReason`、`OverlayPlacement`、`OverlaySide`、`OverlayAlign`、`ToastEndReason`、`ToastId`、`ToastHostState`、`ToastTone`），`ToastHost`/`Tooltip`/`Popup`/`Modal` 等与组件同名的类型由页面经 `gelv_ui` 使用。模型实现与测试在 `gelv/ui/src/overlays/` 与 `gelv/ui/tests/overlays_*.rs`，运行时接线在 `overlays_wiring.rs`、`runtime.rs`、`adapter/overlays.rs` 与 `gelv/ui/tests/overlays_wiring*.rs`。
 
 ### 13.1 共享类型与定位值
 

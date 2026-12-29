@@ -300,6 +300,7 @@ pub fn view(state: &EditorState) -> Element<EditorMsg> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(clippy::wildcard_imports)]
     use super::*;
 
     /// 初始状态：预览与正文一致、无错误、未提交；初始短篇在字数上限内。

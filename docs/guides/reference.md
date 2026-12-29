@@ -455,7 +455,7 @@ pwsh -NoProfile -File gelv/ui/scripts/perf-baseline.ps1 -SkipBuild -Check
 | 某组件的完整签名、默认值、诊断与键盘行为 | [kernel-components.md](../design/liyunian-gelv/kernel-components.md)、`gelv/components/src/` 对应文件、[`component_api_samples.rs`](../../gelv/components/tests/component_api_samples.rs) |
 | 组件调用语法、状态与事件、关闭协议 | [component-api.md](../design/liyunian-gelv/component-api.md)、[kernel-components.md](../design/liyunian-gelv/kernel-components.md)、[overlays.md](../design/liyunian-gelv/overlays.md) |
 | token key、主题写法、复合值、预热与错误 | [tokens.md](../design/liyunian-gelv/tokens.md)、[theme-metrics.md](../design/liyunian-gelv/theme-metrics.md)、[`gelv/theme/README.md`](../../gelv/theme/README.md) |
-| 元素树、交互原语、消息队列、帧调度与接线 | [component-runtime.md](../design/liyunian-gelv/component-runtime.md)、[`gelv/ui/src/runtime.rs`](../../gelv/ui/src/runtime.rs) |
+| 元素树、交互原语、消息队列、帧调度与接线 | [component-runtime.md](../design/liyunian-gelv/component-runtime.md)、[`gelv/ui/src/runtime/`](../../gelv/ui/src/runtime/mod.rs) |
 | 布局测量、尺寸规则、Fill 分配与文本测量 | [box-model.md](../design/liyunian-gelv/box-model.md)、[layout-responsive.md](../design/liyunian-gelv/layout-responsive.md)、[typography.md](../design/liyunian-gelv/typography.md) |
 | 焦点、键盘、指针、浮层与焦点归还 | [focus-keyboard.md](../design/liyunian-gelv/focus-keyboard.md)、[overlays.md](../design/liyunian-gelv/overlays.md)、[accessibility.md](../design/liyunian-gelv/accessibility.md) |
 | 滚动、虚拟列表与文本输入 | [scrolling.md](../design/liyunian-gelv/scrolling.md)、[text-input.md](../design/liyunian-gelv/text-input.md) |

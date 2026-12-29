@@ -85,6 +85,7 @@ pub(crate) fn register_packaged_fonts(cx: &mut App) -> Result<usize, UiError> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(clippy::wildcard_imports)]
     use super::*;
 
     #[test]

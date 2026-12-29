@@ -1,0 +1,72 @@
+name: Full tests
+
+on:
+  schedule:
+    # 每周一 00:00 UTC（北京时间 08:00）跑一次完整测试。
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+    inputs:
+      create_issue:
+        description: "失败时创建或更新 ci-failure issue"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: full-tests
+  cancel-in-progress: false
+
+jobs:
+  full:
+    name: Full workspace tests
+    runs-on: ${{ vars.HEAVY_RUNNER || 'windows-latest' }}
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.101.0"
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: tests-heavy
+      - name: Run full workspace test suite
+        run: cargo test --workspace --locked --no-fail-fast
+
+  report-failure:
+    name: Report full-test failure
+    needs: full
+    if: needs.full.result == 'failure' && (github.event_name == 'schedule' || github.event.inputs.create_issue != 'false')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Create or update failure issue
+        shell: bash
+        run: |
+          set -euo pipefail
+          body=$(cat <<EOF
+          周期性全量测试失败。
+
+          - 工作流运行：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          - 提交：${{ github.sha }}
+          - 分支/引用：${{ github.ref }}
+          - 触发方式：${{ github.event_name }}
+          - 运行器：${{ vars.HEAVY_RUNNER || 'windows-latest' }}
+          EOF
+          )
+          existing=$(gh issue list --label ci-failure --state open --limit 1 --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --title "周期性全量测试失败" --body "$body" --label ci-failure
+          fi

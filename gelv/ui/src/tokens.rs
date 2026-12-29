@@ -242,6 +242,7 @@ mod tests {
 
     use gelv_theme::RoleInventory;
 
+    #[allow(clippy::wildcard_imports)]
     use super::*;
 
     const ALL_GROUPS: [&[&str]; 13] = [

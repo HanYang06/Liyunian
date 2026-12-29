@@ -229,6 +229,7 @@ impl Default for UiScale {
 
 #[cfg(test)]
 mod tests {
+    #[allow(clippy::wildcard_imports)]
     use super::*;
 
     /// 断言两个浮点数在容差内相等（缩放换算使用 f32/f64 混合，存在舍入）。

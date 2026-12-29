@@ -19,6 +19,9 @@
 - name: tests
   color: "bfd4f2"
   description: "测试相关"
+- name: ci-failure
+  color: "b60205"
+  description: "周期性全量测试失败告警"
 - name: dependencies
   color: "0366d6"
   description: "依赖更新"

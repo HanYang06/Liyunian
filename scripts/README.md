@@ -57,4 +57,4 @@ Python 依赖（`protobuf`、`tree-sitter`、`tree-sitter-rust`）声明在 `pyp
 
 - 本地预览：`uv run --group docs mkdocs serve`
 - 严格构建：`uv run --group docs mkdocs build --strict`（输出到被忽略的 `site/`）
-- GitHub Actions：`.github/workflows/governance.yml` 运行 Python 测试、ruff、ty 与文档守卫；`.github/workflows/docs.yml` 严格构建文档并在 `main` 上部署到 GitHub Pages；机器检查、测试、构建、CodeQL 与标签机器人的分工见 [.github/README.md](../.github/README.md)。
+- GitHub Actions：`.github/workflows/governance.yml` 运行 Python 测试、ruff、ty 与文档守卫；`.github/workflows/docs.yml` 严格构建文档并在 `main` 上部署到 GitHub Pages；机器检查、测试、构建、CodeQL 与标签机器人的配置分布在 `.github/workflows/` 下（轻量测试与手动重测试见 [tests.yml](../.github/workflows/tests.yml)，周期性全量测试见 [full-tests.yml](../.github/workflows/full-tests.yml)）。

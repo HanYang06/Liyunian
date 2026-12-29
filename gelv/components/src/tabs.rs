@@ -354,6 +354,7 @@ impl<K: Clone + Eq + 'static, M: Clone + 'static> Into<Element<M>> for Tabs<K, M
 
 #[cfg(test)]
 mod tests {
+    #[allow(clippy::wildcard_imports)]
     use super::*;
 
     #[test]

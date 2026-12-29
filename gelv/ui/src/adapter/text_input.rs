@@ -429,6 +429,7 @@ pub(crate) fn ime_replace_event(_replacement_range: Option<Range<usize>>, text: 
 mod tests {
     #![allow(clippy::assert_is_empty)]
 
+    #[allow(clippy::wildcard_imports)]
     use super::*;
 
     fn scale(effective: f32) -> UiScale {
