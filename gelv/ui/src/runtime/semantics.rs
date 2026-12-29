@@ -1001,7 +1001,10 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     /// 布局后解析低层图标：laid 路径 → 最终 border box/有效裁剪/tone 颜色（`TextTone → color.text.*`）。
     /// 信息性图标（非装饰性且有可访问名称）同时生成独立 `IconSemanticRecord`（Role::Image）；装饰性图标
     /// 不产生语义记录。图标路径经 Adaptive 选中方案翻译；未选中方案里的图标自然跳过。
-    pub(super) fn resolve_icons(&self, laid: &LaidOutBox) -> (Vec<IconPaintItem>, Vec<IconSemanticRecord>) {
+    pub(super) fn resolve_icons(
+        &self,
+        laid: &LaidOutBox,
+    ) -> (Vec<IconPaintItem>, Vec<IconSemanticRecord>) {
         let snapshot = self.theme.snapshot();
         let mut items = Vec::with_capacity(self.mount.icons.len());
         let mut semantics = Vec::new();

@@ -1,75 +1,6 @@
-//! 动效运行时：时长与缓动求值、过渡运行器、中断重定向、减少动态效果与标准过渡目录。
-//!
-//! 本模块是平台无关的原语层，遵循 [motion.md](../../../docs/design/liyunian-gelv/motion.md)：
-//!
-//! - **时间只来自注入的 [`Clock`]**（生产 [`SystemClock`](crate::time::SystemClock)、测试
-//!   [`ManualClock`](crate::time::ManualClock)）；内部不 `sleep`、不读系统时间，也没有全局可变时钟或全局主题。
-//!   运行器只保存一个 `Arc<dyn Clock + Send + Sync>`，同一进程可以有多个互不影响的运行器。
-//! - **时长与曲线只来自主题 token**：[`TransitionTokens::from_theme`] 从已预热 [`Theme`]
-//!   读出 `motion.duration.*` 与 `motion.easing.*`；[`DurationRole`] / [`EasingRole`] 是这些 token 的闭集角色，
-//!   所有公开入口只接受角色、标准过渡条目或 [`TransitionTiming`]，不出现裸毫秒或自定义贝塞尔。
-//! - **过渡运行器**：[`TransitionRuntime`] 以 [`Track`]（一个属性/视觉对象的稳定标识）管理过渡；同一 track
-//!   同一时刻只有一段过渡。`track` 显式给出起点值，`retarget` 从当前插值值平滑续接新目标，`tick(now)` 推进，
-//!   状态为 [`TransitionStatus::Running`] / `Completed` / `Cancelled`。完成事件通过 [`TransitionRuntime::poll_completed`]
-//!   拉取，每段过渡至多一次；被取消或被替换的过渡不产生完成事件；`remove`（组件卸载）会丢弃该 track 尚未拉取的
-//!   完成事件，避免对已卸载对象回调。
-//! - **空闲不请求帧**：[`TransitionRuntime::is_idle`] 为真时没有运行中的过渡；[`TransitionRuntime::next_deadline`]
-//!   给出运行中过渡最早结束的时间（绝对时钟时间），静止时为 `None`。调用方只需要在有运行过渡时请求帧。
-//! - **减少动态效果**：宿主/系统把结果通过 [`ReducedMotion`] 显式注入（不在组件里读系统）。选择
-//!   [`ReducedMotion::Reduced`] 时所有过渡立即到达目标（等价 `instant`，时长按零处理、不产生活动帧），进行中的
-//!   过渡在切换时立即落到各自目标并入队一次完成事件；必要进度反馈（如不定进度）仍由组件以静态忙碌表达，
-//!   不依赖运动。`motion.md` §6 允许的“极短透明度变化或立即切换”中，本实现统一选**立即切换**：它只使用
-//!   `motion.duration.instant` 的零时长语义，不发明没有 token 的“最短过渡”。
-//! - **标准过渡目录**：[`StandardTransition`] 定义 `motion.md` §3 的标准条目（hover/pressed/selected/disabled、
-//!   焦点环、浮层进退、Tooltip、Toast、滚动条淡出、程序化滚动、不定进度循环、确需的布局尺寸过渡）及其
-//!   时长/缓动角色、是否涉及空间位移与是否循环；目录只描述时间与动效性质，不消费颜色、状态层或任何组件类型。
-//!
-//! # 与其它子系统的接点
-//!
-//! - **状态层**：hover/pressed/selected/disabled 的覆盖透明度或颜色分量用目录条目（`fast` + `standard`）过渡；
-//!   焦点环用 `FocusRing`（即时显示，不延迟、不做跨控件滑动）。状态语义在输入/焦点发生时就成立，动画只插值视觉。
-//! - **浮层**：进入 `OverlayEnter`（`normal` + `enter`），退场 `OverlayExit`（`fast` + `exit`）；关闭中的浮层不再
-//!   交互，`poll_completed` 收到退场完成事件后才从宿主移除；退场中途重新打开时用 `retarget` 从当前值续接回
-//!   Open，不跳回起点。Tooltip 用 `TooltipEnter` / `TooltipHide`，Toast 用 `ToastEnter` / `ToastExit`。
-//! - **滚动**：滚轮/触控板滚动不加缓动、直接跟手；程序化 scroll-to 用 `ScrollTo`（`deliberate` + `standard` 作为
-//!   受距离限制的上界，滚动子系统对短距离用同一组角色的更短时长构造 [`TransitionTiming`]），可被新目标
-//!   `retarget` 中断；减少动态效果下立即完成。滚动条空闲淡出用 `ScrollbarFade`。
-//! - **进度**：不定进度循环用 `ProgressLoop`（`slow` + `linear`，`loops()` 为真）；减少动态效果下运行器立即完成，
-//!   组件保留静态忙碌表达（`motion.md` §6）。
-//!
-//! # 示例
-//!
-//! ```no_run
-//! use std::sync::Arc;
-//!
-//! use gelv_theme::{ThemeBundle, ThemeProfile};
-//! use gelv_token::{CssAdapter, KvAdapter};
-//! use gelv_ui::motion::{ReducedMotion, StandardTransition, Track, TransitionRuntime};
-//! use gelv_ui::{Clock, ManualClock, Theme};
-//!
-//! # fn main() -> Result<(), std::boxed::Box<dyn std::error::Error>> {
-//! let adapter: Arc<dyn KvAdapter> = Arc::new(CssAdapter);
-//! let bundle = ThemeBundle::from_theme_dir("themes", &adapter);
-//! let theme = Theme::prepare(&bundle, ThemeProfile::Light)?;
-//! let clock = Arc::new(ManualClock::new());
-//! let mut motion = TransitionRuntime::<f64>::new(&theme, clock.clone(), ReducedMotion::Full);
-//! motion.track(Track::new("overlay.opacity"), 0.0, 1.0, StandardTransition::OverlayEnter.timing());
-//! clock.advance(std::time::Duration::from_millis(80));
-//! motion.tick(clock.now());
-//! assert!(motion.value(Track::new("overlay.opacity")).is_some());
-//! # Ok(()) }
-//! ```
+//! motion 的子模块（原文件机械拆分，纯移动）。
 
-use std::collections::{BTreeMap, VecDeque};
-use std::fmt;
-use std::sync::Arc;
-use std::time::Duration;
-
-use gelv_token::{Color, Token};
-
-use crate::theme::Theme;
-use crate::time::Clock;
-use crate::tokens;
+use super::*;
 
 /// 插值值类型：动效运行器只做线性插值，不解释颜色、布局或状态语义。
 ///
@@ -82,19 +13,6 @@ pub trait Interpolate: Clone {
     fn interpolate(from: &Self, to: &Self, progress: f64) -> Self;
 }
 
-impl Interpolate for f64 {
-    fn interpolate(from: &Self, to: &Self, progress: f64) -> Self {
-        from + (to - from) * progress
-    }
-}
-
-impl Interpolate for f32 {
-    fn interpolate(from: &Self, to: &Self, progress: f64) -> Self {
-        // progress 以 f64 计算（与曲线求值一致），到最后一步才落到 f32；精度损失只发生在目标类型本身。
-        from + (to - from) * progress as f32
-    }
-}
-
 /// 一条已解析的 cubic-bezier 缓动曲线。
 ///
 /// 控制参数取自主题的 `motion.easing.*` token（`gelv_token::Easing` 已校验四个有限数且 `x1`、`x2` 在 `0..=1`）。
@@ -102,13 +20,13 @@ impl Interpolate for f32 {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EasingCurve {
     // 第一个控制点的 x（时间方向），已由 token 校验在 0..=1。
-    x1: f64,
+    pub(super) x1: f64,
     // 第一个控制点的 y（进度方向）。
-    y1: f64,
+    pub(super) y1: f64,
     // 第二个控制点的 x，已由 token 校验在 0..=1。
-    x2: f64,
+    pub(super) x2: f64,
     // 第二个控制点的 y。
-    y2: f64,
+    pub(super) y2: f64,
 }
 
 impl EasingCurve {
@@ -152,12 +70,6 @@ impl EasingCurve {
     pub const fn control_points(self) -> [f64; 4] {
         [self.x1, self.y1, self.x2, self.y2]
     }
-}
-
-/// 三次贝塞尔在参数 `t` 处的值；端点固定为 `(0,0)` 与 `(1,1)`，`p1`、`p2` 是两个控制点坐标。
-fn bezier(t: f64, p1: f64, p2: f64) -> f64 {
-    let inv = 1.0 - t;
-    3.0 * inv * inv * t * p1 + 3.0 * inv * t * t * p2 + t * t * t
 }
 
 /// 动效时长角色：`motion.duration.*` 五个 token 的闭集名字。
@@ -210,7 +122,7 @@ impl DurationRole {
     }
 
     /// 在 [`Self::ALL`] 里的下标，用于查 [`TransitionTokens`] 的数组。
-    const fn index(self) -> usize {
+    pub(super) const fn index(self) -> usize {
         match self {
             Self::Instant => 0,
             Self::Fast => 1,
@@ -261,7 +173,7 @@ impl EasingRole {
     }
 
     /// 在 [`Self::ALL`] 里的下标，用于查 [`TransitionTokens`] 的数组。
-    const fn index(self) -> usize {
+    pub(super) const fn index(self) -> usize {
         match self {
             Self::Standard => 0,
             Self::Enter => 1,
@@ -278,9 +190,9 @@ impl EasingRole {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TransitionTiming {
     // 时长角色。
-    duration: DurationRole,
+    pub(super) duration: DurationRole,
     // 缓动角色。
-    easing: EasingRole,
+    pub(super) easing: EasingRole,
 }
 
 impl TransitionTiming {
@@ -493,7 +405,7 @@ pub enum Activity {
 ///
 /// 同一 [`Track`] 同一时刻至多有一段过渡；不同组件各用自己的 track 名字，不需要全局注册表。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Track(&'static str);
+pub struct Track(pub(super) &'static str);
 
 impl Track {
     /// 用稳定的 `'static` 名称创建 track 标识；名称不得为空，建议用点分层级的语义名。
@@ -591,9 +503,9 @@ pub struct TransitionView<'a, V> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TransitionTokens {
     // 五个时长，按 DurationRole::ALL 顺序（instant、fast、normal、slow、deliberate）。
-    durations: [Duration; 5],
+    pub(super) durations: [Duration; 5],
     // 四条曲线，按 EasingRole::ALL 顺序（standard、enter、exit、linear）。
-    curves: [EasingCurve; 4],
+    pub(super) curves: [EasingCurve; 4],
 }
 
 impl TransitionTokens {
@@ -639,58 +551,6 @@ impl TransitionTokens {
     }
 }
 
-/// 把主题里的毫秒字符串值换成的标准时长。
-///
-/// `gelv-token` 的 Duration 转换器已拒绝负值、非 `ms` 与非有限值；这里再做防御性处理：零、负数与非有限
-/// 值一律按零时长（立即完成），超过 `std::time::Duration` 可表示范围的极大值饱和到上限，不 panic。
-fn duration_from_ms(ms: f64) -> Duration {
-    if !ms.is_finite() || ms <= 0.0 {
-        return Duration::ZERO;
-    }
-    Duration::try_from_secs_f64(ms / 1000.0).unwrap_or(Duration::MAX)
-}
-
-/// 一个 track 上的过渡内部状态。
-struct TransitionEntry<V> {
-    // 起点值。
-    from: V,
-    // 目标值。
-    to: V,
-    // 当前插值值。
-    value: V,
-    // 起始时钟时间。
-    start: Duration,
-    // 计划时长（减少动态效果下为零）。
-    duration: Duration,
-    // 解析后的缓动曲线。
-    curve: EasingCurve,
-    // 请求的时长/缓动角色。
-    timing: TransitionTiming,
-    // 线性时间进度 0..=1。
-    progress: f64,
-    // 缓动后的进度系数。
-    eased: f64,
-    // 生命周期状态。
-    status: TransitionStatus,
-}
-
-impl<V> TransitionEntry<V> {
-    /// 构造只读视图。
-    fn view(&self) -> TransitionView<'_, V> {
-        TransitionView {
-            from: &self.from,
-            to: &self.to,
-            value: &self.value,
-            start: self.start,
-            duration: self.duration,
-            progress: self.progress,
-            eased: self.eased,
-            timing: self.timing,
-            status: self.status,
-        }
-    }
-}
-
 /// 过渡运行器：消费注入的时钟与主题动效 token，管理多个 track 的过渡与完成事件。
 ///
 /// 运行器是可克隆值以外的普通对象（不实现 `Clone`：它是有状态的运行实体）；没有全局单例、没有内部锁。
@@ -706,15 +566,15 @@ impl<V> TransitionEntry<V> {
 /// - `remove` 用于组件卸载：移除条目并丢弃该 track 尚未拉取的完成事件，保证不对已卸载对象回调。
 pub struct TransitionRuntime<V: Interpolate = f64> {
     // 主题解析出的时长与曲线；创建后不随主题切换变化（主题切换是整快照替换，需新建运行器）。
-    tokens: TransitionTokens,
+    pub(super) tokens: TransitionTokens,
     // 注入的时钟；生产与测试都只通过 Clock trait 取时间。
-    clock: Arc<dyn Clock + Send + Sync>,
+    pub(super) clock: Arc<dyn Clock + Send + Sync>,
     // 宿主/系统注入的减少动态效果开关。
-    reduced_motion: ReducedMotion,
+    pub(super) reduced_motion: ReducedMotion,
     // 各 track 的过渡状态；BTreeMap 让 tick 的完成事件顺序稳定可预期。
-    tracks: BTreeMap<Track, TransitionEntry<V>>,
+    pub(super) tracks: BTreeMap<Track, TransitionEntry<V>>,
     // 尚未被 poll_completed 取走的完成事件（完成顺序）。
-    completed: VecDeque<CompletedTransition<V>>,
+    pub(super) completed: VecDeque<CompletedTransition<V>>,
 }
 
 impl<V: Interpolate> TransitionRuntime<V> {
@@ -732,7 +592,7 @@ impl<V: Interpolate> TransitionRuntime<V> {
     }
 
     /// 用已解析的时长/曲线创建运行器；供单元测试注入零时长/极大时长等边界 token 值。
-    fn from_tokens(
+    pub(super) fn from_tokens(
         tokens: TransitionTokens,
         clock: Arc<dyn Clock + Send + Sync>,
         reduced_motion: ReducedMotion,
@@ -941,7 +801,14 @@ impl<V: Interpolate> TransitionRuntime<V> {
     }
 
     /// 开始一段过渡（`track` 与 `retarget` 共用）：解析角色、判断是否立即完成、替换旧条目。
-    fn begin(&mut self, track: Track, from: V, to: V, timing: TransitionTiming, start: Duration) {
+    pub(super) fn begin(
+        &mut self,
+        track: Track,
+        from: V,
+        to: V,
+        timing: TransitionTiming,
+        start: Duration,
+    ) {
         let requested = self.tokens.duration(timing.duration());
         let reduced = self.reduced_motion.is_reduced();
         // 减少动态效果：时长按零记录（不请求帧）；否则用主题里解析出的时长。
@@ -975,7 +842,7 @@ impl<V: Interpolate> TransitionRuntime<V> {
     }
 
     /// 推进单个 track 到 `now`；只在状态为 `Running` 时起作用，到点时入队一次完成事件。
-    fn advance_track(&mut self, track: Track, now: Duration) {
+    pub(super) fn advance_track(&mut self, track: Track, now: Duration) {
         let mut finished: Option<V> = None;
         if let Some(entry) = self.tracks.get_mut(&track) {
             if entry.status != TransitionStatus::Running {
@@ -1015,411 +882,5 @@ impl<V: Interpolate> fmt::Debug for TransitionRuntime<V> {
             .field("active", &self.active_count())
             .field("pending_completions", &self.completed.len())
             .finish_non_exhaustive()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #![allow(clippy::float_cmp)]
-
-    use super::*;
-    use crate::time::ManualClock;
-
-    /// 构造测试用曲线（绕过主题，直接给四个控制参数）。
-    fn curve(x1: f64, y1: f64, x2: f64, y2: f64) -> EasingCurve {
-        EasingCurve { x1, y1, x2, y2 }
-    }
-
-    /// 浮点近似断言（误差小于 1e-6，足够覆盖 64 次二分的求值精度与参考值截断）。
-    fn close(actual: f64, expected: f64) {
-        assert!(
-            (actual - expected).abs() < 1e-6,
-            "expected {expected}, got {actual}"
-        );
-    }
-
-    /// 用自定义时长/曲线构造运行器，便于测试零时长与极大时长边界。
-    fn runtime_with(
-        durations: [Duration; 5],
-        curves: [EasingCurve; 4],
-        reduced_motion: ReducedMotion,
-    ) -> (TransitionRuntime<f64>, Arc<ManualClock>) {
-        let clock = Arc::new(ManualClock::new());
-        let runtime = TransitionRuntime::from_tokens(
-            TransitionTokens { durations, curves },
-            clock.clone(),
-            reduced_motion,
-        );
-        (runtime, clock)
-    }
-
-    #[test]
-    fn linear_curve_is_identity_and_clamps_out_of_range() {
-        let linear = curve(0.0, 0.0, 1.0, 1.0);
-        for step in 0..=100 {
-            let progress = f64::from(step) / 100.0;
-            close(linear.sample(progress), progress);
-        }
-        assert_eq!(linear.sample(0.0).to_bits(), 0.0_f64.to_bits());
-        assert_eq!(linear.sample(1.0).to_bits(), 1.0_f64.to_bits());
-        assert_eq!(linear.sample(-2.0), 0.0);
-        assert_eq!(linear.sample(2.0), 1.0);
-        assert_eq!(linear.sample(f64::NEG_INFINITY), 0.0);
-        assert_eq!(linear.sample(f64::INFINITY), 1.0);
-        assert_eq!(linear.sample(f64::NAN), 0.0);
-    }
-
-    #[test]
-    fn cubic_bezier_samples_match_known_reference_values() {
-        let standard = curve(0.2, 0.0, 0.0, 1.0);
-        for (progress, expected) in [
-            (0.1, 0.156_250_000),
-            (0.25, 0.607_220_362),
-            (0.5, 0.877_833_605),
-            (0.75, 0.975_480_068),
-            (0.9, 0.996_459_041),
-        ] {
-            close(standard.sample(progress), expected);
-        }
-        let enter = curve(0.0, 0.0, 0.2, 1.0);
-        for (progress, expected) in [
-            (0.1, 0.303_847_577),
-            (0.25, 0.577_572_928),
-            (0.5, 0.839_245_058),
-            (0.75, 0.964_216_366),
-            (0.9, 0.994_601_418),
-        ] {
-            close(enter.sample(progress), expected);
-        }
-        let exit = curve(0.4, 0.0, 1.0, 1.0);
-        for (progress, expected) in [
-            (0.1, 0.018_372_884),
-            (0.25, 0.098_626_561),
-            (0.5, 0.324_814_611),
-            (0.75, 0.630_085_317),
-            (0.9, 0.843_750_000),
-        ] {
-            close(exit.sample(progress), expected);
-        }
-        close(curve(0.0, 0.0, 0.0, 1.0).sample(0.125), 0.5);
-        close(curve(0.0, 0.0, 0.0, 1.0).sample(0.001), 0.028);
-    }
-
-    #[test]
-    fn curve_direction_matches_the_design_descriptions() {
-        assert!(curve(0.0, 0.0, 0.2, 1.0).sample(0.5) > 0.5);
-        assert!(curve(0.4, 0.0, 1.0, 1.0).sample(0.5) < 0.5);
-        assert!(curve(0.2, 0.0, 0.0, 1.0).sample(0.5) > 0.5);
-    }
-
-    #[test]
-    fn curve_is_monotonic_and_deterministic_on_theme_curves() {
-        for shape in [
-            curve(0.2, 0.0, 0.0, 1.0),
-            curve(0.0, 0.0, 0.2, 1.0),
-            curve(0.4, 0.0, 1.0, 1.0),
-            curve(0.0, 0.0, 1.0, 1.0),
-        ] {
-            let mut previous = shape.sample(0.0);
-            assert_eq!(previous.to_bits(), 0.0_f64.to_bits());
-            for step in 1..=1000 {
-                let progress = f64::from(step) / 1000.0;
-                let current = shape.sample(progress);
-                assert!(
-                    current + 1e-12 >= previous,
-                    "curve must be non-decreasing at {progress}: {previous} -> {current}"
-                );
-                assert_eq!(shape.sample(progress).to_bits(), current.to_bits());
-                previous = current;
-            }
-            assert_eq!(previous.to_bits(), 1.0_f64.to_bits());
-            assert_eq!(shape.control_points().len(), 4);
-        }
-    }
-
-    #[test]
-    fn overshooting_curve_is_not_clamped() {
-        let overshoot = curve(0.2, 1.6, 0.8, -0.6);
-        close(overshoot.sample(0.5), 0.5);
-        close(overshoot.sample(0.25), 0.617_975_308);
-        assert!(overshoot.sample(0.25) > 0.5);
-        assert_eq!(overshoot.sample(0.0), 0.0);
-        assert_eq!(overshoot.sample(1.0), 1.0);
-    }
-
-    #[test]
-    fn duration_conversion_handles_zero_invalid_and_overflow_values() {
-        assert_eq!(duration_from_ms(0.0), Duration::ZERO);
-        assert_eq!(duration_from_ms(-5.0), Duration::ZERO);
-        assert_eq!(duration_from_ms(f64::NAN), Duration::ZERO);
-        assert_eq!(duration_from_ms(f64::INFINITY), Duration::ZERO);
-        assert_eq!(duration_from_ms(f64::NEG_INFINITY), Duration::ZERO);
-        assert_eq!(duration_from_ms(90.0), Duration::from_millis(90));
-        assert_eq!(duration_from_ms(150.5), Duration::from_micros(150_500));
-        assert_eq!(duration_from_ms(f64::MAX), Duration::MAX);
-    }
-
-    #[test]
-    fn duration_and_easing_roles_map_to_standard_token_keys() {
-        let durations = [
-            (DurationRole::Instant, "instant", "motion.duration.instant"),
-            (DurationRole::Fast, "fast", "motion.duration.fast"),
-            (DurationRole::Normal, "normal", "motion.duration.normal"),
-            (DurationRole::Slow, "slow", "motion.duration.slow"),
-            (
-                DurationRole::Deliberate,
-                "deliberate",
-                "motion.duration.deliberate",
-            ),
-        ];
-        assert_eq!(DurationRole::ALL.len(), durations.len());
-        for (index, (role, name, key)) in durations.into_iter().enumerate() {
-            assert_eq!(DurationRole::ALL[index], role);
-            assert_eq!(role.name(), name);
-            assert_eq!(role.token().key(), key);
-            assert_eq!(role.index(), index);
-        }
-        let easings = [
-            (EasingRole::Standard, "standard", "motion.easing.standard"),
-            (EasingRole::Enter, "enter", "motion.easing.enter"),
-            (EasingRole::Exit, "exit", "motion.easing.exit"),
-            (EasingRole::Linear, "linear", "motion.easing.linear"),
-        ];
-        assert_eq!(EasingRole::ALL.len(), easings.len());
-        for (index, (role, name, key)) in easings.into_iter().enumerate() {
-            assert_eq!(EasingRole::ALL[index], role);
-            assert_eq!(role.name(), name);
-            assert_eq!(role.token().key(), key);
-            assert_eq!(role.index(), index);
-        }
-    }
-
-    #[test]
-    #[allow(clippy::too_many_lines)]
-    fn standard_catalog_matches_motion_doc_entries() {
-        let expected = [
-            (
-                StandardTransition::Hover,
-                "hover",
-                DurationRole::Fast,
-                EasingRole::Standard,
-                false,
-                false,
-            ),
-            (
-                StandardTransition::Pressed,
-                "pressed",
-                DurationRole::Fast,
-                EasingRole::Standard,
-                false,
-                false,
-            ),
-            (
-                StandardTransition::Selected,
-                "selected",
-                DurationRole::Fast,
-                EasingRole::Standard,
-                false,
-                false,
-            ),
-            (
-                StandardTransition::Disabled,
-                "disabled",
-                DurationRole::Fast,
-                EasingRole::Standard,
-                false,
-                false,
-            ),
-            (
-                StandardTransition::FocusRing,
-                "focus-ring",
-                DurationRole::Instant,
-                EasingRole::Linear,
-                false,
-                false,
-            ),
-            (
-                StandardTransition::OverlayEnter,
-                "overlay-enter",
-                DurationRole::Normal,
-                EasingRole::Enter,
-                true,
-                false,
-            ),
-            (
-                StandardTransition::OverlayExit,
-                "overlay-exit",
-                DurationRole::Fast,
-                EasingRole::Exit,
-                true,
-                false,
-            ),
-            (
-                StandardTransition::TooltipEnter,
-                "tooltip-enter",
-                DurationRole::Normal,
-                EasingRole::Enter,
-                true,
-                false,
-            ),
-            (
-                StandardTransition::TooltipHide,
-                "tooltip-hide",
-                DurationRole::Fast,
-                EasingRole::Exit,
-                true,
-                false,
-            ),
-            (
-                StandardTransition::ToastEnter,
-                "toast-enter",
-                DurationRole::Normal,
-                EasingRole::Enter,
-                true,
-                false,
-            ),
-            (
-                StandardTransition::ToastExit,
-                "toast-exit",
-                DurationRole::Fast,
-                EasingRole::Exit,
-                true,
-                false,
-            ),
-            (
-                StandardTransition::ScrollbarFade,
-                "scrollbar-fade",
-                DurationRole::Fast,
-                EasingRole::Exit,
-                false,
-                false,
-            ),
-            (
-                StandardTransition::ScrollTo,
-                "scroll-to",
-                DurationRole::Deliberate,
-                EasingRole::Standard,
-                true,
-                false,
-            ),
-            (
-                StandardTransition::ProgressLoop,
-                "progress-loop",
-                DurationRole::Slow,
-                EasingRole::Linear,
-                true,
-                true,
-            ),
-            (
-                StandardTransition::LayoutResize,
-                "layout-resize",
-                DurationRole::Deliberate,
-                EasingRole::Standard,
-                true,
-                false,
-            ),
-        ];
-        assert_eq!(StandardTransition::ALL.len(), expected.len());
-        let mut names: Vec<&str> = Vec::new();
-        for (index, (entry, name, duration, easing, spatial, loops)) in
-            expected.into_iter().enumerate()
-        {
-            assert_eq!(StandardTransition::ALL[index], entry);
-            assert_eq!(entry.name(), name);
-            assert_eq!(entry.to_string(), name);
-            assert_eq!(
-                entry.timing(),
-                TransitionTiming::new(duration, easing),
-                "{name}"
-            );
-            assert_eq!(entry.timing().duration(), duration);
-            assert_eq!(entry.timing().easing(), easing);
-            assert_eq!(entry.spatial(), spatial, "{name}");
-            assert_eq!(entry.loops(), loops, "{name}");
-            names.push(name);
-        }
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(
-            names.len(),
-            StandardTransition::ALL.len(),
-            "条目名称不得重复"
-        );
-    }
-
-    #[test]
-    fn reduced_motion_names_and_flags_are_stable() {
-        assert_eq!(ReducedMotion::from_flag(false), ReducedMotion::Full);
-        assert_eq!(ReducedMotion::from_flag(true), ReducedMotion::Reduced);
-        assert!(!ReducedMotion::Full.is_reduced());
-        assert!(ReducedMotion::Reduced.is_reduced());
-        assert_eq!(ReducedMotion::Full.name(), "full");
-        assert_eq!(ReducedMotion::Reduced.name(), "reduced");
-        assert_eq!(TransitionStatus::Running.name(), "running");
-        assert_eq!(TransitionStatus::Completed.name(), "completed");
-        assert_eq!(TransitionStatus::Cancelled.name(), "cancelled");
-        assert!(TransitionStatus::Running.is_running());
-        assert!(!TransitionStatus::Completed.is_running());
-        assert!(TransitionStatus::Cancelled.is_finished());
-        assert_eq!(Track::new("overlay.opacity").name(), "overlay.opacity");
-        assert_eq!(Track::new("overlay.opacity").to_string(), "overlay.opacity");
-    }
-
-    #[test]
-    fn float_interpolation_hits_exact_endpoints() {
-        assert_eq!(f64::interpolate(&2.0, &10.0, 0.0), 2.0);
-        assert_eq!(f64::interpolate(&2.0, &10.0, 1.0), 10.0);
-        assert_eq!(f64::interpolate(&2.0, &10.0, 0.25), 4.0);
-        assert_eq!(f32::interpolate(&2.0, &10.0, 0.0), 2.0);
-        assert_eq!(f32::interpolate(&2.0, &10.0, 1.0), 10.0);
-        assert_eq!(f32::interpolate(&2.0, &10.0, 0.25), 4.0);
-        assert_eq!(f64::interpolate(&0.0, &10.0, 1.5), 15.0);
-    }
-
-    #[test]
-    fn zero_duration_completes_immediately_without_active_frames() {
-        let linear = curve(0.0, 0.0, 1.0, 1.0);
-        let (mut runtime, _clock) =
-            runtime_with([Duration::ZERO; 5], [linear; 4], ReducedMotion::Full);
-        let track = Track::new("overlay.opacity");
-        runtime.track(track, 0.0, 1.0, StandardTransition::OverlayEnter.timing());
-        assert_eq!(runtime.status(track), Some(TransitionStatus::Completed));
-        assert_eq!(runtime.value(track), Some(&1.0));
-        assert_eq!(runtime.active_count(), 0);
-        assert!(runtime.is_idle());
-        assert_eq!(runtime.next_deadline(), None);
-        let view = runtime.transition(track).expect("entry exists");
-        assert_eq!(view.duration, Duration::ZERO);
-        assert_eq!(view.progress, 1.0);
-        assert_eq!(view.eased, 1.0);
-        assert_eq!(view.start, Duration::ZERO);
-        let events = runtime.poll_completed();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].track, track);
-        assert_eq!(events[0].value, 1.0);
-        runtime.tick(Duration::from_millis(500));
-        assert_eq!(runtime.poll_completed().len(), 0);
-    }
-
-    #[test]
-    fn huge_duration_saturates_deadline_and_completes_at_the_end() {
-        let linear = curve(0.0, 0.0, 1.0, 1.0);
-        let (mut runtime, _clock) =
-            runtime_with([Duration::MAX; 5], [linear; 4], ReducedMotion::Full);
-        let track = Track::new("progress.value");
-        runtime.track(
-            track,
-            0.0,
-            1.0,
-            TransitionTiming::new(DurationRole::Normal, EasingRole::Linear),
-        );
-        assert_eq!(runtime.status(track), Some(TransitionStatus::Running));
-        assert_eq!(runtime.next_deadline(), Some(Duration::MAX));
-        runtime.tick(Duration::MAX);
-        assert_eq!(runtime.status(track), Some(TransitionStatus::Completed));
-        assert_eq!(runtime.value(track), Some(&1.0));
-        assert_eq!(runtime.poll_completed().len(), 1);
-        runtime.tick(Duration::MAX);
-        assert_eq!(runtime.poll_completed().len(), 0);
     }
 }

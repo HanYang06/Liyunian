@@ -54,8 +54,8 @@ pub use text::{
 };
 pub use typography::{
     RenderedTypographyCase, TextItem, TextItemReport, TextLeafCase, TextLeafReport,
-    TextLeafSession, TextShapeReport, TypographyCase, TypographySession,
-    measure_text_leaf_cases, render_typography_cases,
+    TextLeafSession, TextShapeReport, TypographyCase, TypographySession, measure_text_leaf_cases,
+    render_typography_cases,
 };
 pub use view_capture::ViewCapture;
 pub use view_geometry::{

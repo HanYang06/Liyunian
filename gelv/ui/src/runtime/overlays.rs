@@ -86,7 +86,10 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
 
     /// 配置了容器焦点环的 FocusScope（`focus_ring`）：焦点在其作用域内且焦点可见时返回（作用域身份键, 圆角 token）；
     /// 优先取最近的匹配 laid 树的作用域。返回 Some 时焦点目标的自身焦点环不再重复绘制。
-    pub(super) fn focused_scope_ring(&self, tree: Option<&OverlayKey>) -> Option<(String, Token<Length>)> {
+    pub(super) fn focused_scope_ring(
+        &self,
+        tree: Option<&OverlayKey>,
+    ) -> Option<(String, Token<Length>)> {
         if !self.focus.focus_visible() {
             return None;
         }

@@ -27,7 +27,10 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     }
 
     /// 按指针目标 ID 找当前活动文本输入。
-    pub(super) fn text_input_place_by_pointer(&self, target: &PointerTargetId) -> Option<&ActiveTextInput> {
+    pub(super) fn text_input_place_by_pointer(
+        &self,
+        target: &PointerTargetId,
+    ) -> Option<&ActiveTextInput> {
         self.mount
             .text_input_places
             .iter()
@@ -176,7 +179,11 @@ impl<S: 'static, M: Clone + 'static> RuntimeCore<S, M> {
     /// 指标更新或光标移动且该输入聚焦时，用同一份几何把光标最小滚入内部视口（不居中、已可见不滚）。无塑形环境
     /// （CPU 无环境路径）时保留既有句柄与缓存，不清空也不写错值；卸载的 owner 清理其句柄与缓存。
     #[allow(clippy::too_many_lines)] // 指标测量/缓存/ScrollState 更新/光标跟随即一条内部滚动协议顺序展开。
-    pub(super) fn sync_text_input_scroll(&mut self, now: Duration, env: Option<&mut TextInputEnv<'_>>) {
+    pub(super) fn sync_text_input_scroll(
+        &mut self,
+        now: Duration,
+        env: Option<&mut TextInputEnv<'_>>,
+    ) {
         struct ScrollInput {
             owner: u64,
             width: f64,

@@ -1,4 +1,5 @@
 //! 视图捕获值对象与失败产物写出（ViewCapture）。
+use super::*;
 
 use std::path::Path;
 
