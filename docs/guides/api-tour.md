@@ -180,7 +180,7 @@ let swatch: Element<Msg> = Box::new()
 
 ### 把示例的视图写出来
 
-下面几段合起来就是这一篇的小例子；导入按整段示例合并列出，`update`、`main` 和测试稍后补上。
+下面几段合起来就是这一篇的小例子；导入按整段示例合并列出，`update`、`main` 与真实窗口测试分别放在后面的「消息、更新与重建」「把页面放进窗口」和「用 ViewSession 验证」三节。
 
 ```rust
 use std::sync::Arc;
