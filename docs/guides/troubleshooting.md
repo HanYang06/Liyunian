@@ -523,7 +523,7 @@ let list: Element<Msg> = VirtualList::new(rows.len(), {
 state.list_state.scroll_to_index(target_index, ScrollAlign::Center);
 ```
 
-（`list_state` 实际应作为父层状态字段持有，上面用局部变量只展示构造关系；`rows` 的 `Arc` 是为了让闭包拥有数据。）组件壳在 `gelv/ui/src/virtual_list/`，纯模型与定位状态机在 `gelv/ui/src/scroll/`，运行时接线在 `gelv/ui/src/scroll_wiring/` 与 `runtime_scroll.rs`；滚动与虚拟列表的回归测试在 `gelv/ui/tests/scroll_list.rs`、`scroll_wiring.rs` 与 `gelv/samples/tests/mail.rs`。
+（`list_state` 实际应作为父层状态字段持有，上面用局部变量只展示构造关系；`rows` 的 `Arc` 是为了让闭包拥有数据。）组件壳在 `gelv/ui/src/virtual_list/`，纯模型与定位状态机在 `gelv/ui/src/scroll/`，运行时接线在 `gelv/ui/src/scroll_wiring/` 与 `gelv/ui/src/runtime_scroll/`；滚动与虚拟列表的回归测试在 `gelv/ui/tests/scroll_list.rs`、`scroll_wiring.rs` 与 `gelv/samples/tests/mail.rs`。
 
 ## 8. 真实窗口测试：窗口、时间、基线
 
